@@ -6600,3 +6600,79 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn automation_client_leases_refreshed_tokens_for_same_account_and_stops_after_sign_out() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("automation-token.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let client = cloud.automation_client().await.unwrap();
+
+    let first = Mock::given(method("GET"))
+        .and(path("/nango/connections"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer fixture-token",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"connections": []})))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(client.connections().await.unwrap().is_empty());
+    drop(first);
+
+    // Renew the token for the same account without changing account identity.
+    let refresh = Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .core
+            .auth
+            .lease(ACCOUNT, true)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+    drop(refresh);
+
+    let second = Mock::given(method("GET"))
+        .and(path("/nango/connections"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer renewed-token",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"connections": []})))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(client.connections().await.unwrap().is_empty());
+    drop(second);
+
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .and(query_param("scope", "local"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    cloud.core.auth.sign_out().await.unwrap();
+    assert!(matches!(
+        client.connections().await,
+        Err(ServiceError::Conflict)
+    ));
+    runtime.shutdown().await.unwrap();
+}

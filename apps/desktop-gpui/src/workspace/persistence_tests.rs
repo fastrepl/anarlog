@@ -1206,6 +1206,776 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
 }
 
 #[test]
+fn crm_update_starter_logs_summary_and_handles_missing_and_reconnect_errors() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let session = note_with_summary(&runtime).await;
+        execute(
+            &runtime,
+            "INSERT INTO action_items(id,session_id,text) VALUES ('act-1',?,'Send MSA')",
+            vec![json!(session.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name) VALUES ('h1','Ada Lovelace'),('h2','Bob Unknown')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp1',?,'h1','Ada Lovelace','ada@acme.com','auto'),
+                ('sp2',?,'h2','Bob Unknown','bob@unknown.com','auto')",
+            vec![json!(session.0), json!(session.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_crm_update_enabled','true'),
+                ('automation_crm_update_target',?)",
+            vec![json!(
+                json!(r#"{"id":"hubspot","name":"HubSpot"}"#).to_string()
+            )],
+        )
+        .await;
+
+        let connections = json!({
+            "connections": [{"integration_id": "hubspot", "connection_id": "hs-conn-1", "status": "connected"}]
+        });
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                200,
+                json!({"contactId": "c-101", "noteId": "n-1"}),
+            ),
+            (
+                "/crm/log-note",
+                404,
+                json!({"error": {"code": "contact_not_found"}}),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let messages = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session.clone(),
+            Some(client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(messages, ["Logged note in HubSpot"]);
+        let bodies = worker.join().unwrap();
+        assert_eq!(bodies[1]["provider"], "hubspot");
+        assert_eq!(bodies[1]["email"], "ada@acme.com");
+        let note_body = bodies[1]["body"].as_str().unwrap();
+        assert!(note_body.contains("Summary text"));
+        assert!(note_body.contains("Send MSA"));
+
+        let last_run = execute(
+            &runtime,
+            "SELECT value_json FROM app_settings WHERE id='automation_crm_update_last_run'",
+            vec![],
+        )
+        .await;
+        assert!(
+            last_run[0]["value_json"]
+                .as_str()
+                .unwrap()
+                .contains("success")
+        );
+
+        // 424 reconnect_required surfaces an actionable reconnect error.
+        let session2 = runtime
+            .create_note("Follow-up sync".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('summary-2',?,'summary','markdown','Summary text')",
+            vec![json!(session2.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp3',?,'h1','Ada Lovelace','ada@acme.com','auto')",
+            vec![json!(session2.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                424,
+                json!({"error": {"code": "reconnect_required"}}),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let messages = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session2.clone(),
+            Some(client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(messages[0].contains("Reconnect HubSpot"), "{messages:?}");
+
+        // Because 424 happened before any attendee write succeeded, the reservation is released
+        // and re-running after reconnect succeeds.
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                200,
+                json!({"contactId": "c-101", "noteId": "n-2"}),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let retried = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session2,
+            Some(client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(retried, ["Logged note in HubSpot"]);
+
+        // If an earlier attendee write succeeded before a 424 error, duplicate protection stays set
+        // so retrying does not duplicate the already-logged contact note.
+        let session3 = runtime
+            .create_note("Partial sync".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('summary-3',?,'summary','markdown','Summary text')",
+            vec![json!(session3.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp4',?,'h1','Ada Lovelace','ada@acme.com','auto'),
+                ('sp5',?,'h2','Bob Unknown','bob@unknown.com','auto')",
+            vec![json!(session3.0), json!(session3.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections.clone()),
+            (
+                "/crm/log-note",
+                200,
+                json!({"contactId": "c-101", "noteId": "n-3"}),
+            ),
+            (
+                "/crm/log-note",
+                424,
+                json!({"error": {"code": "reconnect_required"}}),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let partial_messages = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session3.clone(),
+            Some(client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(
+            partial_messages[0].contains("Reconnect HubSpot"),
+            "{partial_messages:?}"
+        );
+        let duplicate_attempt = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session3,
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert!(duplicate_attempt.is_empty(), "{duplicate_attempt:?}");
+
+        // Non-contact_not_found HTTP 404 responses surface an error instead of silently skipping.
+        let session4 = runtime
+            .create_note("Route 404 sync".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('summary-4',?,'summary','markdown','Summary text')",
+            vec![json!(session4.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp6',?,'h1','Ada Lovelace','ada@acme.com','auto')",
+            vec![json!(session4.0)],
+        )
+        .await;
+        let (address, worker) = provider_fixture(vec![
+            ("/nango/connections", 200, connections),
+            (
+                "/crm/log-note",
+                404,
+                json!({"error": {"code": "not_connected", "message": "Integration route missing"}}),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let route_404_messages = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session4,
+            Some(client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        worker.join().unwrap();
+        assert!(
+            route_404_messages[0].contains("HTTP 404"),
+            "{route_404_messages:?}"
+        );
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn pre_meeting_brief_automation_writes_empty_memo_from_crm_and_skips_nonempty_memos() {
+    use crate::meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request};
+    use futures::StreamExt as _;
+
+    struct BriefFakeProvider;
+    impl ProviderAdapter for BriefFakeProvider {
+        fn stream(
+            &self,
+            _request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            let reply = r#"{"opener":"Review security timeline","bullets":["SOC2 report requested","Pilot closes Friday","Confirm legal owner"]}"#;
+            Box::pin(async move {
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let empty_session = runtime
+            .create_note("Acme Discovery".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name) VALUES ('h1','Ada Lovelace')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                ('sp1',?,'h1','Ada Lovelace','ada@acme.com','auto')",
+            vec![json!(empty_session.0)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES
+                ('automation_pre_meeting_brief_enabled','true'),
+                ('automation_pre_meeting_brief_config',?)",
+            vec![json!(
+                json!(r#"{"leadMinutes":15,"crmProvider":"hubspot"}"#).to_string()
+            )],
+        )
+        .await;
+
+        let schedule = super::automation_runner::brief_automation_schedule(&runtime)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(schedule.max_lead_minutes, Some(15));
+
+        let ai = Arc::new(
+            AiServices::new(
+                runtime.clone(),
+                Arc::new(|_| {
+                    let adapter: Arc<dyn ProviderAdapter> = Arc::new(BriefFakeProvider);
+                    Box::pin(async move { Ok(adapter) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let (address, worker) = provider_fixture(vec![
+            (
+                "/nango/connections",
+                200,
+                json!({"connections":[{"integration_id":"hubspot","connection_id":"hs-1","status":"connected"}]}),
+            ),
+            (
+                "/crm/contact-context",
+                200,
+                json!({
+                    "contact": {"id": "101", "name": "Ada Lovelace", "email": "ada@acme.com", "companyName": "Acme", "jobTitle": "CTO"},
+                    "deals": [{"name": "Acme Pilot", "stage": "Security Review", "amount": "24000"}],
+                    "notes": [{"title": "Intro", "body": "SOC2 report requested", "createdAt": "2026-11-20T09:00:00Z"}]
+                }),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+
+        let wrote = super::automation_runner::run_pre_meeting_briefs(
+            &runtime,
+            ai.clone(),
+            empty_session.clone(),
+            Some(client),
+            10,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(wrote, super::automation_runner::PreMeetingBriefRun::Written);
+        let bodies = worker.join().unwrap();
+        assert_eq!(bodies[1]["provider"], "hubspot");
+        assert_eq!(bodies[1]["email"], "ada@acme.com");
+
+        let opened = runtime
+            .open_session(empty_session.clone(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let saved_note = opened.note.unwrap();
+        assert_eq!(saved_note.body_format.as_ref(), "prosemirror_json");
+        assert!(saved_note.body.contains("Review security timeline"));
+
+        // Re-running for the same session is deduplicated.
+        let rerun = super::automation_runner::run_pre_meeting_briefs(
+            &runtime,
+            ai.clone(),
+            empty_session,
+            None,
+            10,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            rerun,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+
+        // Existing user memos — plain text, attachment-only TipTap docs, and non-blank Markdown
+        // memos like "123" — are never overwritten.
+        for (idx, (title, format, body)) in [
+            (
+                "Existing Agenda",
+                "prosemirror_json",
+                r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"My manual agenda"}]}]}"#,
+            ),
+            (
+                "Attachment Only",
+                "prosemirror_json",
+                r#"{"type":"doc","content":[{"type":"attachment","attrs":{"id":"att-1","name":"deck.pdf"}}]}"#,
+            ),
+            ("Numeric Markdown", "markdown", "123"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let non_empty = runtime
+                .create_note(title.into())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let note_doc = non_empty.note.unwrap();
+            let sid = non_empty.summary.id;
+            execute(
+                &runtime,
+                "UPDATE session_documents SET body_format = ?, body = ? WHERE id = ?",
+                vec![json!(format), json!(body), json!(note_doc.id.0)],
+            )
+            .await;
+            execute(
+                &runtime,
+                "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES
+                    (?,?,'h1','Ada Lovelace','ada@acme.com','auto')",
+                vec![json!(format!("sp-ne-{idx}")), json!(sid.0)],
+            )
+            .await;
+            let outcome = super::automation_runner::run_pre_meeting_briefs(
+                &runtime,
+                ai.clone(),
+                sid.clone(),
+                None,
+                10,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+            assert_eq!(
+                outcome,
+                super::automation_runner::PreMeetingBriefRun::DoneNoOp,
+                "{title}"
+            );
+            let reopened = runtime
+                .open_session(sid, CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert_eq!(reopened.note.unwrap().body.as_ref(), body, "{title}");
+        }
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_and_rapid_edits() {
+    use crate::meeting::{
+        ai::{AiServices, ProviderAdapter, ProviderEvent, Request},
+        schedule::brief_schedule::{BriefMeeting, BriefScheduler, UPCOMING_BRIEF_SQL},
+    };
+    use futures::StreamExt as _;
+
+    struct BriefFakeProvider;
+    impl ProviderAdapter for BriefFakeProvider {
+        fn stream(
+            &self,
+            _request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            let reply = r#"{"opener":"Walk through renewal scope","bullets":["HubSpot deal in Procurement","Confirm pricing tier"]}"#;
+            Box::pin(async move {
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+
+        // Rapid independent starter updates (lead time + CRM provider) preserve both fields.
+        super::automations::starter_command(
+            &runtime,
+            super::automations::StarterId::PreMeetingBrief,
+            super::automations::StarterCommand::SetEnabled(true),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        let lead_save = super::automations::starter_command(
+            &runtime,
+            super::automations::StarterId::PreMeetingBrief,
+            super::automations::StarterCommand::SetBriefLead(30),
+        )
+        .unwrap();
+        let crm_save = super::automations::starter_command(
+            &runtime,
+            super::automations::StarterId::PreMeetingBrief,
+            super::automations::StarterCommand::SetBriefCrm(Some("none".into())),
+        )
+        .unwrap();
+        lead_save.receive().await.unwrap();
+        crm_save.receive().await.unwrap();
+
+        let saved_config = execute(
+            &runtime,
+            "SELECT value_json FROM app_settings WHERE id='automation_pre_meeting_brief_config'",
+            vec![],
+        )
+        .await;
+        let parsed: serde_json::Value = serde_json::from_str(
+            serde_json::from_str::<String>(saved_config[0]["value_json"].as_str().unwrap())
+                .unwrap()
+                .as_str(),
+        )
+        .unwrap();
+        assert_eq!(parsed["leadMinutes"], 30);
+        assert_eq!(parsed["crmProvider"], "none");
+
+        // Add an overlapping shorter-lead custom workflow requiring HubSpot CRM enrichment.
+        let workflows = json!([{
+            "id": "wf-hubspot-brief",
+            "name": "HubSpot Brief",
+            "enabled": true,
+            "trigger": "before_meeting",
+            "steps": [{
+                "id": "step-hubspot-brief",
+                "type": "pre_meeting_brief",
+                "leadMinutes": 15,
+                "crmProvider": "hubspot"
+            }]
+        }]);
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings(id, value_json) VALUES ('automation_workflows', ?)",
+            vec![json!(json!(workflows.to_string()).to_string())],
+        )
+        .await;
+
+        let schedule = super::automation_runner::brief_automation_schedule(&runtime)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(schedule.max_lead_minutes, Some(30));
+
+        let now = chrono::Utc::now();
+        let start_25m = (now + chrono::Duration::minutes(25))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_25m = (now + chrono::Duration::minutes(55))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let started_past =
+            (now - chrono::Duration::minutes(5)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let end_past = (now + chrono::Duration::minutes(25))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+
+        execute(
+            &runtime,
+            "INSERT INTO events(id,title,started_at,ended_at,is_all_day,participants_json) VALUES
+                ('ev-empty','No Context Sync',?,?,0,?),
+                ('ev-crm','Acme Renewal',?,?,0,?),
+                ('ev-started','Already Started',?,?,0,?)",
+            vec![
+                json!(start_25m),
+                json!(end_25m),
+                json!(r#"[{"name":"Nobody Known","email":"nobody@nowhere.test"}]"#),
+                json!(start_25m),
+                json!(end_25m),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+                json!(started_past),
+                json!(end_past),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+            ],
+        )
+        .await;
+
+        let rows = execute(&runtime, UPCOMING_BRIEF_SQL, vec![]).await;
+        let meetings: Vec<BriefMeeting> = rows.iter().map(BriefMeeting::from_row).collect();
+        let mut scheduler = BriefScheduler::default();
+        scheduler.replace(meetings);
+        let due = scheduler.select_due(now.timestamp_millis(), schedule.max_lead_minutes.unwrap());
+        let due_ids: Vec<&str> = due.iter().map(|m| m.id.as_ref()).collect();
+        assert_eq!(due_ids, ["ev-crm", "ev-empty"]);
+
+        let ai = Arc::new(
+            AiServices::new(
+                runtime.clone(),
+                Arc::new(|_| {
+                    let adapter: Arc<dyn ProviderAdapter> = Arc::new(BriefFakeProvider);
+                    Box::pin(async move { Ok(adapter) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+
+        // 1. Event with no past notes and no CRM match creates zero orphan notes.
+        let empty_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai.clone(),
+            "ev-empty".into(),
+            None,
+            None,
+            25,
+            due.iter()
+                .find(|m| m.id.as_ref() == "ev-empty")
+                .and_then(|m| m.start_ms()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            empty_outcome,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        let orphan_sessions = execute(
+            &runtime,
+            "SELECT id FROM sessions WHERE event_id = 'ev-empty'",
+            vec![],
+        )
+        .await;
+        assert!(orphan_sessions.is_empty(), "must not create orphan note");
+
+        // 2. Event whose start deadline has already passed is skipped without creating a note.
+        let expired_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai.clone(),
+            "ev-started".into(),
+            None,
+            None,
+            0,
+            Some((now - chrono::Duration::minutes(5)).timestamp_millis()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            expired_outcome,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        let expired_sessions = execute(
+            &runtime,
+            "SELECT id FROM sessions WHERE event_id = 'ev-started'",
+            vec![],
+        )
+        .await;
+        assert!(expired_sessions.is_empty());
+
+        // 3. Overlapping 30m "none" starter + 15m "hubspot" workflow unions CRM sources at 25m,
+        // materializes the session, and persists the CRM-enriched brief.
+        let (address, worker) = provider_fixture(vec![
+            (
+                "/nango/connections",
+                200,
+                json!({"connections":[{"integration_id":"hubspot","connection_id":"hs-1","status":"connected"}]}),
+            ),
+            (
+                "/crm/contact-context",
+                200,
+                json!({
+                    "contact": {"id": "101", "name": "Ada Lovelace", "email": "ada@acme.com", "companyName": "Acme"},
+                    "deals": [{"name": "Acme Renewal", "stage": "Procurement"}],
+                    "notes": []
+                }),
+            ),
+        ]);
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let crm_meeting = due.iter().find(|m| m.id.as_ref() == "ev-crm").unwrap();
+        let written = super::automation_runner::run_pre_meeting_briefs_for_event(
+            &runtime,
+            ai,
+            crm_meeting.id.clone(),
+            None,
+            Some(client),
+            25,
+            crm_meeting.start_ms(),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(
+            written,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+        let bodies = worker.join().unwrap();
+        assert_eq!(bodies[1]["provider"], "hubspot");
+        assert_eq!(bodies[1]["email"], "ada@acme.com");
+
+        let created = execute(
+            &runtime,
+            "SELECT s.id, d.body FROM sessions s JOIN session_documents d ON d.session_id = s.id
+             WHERE s.event_id = 'ev-crm' AND d.kind = 'note'",
+            vec![],
+        )
+        .await;
+        assert_eq!(created.len(), 1);
+        assert!(
+            created[0]["body"]
+                .as_str()
+                .unwrap()
+                .contains("Walk through renewal scope")
+        );
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn selecting_a_template_for_a_note_keeps_its_memo() {
     block_on(async {
         let (_directory, runtime) = start().await;

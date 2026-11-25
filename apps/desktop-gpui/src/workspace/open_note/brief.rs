@@ -10,7 +10,10 @@ use std::{
 };
 
 use chrono::{DateTime, Local, Utc};
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
+use desktop_runtime::{
+    CancellationToken, DocumentSnapshot, Result, RuntimeHandle, SaveDocument, ServiceError,
+    SessionId,
+};
 use futures::StreamExt;
 use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
 use regex::Regex;
@@ -40,6 +43,7 @@ const MAX_PROMPT_FACTS: usize = 4;
 const MAX_BRIEF_BULLETS: usize = 3;
 const MAX_SUMMARY_LENGTH: usize = 320;
 const BRIEF_TIMEOUT: Duration = Duration::from_secs(45);
+const CRM_CONTEXT_TIMEOUT: Duration = Duration::from_secs(10);
 const BRIEF_MAX_OUTPUT_TOKENS: u32 = 512;
 const ERROR: &str = "Could not create the pre-meeting brief. Try again.";
 const EMPTY_MEMO_DOC: &str = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
@@ -304,6 +308,152 @@ pub(super) async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<
         .await
 }
 
+/// Loads brief sources directly for a calendar event without creating a session row.
+pub(super) async fn load_for_event(
+    runtime: &RuntimeHandle,
+    event_id: Arc<str>,
+    cancellation: CancellationToken,
+) -> Result<Option<Brief>> {
+    runtime
+        .read(cancellation, move |services| async move {
+            let executor = &services.executor;
+            let event_rows = executor
+                .execute(
+                    "SELECT title, started_at, ended_at, is_all_day, location, description,
+                            participants_json, recurrence_series_id
+                     FROM events
+                     WHERE id = ? AND deleted_at IS NULL
+                     LIMIT 1"
+                        .into(),
+                    vec![json!(event_id)],
+                )
+                .await
+                .map_err(failure)?;
+            let Some(row) = event_rows.first() else {
+                return Ok(None);
+            };
+            let participants_parsed =
+                parse_participants(row["participants_json"].as_str().unwrap_or("[]"));
+            let brief_event = BriefEvent {
+                title: text(row, "title"),
+                started_at: text(row, "started_at"),
+                ended_at: text(row, "ended_at"),
+                is_all_day: row["is_all_day"].as_i64().unwrap_or(0) != 0
+                    || row["is_all_day"] == true,
+                location: text(row, "location"),
+                description: text(row, "description"),
+                participants: participants_parsed.clone(),
+            };
+            let attendee_emails: Vec<String> = participants_parsed
+                .iter()
+                .filter(|p| !p.is_current_user)
+                .map(|p| p.email.trim().to_ascii_lowercase())
+                .filter(|email| !email.is_empty())
+                .collect();
+            let has_participants = participants_parsed.iter().any(|p| {
+                !p.is_current_user && (!p.email.trim().is_empty() || !p.name.trim().is_empty())
+            });
+            let human_rows = if attendee_emails.is_empty() {
+                Vec::new()
+            } else {
+                executor
+                    .execute(
+                        "SELECT id FROM humans
+                         WHERE deleted_at IS NULL
+                           AND lower(email) IN (SELECT value FROM json_each(?))"
+                            .into(),
+                        vec![json!(json!(attendee_emails).to_string())],
+                    )
+                    .await
+                    .map_err(failure)?
+            };
+            let current_ids: Vec<String> = human_rows
+                .iter()
+                .map(|row| text(row, "id"))
+                .filter(|id| !id.is_empty())
+                .collect();
+            let current_series = {
+                let id = text(row, "recurrence_series_id");
+                let trimmed = id.trim();
+                (!trimmed.is_empty()).then(|| trimmed.to_owned())
+            };
+            let synthetic_current = SessionRow {
+                id: String::new(),
+                user_id: String::new(),
+                title: brief_event.title.clone(),
+                created_at: brief_event.started_at.clone(),
+                event: json!({
+                    "started_at": brief_event.started_at,
+                    "recurrence_series_id": current_series,
+                }),
+            };
+            let sessions: Vec<SessionRow> = executor
+                .execute(SESSIONS_SQL.into(), vec![])
+                .await
+                .map_err(failure)?
+                .iter()
+                .map(|row| SessionRow {
+                    id: text(row, "id"),
+                    user_id: text(row, "user_id"),
+                    title: text(row, "title"),
+                    created_at: text(row, "created_at"),
+                    event: event_value(row["event_json"].as_str().unwrap_or_default()),
+                })
+                .collect();
+            let participants: Vec<ParticipantRow> = executor
+                .execute(PARTICIPANTS_SQL.into(), vec![])
+                .await
+                .map_err(failure)?
+                .iter()
+                .map(|row| ParticipantRow {
+                    session_id: text(row, "session_id"),
+                    human_id: text(row, "human_id"),
+                    user_id: text(row, "user_id"),
+                    source: text(row, "source"),
+                    name: text(row, "name"),
+                })
+                .collect();
+            let id_refs: Vec<&str> = current_ids.iter().map(String::as_str).collect();
+            let found =
+                candidates_for_target(&sessions, &participants, &synthetic_current, &id_refs);
+            let related: Vec<&str> = found.iter().map(|c| c.row.id.as_str()).collect();
+            let documents = if related.is_empty() {
+                Vec::new()
+            } else {
+                executor
+                    .execute(
+                        DOCUMENTS_SQL.into(),
+                        vec![json!(json!(related).to_string())],
+                    )
+                    .await
+                    .map_err(failure)?
+            };
+            let mut summaries: HashMap<String, Vec<(i64, String)>> = HashMap::new();
+            let mut key_facts: HashMap<String, (String, String)> = HashMap::new();
+            for row in &documents {
+                let id = text(row, "session_id");
+                if row["kind"] == "key_facts" {
+                    key_facts.insert(id, (text(row, "body"), text(row, "source_hash")));
+                } else {
+                    summaries
+                        .entry(id)
+                        .or_default()
+                        .push((row["sort_order"].as_i64().unwrap_or(0), text(row, "body")));
+                }
+            }
+            let notes =
+                past_notes_from_candidates(&id_refs, found, &participants, &summaries, &key_facts);
+            Ok(Some(Brief {
+                fallback: brief_event.clone(),
+                event: Some(brief_event),
+                has_participants,
+                notes,
+            }))
+        })?
+        .receive()
+        .await
+}
+
 fn series_id(event: &Value) -> Option<String> {
     event["recurrence_series_id"]
         .as_str()
@@ -401,6 +551,46 @@ struct Candidate<'a> {
     ids: Vec<&'a str>,
 }
 
+fn candidates_for_target<'a>(
+    sessions: &'a [SessionRow],
+    participants: &'a [ParticipantRow],
+    current: &SessionRow,
+    current_ids: &[&'a str],
+) -> Vec<Candidate<'a>> {
+    let mut by_session: HashMap<&str, Vec<&ParticipantRow>> = HashMap::new();
+    for row in participants {
+        by_session.entry(&row.session_id).or_default().push(row);
+    }
+    let user = Some(current.user_id.as_str()).filter(|user| !user.is_empty());
+    let ids_for = |id: &str| participant_ids(by_session.get(id).map_or(&[], Vec::as_slice), user);
+    let current_series = series_id(&current.event);
+    let current_title = title_key(current);
+    if current_series.is_none() && current_title.is_empty() && current_ids.is_empty() {
+        return Vec::new();
+    }
+    let current_time = timestamp(current);
+    let mut found = Vec::new();
+    for row in sessions.iter().filter(|row| row.id != current.id) {
+        let time = timestamp(row);
+        if current_time > 0 && time > 0 && time >= current_time {
+            continue;
+        }
+        let ids = ids_for(&row.id);
+        let Some(relationship) = relationship(
+            (current_ids, current_series.as_deref(), &current_title),
+            (&ids, series_id(&row.event).as_deref(), &title_key(row)),
+        ) else {
+            continue;
+        };
+        found.push(Candidate {
+            row,
+            relationship,
+            ids,
+        });
+    }
+    found
+}
+
 /// The earlier notes related to `session` by series, title and people, before their summaries
 /// are known (shipping's candidate loop up to `getSessionKeyFactsSource`).
 fn candidates<'a>(
@@ -416,46 +606,18 @@ fn candidates<'a>(
         by_session.entry(&row.session_id).or_default().push(row);
     }
     let user = Some(current.user_id.as_str()).filter(|user| !user.is_empty());
-    let ids_for = |id: &str| participant_ids(by_session.get(id).map_or(&[], Vec::as_slice), user);
-    let current_ids = ids_for(session);
-    let current_series = series_id(&current.event);
-    let current_title = title_key(current);
-    if current_series.is_none() && current_title.is_empty() && current_ids.is_empty() {
-        return Default::default();
-    }
-    let current_time = timestamp(current);
-    let mut found = Vec::new();
-    for row in sessions.iter().filter(|row| row.id != session) {
-        let time = timestamp(row);
-        if current_time > 0 && time > 0 && time >= current_time {
-            continue;
-        }
-        let ids = ids_for(&row.id);
-        let Some(relationship) = relationship(
-            (&current_ids, current_series.as_deref(), &current_title),
-            (&ids, series_id(&row.event).as_deref(), &title_key(row)),
-        ) else {
-            continue;
-        };
-        found.push(Candidate {
-            row,
-            relationship,
-            ids,
-        });
-    }
+    let current_ids = participant_ids(by_session.get(session).map_or(&[], Vec::as_slice), user);
+    let found = candidates_for_target(sessions, participants, current, &current_ids);
     (current_ids, found)
 }
 
-/// Shipping's `buildPastSessionNotes`: up to eight related earlier notes with summaries, by
-/// relationship then most recent.
-fn past_notes(
-    sessions: &[SessionRow],
+fn past_notes_from_candidates(
+    current_ids: &[&str],
+    candidates: Vec<Candidate<'_>>,
     participants: &[ParticipantRow],
     summaries: &HashMap<String, Vec<(i64, String)>>,
     key_facts: &HashMap<String, (String, String)>,
-    session: &str,
 ) -> Vec<PastNote> {
-    let (current_ids, candidates) = candidates(sessions, participants, session);
     let mut names: HashMap<&str, &str> = HashMap::new();
     for row in participants {
         if !row.name.trim().is_empty() {
@@ -507,6 +669,19 @@ fn past_notes(
     });
     notes.truncate(MAX_PAST_NOTES);
     notes
+}
+
+/// Shipping's `buildPastSessionNotes`: up to eight related earlier notes with summaries, by
+/// relationship then most recent.
+fn past_notes(
+    sessions: &[SessionRow],
+    participants: &[ParticipantRow],
+    summaries: &HashMap<String, Vec<(i64, String)>>,
+    key_facts: &HashMap<String, (String, String)>,
+    session: &str,
+) -> Vec<PastNote> {
+    let (current_ids, candidates) = candidates(sessions, participants, session);
+    past_notes_from_candidates(&current_ids, candidates, participants, summaries, key_facts)
 }
 
 fn regex(pattern: &str) -> Regex {
@@ -681,11 +856,11 @@ fn participant_names(event: &BriefEvent) -> Vec<String> {
 /// `pre-meeting-brief.system.md.jinja`.
 fn system_prompt(language: &str) -> String {
     format!(
-        "You write a 20-second pre-meeting brief from the notes in the user message only.
+        "You write a 20-second pre-meeting brief from the meeting notes and CRM records in the user message only.
 
 Write in {language}.
 
-Fill opener with one sentence that names the single most important thing that should or will likely be discussed. Use a real fact from the notes. Fill bullets with exactly three supporting details: an open loop, a named commitment, or something to listen for.
+Fill opener with one sentence that names the single most important thing that should or will likely be discussed. Use a real fact from the notes or CRM context. Fill bullets with exactly three supporting details: an open loop, a named commitment, an active deal, or something to listen for.
 
 Do not justify why the meeting exists. Everyone already knows they are meeting. Do not write that a sync is crucial, important, or needed for alignment.
 
@@ -696,12 +871,274 @@ Rules:
 - Three bullets total. Never a second list.
 - Do not write a recap and then a preview. Each topic appears once.
 - Do not restate the calendar title, time, location, or attendee list.
-- Every name and fact must come from the notes. If it is not there, omit it."
+- Every name and fact must come from the notes or CRM context. If it is not there, omit it."
     )
 }
 
-/// `pre-meeting-brief.user.md.jinja` with shipping's `getBriefPromptMeetings`.
-fn user_prompt(event: &BriefEvent, notes: &[&PastNote]) -> String {
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct CrmDealSummary {
+    pub name: String,
+    pub stage: String,
+    pub amount: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct CrmNoteSummary {
+    pub title: String,
+    pub body: String,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct CrmAttendeeContext {
+    pub provider_name: String,
+    pub contact_name: String,
+    pub email: String,
+    pub company_name: String,
+    pub job_title: String,
+    pub deals: Vec<CrmDealSummary>,
+    pub notes: Vec<CrmNoteSummary>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum CrmSourceFilter {
+    None,
+    AllConnected,
+    Providers(Vec<String>),
+}
+
+impl CrmSourceFilter {
+    pub(crate) fn merge(filters: impl IntoIterator<Item = Option<String>>) -> Self {
+        let mut providers = Vec::new();
+        for filter in filters {
+            match filter.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
+                None => return Self::AllConnected,
+                Some("none") => {}
+                Some(id) => {
+                    if !providers.iter().any(|seen: &String| seen == id) {
+                        providers.push(id.to_owned());
+                    }
+                }
+            }
+        }
+        if providers.is_empty() {
+            Self::None
+        } else {
+            Self::Providers(providers)
+        }
+    }
+
+    fn allows(&self, provider_id: &str) -> bool {
+        match self {
+            Self::None => false,
+            Self::AllConnected => true,
+            Self::Providers(ids) => ids.iter().any(|id| id == provider_id),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct CrmFetchResult {
+    pub contexts: Vec<CrmAttendeeContext>,
+    pub transient_error: bool,
+}
+
+pub(super) async fn fetch_crm_context(
+    client: Option<&crate::workspace::automation_runner::AutomationClient>,
+    event: &BriefEvent,
+    filter: &CrmSourceFilter,
+    cancellation: &CancellationToken,
+) -> CrmFetchResult {
+    fetch_crm_context_with_timeout(client, event, filter, cancellation, CRM_CONTEXT_TIMEOUT).await
+}
+
+async fn fetch_crm_context_with_timeout(
+    client: Option<&crate::workspace::automation_runner::AutomationClient>,
+    event: &BriefEvent,
+    filter: &CrmSourceFilter,
+    cancellation: &CancellationToken,
+    timeout: Duration,
+) -> CrmFetchResult {
+    use crate::workspace::{automation_runner::CrmCallOutcome, automations::CRM_PROVIDERS};
+
+    if matches!(filter, CrmSourceFilter::None) || cancellation.is_cancelled() {
+        return CrmFetchResult::default();
+    }
+    let Some(client) = client else {
+        return CrmFetchResult::default();
+    };
+    let deadline = tokio::time::Instant::now() + timeout;
+    let connections = tokio::select! {
+        biased;
+        _ = cancellation.cancelled() => return CrmFetchResult::default(),
+        _ = tokio::time::sleep_until(deadline) => {
+            return CrmFetchResult {
+                contexts: Vec::new(),
+                transient_error: true,
+            };
+        }
+        result = client.connections() => match result {
+            Ok(connections) => connections,
+            Err(_) => {
+                return CrmFetchResult {
+                    contexts: Vec::new(),
+                    transient_error: true,
+                };
+            }
+        }
+    };
+    let targets: Vec<(&'static str, &'static str, String)> = CRM_PROVIDERS
+        .iter()
+        .filter(|(id, _)| filter.allows(id))
+        .filter_map(|(id, name)| {
+            connections
+                .iter()
+                .find(|conn| conn.integration.as_ref() == *id && !conn.reconnect)
+                .map(|conn| (*id, *name, conn.id.to_string()))
+        })
+        .collect();
+    if targets.is_empty() {
+        return CrmFetchResult::default();
+    }
+
+    let mut seen = Vec::new();
+    let mut participants = Vec::new();
+    for participant in event.participants.iter().filter(|p| !p.is_current_user) {
+        let email = participant.email.trim();
+        let name = participant.name.trim();
+        if email.is_empty() && name.is_empty() {
+            continue;
+        }
+        let key = if !email.is_empty() {
+            email.to_ascii_lowercase()
+        } else {
+            format!("name:{}", name.to_ascii_lowercase())
+        };
+        if seen.contains(&key) {
+            continue;
+        }
+        seen.push(key);
+        participants.push((
+            (!email.is_empty()).then(|| email.to_owned()),
+            (!name.is_empty()).then(|| name.to_owned()),
+        ));
+        if participants.len() >= 4 {
+            break;
+        }
+    }
+    if participants.is_empty() {
+        return CrmFetchResult::default();
+    }
+
+    let mut contexts = Vec::new();
+    let mut transient_error = false;
+    'providers: for (provider_id, provider_name, connection_id) in targets {
+        for (email, name) in &participants {
+            if cancellation.is_cancelled() {
+                break 'providers;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                transient_error = true;
+                break 'providers;
+            }
+            let mut body = json!({
+                "provider": provider_id,
+                "connection_id": connection_id,
+                "limit": 3,
+            });
+            if let Some(email) = email {
+                body["email"] = json!(email);
+            }
+            if let Some(name) = name {
+                body["name"] = json!(name);
+            }
+            let call = tokio::select! {
+                biased;
+                _ = cancellation.cancelled() => break 'providers,
+                _ = tokio::time::sleep_until(deadline) => {
+                    transient_error = true;
+                    break 'providers;
+                }
+                result = client.crm_contact_context(body) => result,
+            };
+            match call {
+                Ok(CrmCallOutcome::Ok(value)) => {
+                    let contact = &value["contact"];
+                    let deals: Vec<CrmDealSummary> = value["deals"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|deal| {
+                            let summary = CrmDealSummary {
+                                name: text(deal, "name"),
+                                stage: text(deal, "stage"),
+                                amount: text(deal, "amount"),
+                            };
+                            (!summary.name.is_empty()
+                                || !summary.stage.is_empty()
+                                || !summary.amount.is_empty())
+                            .then_some(summary)
+                        })
+                        .take(3)
+                        .collect();
+                    let notes: Vec<CrmNoteSummary> = value["notes"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|note| {
+                            let summary = CrmNoteSummary {
+                                title: text(note, "title"),
+                                body: text(note, "body"),
+                                created_at: text(note, "createdAt"),
+                            };
+                            (!summary.body.is_empty() || !summary.title.is_empty())
+                                .then_some(summary)
+                        })
+                        .take(3)
+                        .collect();
+                    if !contact.is_object() && deals.is_empty() && notes.is_empty() {
+                        continue;
+                    }
+                    let contact_name = text(contact, "name");
+                    let contact_email = text(contact, "email");
+                    contexts.push(CrmAttendeeContext {
+                        provider_name: provider_name.to_owned(),
+                        contact_name: if contact_name.is_empty() {
+                            name.clone().unwrap_or_default()
+                        } else {
+                            contact_name
+                        },
+                        email: if contact_email.is_empty() {
+                            email.clone().unwrap_or_default()
+                        } else {
+                            contact_email
+                        },
+                        company_name: text(contact, "companyName"),
+                        job_title: text(contact, "jobTitle"),
+                        deals,
+                        notes,
+                    });
+                    if contexts.len() >= 6 {
+                        break 'providers;
+                    }
+                }
+                Ok(CrmCallOutcome::ReconnectRequired) => break,
+                Ok(CrmCallOutcome::NotFound) => continue,
+                Err(_) => {
+                    transient_error = true;
+                    continue;
+                }
+            }
+        }
+    }
+    CrmFetchResult {
+        contexts,
+        transient_error,
+    }
+}
+
+/// `pre-meeting-brief.user.md.jinja` with shipping's `getBriefPromptMeetings` plus CRM context.
+fn user_prompt(event: &BriefEvent, notes: &[&PastNote], crm: &[CrmAttendeeContext]) -> String {
     let title = match event.title.trim() {
         "" => "Untitled",
         title => title,
@@ -711,8 +1148,13 @@ fn user_prompt(event: &BriefEvent, notes: &[&PastNote]) -> String {
         .filter(|value| !value.is_empty())
         .collect::<Vec<_>>()
         .join(" – ");
+    let source_lead = match (notes.is_empty(), crm.is_empty()) {
+        (false, true) => "Write a new brief from these notes only.",
+        (true, false) => "Write a new brief from these CRM records only.",
+        _ => "Write a new brief from these meeting notes and CRM records only.",
+    };
     let mut prompt = format!(
-        "Write a new brief from these notes only. Cover at most three threads. Do not write a recap list and a separate upcoming list. Use the upcoming meeting only to know who and what this is — do not dump those fields into the brief.
+        "{source_lead} Cover at most three threads. Do not write a recap list and a separate upcoming list. Use the upcoming meeting only to know who and what this is — do not dump those fields into the brief.
 
 # Upcoming meeting
 
@@ -721,34 +1163,95 @@ When: {}
 Location: {}
 Participants: {}
 Description: {}
-
-# Recent meetings
-
 ",
         compact(&when, 160),
         compact(&event.location, 120),
         participant_names(event).join(", "),
         compact(&event.description, 400),
     );
-    let mut remaining = MAX_PROMPT_FACTS;
-    for note in notes {
-        if remaining == 0 {
-            break;
+    if !notes.is_empty() || crm.is_empty() {
+        prompt.push_str("\n# Recent meetings\n\n");
+        let mut remaining = MAX_PROMPT_FACTS;
+        for note in notes {
+            if remaining == 0 {
+                break;
+            }
+            let facts: Vec<String> = facts(note).into_iter().take(remaining).collect();
+            remaining -= facts.len();
+            if facts.is_empty() {
+                continue;
+            }
+            prompt.push_str(&format!(
+                "\n\n## {} ({})\n\nParticipants: {}\n\n{}\n\n",
+                note.title,
+                note.date_label,
+                note.participant_names.join(", "),
+                facts.join("\n")
+            ));
         }
-        let facts: Vec<String> = facts(note).into_iter().take(remaining).collect();
-        remaining -= facts.len();
-        if facts.is_empty() {
-            continue;
+    }
+    if !crm.is_empty() {
+        prompt.push_str("\n# CRM context\n");
+        for contact in crm {
+            let label = match (contact.contact_name.as_str(), contact.email.as_str()) {
+                ("", email) => email.to_owned(),
+                (name, "") => name.to_owned(),
+                (name, email) => format!("{name} ({email})"),
+            };
+            prompt.push_str(&format!(
+                "\n## {} — {}\n",
+                compact(&label, 140),
+                contact.provider_name
+            ));
+            let role = [contact.job_title.as_str(), contact.company_name.as_str()]
+                .into_iter()
+                .filter(|value| !value.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+            if !role.is_empty() {
+                prompt.push_str(&format!("Role: {}\n", compact(&role, 120)));
+            }
+            for deal in &contact.deals {
+                let parts = [
+                    deal.name.as_str(),
+                    deal.stage.as_str(),
+                    deal.amount.as_str(),
+                ]
+                .into_iter()
+                .filter(|value| !value.is_empty())
+                .collect::<Vec<_>>()
+                .join(" · ");
+                if !parts.is_empty() {
+                    prompt.push_str(&format!("- Deal: {}\n", compact(&parts, 180)));
+                }
+            }
+            for note in &contact.notes {
+                let text = [note.title.as_str(), note.body.as_str()]
+                    .into_iter()
+                    .filter(|value| !value.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(": ");
+                if !text.is_empty() {
+                    let prefix = date_label_short(&note.created_at);
+                    if prefix.is_empty() {
+                        prompt.push_str(&format!("- Note: {}\n", compact(&text, 240)));
+                    } else {
+                        prompt.push_str(&format!("- Note ({prefix}): {}\n", compact(&text, 240)));
+                    }
+                }
+            }
         }
-        prompt.push_str(&format!(
-            "\n\n## {} ({})\n\nParticipants: {}\n\n{}\n\n",
-            note.title,
-            note.date_label,
-            note.participant_names.join(", "),
-            facts.join("\n")
-        ));
     }
     prompt
+}
+
+fn date_label_short(created_at: &str) -> &str {
+    let trimmed = created_at.trim();
+    if trimmed.len() >= 10 && trimmed.is_char_boundary(10) {
+        &trimmed[..10]
+    } else {
+        ""
+    }
 }
 
 /// Shipping's zod `briefSchema`.
@@ -956,16 +1459,18 @@ fn final_brief(text: &str) -> Option<String> {
 
 /// Shipping's `streamPreMeetingBrief`: the brief's Markdown (`None` when the reply holds no
 /// usable brief), with the reply's text passed to `observe` as it streams.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn generate(
     ai: &AiServices,
     session: SessionId,
     language: String,
     event: &BriefEvent,
     notes: &[&PastNote],
+    crm: &[CrmAttendeeContext],
     cancellation: CancellationToken,
     observe: StreamObserver,
 ) -> Result<Option<String>> {
-    if notes.is_empty() {
+    if notes.is_empty() && crm.is_empty() {
         return Ok(None);
     }
     let reply = tokio::time::timeout(
@@ -973,7 +1478,7 @@ pub(super) async fn generate(
         ai.generate(
             session,
             system_prompt(&language),
-            user_prompt(event, notes),
+            user_prompt(event, notes, crm),
             Some(Structured {
                 schema: schema(),
                 max_tokens: BRIEF_MAX_OUTPUT_TOKENS,
@@ -985,6 +1490,293 @@ pub(super) async fn generate(
     .await
     .map_err(|_| failure("Pre-meeting brief timed out."))??;
     Ok(final_brief(&reply))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BriefOutcome {
+    Written,
+    SkippedNonEmpty,
+    SkippedNoContext,
+    SkippedExpired,
+}
+
+/// Only treats a memo as empty when it is blank text or a recognized empty TipTap/ProseMirror
+/// document (`{"type": "doc", ...}` containing no non-empty paragraphs or non-paragraph nodes).
+/// Attachment-only TipTap memos and non-blank Markdown memos (including JSON scalars like `"123"`)
+/// are always preserved as non-empty.
+pub(super) fn is_empty_memo_body(body: &str, body_format: &str) -> bool {
+    fn is_empty_paragraph(node: &Value) -> bool {
+        let Some(obj) = node.as_object() else {
+            return false;
+        };
+        if obj.get("type").and_then(Value::as_str) != Some("paragraph") {
+            return false;
+        }
+        match obj.get("content") {
+            None | Some(Value::Null) => true,
+            Some(Value::Array(children)) => children.iter().all(|child| {
+                let Some(child_obj) = child.as_object() else {
+                    return false;
+                };
+                child_obj.get("type").and_then(Value::as_str) == Some("text")
+                    && child_obj
+                        .get("text")
+                        .and_then(Value::as_str)
+                        .is_some_and(|text| text.trim().is_empty())
+            }),
+            _ => false,
+        }
+    }
+
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if body_format.eq_ignore_ascii_case("markdown") {
+        return false;
+    }
+    if trimmed == EMPTY_MEMO_DOC {
+        return true;
+    }
+    let Ok(doc) = serde_json::from_str::<Value>(trimmed) else {
+        return false;
+    };
+    let Some(obj) = doc.as_object() else {
+        return false;
+    };
+    if obj.get("type").and_then(Value::as_str) != Some("doc") {
+        return false;
+    }
+    match obj.get("content") {
+        None | Some(Value::Null) => true,
+        Some(Value::Array(blocks)) => blocks.iter().all(is_empty_paragraph),
+        _ => false,
+    }
+}
+
+fn meeting_started(start_ms: Option<i64>) -> bool {
+    start_ms.is_some_and(|start| Utc::now().timestamp_millis() > start)
+}
+
+async fn save_brief_if_empty(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    base: DocumentSnapshot,
+    body: String,
+    start_ms: Option<i64>,
+    cancellation: &CancellationToken,
+) -> Result<BriefOutcome> {
+    if cancellation.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    if meeting_started(start_ms) {
+        return Ok(BriefOutcome::SkippedExpired);
+    }
+    if !is_empty_memo_body(&base.body, &base.body_format) {
+        return Ok(BriefOutcome::SkippedNonEmpty);
+    }
+    let _ = &session;
+    match runtime
+        .save_document(SaveDocument {
+            base,
+            body: body.into(),
+        })?
+        .receive()
+        .await
+    {
+        Ok(_) => Ok(BriefOutcome::Written),
+        Err(ServiceError::Conflict) => Ok(BriefOutcome::SkippedNonEmpty),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) async fn prepare_brief_for_session(
+    runtime: &RuntimeHandle,
+    ai: &AiServices,
+    client: Option<&crate::workspace::automation_runner::AutomationClient>,
+    session: SessionId,
+    crm_filter: &CrmSourceFilter,
+    start_ms: Option<i64>,
+    cancellation: CancellationToken,
+) -> Result<BriefOutcome> {
+    if cancellation.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    if meeting_started(start_ms) {
+        return Ok(BriefOutcome::SkippedExpired);
+    }
+    let open = runtime
+        .open_session(session.clone(), cancellation.clone())?
+        .receive()
+        .await?;
+    if let Some(note) = &open.note
+        && !is_empty_memo_body(&note.body, &note.body_format)
+    {
+        return Ok(BriefOutcome::SkippedNonEmpty);
+    }
+    let brief = load(runtime, session.clone()).await?;
+    let notes = source_notes(&brief.notes);
+    let event = brief.event.as_ref().unwrap_or(&brief.fallback);
+    let crm = fetch_crm_context(client, event, crm_filter, &cancellation).await;
+    if cancellation.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    if meeting_started(start_ms) {
+        return Ok(BriefOutcome::SkippedExpired);
+    }
+    if notes.is_empty() && crm.contexts.is_empty() {
+        if crm.transient_error {
+            return Err(failure("Could not reach CRM for pre-meeting brief"));
+        }
+        return Ok(BriefOutcome::SkippedNoContext);
+    }
+    let language = crate::meeting::config::preferences(runtime)
+        .await
+        .map(|settings| settings.text("ai_language"))
+        .unwrap_or_default();
+    let language = if language.is_empty() {
+        "en".into()
+    } else {
+        language
+    };
+    let observe: StreamObserver = Arc::new(|_| {});
+    let Some(markdown) = generate(
+        ai,
+        session.clone(),
+        language,
+        event,
+        &notes,
+        &crm.contexts,
+        cancellation.clone(),
+        observe,
+    )
+    .await?
+    else {
+        return Ok(BriefOutcome::SkippedNoContext);
+    };
+    let Some(body) = markdown_body(&markdown) else {
+        return Err(failure("Could not format the pre-meeting brief"));
+    };
+    let base = open
+        .note
+        .unwrap_or_else(|| DocumentSnapshot::unsaved_note(session.clone()));
+    save_brief_if_empty(runtime, session, base, body, start_ms, &cancellation).await
+}
+
+/// Prepares a pre-meeting brief for a scheduled calendar event. If the event does not yet have
+/// a linked session, past notes and CRM context are checked and the brief is generated BEFORE
+/// calling `calendar::open_event`, avoiding orphan empty notes when no context is available.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn prepare_brief_for_event(
+    runtime: &RuntimeHandle,
+    ai: &AiServices,
+    client: Option<&crate::workspace::automation_runner::AutomationClient>,
+    event_id: Arc<str>,
+    viewer: Option<Arc<str>>,
+    crm_filter: &CrmSourceFilter,
+    start_ms: Option<i64>,
+    cancellation: CancellationToken,
+) -> Result<(BriefOutcome, Option<SessionId>)> {
+    if cancellation.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    if meeting_started(start_ms) {
+        return Ok((BriefOutcome::SkippedExpired, None));
+    }
+    let existing = {
+        let event_id = event_id.clone();
+        runtime
+            .read(cancellation.clone(), move |services| async move {
+                crate::workspace::calendar::find_event_session(&services.executor, &event_id).await
+            })?
+            .receive()
+            .await?
+    };
+    if let Some(session) = existing {
+        let outcome = prepare_brief_for_session(
+            runtime,
+            ai,
+            client,
+            session.clone(),
+            crm_filter,
+            start_ms,
+            cancellation,
+        )
+        .await?;
+        return Ok((outcome, Some(session)));
+    }
+
+    let Some(brief) = load_for_event(runtime, event_id.clone(), cancellation.clone()).await? else {
+        return Ok((BriefOutcome::SkippedNoContext, None));
+    };
+    let notes = source_notes(&brief.notes);
+    let event = brief.event.as_ref().unwrap_or(&brief.fallback);
+    let crm = fetch_crm_context(client, event, crm_filter, &cancellation).await;
+    if cancellation.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    if meeting_started(start_ms) {
+        return Ok((BriefOutcome::SkippedExpired, None));
+    }
+    if notes.is_empty() && crm.contexts.is_empty() {
+        if crm.transient_error {
+            return Err(failure("Could not reach CRM for pre-meeting brief"));
+        }
+        return Ok((BriefOutcome::SkippedNoContext, None));
+    }
+    let language = crate::meeting::config::preferences(runtime)
+        .await
+        .map(|settings| settings.text("ai_language"))
+        .unwrap_or_default();
+    let language = if language.is_empty() {
+        "en".into()
+    } else {
+        language
+    };
+    let observe: StreamObserver = Arc::new(|_| {});
+    let Some(markdown) = generate(
+        ai,
+        SessionId(event_id.clone()),
+        language,
+        event,
+        &notes,
+        &crm.contexts,
+        cancellation.clone(),
+        observe,
+    )
+    .await?
+    else {
+        return Ok((BriefOutcome::SkippedNoContext, None));
+    };
+    if cancellation.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    if meeting_started(start_ms) {
+        return Ok((BriefOutcome::SkippedExpired, None));
+    }
+    let Some(body) = markdown_body(&markdown) else {
+        return Err(failure("Could not format the pre-meeting brief"));
+    };
+    let session = crate::workspace::calendar::open_event(runtime, event_id, viewer)?
+        .receive()
+        .await?;
+    let open = runtime
+        .open_session(session.clone(), cancellation.clone())?
+        .receive()
+        .await?;
+    let base = open
+        .note
+        .unwrap_or_else(|| DocumentSnapshot::unsaved_note(session.clone()));
+    let outcome = save_brief_if_empty(
+        runtime,
+        session.clone(),
+        base,
+        body,
+        start_ms,
+        &cancellation,
+    )
+    .await?;
+    Ok((outcome, Some(session)))
 }
 
 fn markdown_body(markdown: &str) -> Option<String> {
@@ -1170,6 +1962,7 @@ impl NoteView {
             let _ = send.unbounded_send(update.text);
         });
         let runtime = self.runtime.clone();
+        let automation_client = self.automation_client.clone();
         let ai = services.ai.clone();
         let reply = services.ai.enqueue(Box::pin(async move {
             let language = crate::meeting::config::preferences(&runtime)
@@ -1182,12 +1975,20 @@ impl NoteView {
                 language
             };
             let notes: Vec<&PastNote> = notes.iter().collect();
+            let crm = fetch_crm_context(
+                automation_client.as_ref(),
+                &event,
+                &CrmSourceFilter::AllConnected,
+                &cancellation,
+            )
+            .await;
             generate(
                 &ai,
                 session,
                 language,
                 &event,
                 &notes,
+                &crm.contexts,
                 cancellation,
                 observe,
             )
@@ -1510,6 +2311,7 @@ mod tests {
             "en".into(),
             &brief.fallback,
             &notes,
+            &[],
             CancellationToken::new(),
             Arc::new(move |update| observed.lock().unwrap().push_str(&update.text)),
         )
@@ -1823,5 +2625,142 @@ mod tests {
         );
         drop((memo, reloaded, note));
         block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn user_prompt_includes_crm_context_even_without_past_notes_and_detects_empty_memos() {
+        assert!(is_empty_memo_body("", "prosemirror_json"));
+        assert!(is_empty_memo_body(EMPTY_MEMO_DOC, "prosemirror_json"));
+        assert!(is_empty_memo_body(
+            r#"{"type":"doc","content":[]}"#,
+            "prosemirror_json"
+        ));
+        assert!(is_empty_memo_body(
+            r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"   "}]}]}"#,
+            "prosemirror_json"
+        ));
+        assert!(!is_empty_memo_body(
+            r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Existing note"}]}]}"#,
+            "prosemirror_json"
+        ));
+        // Attachment-only TipTap memos and non-blank Markdown memos (including JSON scalars)
+        // must never be classified as empty.
+        assert!(!is_empty_memo_body(
+            r#"{"type":"doc","content":[{"type":"attachment","attrs":{"attachmentId":"att-1","fileName":"deck.pdf"}}]}"#,
+            "prosemirror_json"
+        ));
+        assert!(!is_empty_memo_body(
+            r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"attachment","attrs":{"attachmentId":"att-1"}}]}]}"#,
+            "prosemirror_json"
+        ));
+        assert!(!is_empty_memo_body("123", "markdown"));
+        assert!(!is_empty_memo_body("123", "prosemirror_json"));
+        assert!(!is_empty_memo_body("true", "markdown"));
+        assert!(!is_empty_memo_body("{}", "prosemirror_json"));
+
+        let event = BriefEvent {
+            title: "Enterprise Discovery".into(),
+            participants: vec![EventParticipant {
+                name: "Ada Lovelace".into(),
+                email: "ada@acme.com".into(),
+                is_current_user: false,
+            }],
+            ..BriefEvent::default()
+        };
+        let crm = [CrmAttendeeContext {
+            provider_name: "HubSpot".into(),
+            contact_name: "Ada Lovelace".into(),
+            email: "ada@acme.com".into(),
+            company_name: "Acme".into(),
+            job_title: "CTO".into(),
+            deals: vec![CrmDealSummary {
+                name: "Acme Q1 Pilot".into(),
+                stage: "Security Review".into(),
+                amount: "$24,000".into(),
+            }],
+            notes: vec![CrmNoteSummary {
+                title: "Intro call".into(),
+                body: "Requested SOC2 report before legal sign-off".into(),
+                created_at: "2026-11-20T09:00:00Z".into(),
+            }],
+        }];
+        let prompt = user_prompt(&event, &[], &crm);
+        assert!(prompt.contains("Write a new brief from these CRM records only."));
+        assert!(!prompt.contains("# Recent meetings"));
+        assert!(prompt.contains("# CRM context"));
+        assert!(prompt.contains("## Ada Lovelace (ada@acme.com) — HubSpot"));
+        assert!(prompt.contains("Role: CTO · Acme"));
+        assert!(prompt.contains("- Deal: Acme Q1 Pilot · Security Review · $24,000"));
+        assert!(prompt.contains(
+            "- Note (2026-11-20): Intro call: Requested SOC2 report before legal sign-off"
+        ));
+    }
+
+    #[tokio::test]
+    async fn fetch_crm_context_stops_at_overall_deadline_and_keeps_collected_records() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/nango/connections"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "connections": [
+                    {"integration_id": "hubspot", "connection_id": "hs-1", "status": "connected"},
+                    {"integration_id": "salesforce", "connection_id": "sf-1", "status": "connected"}
+                ]
+            })))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/crm/contact-context"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(250))
+                    .set_body_json(json!({
+                        "contact": {"id": "1", "name": "Ada Lovelace", "email": "ada@acme.com"},
+                        "deals": [],
+                        "notes": []
+                    })),
+            )
+            .mount(&server)
+            .await;
+
+        let client = crate::workspace::automation_runner::AutomationClient::new(
+            &server.uri(),
+            "token".into(),
+            "me@anarlog.com".into(),
+        )
+        .unwrap();
+        let event = BriefEvent {
+            participants: vec![
+                EventParticipant {
+                    name: "Ada".into(),
+                    email: "ada@acme.com".into(),
+                    is_current_user: false,
+                },
+                EventParticipant {
+                    name: "Bob".into(),
+                    email: "bob@acme.com".into(),
+                    is_current_user: false,
+                },
+            ],
+            ..BriefEvent::default()
+        };
+        let started = std::time::Instant::now();
+        let result = fetch_crm_context_with_timeout(
+            Some(&client),
+            &event,
+            &CrmSourceFilter::AllConnected,
+            &CancellationToken::new(),
+            Duration::from_millis(350),
+        )
+        .await;
+        assert!(
+            started.elapsed() < Duration::from_millis(750),
+            "overall CRM enrichment deadline should bound sequential lookups"
+        );
+        assert_eq!(result.contexts.len(), 1);
+        assert!(result.transient_error);
     }
 }

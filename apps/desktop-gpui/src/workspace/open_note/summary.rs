@@ -698,7 +698,7 @@ impl SummaryJobs {
 impl NoteView {
     /// Shipping's enhancer `enhance`: generates into `target` (or a new summary) with
     /// `template` (`Some(None)` is Auto; `None` keeps shipping's template order).
-    pub(super) fn generate_summary(
+    pub(crate) fn generate_summary(
         &mut self,
         target: Option<DocumentId>,
         template: Option<Option<String>>,

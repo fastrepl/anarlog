@@ -361,6 +361,38 @@ pub fn load_calendar(
 
 pub struct CalendarOpen(pub SessionId);
 
+/// Returns an already-existing session linked to `event_id` without creating a new note.
+pub(super) async fn find_event_session(
+    executor: &anlg_db_execute::DbExecutor,
+    event_id: &str,
+) -> Result<Option<SessionId>> {
+    let rows = executor
+        .execute(
+            "SELECT tracking_id_event, provider FROM events WHERE id=? AND deleted_at IS NULL"
+                .into(),
+            vec![json!(event_id)],
+        )
+        .await
+        .map_err(failure)?;
+    let Some(event) = rows.first() else {
+        return Ok(None);
+    };
+    let tracking = event["tracking_id_event"].as_str().unwrap_or("");
+    let provider = event["provider"].as_str().unwrap_or("");
+    let sessions = executor
+        .execute(
+            "SELECT id FROM sessions WHERE deleted_at IS NULL AND (event_id=?1 OR (?2<>'' AND external_event_id=?2 AND external_provider=?3)) ORDER BY created_at,id LIMIT 1"
+                .into(),
+            vec![json!(event_id), json!(tracking), json!(provider)],
+        )
+        .await
+        .map_err(failure)?;
+    Ok(sessions
+        .first()
+        .and_then(|row| row["id"].as_str())
+        .map(|id| SessionId(id.into())))
+}
+
 pub fn open_event(
     runtime: &RuntimeHandle,
     event_id: Arc<str>,

@@ -44,10 +44,26 @@ impl CloudServices {
             let account = identity
                 .account_id
                 .ok_or_else(|| failure("Sign in to run automations"))?;
-            let lease = this.credential(account.clone()).await?;
-            AutomationClient::new(
+            let _ = this.credential(account.clone()).await?;
+            let cloud = this.clone();
+            let bound_account = account.clone();
+            let token_provider: Arc<
+                dyn Fn() -> BoxFuture<'static, Result<Arc<str>>> + Send + Sync,
+            > = Arc::new(move || {
+                let cloud = cloud.clone();
+                let bound_account = bound_account.clone();
+                Box::pin(async move {
+                    let lease = if tokio::runtime::Handle::try_current().is_ok() {
+                        cloud.core.auth.lease(&bound_account, false).await?
+                    } else {
+                        cloud.credential(bound_account).await?
+                    };
+                    Ok(lease.access_token()?.into())
+                })
+            });
+            AutomationClient::with_token_provider(
                 this.core.auth.transport.config.api.as_str(),
-                lease.access_token()?.into(),
+                token_provider,
                 identity.email.unwrap_or(account),
             )
         })
