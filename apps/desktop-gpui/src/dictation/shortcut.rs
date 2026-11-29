@@ -8,7 +8,7 @@ use std::{
     rc::Rc,
     str::FromStr,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -187,26 +187,30 @@ pub fn router(sender: UnboundedSender<ShortcutEvent>) -> impl Fn(&str, bool) -> 
     router_with_gates(sender, None, None)
 }
 
-/// Like [`router`], optionally suppressing dictation and cancel events through atomic gates.
-/// Only Wayland portal routes supply gates (so approved portal bindings can remain registered
-/// across idle periods and temporary meeting disarms); native `global-hotkey` routes pass `None`
-/// and stay controlled purely by OS registration.
+/// Like [`router`], optionally suppressing Wayland portal dictation and cancel events through
+/// shared gates. Only Wayland portal routes supply gates (storing the exact confirmed portal
+/// dictation ID so stale Plasma-saved triggers cannot fire, while keeping approved portal bindings
+/// registered across idle periods and temporary meeting disarms); native `global-hotkey` routes
+/// pass `None` and stay controlled purely by OS registration.
 pub fn router_with_gates(
     sender: UnboundedSender<ShortcutEvent>,
-    armed_gate: Option<Arc<AtomicBool>>,
+    armed_gate: Option<Arc<Mutex<Option<Arc<str>>>>>,
     cancel_gate: Option<Arc<AtomicBool>>,
 ) -> impl Fn(&str, bool) -> bool + Send + Sync {
     let down = AtomicBool::new(false);
     move |id, pressed| {
         let event = match id {
             id if is_dictation_id(id) => {
-                if let Some(armed) = &armed_gate
-                    && !armed.load(Ordering::SeqCst)
+                if id.starts_with(PORTAL_SHORTCUT_PREFIX)
+                    && let Some(armed) = &armed_gate
                 {
-                    if !pressed {
-                        down.store(false, Ordering::SeqCst);
+                    let active = armed.lock().unwrap_or_else(|e| e.into_inner());
+                    if active.as_deref() != Some(id) {
+                        if active.is_none() && !pressed {
+                            down.store(false, Ordering::SeqCst);
+                        }
+                        return true;
                     }
-                    return true;
                 }
                 if down.swap(pressed, Ordering::SeqCst) == pressed {
                     return true;
@@ -248,7 +252,7 @@ pub struct NativeHotkeys {
     pub sender: UnboundedSender<ShortcutEvent>,
     pub events: UnboundedReceiver<ShortcutEvent>,
     pub portal_outcomes: Option<UnboundedReceiver<PortalBindingOutcome>>,
-    pub armed_gate: Option<Arc<AtomicBool>>,
+    pub armed_gate: Option<Arc<Mutex<Option<Arc<str>>>>>,
     pub cancel_active: Option<Arc<AtomicBool>>,
     pub dictation_configured: Option<Arc<AtomicBool>>,
 }
@@ -264,7 +268,7 @@ pub struct NativePort {
     portal_mode: bool,
     portal_confirmed: bool,
     portal_cancel_confirmed: bool,
-    armed_gate: Option<Arc<AtomicBool>>,
+    armed_gate: Option<Arc<Mutex<Option<Arc<str>>>>>,
     cancel_active: Option<Arc<AtomicBool>>,
     dictation_configured: Option<Arc<AtomicBool>>,
     shortcut: Option<String>,
@@ -316,10 +320,15 @@ impl NativePort {
 
     fn sync_portal_armed_gate(&self) {
         if let Some(armed) = &self.armed_gate {
-            armed.store(
-                self.portal_confirmed && !self.suspended && self.shortcut.is_some(),
-                Ordering::SeqCst,
-            );
+            let active_id = if self.portal_confirmed && !self.suspended {
+                self.shortcut
+                    .as_deref()
+                    .and_then(|shortcut| portal_dictation_id(shortcut).ok())
+                    .map(Arc::<str>::from)
+            } else {
+                None
+            };
+            *armed.lock().unwrap_or_else(|e| e.into_inner()) = active_id;
         }
     }
 
@@ -648,7 +657,7 @@ mod tests {
         assert!(portal_bindings(None).unwrap().is_empty());
 
         let (sender, mut events) = channel();
-        let armed = Arc::new(AtomicBool::new(false));
+        let armed = Arc::new(Mutex::new(None::<Arc<str>>));
         let cancel_active = Arc::new(AtomicBool::new(false));
         let route = router_with_gates(sender, Some(armed.clone()), Some(cancel_active.clone()));
 
@@ -658,9 +667,11 @@ mod tests {
         assert!(route(CANCEL_ID, true));
         assert!(events.try_recv().is_err());
 
-        // Re-arming resumes delivery immediately without replacing portal bindings.
-        armed.store(true, Ordering::SeqCst);
+        // Re-arming for the edited ID delivers ONLY that confirmed ID and drops stale IDs.
+        *armed.lock().unwrap() = Some(edited[0].id.clone());
         assert!(route(&first[0].id, true));
+        assert!(events.try_recv().is_err());
+        assert!(route(&edited[0].id, true));
         assert_eq!(events.try_recv().ok(), Some(ShortcutEvent::Pressed));
 
         // Cancel stays gated until dictation is active.

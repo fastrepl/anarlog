@@ -416,14 +416,16 @@ fn file_sha256(path: &Path) -> Result<String, String> {
         .collect())
 }
 
-/// Returns true only when `install_path` is proven to be Anarlog-managed: either its SHA-256
-/// matches the sidecar ownership manifest written on install, or (for legacy pre-manifest
-/// installs) its bytes match the bundled CLI verbatim.
+/// Returns true only when `file_path` is proven to be Anarlog-managed: either its SHA-256
+/// matches `manifest_path`, or (for legacy pre-manifest installs) its bytes match `bundled_cli`.
 #[cfg(any(target_os = "windows", test))]
-fn is_windows_managed(install_path: &Path, bundled_cli: &Path) -> Result<bool, String> {
-    let installed_hash = file_sha256(install_path)?;
-    let manifest_path = windows_manifest_path(install_path);
-    if let Ok(bytes) = std::fs::read(&manifest_path)
+fn is_windows_managed_file(
+    file_path: &Path,
+    manifest_path: &Path,
+    bundled_cli: &Path,
+) -> Result<bool, String> {
+    let installed_hash = file_sha256(file_path)?;
+    if let Ok(bytes) = std::fs::read(manifest_path)
         && let Ok(manifest) = serde_json::from_slice::<WindowsCliManifest>(&bytes)
         && manifest.managed_by == WINDOWS_MANAGED_BY
         && manifest.sha256.eq_ignore_ascii_case(&installed_hash)
@@ -437,6 +439,15 @@ fn is_windows_managed(install_path: &Path, bundled_cli: &Path) -> Result<bool, S
         return Ok(true);
     }
     Ok(false)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_windows_managed(install_path: &Path, bundled_cli: &Path) -> Result<bool, String> {
+    is_windows_managed_file(
+        install_path,
+        &windows_manifest_path(install_path),
+        bundled_cli,
+    )
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -674,18 +685,35 @@ fn windows_copy_replace_impl(
         Existing::Absent => (None, false),
         Existing::Managed => {
             // Windows refuses to delete a running executable but still allows renaming it, so the
-            // old binary is moved aside rather than removed.
-            let backup_path =
-                install_path.with_file_name(format!(".{}.old", file_name.to_string_lossy()));
-            let _ = std::fs::remove_file(&backup_path);
-            std::fs::rename(install_path, &backup_path).map_err(|error| {
+            // old binary is moved aside to a unique path rather than removed.
+            let backup_path = match move_aside_to_unique_backup(install_path) {
+                Ok(path) => path,
+                Err(error) => {
+                    let _ = std::fs::remove_file(&temp_path);
+                    let _ = std::fs::remove_file(&temp_manifest);
+                    return Err(error);
+                }
+            };
+            // Re-verify ownership on the moved-aside file so a concurrent replacement during
+            // staging can never be deleted as a managed binary.
+            let moved_is_managed =
+                is_windows_managed_file(&backup_path, &manifest_path, resource_path)
+                    .unwrap_or(false);
+            if !moved_is_managed {
                 let _ = std::fs::remove_file(&temp_path);
                 let _ = std::fs::remove_file(&temp_manifest);
-                format!(
-                    "Could not replace the CLI at {}: {error}",
-                    install_path.display()
-                )
-            })?;
+                if rename_no_replace(&backup_path, install_path).is_ok() {
+                    return Err(format!(
+                        "Another file replaced {} during installation. Move it before installing the Anarlog CLI.",
+                        install_path.display()
+                    ));
+                }
+                return Err(format!(
+                    "Another file replaced {} during installation; it was preserved at {}.",
+                    install_path.display(),
+                    backup_path.display()
+                ));
+            }
             (Some(backup_path), false)
         }
         Existing::UnmanagedKeepBackup => match move_aside_to_unique_backup(install_path) {
@@ -754,6 +782,38 @@ fn windows_copy_replace_keeping_backup(
 }
 
 #[cfg(any(target_os = "windows", test))]
+fn has_other_cli_in_dir(install_path: &Path) -> Result<bool, String> {
+    let Some(dir) = install_path.parent() else {
+        return Ok(false);
+    };
+    let own_name = install_path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => {
+            return Err(format!("Failed to inspect {}: {error}", dir.display()));
+        }
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+        if name != own_name && name.ends_with(".exe") {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn windows_uninstall_with(
     install_path: &Path,
     bundled_cli: &Path,
@@ -791,6 +851,9 @@ fn windows_uninstall_with(
                 install_path.display()
             ));
         }
+    }
+    if has_other_cli_in_dir(install_path)? {
+        return Ok(());
     }
     remove_from_path(install_path)
 }
@@ -1738,5 +1801,35 @@ mod tests {
             drive_lookup,
             WindowsPathLookup::ShadowedBy(Path::new(r"D:\").join("anarlog.exe"))
         );
+
+        // If another process replaces a managed binary during staging, re-verifying the moved-aside
+        // file prevents deleting the user's binary and restores it in place.
+        let replaced_during_stage = b"user binary swapped in mid-upgrade";
+        let swapped_err = windows_copy_replace_impl(&bundled, &install, false, |dst| {
+            std::fs::write(dst, replaced_during_stage).unwrap();
+        })
+        .unwrap_err();
+        assert!(swapped_err.contains("Another file replaced"));
+        assert_eq!(std::fs::read(&install).unwrap(), replaced_during_stage);
+
+        // Uninstalling one channel preserves the shared PATH entry while another channel's CLI
+        // remains installed in the same bin directory.
+        let staging_install = install.parent().unwrap().join("anarlog-staging.exe");
+        std::fs::write(&staging_install, b"staging cli").unwrap();
+        windows_copy_replace_keeping_backup(&bundled, &install).unwrap();
+        let mut path_removed = false;
+        windows_uninstall_with(&install, &bundled, |_| {
+            path_removed = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!path_removed);
+        std::fs::remove_file(&staging_install).unwrap();
+        windows_uninstall_with(&install, &bundled, |_| {
+            path_removed = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(path_removed);
     }
 }

@@ -387,7 +387,10 @@ impl Dictation {
             self.set_suspended(true, cx);
             return;
         }
-        if self.configured.as_ref() == Some(&desired) {
+        if self.configured.as_ref() == Some(&desired)
+            && (self.shortcuts.uses_portal()
+                || matches!(self.binding, BindingState::Confirmed { .. }))
+        {
             if self.suspended {
                 self.set_suspended(false, cx);
             }

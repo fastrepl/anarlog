@@ -508,7 +508,7 @@ impl NativeEvents {
         let sender = self.sender.clone();
         let (dictation, dictation_events) = crate::dictation::shortcut::channel();
         let portal_mode = crate::platform::shortcuts::uses_portal();
-        let armed_gate = portal_mode.then(|| Arc::new(AtomicBool::new(false)));
+        let armed_gate = portal_mode.then(|| Arc::new(std::sync::Mutex::new(None::<Arc<str>>)));
         let cancel_active = portal_mode.then(|| Arc::new(AtomicBool::new(false)));
         let dictation_configured = portal_mode.then(|| Arc::new(AtomicBool::new(false)));
         let dictation_route = crate::dictation::shortcut::router_with_gates(
