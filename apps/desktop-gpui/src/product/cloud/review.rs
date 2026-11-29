@@ -10,6 +10,7 @@ use super::{
     auth::AuthLease,
     host,
     panels::operation,
+    sharing::ConflictSource,
     transport::{Response, Transport, failure, first, text},
 };
 use crate::product::services::{Action, Mutation, Outcome, Request, Scope, Surface};
@@ -87,14 +88,31 @@ impl CloudServices {
                     let Some(remote) = state.conflict else {
                         return Ok(None);
                     };
-                    let source = this.core.share_source(&services, &lease, &scope).await?;
+                    let (local_title, local_preview) = match this
+                        .core
+                        .conflict_source_for_summary(
+                            &services,
+                            &lease,
+                            &scope,
+                            state.summary_id.as_deref(),
+                        )
+                        .await?
+                    {
+                        ConflictSource::Available(source) => (source.title, preview(&source.body)?),
+                        ConflictSource::RecordedSummaryDeleted { title } => (
+                            title,
+                            Arc::from([String::from(
+                                "Original desktop summary is no longer available.",
+                            )]),
+                        ),
+                    };
                     Ok(Some(ConflictReview {
                         remote_revision: remote["contentRevision"]
                             .as_u64()
                             .ok_or_else(|| failure("Invalid remote revision"))?,
-                        local_title: source.title,
+                        local_title,
                         remote_title: text(&remote, "title")?.into(),
-                        local_preview: preview(&source.body)?,
+                        local_preview,
                         remote_preview: preview(&remote["body"])?,
                     }))
                 })?
@@ -153,27 +171,78 @@ impl Core {
             .share_state(services, lease, session)
             .await?
             .ok_or(ServiceError::Conflict)?;
-        let remote = state.conflict.as_ref().ok_or(ServiceError::Conflict)?;
+        let remote = state
+            .conflict
+            .as_ref()
+            .cloned()
+            .ok_or(ServiceError::Conflict)?;
         if remote["contentRevision"].as_u64() != Some(reviewed_revision) {
             return Err(ServiceError::Conflict);
         }
-        if matches!(decision, ConflictDecision::KeepRemote) {
-            let expected_revision =
-                i64::try_from(reviewed_revision).map_err(|_| failure("Invalid remote revision"))?;
-            let response = match self
-                .rpc_with(
-                    lease,
-                    "acknowledge_session_share_web_edits",
-                    json!({
-                        "p_share_id": state.share_id,
-                        "p_expected_content_revision": expected_revision,
-                    }),
-                    check_acknowledge_response,
-                )
-                .await
-            {
-                Ok(response) => response,
-                Err(ServiceError::Conflict) => {
+        let attachments = remote["attachments"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| failure("Invalid attachment list"))?;
+        match decision {
+            ConflictDecision::KeepRemote => {
+                // Capture the desktop baseline once BEFORE acknowledging remotely or modifying
+                // cache, journal, or sync state so a flush/read failure leaves the conflict intact
+                // and both markers agree on the exact same local snapshot.
+                let captured_local = match self
+                    .conflict_source_for_summary(
+                        services,
+                        lease,
+                        scope,
+                        state.summary_id.as_deref(),
+                    )
+                    .await?
+                {
+                    ConflictSource::Available(source) => {
+                        let projected_body = self
+                            .project_local_body(services, session, &source.body, &attachments)
+                            .await?;
+                        let baseline_hash =
+                            crate::product::sharing::comments::hash_share_projection(
+                                &source.title,
+                                &projected_body,
+                            );
+                        Some((source, projected_body, baseline_hash))
+                    }
+                    ConflictSource::RecordedSummaryDeleted { .. } => None,
+                };
+                let expected_revision = i64::try_from(reviewed_revision)
+                    .map_err(|_| failure("Invalid remote revision"))?;
+                let response = match self
+                    .rpc_with(
+                        lease,
+                        "acknowledge_session_share_web_edits",
+                        json!({
+                            "p_share_id": state.share_id,
+                            "p_expected_content_revision": expected_revision,
+                        }),
+                        check_acknowledge_response,
+                    )
+                    .await
+                {
+                    Ok(response) => response,
+                    Err(ServiceError::Conflict) => {
+                        self.refresh_conflict_snapshot(
+                            services,
+                            lease,
+                            session,
+                            &mut state,
+                            reviewed_revision,
+                        )
+                        .await;
+                        lease.check()?;
+                        return Err(ServiceError::Conflict);
+                    }
+                    Err(error) => return Err(error),
+                };
+                let row = first(&response)?;
+                if row["share_id"].as_str() != Some(state.share_id.as_str())
+                    || row["acknowledged_content_revision"].as_u64() != Some(reviewed_revision)
+                {
                     self.refresh_conflict_snapshot(
                         services,
                         lease,
@@ -185,67 +254,59 @@ impl Core {
                     lease.check()?;
                     return Err(ServiceError::Conflict);
                 }
-                Err(error) => return Err(error),
-            };
-            let row = first(&response)?;
-            if row["share_id"].as_str() != Some(state.share_id.as_str())
-                || row["acknowledged_content_revision"].as_u64() != Some(reviewed_revision)
-            {
-                self.refresh_conflict_snapshot(
+                let remote_title = remote["title"].as_str().unwrap_or_default().to_owned();
+                let remote_body = remote["body"].clone();
+                state.revision = reviewed_revision;
+                state.attachments = attachments;
+                state.pending = None;
+                state.pending_local_baseline = None;
+                state.pending_summary_id = None;
+                state.conflict = None;
+                let baseline_hash = match captured_local {
+                    Some((source, projected_body, baseline_hash)) => {
+                        let draft =
+                            Self::draft_from_projected_body(&source, projected_body, &state)?;
+                        state.source = Some(super::sharing::fingerprint(&draft));
+                        baseline_hash
+                    }
+                    None => {
+                        state.source = None;
+                        crate::product::sharing::comments::hash_share_projection(
+                            &remote_title,
+                            &remote_body,
+                        )
+                    }
+                };
+                state.kept_web_snapshot = Some(super::sharing::KeptWebSnapshot {
+                    revision: reviewed_revision,
+                    title: remote_title,
+                    body: remote_body,
+                });
+                self.commit_publication_receipt(
                     services,
                     lease,
                     session,
-                    &mut state,
-                    reviewed_revision,
+                    &state,
+                    &remote,
+                    &baseline_hash,
+                    true,
                 )
-                .await;
-                lease.check()?;
-                return Err(ServiceError::Conflict);
+                .await?;
             }
-        }
-        let remote = state.conflict.as_ref().ok_or(ServiceError::Conflict)?;
-        super::shared_view::persist_reviewed_snapshot(
-            services.db.pool(),
-            super::account(lease)?,
-            session,
-            &state.workspace_id,
-            remote,
-            reviewed_revision,
-        )
-        .await?;
-        let remote_title = remote["title"].as_str().unwrap_or_default().to_owned();
-        let remote_body = remote["body"].clone();
-        state.revision = reviewed_revision;
-        state.attachments = remote["attachments"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| failure("Invalid attachment list"))?;
-        state.pending = None;
-        state.pending_local_baseline = None;
-        state.conflict = None;
-        // Keeping the web copy counts as publishing the current local content; publishing the
-        // local copy must send it even if it has not changed since the last publish.
-        state.source = match decision {
-            ConflictDecision::KeepRemote => self
-                .draft(services, lease, scope, &state)
-                .await
-                .ok()
-                .as_ref()
-                .map(super::sharing::fingerprint),
-            ConflictDecision::PublishLocal => None,
-        };
-        state.kept_web_snapshot = match decision {
-            ConflictDecision::KeepRemote => Some(super::sharing::KeptWebSnapshot {
-                revision: reviewed_revision,
-                title: remote_title,
-                body: remote_body,
-            }),
-            ConflictDecision::PublishLocal => None,
-        };
-        self.save_share_state(services, lease, session, &state)
-            .await?;
-        if matches!(decision, ConflictDecision::PublishLocal) {
-            self.publish(services, lease, scope, state).await?;
+            ConflictDecision::PublishLocal => {
+                // Keep the reviewed snapshot and retryable mutation intact until the snapshot PUT
+                // succeeds; a failed PUT leaves the conflict review retryable, and a newer 409
+                // replaces the reviewed snapshot with the newer conflict.
+                self.publish_conflict_resolution(
+                    services,
+                    lease,
+                    scope,
+                    state,
+                    reviewed_revision,
+                    attachments,
+                )
+                .await?;
+            }
         }
         Ok(())
     }

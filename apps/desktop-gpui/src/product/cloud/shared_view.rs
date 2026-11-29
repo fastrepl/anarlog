@@ -581,6 +581,7 @@ pub(crate) async fn reconcile_attachment_cache_tx(
 /// Atomically persists a published receipt snapshot into `shared_session_cache` and reconciles its
 /// `shared_session_attachment_cache` entries in one transaction. Attachment jobs are reconciled
 /// only when the snapshot write accepts that revision.
+#[allow(dead_code)]
 pub(super) async fn persist_published_snapshot_with_attachments(
     pool: &SqlitePool,
     account: &str,
@@ -659,6 +660,7 @@ pub(super) async fn persist_published_snapshot_with_attachments(
 /// cached `web_edit_base_*` when the cached row's `content_revision` is at or before the
 /// `reviewed_revision` that the owner reviewed, while continuing to refuse newer cache revisions
 /// and unreviewed web edits beyond `reviewed_revision`.
+#[allow(dead_code)]
 pub(super) async fn persist_reviewed_snapshot(
     pool: &SqlitePool,
     account: &str,

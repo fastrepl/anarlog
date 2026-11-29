@@ -192,11 +192,16 @@ fn map_local_sources_to_shared(
 ) -> HashMap<String, String> {
     let mut source_to_shared = HashMap::new();
     for attachment in local_attachments {
-        if attachment.source_type == "session_audio" || attachment.source_id.is_empty() {
+        if attachment.source_type == "session_audio" {
             continue;
         }
         if let Some(shared_id) = local_to_shared.get(&attachment.id) {
-            source_to_shared.insert(attachment.source_id.clone(), shared_id.clone());
+            let local_ref = if attachment.source_id.is_empty() {
+                &attachment.id
+            } else {
+                &attachment.source_id
+            };
+            source_to_shared.insert(local_ref.clone(), shared_id.clone());
         }
     }
     source_to_shared
@@ -223,14 +228,19 @@ fn map_document_node(value: &Value, source_to_shared: &HashMap<String, String>) 
             if matches!(node_type, Some("image" | "fileAttachment"))
                 && let Some(attrs) = node.get("attrs").and_then(Value::as_object)
             {
-                let shared_id = attrs
-                    .get("attachmentId")
-                    .and_then(Value::as_str)
-                    .and_then(|id| source_to_shared.get(id));
-                let next_attrs = match shared_id {
-                    Some(shared_id) => json!({ "sharedAttachmentId": shared_id }),
-                    None => json!({}),
-                };
+                let next_attrs =
+                    if let Some(local_id) = attrs.get("attachmentId").and_then(Value::as_str) {
+                        match source_to_shared.get(local_id) {
+                            Some(shared_id) => json!({ "sharedAttachmentId": shared_id }),
+                            None => json!({}),
+                        }
+                    } else if let Some(shared_id) =
+                        attrs.get("sharedAttachmentId").and_then(Value::as_str)
+                    {
+                        json!({ "sharedAttachmentId": shared_id })
+                    } else {
+                        json!({})
+                    };
                 mapped.insert("attrs".into(), next_attrs);
             }
             Value::Object(mapped)
