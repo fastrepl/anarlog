@@ -77,12 +77,65 @@ pub enum ShutdownSignal {
     Failover,
 }
 
+#[derive(Clone, Debug)]
+pub struct TerminalProviderError {
+    pub payload: Option<String>,
+    pub http_code: u16,
+    pub message: String,
+    pub close_code: u16,
+    pub close_reason: String,
+}
+
+impl TerminalProviderError {
+    pub fn from_provider_error(
+        error: &owhisper_client::ProviderError,
+        payload: Option<String>,
+    ) -> Self {
+        Self {
+            payload,
+            http_code: error.http_code,
+            message: error.message.clone(),
+            close_code: error.to_ws_close_code(),
+            close_reason: "provider error".to_string(),
+        }
+    }
+
+    pub fn synthetic(http_code: u16, message: impl Into<String>) -> Self {
+        let message = message.into();
+        let provider_error = owhisper_client::ProviderError::new(http_code, message.clone());
+        Self {
+            payload: None,
+            http_code,
+            message,
+            close_code: provider_error.to_ws_close_code(),
+            close_reason: "provider error".to_string(),
+        }
+    }
+
+    pub fn serialized_payload(&self, provider: &str) -> String {
+        if let Some(payload) = &self.payload {
+            return payload.clone();
+        }
+
+        serde_json::to_string(&StreamResponse::ErrorResponse {
+            error_code: Some(self.http_code as i32),
+            error_message: self.message.clone(),
+            provider: provider.to_string(),
+        })
+        .unwrap_or_else(|_| {
+            r#"{"type":"Error","error_code":503,"error_message":"provider error","provider":"anarlog"}"#
+                .to_string()
+        })
+    }
+}
+
 pub enum StreamingRunOutcome {
     Finished,
     RetryableStartupFailure {
         client_socket: Box<WebSocket>,
         replay_messages: Vec<AxumMessage>,
         error_type: &'static str,
+        terminal_error: Option<TerminalProviderError>,
     },
 }
 
@@ -93,6 +146,7 @@ const STARTUP_FAILOVER_TRIGGERED: u8 = 2;
 pub(crate) struct StartupFailoverState {
     state: AtomicU8,
     error_type: Mutex<Option<&'static str>>,
+    terminal_error: Mutex<Option<TerminalProviderError>>,
 }
 
 impl StartupFailoverState {
@@ -104,6 +158,7 @@ impl StartupFailoverState {
                 STARTUP_FAILOVER_DISABLED
             }),
             error_type: Mutex::new(None),
+            terminal_error: Mutex::new(None),
         }
     }
 
@@ -145,12 +200,25 @@ impl StartupFailoverState {
         }
     }
 
+    pub(crate) fn set_terminal_error(&self, error: TerminalProviderError) {
+        if let Ok(mut slot) = self.terminal_error.lock() {
+            *slot = Some(error);
+        }
+    }
+
     pub(crate) fn triggered_error_type(&self) -> &'static str {
         self.error_type
             .lock()
             .ok()
             .and_then(|slot| *slot)
             .unwrap_or("upstream_startup_failed")
+    }
+
+    pub(crate) fn take_terminal_error(&self) -> Option<TerminalProviderError> {
+        self.terminal_error
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
     }
 }
 

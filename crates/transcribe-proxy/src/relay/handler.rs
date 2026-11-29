@@ -21,9 +21,10 @@ use super::types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, ClientReceiver,
     ClientSender, ControlMessageTypes, DEFAULT_CLOSE_CODE, FirstMessageTransformer, InitialMessage,
     OnCloseCallback, ReadyNotifier, ReadyWaiter, ResponseTransformer, ShutdownSignal,
-    StartupFailoverState, StartupReplayBuffer, StreamingRunOutcome, UpstreamEvent,
-    UpstreamReceiver, UpstreamSender, convert, is_control_message, is_retryable_startup_close_code,
-    is_retryable_startup_error, ready_channel, text_commits_upstream, wait_until_ready,
+    StartupFailoverState, StartupReplayBuffer, StreamingRunOutcome, TerminalProviderError,
+    UpstreamEvent, UpstreamReceiver, UpstreamSender, convert, is_control_message,
+    is_retryable_startup_close_code, is_retryable_startup_error, ready_channel,
+    text_commits_upstream, wait_until_ready,
 };
 
 pub(crate) const UPSTREAM_READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -212,6 +213,7 @@ impl WebSocketProxy {
                         client_socket: Box::new(client_socket),
                         replay_messages,
                         error_type: "initial_message_send_failed",
+                        terminal_error: None,
                     };
                 }
                 let duration = start_time.elapsed();
@@ -268,6 +270,7 @@ impl WebSocketProxy {
                     client_socket: Box::new(client_socket),
                     replay_messages: startup_replay.into_messages(),
                     error_type: startup_failover.triggered_error_type(),
+                    terminal_error: startup_failover.take_terminal_error(),
                 },
                 Err(_) => StreamingRunOutcome::Finished,
             };
@@ -755,6 +758,16 @@ impl WebSocketProxy {
                                 if is_retryable_startup_error(&upstream_err)
                                     && startup_failover.trigger("upstream_startup_error")
                                 {
+                                    let payload = match &response_transformer {
+                                        Some(transformer) => transformer(text_str),
+                                        None => Some(text_str.to_string()),
+                                    };
+                                    startup_failover.set_terminal_error(
+                                        TerminalProviderError::from_provider_error(
+                                            &upstream_err,
+                                            payload,
+                                        ),
+                                    );
                                     tracing::warn!(
                                         http.response.status_code = upstream_err.http_code,
                                         anarlog.stt.provider.error_code = ?upstream_err.provider_code,

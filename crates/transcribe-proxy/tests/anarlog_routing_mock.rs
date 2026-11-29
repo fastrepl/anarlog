@@ -160,6 +160,7 @@ async fn start_soniox_error_after_audio_mock(
 enum SessionInitMockMode {
     Http503,
     StallBody,
+    InvalidRelativeUrl,
 }
 
 async fn start_mock_session_init_server(mode: SessionInitMockMode) -> (String, Arc<AtomicUsize>) {
@@ -193,6 +194,16 @@ async fn start_mock_session_init_server(mode: SessionInitMockMode) -> (String, A
                             .await;
                         let _ = stream.flush().await;
                         futures_util::future::pending::<()>().await;
+                    }
+                    SessionInitMockMode::InvalidRelativeUrl => {
+                        let body = r#"{"id":"s1","url":"/stream"}"#;
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                            body.len(),
+                            body
+                        );
+                        let _ = stream.write_all(response.as_bytes()).await;
+                        let _ = stream.shutdown().await;
                     }
                 }
             });
@@ -433,7 +444,11 @@ async fn streaming_failover_recovers_from_deferred_session_init_failure_and_time
         supabase_service_role_key: String::new(),
     };
 
-    for mode in [SessionInitMockMode::Http503, SessionInitMockMode::StallBody] {
+    for mode in [
+        SessionInitMockMode::Http503,
+        SessionInitMockMode::StallBody,
+        SessionInitMockMode::InvalidRelativeUrl,
+    ] {
         let (failing_sox_url, sox_attempts) = start_refusing_ws_upstream().await;
         let (gladia_init_url, gladia_init_attempts) = start_mock_session_init_server(mode).await;
         let (dg_url, dg_rx) =
@@ -1130,4 +1145,171 @@ async fn streaming_failover_does_not_replay_after_deliverable_transcript() {
         }),
         "expected stereo deliverable transcript in {messages:?}"
     );
+}
+
+#[tokio::test]
+async fn streaming_failover_exhaustion_sends_structured_terminal_error() {
+    // 1. Soniox returns retryable 503 after audio and final Deepgram backup refuses handshake.
+    let (sox_503_url, sox_attempts) =
+        start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
+    let (failing_dg_url, dg_attempts) = start_refusing_ws_upstream().await;
+    let proxy = start_proxy(Some(&failing_dg_url), Some(&sox_503_url)).await;
+
+    let result = collect_streaming_via_client_result(proxy, "cloud", english(), TIMEOUT).await;
+    assert_eq!(
+        sox_attempts.load(Ordering::SeqCst),
+        1,
+        "Soniox should receive audio and emit retryable 503 before failover"
+    );
+    assert!(
+        dg_attempts.load(Ordering::SeqCst) >= 1,
+        "Deepgram backup should be attempted before failover is exhausted"
+    );
+    assert!(
+        matches!(
+            result.responses.as_slice(),
+            [StreamResponse::ErrorResponse {
+                error_code: Some(503),
+                error_message,
+                provider,
+            }] if provider == "soniox" && error_message.contains("Cannot continue request")
+        ),
+        "expected structured Soniox 503 error response, got {:?}",
+        result.responses
+    );
+    assert!(
+        result
+            .terminal_error
+            .as_deref()
+            .is_some_and(|err| err.contains("4500") && err.contains("provider error")),
+        "expected structured 4500 provider error close frame, got {:?}",
+        result.terminal_error
+    );
+
+    // 2. Soniox returns retryable 503 after audio and final deferred Gladia candidate fails session init.
+    let (sox_503_url, _) =
+        start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
+    let (gladia_init_url, gladia_init_attempts) =
+        start_mock_session_init_server(SessionInitMockMode::Http503).await;
+
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.soniox_api_key = Some("test-key".to_string());
+    env.stt.gladia_api_key = Some("test-key".to_string());
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_connect_timeout(Duration::from_millis(200))
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::Soniox, Provider::Gladia],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::Soniox, sox_503_url)
+        .with_session_init_url(Provider::Gladia, gladia_init_url);
+    let proxy = start_server(config).await;
+
+    let url = format!(
+        "ws://{proxy}/listen?provider=anarlog&model=cloud&language=en&encoding=linear16&sample_rate=16000&channels=1"
+    );
+    let mut ws = connect_to_url(&url).await;
+    ws.send(Message::Binary(vec![0u8, 1, 2, 3].into()))
+        .await
+        .expect("failed to send audio frame");
+    let (messages, close_info) = collect_json_messages(ws, TIMEOUT).await;
+
+    assert_eq!(
+        gladia_init_attempts.load(Ordering::SeqCst),
+        1,
+        "deferred Gladia candidate should be attempted before failover is exhausted"
+    );
+    assert_eq!(
+        messages.len(),
+        1,
+        "expected one structured terminal error payload, got {messages:?}"
+    );
+    assert_eq!(messages[0]["type"], "Error");
+    assert_eq!(messages[0]["error_code"], 503);
+    assert_eq!(messages[0]["provider"], "soniox");
+    assert_eq!(close_info, Some((4500, "provider error".to_string())));
+}
+
+#[tokio::test]
+async fn streaming_failover_resolves_backup_model_for_backup_provider() {
+    let sox_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sox_addr = sox_listener.local_addr().unwrap();
+    let (sox_initial_tx, sox_initial_rx) = tokio::sync::oneshot::channel();
+
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = sox_listener.accept().await
+            && let Ok(mut ws) = accept_async(stream).await
+        {
+            let mut saw_config = false;
+            let mut sox_initial_tx = Some(sox_initial_tx);
+            while let Some(Ok(msg)) = ws.next().await {
+                match msg {
+                    Message::Text(text) if !saw_config => {
+                        saw_config = true;
+                        if let Some(tx) = sox_initial_tx.take() {
+                            let _ = tx.send(text.to_string());
+                        }
+                    }
+                    Message::Binary(_) if saw_config => {
+                        let error_payload = serde_json::json!({
+                            "error_code": 503,
+                            "error_message": "Cannot continue request (code 1).",
+                        })
+                        .to_string();
+                        let _ = ws.send(Message::Text(error_payload.into())).await;
+                        let _ = ws
+                            .send(Message::Close(Some(CloseFrame {
+                                code: CloseCode::Error,
+                                reason: "server error".into(),
+                            })))
+                            .await;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
+
+    let (dg_url, dg_rx) = start_audio_gated_deepgram_mock("deepgram nova-3 backup").await;
+    let proxy = start_proxy(Some(&dg_url), Some(&format!("ws://{sox_addr}"))).await;
+
+    let responses = collect_streaming_via_client(proxy, "stt-rt-v5", english(), TIMEOUT).await;
+
+    let sox_initial_text = tokio::time::timeout(TIMEOUT, sox_initial_rx)
+        .await
+        .expect("timed out waiting for Soniox initial config")
+        .expect("Soniox capture channel closed");
+    let sox_initial: serde_json::Value = serde_json::from_str(&sox_initial_text).unwrap();
+    assert_eq!(
+        sox_initial["model"], "stt-rt-v6",
+        "Soniox should map legacy alias stt-rt-v5 to stt-rt-v6: {sox_initial_text}"
+    );
+
+    let (dg_req, dg_audio) = tokio::time::timeout(TIMEOUT, dg_rx)
+        .await
+        .expect("timed out waiting for Deepgram backup request")
+        .expect("Deepgram capture channel closed");
+    assert!(
+        dg_req.contains("model=nova-3"),
+        "Deepgram backup should resolve to nova-3 for English: {dg_req}"
+    );
+    assert!(
+        !dg_req.contains("stt-rt-v5"),
+        "Soniox model alias must not leak to Deepgram backup: {dg_req}"
+    );
+    assert_eq!(dg_audio, vec![0u8, 1, 2, 3]);
+    assert_eq!(responses.len(), 1);
+    match &responses[0] {
+        StreamResponse::TranscriptResponse { channel, .. } => {
+            assert_eq!(channel.alternatives[0].transcript, "deepgram nova-3 backup");
+        }
+        other => panic!("expected transcript response, got {other:?}"),
+    }
 }

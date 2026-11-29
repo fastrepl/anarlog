@@ -24,8 +24,8 @@ use self::payload::{FinalizeMode, rewrite_split_response};
 use super::types::{
     ClientBinaryMessageMapper, ClientMessageFilter, DEFAULT_CLOSE_CODE, InitialMessage,
     OnCloseCallback, ResponseTransformer, ShutdownSignal, StartupFailoverState,
-    StreamingRunOutcome, UpstreamEvent, convert, is_retryable_startup_error, ready_channel,
-    text_commits_upstream,
+    StreamingRunOutcome, TerminalProviderError, UpstreamEvent, convert, is_retryable_startup_error,
+    ready_channel, text_commits_upstream,
 };
 
 fn proxy_debug_enabled() -> bool {
@@ -227,6 +227,7 @@ impl ChannelSplitProxy {
                         client_socket: Box::new(client_socket),
                         replay_messages,
                         error_type: "initial_message_send_failed",
+                        terminal_error: None,
                     };
                 }
                 return StreamingRunOutcome::Finished;
@@ -312,6 +313,13 @@ impl ChannelSplitProxy {
                                 if is_retryable_startup_error(error)
                                     && startup_failover.trigger("upstream_startup_error")
                                 {
+                                    let payload = match &response_transformers[channel] {
+                                        Some(transformer) => transformer(&raw),
+                                        None => Some(raw.clone()),
+                                    };
+                                    startup_failover.set_terminal_error(
+                                        TerminalProviderError::from_provider_error(error, payload),
+                                    );
                                     tracing::warn!(
                                         anarlog.stream.channel = channel,
                                         http.response.status_code = error.http_code,
@@ -524,6 +532,7 @@ impl ChannelSplitProxy {
                     client_socket: Box::new(client_socket),
                     replay_messages: startup_replay.into_messages(),
                     error_type: startup_failover.triggered_error_type(),
+                    terminal_error: startup_failover.take_terminal_error(),
                 },
                 Err(_) => StreamingRunOutcome::Finished,
             };

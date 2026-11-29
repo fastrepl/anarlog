@@ -8,7 +8,10 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::{
-    extract::{FromRequestParts, State, WebSocketUpgrade},
+    extract::{
+        FromRequestParts, State, WebSocketUpgrade,
+        ws::{CloseFrame, Message as WsMessage, WebSocket},
+    },
     http::{HeaderName, StatusCode, header::RETRY_AFTER, request::Parts},
     response::{IntoResponse, Response},
 };
@@ -18,7 +21,7 @@ use sentry::SentryFutureExt;
 use crate::anarlog_routing::{RoutingMode, should_use_anarlog_routing};
 use crate::provider_selector::SelectedProvider;
 use crate::query_params::{QueryParams, QueryValue};
-use crate::relay::{OnCloseCallback, StreamingProxy, StreamingRunOutcome};
+use crate::relay::{OnCloseCallback, StreamingProxy, StreamingRunOutcome, TerminalProviderError};
 use crate::session_gate::SessionPermit;
 
 use super::AppState;
@@ -242,6 +245,35 @@ fn record_session_init_failure(span: &tracing::Span, provider: Provider) -> Resp
     (StatusCode::BAD_GATEWAY, "provider session unavailable").into_response()
 }
 
+fn proxy_error_terminal_error(err: &crate::ProxyError) -> TerminalProviderError {
+    match err {
+        crate::ProxyError::ConnectionTimeout => {
+            TerminalProviderError::synthetic(504, "provider connection timed out")
+        }
+        crate::ProxyError::ConnectionFailed(_) => {
+            TerminalProviderError::synthetic(502, "provider connection failed")
+        }
+        crate::ProxyError::InvalidRequest(_) => {
+            TerminalProviderError::synthetic(400, "invalid provider request")
+        }
+    }
+}
+
+async fn send_terminal_provider_error(
+    mut socket: WebSocket,
+    provider: &str,
+    error: TerminalProviderError,
+) {
+    let payload = error.serialized_payload(provider);
+    let _ = socket.send(WsMessage::Text(payload.into())).await;
+    let _ = socket
+        .send(WsMessage::Close(Some(CloseFrame {
+            code: error.close_code,
+            reason: error.close_reason.into(),
+        })))
+        .await;
+}
+
 fn handle_upgrade_with_failover(
     ws: WebSocketUpgrade,
     permit: SessionPermit,
@@ -257,6 +289,8 @@ fn handle_upgrade_with_failover(
             let total = candidates.len();
             let mut client_socket = Some(socket);
             let mut replay_messages = Vec::new();
+            let mut withheld_error: Option<(String, TerminalProviderError)> = None;
+            let mut last_failure: Option<(String, TerminalProviderError)> = None;
 
             for (attempt, candidate) in candidates.into_iter().enumerate() {
                 let remaining = total - attempt - 1;
@@ -282,6 +316,13 @@ fn handle_upgrade_with_failover(
                                     anarlog.remaining_provider_count = remaining,
                                     "streaming_session_init_failed_trying_next"
                                 );
+                                last_failure = Some((
+                                    provider_name,
+                                    TerminalProviderError::synthetic(
+                                        502,
+                                        "provider session unavailable",
+                                    ),
+                                ));
                                 continue;
                             }
                             Err(ProxyBuildError::ProxyError(_)) => {
@@ -292,6 +333,13 @@ fn handle_upgrade_with_failover(
                                     anarlog.remaining_provider_count = remaining,
                                     "streaming_candidate_build_failed_trying_next"
                                 );
+                                last_failure = Some((
+                                    provider_name,
+                                    TerminalProviderError::synthetic(
+                                        400,
+                                        "invalid provider request",
+                                    ),
+                                ));
                                 continue;
                             }
                         }
@@ -327,6 +375,7 @@ fn handle_upgrade_with_failover(
                                 client_socket: recovered_socket,
                                 replay_messages: recovered_messages,
                                 error_type,
+                                terminal_error,
                             } => {
                                 tracing::warn!(
                                     error.type = error_type,
@@ -335,6 +384,17 @@ fn handle_upgrade_with_failover(
                                     anarlog.remaining_provider_count = remaining,
                                     "streaming_upstream_startup_failed_trying_next"
                                 );
+                                if let Some(error) = terminal_error {
+                                    withheld_error = Some((provider_name, error));
+                                } else {
+                                    last_failure = Some((
+                                        provider_name,
+                                        TerminalProviderError::synthetic(
+                                            503,
+                                            "provider unavailable",
+                                        ),
+                                    ));
+                                }
                                 client_socket = Some(*recovered_socket);
                                 replay_messages = recovered_messages;
                                 continue;
@@ -352,6 +412,7 @@ fn handle_upgrade_with_failover(
                             crate::ProxyError::ConnectionFailed(_)
                                 | crate::ProxyError::ConnectionTimeout
                         );
+                        let connect_error = proxy_error_terminal_error(&err);
 
                         if can_failover && remaining > 0 {
                             tracing::warn!(
@@ -361,6 +422,7 @@ fn handle_upgrade_with_failover(
                                 anarlog.remaining_provider_count = remaining,
                                 "streaming_upstream_connect_failed_trying_next"
                             );
+                            last_failure = Some((provider_name, connect_error));
                             continue;
                         }
 
@@ -370,6 +432,12 @@ fn handle_upgrade_with_failover(
                             anarlog.attempt.number = attempt + 1,
                             "websocket_proxy_error"
                         );
+                        if let Some(socket) = client_socket.take() {
+                            let (err_provider, terminal_error) =
+                                withheld_error.unwrap_or((provider_name, connect_error));
+                            send_terminal_provider_error(socket, &err_provider, terminal_error)
+                                .await;
+                        }
                         return;
                     }
                 }
@@ -379,6 +447,16 @@ fn handle_upgrade_with_failover(
                 error.type = "all_streaming_providers_failed",
                 "all_streaming_providers_failed"
             );
+            if let Some(socket) = client_socket.take() {
+                let (err_provider, terminal_error) =
+                    withheld_error.or(last_failure).unwrap_or_else(|| {
+                        (
+                            "anarlog".to_string(),
+                            TerminalProviderError::synthetic(503, "provider unavailable"),
+                        )
+                    });
+                send_terminal_provider_error(socket, &err_provider, terminal_error).await;
+            }
         }
         .bind_hub(sentry::Hub::new_from_top(hub))
     })

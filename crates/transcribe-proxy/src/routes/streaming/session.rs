@@ -1,4 +1,6 @@
 use owhisper_client::{Auth, Provider};
+use tokio_tungstenite::tungstenite::ClientRequestBuilder;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
 use crate::config::SttProxyConfig;
 use crate::provider_selector::SelectedProvider;
@@ -11,6 +13,27 @@ use super::parse_param;
 pub struct InitResponse {
     pub id: String,
     pub url: String,
+}
+
+fn validate_session_ws_url(raw_url: &str) -> Result<String, String> {
+    let parsed = url::Url::parse(raw_url)
+        .map_err(|_| "session init returned invalid websocket url".to_string())?;
+    if !matches!(parsed.scheme(), "ws" | "wss") || parsed.host_str().is_none() {
+        return Err("session init returned non-websocket url".to_string());
+    }
+
+    let uri: axum::http::Uri = raw_url
+        .parse()
+        .map_err(|_| "session init returned invalid websocket uri".to_string())?;
+    if !matches!(uri.scheme_str(), Some("ws" | "wss")) || uri.authority().is_none() {
+        return Err("session init returned invalid websocket uri".to_string());
+    }
+
+    ClientRequestBuilder::new(uri)
+        .into_client_request()
+        .map_err(|_| "session init returned unusable websocket url".to_string())?;
+
+    Ok(raw_url.to_string())
 }
 
 pub fn session_init_url<'a>(
@@ -97,12 +120,14 @@ pub async fn init_session(
         "session init timed out".to_string()
     })??;
 
+    let url = validate_session_ws_url(&init.url)?;
+
     tracing::debug!(
         anarlog.stt.provider.name = ?provider,
         "session_initialized"
     );
 
-    Ok(init.url)
+    Ok(url)
 }
 
 #[cfg(test)]
@@ -170,5 +195,38 @@ mod tests {
             .select(Some(Provider::Deepgram))
             .unwrap();
         assert_eq!(session_init_url(&deepgram_config, &deepgram), None);
+    }
+
+    #[test]
+    fn validate_session_ws_url_requires_absolute_websocket_url_with_host() {
+        for valid in [
+            "wss://api.gladia.io/v2/live?id=s1&token=abc",
+            "ws://127.0.0.1:9000/v2/live",
+            "ws://[::1]:9000/v2/live",
+            "ws://localhost:8080",
+        ] {
+            assert_eq!(
+                validate_session_ws_url(valid).as_deref(),
+                Ok(valid),
+                "expected valid websocket url: {valid}"
+            );
+        }
+
+        for invalid in [
+            "/stream",
+            "stream",
+            "",
+            "http://api.gladia.io/v2/live",
+            "https://api.gladia.io/v2/live",
+            "ws:///stream",
+            "wss://",
+            "ws://:9000/stream",
+            " ws://127.0.0.1:9000/v2/live ",
+        ] {
+            assert!(
+                validate_session_ws_url(invalid).is_err(),
+                "expected invalid websocket url to fail: {invalid}"
+            );
+        }
     }
 }

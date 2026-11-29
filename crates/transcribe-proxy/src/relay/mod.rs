@@ -18,7 +18,8 @@ pub use builder::ClientRequestBuilder;
 pub use handler::WebSocketProxy;
 pub use types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, FirstMessageTransformer,
-    InitialMessage, OnCloseCallback, ResponseTransformer, StreamingRunOutcome, UpstreamEvent,
+    InitialMessage, OnCloseCallback, ResponseTransformer, StreamingRunOutcome,
+    TerminalProviderError, UpstreamEvent,
 };
 pub use upstream_error::{UpstreamError, detect_upstream_error};
 
