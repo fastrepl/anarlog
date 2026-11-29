@@ -122,11 +122,52 @@ pub struct ManagedShareSnapshotInput {
     pub web_edit_base: Option<WebEditBase>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedNoteDraft {
+    pub title: String,
+    pub body: Value,
+    pub attachment_ids: Vec<String>,
+    pub editor_revision: Option<u64>,
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedNoteConflictRecovery {
+    pub draft: SharedNoteDraft,
+    pub remote: PublishedShareSnapshot,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SharedNoteSaveSnapshot {
+    pub saving: bool,
+    pub pending_draft: Option<SharedNoteDraft>,
+    pub conflict: Option<SharedNoteConflictRecovery>,
+    pub error: Option<(String, SharedNoteDraft)>,
+    pub latest_revision: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SharedNoteSaveUpdate {
+    Saving,
+    Saved {
+        snapshot: PublishedShareSnapshot,
+        editor_revision: Option<u64>,
+        generation: u64,
+        has_more_pending: bool,
+    },
+    Conflict(SharedNoteConflictRecovery),
+    Error {
+        message: String,
+        draft: SharedNoteDraft,
+    },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReconciliationOutcome {
     Imported,
     Conflict,
     UpToDate,
+    Deferred,
     Skipped,
 }
 
@@ -142,6 +183,7 @@ pub enum AutoPublishOutcome {
 pub enum CommentsEvent {
     OpenRequested,
     Updated,
+    Submitted { draft: String },
 }
 
 pub struct CommentsController {
@@ -254,6 +296,7 @@ impl CommentsController {
             self.sync_editor_anchors(cx);
             return;
         }
+        self.detach_editor(cx);
         let sub = cx.subscribe(
             editor,
             |this, _, event: &EditorCommentEvent, cx| match event {
@@ -275,6 +318,18 @@ impl CommentsController {
         self.editor = Some(editor.downgrade());
         self.editor_sub = Some(sub);
         self.sync_editor_anchors(cx);
+    }
+
+    pub fn detach_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.take().and_then(|weak| weak.upgrade()) {
+            editor.update(cx, |editor, cx| {
+                editor.set_can_comment(false, cx);
+                editor.set_comment_anchors(Vec::new(), cx);
+                editor.set_active_comment_id(None, cx);
+            });
+        }
+        self.editor_sub = None;
+        self.resolved_ids.clear();
     }
 
     pub fn sync_editor_anchors(&mut self, cx: &mut Context<Self>) {
@@ -403,6 +458,7 @@ impl CommentsController {
         self.error = None;
         let share_id = self.share_id.clone();
         let anchor = self.draft_anchor.clone();
+        let submitted_draft = body;
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = cloud.create_comment(share_id, trimmed, anchor).await;
@@ -416,6 +472,9 @@ impl CommentsController {
                         this.active_comment_id = Some(id);
                         this.error = None;
                         this.sync_editor_anchors(cx);
+                        cx.emit(CommentsEvent::Submitted {
+                            draft: submitted_draft,
+                        });
                         cx.emit(CommentsEvent::Updated);
                     }
                     Err(error) => {
@@ -512,13 +571,11 @@ impl CommentsPopover {
             }
         });
         let sub_ctrl_events = cx.subscribe(&controller, |this, _, event: &CommentsEvent, cx| {
-            if matches!(event, CommentsEvent::Updated) {
-                let submitting = this.controller.read(cx).submitting;
-                let has_error = this.controller.read(cx).error.is_some();
-                if !submitting && !has_error {
-                    this.composer
-                        .update(cx, |input, cx| input.set_text(String::new(), cx));
-                }
+            if let CommentsEvent::Submitted { draft } = event
+                && this.composer.read(cx).buffer.text == *draft
+            {
+                this.composer
+                    .update(cx, |input, cx| input.set_text(String::new(), cx));
             }
         });
         focus.focus(window, cx);
@@ -532,14 +589,9 @@ impl CommentsPopover {
 
     fn submit(&mut self, cx: &mut Context<Self>) {
         let body = self.composer.read(cx).buffer.text.clone();
-        let accepted = self
+        let _ = self
             .controller
-            .update(cx, |ctrl, cx| ctrl.submit_comment(body, cx))
-            .is_ok();
-        if accepted {
-            self.composer
-                .update(cx, |input, cx| input.set_text(String::new(), cx));
-        }
+            .update(cx, |ctrl, cx| ctrl.submit_comment(body, cx));
         cx.notify();
     }
 
@@ -925,4 +977,292 @@ fn short_timestamp(ts: &str) -> String {
     ts.get(..16)
         .map(|prefix| prefix.replace('T', " "))
         .unwrap_or_else(|| ts.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::HashMap,
+        sync::Arc,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use desktop_runtime::{Profile, RuntimeHandle, SessionId};
+    use futures::{executor::block_on, future::BoxFuture};
+    use serde_json::{Value, json};
+    use tokio::sync::Mutex;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::product::cloud::{
+        CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+    };
+
+    const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+    const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+    const COMMENT_1: &str = "11111111-1111-4111-8111-111111111111";
+    const COMMENT_2: &str = "22222222-2222-4222-8222-222222222222";
+    const COMMENT_3: &str = "33333333-3333-4333-8333-333333333333";
+
+    #[derive(Clone, Default)]
+    struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
+
+    impl SecureStore for MemoryStore {
+        fn read(
+            &self,
+            key: String,
+        ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+            let this = self.clone();
+            Box::pin(async move { Ok(this.0.lock().await.get(&key).cloned()) })
+        }
+        fn write(
+            &self,
+            key: String,
+            value: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let this = self.clone();
+            Box::pin(async move {
+                this.0.lock().await.insert(key, value);
+                Ok(())
+            })
+        }
+        fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let this = self.clone();
+            Box::pin(async move {
+                this.0.lock().await.remove(&key);
+                Ok(())
+            })
+        }
+    }
+
+    struct NoopHost;
+
+    impl CloudHost for NoopHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("comments popover did not settle");
+    }
+
+    fn comment_row(id: &str, body: &str) -> Value {
+        json!({
+            "comment_id": id,
+            "is_author": true,
+            "snapshot_content_revision": 1,
+            "body": body,
+            "anchor_quote_exact": null,
+            "anchor_quote_prefix": null,
+            "anchor_quote_suffix": null,
+            "anchor_from_hint": null,
+            "anchor_to_hint": null,
+            "created_at": "2026-07-21T10:00:00Z"
+        })
+    }
+
+    #[gpui::test]
+    fn comments_popover_preserves_draft_across_refresh_delete_error_and_concurrent_typing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comments_popover.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+
+        let store = Arc::new(MemoryStore::default());
+        let expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let session = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "expires_in": 3600,
+            "user": {
+                "id": ACCOUNT,
+                "email": "fixture@example.invalid",
+                "is_anonymous": false,
+                "aud": "authenticated",
+                "role": "authenticated",
+                "app_metadata": {},
+                "user_metadata": {},
+                "created_at": "2026-01-01T00:00:00Z"
+            }
+        });
+        block_on(store.write(
+            "fixture:session".into(),
+            Zeroizing::new(session.to_string()),
+        ))
+        .unwrap();
+        let cloud = block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(NoopHost),
+        ))
+        .unwrap();
+        cx.update(|cx| cx.set_global(SharingCloud(cloud)));
+
+        let list_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/list_session_share_comments"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!([comment_row(COMMENT_1, "Existing")])),
+                )
+                .mount_as_scoped(&server),
+        );
+
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
+        let (popover, cx) =
+            cx.add_window_view(|window, cx| CommentsPopover::new(controller.clone(), window, cx));
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.loading));
+
+        let composer_text = |cx: &mut gpui::VisualTestContext| {
+            popover.read_with(cx, |p, cx| p.composer.read(cx).buffer.text.clone())
+        };
+
+        // 1. Refresh must not erase an unsent draft.
+        popover.update(cx, |p, cx| {
+            p.composer.update(cx, |input, cx| {
+                input.set_text("Half-written draft".into(), cx)
+            });
+        });
+        controller.update(cx, |c, cx| c.refresh(cx));
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.loading));
+        assert_eq!(composer_text(cx), "Half-written draft");
+
+        // 2. Delete must not erase an unsent draft.
+        let delete_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/delete_session_share_comment"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                    "comment_id": COMMENT_1,
+                    "deleted_at": "2026-07-21T10:10:00Z"
+                }])))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        controller.update(cx, |c, cx| c.delete_comment(COMMENT_1.into(), cx));
+        settle(cx, |cx| {
+            controller.read_with(cx, |c, _| c.deleting_id.is_none())
+        });
+        assert_eq!(composer_text(cx), "Half-written draft");
+        drop(delete_mock);
+
+        // 3. Failed submit must keep the draft in the composer for retry.
+        let fail_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/create_session_share_comment"))
+                .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+                    "message": "server error"
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        popover.update(cx, |p, cx| p.submit(cx));
+        assert_eq!(
+            composer_text(cx),
+            "Half-written draft",
+            "draft must remain while submission is in flight"
+        );
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.submitting));
+        assert!(controller.read_with(cx, |c, _| c.error.is_some()));
+        assert_eq!(composer_text(cx), "Half-written draft");
+        drop(fail_mock);
+
+        // 4. Editing while submission is in flight preserves the newer text after success.
+        let delayed_ok = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/create_session_share_comment"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_millis(80))
+                        .set_body_json(json!([comment_row(COMMENT_2, "Half-written draft")])),
+                )
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        popover.update(cx, |p, cx| p.submit(cx));
+        popover.update(cx, |p, cx| {
+            p.composer.update(cx, |input, cx| {
+                input.set_text("Next follow-up comment".into(), cx)
+            });
+        });
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.submitting));
+        assert_eq!(composer_text(cx), "Next follow-up comment");
+        drop(delayed_ok);
+
+        // 5. Successful submission with unchanged composer clears the submitted draft.
+        let ok_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/create_session_share_comment"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!([comment_row(COMMENT_3, "Next follow-up comment")])),
+                )
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        popover.update(cx, |p, cx| p.submit(cx));
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.submitting));
+        assert_eq!(composer_text(cx), "");
+        drop(ok_mock);
+        drop(list_mock);
+
+        drop(popover);
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
 }

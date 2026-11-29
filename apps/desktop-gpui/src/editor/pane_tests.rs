@@ -1982,3 +1982,206 @@ fn a11y_editor_map_preserves_soft_wrap_end_affinity_round_trip(cx: &mut TestAppC
         );
     });
 }
+
+#[gpui::test]
+fn external_shared_editor_disables_underline_and_canonicalizes_enter_blank_paragraph(
+    cx: &mut TestAppContext,
+) {
+    use crate::product::sharing::shared_note::canonicalize_shared_note_document;
+
+    cx.executor().allow_parking();
+    cx.update(crate::ui::theme::UiFonts::init);
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("external_caps.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+
+    let doc = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Hello shared")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let (editor, cx) = cx.add_window_view(|window, cx| {
+        EditorPane::external(
+            LaneContext {
+                runtime: runtime.clone(),
+            },
+            doc,
+            false,
+            cx.focus_handle(),
+            window,
+            cx,
+        )
+    });
+
+    // External shared-note editor excludes underline from toolbar capabilities, keyboard shortcut,
+    // and direct mark toggles / HTML input rules, while allowing bold.
+    editor.update(cx, |editor, cx| {
+        assert!(!editor.supports_mark("underline"));
+        assert!(editor.supports_mark("bold"));
+        let (before, res) = {
+            let model = editor.model.as_mut().unwrap();
+            model.select(super::model::Selection { anchor: 1, head: 6 });
+            let before = model.revision;
+            let res = model.toggle_mark("underline");
+            (before, res)
+        };
+        editor.edited(before, res, cx);
+        assert_eq!(
+            editor.model.as_ref().unwrap().revision,
+            before,
+            "underline must be ignored"
+        );
+        let (before_bold, res) = {
+            let model = editor.model.as_mut().unwrap();
+            let before_bold = model.revision;
+            let res = model.toggle_mark("bold");
+            (before_bold, res)
+        };
+        editor.edited(before_bold, res, cx);
+        assert!(
+            editor.model.as_ref().unwrap().revision > before_bold,
+            "bold must remain enabled"
+        );
+    });
+
+    // Pressing Cmd+U on selected text must not add an underline mark.
+    editor.update(cx, |editor, cx| {
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection {
+                anchor: 7,
+                head: 13,
+            });
+        cx.notify();
+    });
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| editor.focus.focus(window, cx));
+    });
+    cx.simulate_keystrokes("cmd-u");
+    cx.run_until_parked();
+    let raw_after_shortcut = editor.read_with(cx, |e, _| e.document_value().unwrap());
+    assert!(
+        !raw_after_shortcut.to_string().contains("\"underline\""),
+        "Cmd+U must not add underline in external shared-note editor"
+    );
+
+    // Pressing Enter at the end of a paragraph creates a trailing blank paragraph whose raw
+    // editor JSON has `"content": []`, which canonicalization must omit to match api-sync.
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let end = model.document.units();
+        model.select(super::model::Selection::caret(end - 1));
+        let before = model.revision;
+        let res = model.split_block();
+        editor.edited(before, res, cx);
+    });
+    let raw = editor.read_with(cx, |e, _| e.document_value().unwrap());
+    assert_eq!(raw["content"].as_array().unwrap().len(), 2);
+    assert!(
+        raw["content"][1].get("content").is_some(),
+        "raw split_block produces explicit empty content array"
+    );
+
+    let canonical = canonicalize_shared_note_document(&raw, &[]);
+    assert_eq!(
+        canonical["content"][1],
+        json!({"type": "paragraph"}),
+        "blank paragraph after Enter must omit empty content array for api-sync"
+    );
+    assert_eq!(
+        canonical["content"][0],
+        json!({
+            "type": "paragraph",
+            "content": [
+                {"type": "text", "text": "Hello", "marks": [{"type": "bold"}]},
+                {"type": "text", "text": " shared"}
+            ]
+        })
+    );
+
+    drop(editor);
+    block_on(runtime.shutdown()).unwrap();
+}
+
+#[gpui::test]
+fn external_editor_resolves_cached_shared_image_without_mutating_shared_id(
+    cx: &mut TestAppContext,
+) {
+    use std::collections::HashMap;
+
+    cx.executor().allow_parking();
+    cx.update(crate::ui::theme::UiFonts::init);
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("external_img.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+
+    let image_path = directory.path().join("cached-diagram.png");
+    std::fs::write(&image_path, b"\x89PNG\r\n\x1a\n").unwrap();
+    let shared_id = "55555555-5555-4555-8555-555555555555";
+    let doc = Document::parse(
+        json!({
+            "type": "doc",
+            "content": [
+                {"type": "image", "attrs": {"sharedAttachmentId": shared_id}},
+                {"type": "paragraph"}
+            ]
+        })
+        .to_string()
+        .into(),
+    )
+    .unwrap();
+    let (editor, cx) = cx.add_window_view(|window, cx| {
+        EditorPane::external(
+            LaneContext {
+                runtime: runtime.clone(),
+            },
+            doc,
+            true,
+            cx.focus_handle(),
+            window,
+            cx,
+        )
+    });
+
+    assert!(editor.read_with(cx, |e, _| e.attachment_preview_path(shared_id).is_none()));
+
+    let mut previews = HashMap::new();
+    previews.insert(
+        shared_id.to_owned(),
+        super::AttachmentPreview {
+            id: shared_id.to_owned(),
+            name: "cached-diagram.png".into(),
+            mime: "image/png".into(),
+            size: 8,
+            path: std::sync::Arc::new(image_path.clone()),
+        },
+    );
+    editor.update(cx, |editor, cx| {
+        editor.set_external_attachment_previews(previews, cx);
+    });
+    frame(cx);
+
+    editor.read_with(cx, |editor, _| {
+        assert_eq!(
+            editor.attachment_preview_path(shared_id),
+            Some(image_path.as_path())
+        );
+        let value = editor.document_value().unwrap();
+        assert_eq!(
+            value["content"][0]["attrs"]["sharedAttachmentId"],
+            shared_id
+        );
+    });
+
+    drop(editor);
+    block_on(runtime.shutdown()).unwrap();
+}

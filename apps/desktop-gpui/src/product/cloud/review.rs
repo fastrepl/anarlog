@@ -152,40 +152,86 @@ impl Core {
             .share_state(services, lease, session)
             .await?
             .ok_or(ServiceError::Conflict)?;
-        let remote = state.conflict.as_ref().ok_or(ServiceError::Conflict)?;
+        let remote = state
+            .conflict
+            .as_ref()
+            .cloned()
+            .ok_or(ServiceError::Conflict)?;
         if remote["contentRevision"].as_u64() != Some(reviewed_revision) {
             return Err(ServiceError::Conflict);
         }
-        super::sharing::persist_snapshot(
-            services,
-            super::account(lease)?,
-            session,
-            &state.workspace_id,
-            remote,
-        )
-        .await?;
-        state.revision = reviewed_revision;
-        state.attachments = remote["attachments"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| failure("Invalid attachment list"))?;
-        state.pending = None;
-        state.conflict = None;
-        // Keeping the web copy counts as publishing the current local content; publishing the
-        // local copy must send it even if it has not changed since the last publish.
-        state.source = match decision {
-            ConflictDecision::KeepRemote => self
-                .draft(services, lease, scope, &state)
-                .await
-                .ok()
-                .as_ref()
-                .map(super::sharing::fingerprint),
-            ConflictDecision::PublishLocal => None,
-        };
-        self.save_share_state(services, lease, session, &state)
-            .await?;
-        if matches!(decision, ConflictDecision::PublishLocal) {
-            self.publish(services, lease, scope, state).await?;
+        let viewer = super::account(lease)?;
+        let share_id = state.share_id.clone();
+        match decision {
+            ConflictDecision::KeepRemote => {
+                super::sharing::persist_resolved_snapshot(
+                    services,
+                    viewer,
+                    session,
+                    &state.workspace_id,
+                    &remote,
+                )
+                .await?;
+                state.revision = reviewed_revision;
+                state.attachments = remote["attachments"]
+                    .as_array()
+                    .cloned()
+                    .ok_or_else(|| failure("Invalid attachment list"))?;
+                state.pending = None;
+                state.conflict = None;
+                // Keeping the web copy counts as publishing the current local content so later
+                // owner edits resume auto-publishing against the reviewed revision.
+                let baseline_hash = match self.share_source(services, lease, scope).await {
+                    Ok(source) => {
+                        let hash = self
+                            .projected_local_hash(
+                                services,
+                                session,
+                                &source.title,
+                                &source.body,
+                                &state.attachments,
+                            )
+                            .await;
+                        let draft = self.draft(services, lease, scope, &state).await.ok();
+                        state.source = draft.as_ref().map(super::sharing::fingerprint);
+                        hash
+                    }
+                    Err(_) => {
+                        state.source = None;
+                        crate::product::sharing::comments::hash_share_projection(
+                            remote["title"].as_str().unwrap_or_default(),
+                            &remote["body"],
+                        )
+                    }
+                };
+                self.save_share_state(services, lease, session, &state)
+                    .await?;
+                self.upsert_sync_state(
+                    services,
+                    viewer,
+                    &share_id,
+                    session.0.as_ref(),
+                    reviewed_revision,
+                    &baseline_hash,
+                    "clean",
+                )
+                .await?;
+            }
+            ConflictDecision::PublishLocal => {
+                // Only clear durable conflict state once the desktop publish actually succeeds;
+                // a failed or re-conflicted publish must leave auto-publishing blocked.
+                state.revision = reviewed_revision;
+                state.attachments = remote["attachments"]
+                    .as_array()
+                    .cloned()
+                    .ok_or_else(|| failure("Invalid attachment list"))?;
+                state.pending = None;
+                state.conflict = None;
+                state.source = None;
+                self.save_share_state(services, lease, session, &state)
+                    .await?;
+                self.publish(services, lease, scope, state).await?;
+            }
         }
         Ok(())
     }

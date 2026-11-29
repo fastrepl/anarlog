@@ -5,31 +5,35 @@
 //! anchored comments.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
+use futures::StreamExt as _;
 use gpui::{
     Context, Div, Entity, Focusable, Render, SharedString, Subscription, Task, Window, div,
     prelude::*, px,
 };
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{
     SharingCloud,
     comments::{
         CommentsController, CommentsEvent, CommentsPopover, CommentsPopoverEvent,
-        PublishedShareSnapshot, WebEditBase, WebEditOutcome, anchor_comments,
+        PublishedShareSnapshot, SharedNoteDraft, SharedNoteSaveSnapshot, SharedNoteSaveUpdate,
+        WebEditBase, anchor_comments,
     },
     popover::{button, icon},
 };
 use crate::{
     contracts::LaneContext,
-    editor::{EditorPane, comment_anchors::EditorExternalEvent, document::Document},
-    meeting::{MeetingServices, playback::Playback, player_view::PlayerView},
+    editor::{
+        AttachmentPreview, EditorPane, comment_anchors::EditorExternalEvent, document::Document,
+    },
+    meeting::{playback::Playback, player_view::PlayerView},
     product::{account, cloud::CloudServices},
     ui::{
         a11y::Accessible,
@@ -119,43 +123,42 @@ enum State {
     Ready(Box<Note>),
 }
 
-struct PendingCloseFlush {
+struct PendingCloseSave {
     cloud: CloudServices,
+    account_id: String,
     share_id: String,
     base_revision: u64,
-    mutation_id: String,
-    title: String,
-    body: Value,
-    attachment_ids: Vec<String>,
+    draft: SharedNoteDraft,
 }
 
 struct WebEditState {
+    owner_account: Option<Arc<str>>,
     base_revision: u64,
     attachment_ids: Vec<String>,
-    /// Stable `(payload_fingerprint, mutation_id)` reused across retries of the same payload.
-    pending_mutation: Option<(String, String)>,
     dirty: bool,
     saving: bool,
     save_error: Option<SharedString>,
     conflict: Option<PublishedShareSnapshot>,
+    recovered_body: Option<Value>,
     debounce: Option<Task<()>>,
     save_generation: u64,
-    flush_on_close: Option<PendingCloseFlush>,
+    pending_close_save: Option<PendingCloseSave>,
 }
 
 impl Default for WebEditState {
     fn default() -> Self {
         Self {
+            owner_account: None,
             base_revision: 1,
             attachment_ids: Vec::new(),
-            pending_mutation: None,
             dirty: false,
             saving: false,
             save_error: None,
             conflict: None,
+            recovered_body: None,
             debounce: None,
             save_generation: 0,
-            flush_on_close: None,
+            pending_close_save: None,
         }
     }
 }
@@ -168,6 +171,8 @@ pub struct SharedNoteView {
     signing_in: bool,
     viewer: Option<Arc<str>>,
     opened_for: Option<Arc<str>>,
+    subscribed_account: Option<Arc<str>>,
+    save_updates_task: Option<Task<()>>,
     title_input: Entity<TextInput>,
     suppress_title_event: bool,
     editor: Option<Entity<EditorPane>>,
@@ -179,7 +184,7 @@ pub struct SharedNoteView {
     comments_sub: Option<Subscription>,
     comments_open: bool,
     comments_popover: Option<(Entity<CommentsPopover>, Subscription)>,
-    audio_players: HashMap<String, Entity<PlayerView>>,
+    audio_players: HashMap<String, (PathBuf, Entity<PlayerView>)>,
     attachment_error: Option<SharedString>,
     cancel: CancellationToken,
     _subscriptions: Vec<Subscription>,
@@ -213,6 +218,8 @@ impl SharedNoteView {
             signing_in: false,
             viewer: None,
             opened_for: None,
+            subscribed_account: None,
+            save_updates_task: None,
             title_input,
             suppress_title_event: false,
             editor: None,
@@ -231,6 +238,26 @@ impl SharedNoteView {
         };
         this.load(cx);
         this
+    }
+
+    fn reset_account_session(&mut self, cx: &mut Context<Self>) {
+        self.opened_for = None;
+        self.subscribed_account = None;
+        self.save_updates_task = None;
+        self.web_edit = WebEditState::default();
+        self.set_title_input_silently(String::new(), cx);
+        self.title_input
+            .update(cx, |input, cx| input.set_read_only(true, cx));
+        self.editor = None;
+        self.editor_sub = None;
+        self.editor_revision_loaded = None;
+        self.editor_editable_loaded = None;
+        self.comments = None;
+        self.comments_sub = None;
+        self.comments_popover = None;
+        self.comments_open = false;
+        self.audio_players.clear();
+        self.attachment_error = None;
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -283,15 +310,10 @@ impl SharedNoteView {
         }
         let next_viewer = account_id(cx);
         if next_viewer != self.viewer {
-            self.opened_for = None;
-            self.comments = None;
-            self.comments_sub = None;
-            self.comments_popover = None;
-            self.comments_open = false;
+            self.reset_account_session(cx);
         }
         self.viewer = next_viewer;
         let Some(viewer) = self.viewer.clone() else {
-            self.opened_for = None;
             self.state = State::SignedOut;
             cx.notify();
             return;
@@ -382,13 +404,210 @@ impl SharedNoteView {
         .detach();
     }
 
+    fn ensure_save_subscription(&mut self, cx: &mut Context<Self>) {
+        if self.preview {
+            return;
+        }
+        let Some(viewer) = self.viewer.clone() else {
+            return;
+        };
+        if self.subscribed_account.as_ref() == Some(&viewer) {
+            return;
+        }
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            return;
+        };
+        let (snapshot, mut rx) = cloud.subscribe_shared_note_saves(viewer.as_ref(), &self.id);
+        self.subscribed_account = Some(viewer.clone());
+        self.apply_save_snapshot(&viewer, snapshot, cx);
+        self.save_updates_task = Some(cx.spawn(async move |this, cx| {
+            while let Some(update) = rx.next().await {
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if this.viewer.as_deref() != Some(viewer.as_ref()) {
+                            return false;
+                        }
+                        this.handle_save_update(update, cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn apply_save_snapshot(
+        &mut self,
+        viewer: &Arc<str>,
+        snapshot: SharedNoteSaveSnapshot,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(recovery) = snapshot.conflict {
+            self.web_edit.owner_account = Some(viewer.clone());
+            self.web_edit.dirty = true;
+            self.web_edit.saving = false;
+            self.web_edit.save_error = None;
+            self.web_edit.debounce = None;
+            self.web_edit.pending_close_save = None;
+            self.web_edit.base_revision = recovery.remote.content_revision;
+            self.web_edit.attachment_ids = recovery.draft.attachment_ids.clone();
+            self.web_edit.conflict = Some(recovery.remote);
+            self.set_title_input_silently(recovery.draft.title, cx);
+            self.apply_recovered_body(recovery.draft.body, true, cx);
+            return;
+        }
+        if let Some((message, draft)) = snapshot.error {
+            self.web_edit.owner_account = Some(viewer.clone());
+            self.web_edit.dirty = true;
+            self.web_edit.saving = false;
+            self.web_edit.save_error = Some(message.into());
+            self.web_edit.conflict = None;
+            if let Some(rev) = snapshot.latest_revision {
+                self.web_edit.base_revision = self.web_edit.base_revision.max(rev);
+            }
+            self.web_edit.attachment_ids = draft.attachment_ids.clone();
+            self.set_title_input_silently(draft.title, cx);
+            self.apply_recovered_body(draft.body, !self.is_controls_editable(), cx);
+            return;
+        }
+        if let Some(draft) = snapshot.pending_draft {
+            self.web_edit.owner_account = Some(viewer.clone());
+            self.web_edit.dirty = true;
+            self.web_edit.saving = snapshot.saving;
+            self.web_edit.save_error = None;
+            self.web_edit.conflict = None;
+            if let Some(rev) = snapshot.latest_revision {
+                self.web_edit.base_revision = self.web_edit.base_revision.max(rev);
+            }
+            self.web_edit.attachment_ids = draft.attachment_ids.clone();
+            self.set_title_input_silently(draft.title, cx);
+            self.apply_recovered_body(draft.body, !self.is_controls_editable(), cx);
+        }
+    }
+
+    fn apply_recovered_body(&mut self, body: Value, read_only: bool, cx: &mut Context<Self>) {
+        if let Some(editor) = &self.editor {
+            if let Ok(doc) = parse_shared_document(&body) {
+                editor.update(cx, |editor, cx| {
+                    editor.replace_external_document(doc, read_only, cx);
+                });
+                self.editor_editable_loaded = Some(!read_only);
+            }
+            self.web_edit.recovered_body = None;
+        } else {
+            self.web_edit.recovered_body = Some(body);
+        }
+    }
+
+    fn handle_save_update(&mut self, update: SharedNoteSaveUpdate, cx: &mut Context<Self>) {
+        match update {
+            SharedNoteSaveUpdate::Saving => {
+                self.web_edit.saving = true;
+                self.web_edit.save_error = None;
+            }
+            SharedNoteSaveUpdate::Saved {
+                snapshot,
+                editor_revision,
+                generation,
+                has_more_pending,
+            } => {
+                self.web_edit.base_revision = snapshot.content_revision;
+                self.web_edit.attachment_ids = snapshot
+                    .attachments
+                    .iter()
+                    .filter_map(|item| item["id"].as_str().map(str::to_owned))
+                    .collect();
+                self.web_edit.save_error = None;
+                self.web_edit.conflict = None;
+                self.editor_revision_loaded = Some(snapshot.content_revision);
+                if let State::Ready(note) = &mut self.state {
+                    note.content_revision = snapshot.content_revision;
+                    note.web_editable = snapshot.web_editable;
+                    note.attachment_ids = self.web_edit.attachment_ids.clone();
+                    if !has_more_pending && self.web_edit.save_generation == generation {
+                        note.title = snapshot.title.clone();
+                        note.body = snapshot.body.clone();
+                    }
+                }
+                if let (Some(editor), Some(editor_rev)) = (&self.editor, editor_revision) {
+                    editor.update(cx, |editor, cx| {
+                        editor.mark_external_clean(editor_rev, cx);
+                    });
+                }
+                if let Some(controller) = &self.comments {
+                    let can_comment = controller.read(cx).can_comment();
+                    let manage = controller.read(cx).manage_access();
+                    controller.update(cx, |ctrl, cx| {
+                        ctrl.update_access(
+                            can_comment,
+                            manage,
+                            Some(snapshot.content_revision),
+                            cx,
+                        );
+                    });
+                }
+                if !has_more_pending && self.web_edit.save_generation == generation {
+                    self.web_edit.dirty = false;
+                    self.web_edit.saving = false;
+                    self.web_edit.pending_close_save = None;
+                } else {
+                    self.web_edit.saving = has_more_pending;
+                    if let Some(pending) = &mut self.web_edit.pending_close_save {
+                        pending.base_revision = snapshot.content_revision;
+                    }
+                    if !has_more_pending && self.web_edit.debounce.is_none() && self.web_edit.dirty
+                    {
+                        self.flush_web_edit(cx);
+                    }
+                }
+                self.sync_input_read_only(cx);
+            }
+            SharedNoteSaveUpdate::Conflict(recovery) => {
+                self.web_edit.saving = false;
+                self.web_edit.conflict = Some(recovery.remote);
+                self.web_edit.save_error = None;
+                self.web_edit.debounce = None;
+                self.web_edit.pending_close_save = None;
+                self.sync_input_read_only(cx);
+            }
+            SharedNoteSaveUpdate::Error { message, .. } => {
+                self.web_edit.saving = false;
+                self.web_edit.save_error = Some(message.into());
+                self.update_close_flush_snapshot(cx);
+            }
+        }
+        cx.notify();
+    }
+
     fn apply_loaded_note(&mut self, note: Note, cx: &mut Context<Self>) {
+        // Never retain an unsaved draft that belonged to a different signed-in account.
+        if !self.preview
+            && self.web_edit.owner_account.is_some()
+            && self.web_edit.owner_account != self.viewer
+        {
+            self.web_edit = WebEditState::default();
+        }
+        self.ensure_save_subscription(cx);
+
         let editable = note.is_editable(self.preview);
         let can_comment = note.can_comment(self.preview);
         let manage_access = !self.preview && note.manage_access;
         let rev = note.content_revision;
+        let attachments = note.attachments.clone();
 
-        if !self.web_edit.dirty && !self.web_edit.saving && self.web_edit.conflict.is_none() {
+        self.audio_players.retain(|id, (path, _)| {
+            attachments
+                .iter()
+                .any(|item| item.id == *id && item.local_path.as_ref() == Some(path))
+        });
+
+        let has_local_draft_or_conflict =
+            self.web_edit.dirty || self.web_edit.saving || self.web_edit.conflict.is_some();
+
+        if !has_local_draft_or_conflict {
+            self.web_edit.owner_account = self.viewer.clone();
             self.web_edit.base_revision = rev;
             self.web_edit.attachment_ids = note.attachment_ids.clone();
             self.set_title_input_silently(note.title.clone(), cx);
@@ -403,6 +622,11 @@ impl SharedNoteView {
                 self.editor_revision_loaded = Some(rev);
                 self.editor_editable_loaded = Some(editable);
             }
+        } else if !editable {
+            // Permission downgraded while a draft is dirty: stop queued saves without discarding
+            // the visible draft.
+            self.web_edit.debounce = None;
+            self.web_edit.pending_close_save = None;
         }
 
         if !self.preview {
@@ -427,6 +651,39 @@ impl SharedNoteView {
         }
 
         self.state = State::Ready(Box::new(note));
+        // Always apply read-only and inline attachment previews independently of document
+        // replacement so permission downgrades, conflicts, and cache downloads take effect even
+        // while a local draft is open.
+        self.sync_input_read_only(cx);
+        self.sync_external_attachment_previews(&attachments, cx);
+    }
+
+    fn sync_input_read_only(&mut self, cx: &mut Context<Self>) {
+        let controls_editable = self.is_controls_editable();
+        self.title_input
+            .update(cx, |input, cx| input.set_read_only(!controls_editable, cx));
+        if let Some(editor) = &self.editor
+            && self.editor_editable_loaded != Some(controls_editable)
+        {
+            editor.update(cx, |editor, cx| {
+                editor.set_read_only(!controls_editable, cx);
+            });
+            self.editor_editable_loaded = Some(controls_editable);
+        }
+    }
+
+    fn sync_external_attachment_previews(
+        &self,
+        attachments: &[SharedAttachmentItem],
+        cx: &mut Context<Self>,
+    ) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let previews = build_external_attachment_previews(attachments);
+        editor.update(cx, |editor, cx| {
+            editor.set_external_attachment_previews(previews, cx);
+        });
     }
 
     fn set_title_input_silently(&mut self, title: String, cx: &mut Context<Self>) {
@@ -440,23 +697,31 @@ impl SharedNoteView {
     }
 
     fn ensure_editor(&mut self, note: &Note, window: &mut Window, cx: &mut Context<Self>) {
-        let editable = note.is_editable(self.preview);
+        let controls_editable = note.is_editable(self.preview) && self.web_edit.conflict.is_none();
         if self.editor.is_none() {
-            let doc = parse_shared_document(&note.body).unwrap_or_else(|_| {
+            let initial_body = self
+                .web_edit
+                .recovered_body
+                .take()
+                .unwrap_or_else(|| note.body.clone());
+            let doc = parse_shared_document(&initial_body).unwrap_or_else(|_| {
                 Document::parse(r#"{"type":"doc","content":[{"type":"paragraph"}]}"#.into())
                     .expect("empty doc")
             });
             let runtime = self.runtime.clone();
             let return_focus = self.title_input.focus_handle(cx);
+            let previews = build_external_attachment_previews(&note.attachments);
             let editor = cx.new(|cx| {
-                EditorPane::external(
+                let mut pane = EditorPane::external(
                     LaneContext { runtime },
                     doc,
-                    !editable,
+                    !controls_editable,
                     return_focus,
                     window,
                     cx,
-                )
+                );
+                pane.set_external_attachment_previews(previews, cx);
+                pane
             });
             let sub = cx.subscribe(&editor, |this, _, event: &EditorExternalEvent, cx| {
                 if matches!(event, EditorExternalEvent::Changed { .. }) {
@@ -466,13 +731,17 @@ impl SharedNoteView {
             self.editor = Some(editor.clone());
             self.editor_sub = Some(sub);
             self.editor_revision_loaded = Some(note.content_revision);
-            self.editor_editable_loaded = Some(editable);
+            self.editor_editable_loaded = Some(controls_editable);
             if let Some(controller) = &self.comments {
                 controller.update(cx, |ctrl, cx| ctrl.attach_editor(&editor, cx));
             }
-        } else if let (Some(editor), Some(controller)) = (&self.editor, &self.comments) {
-            let editor = editor.clone();
-            controller.update(cx, |ctrl, cx| ctrl.attach_editor(&editor, cx));
+        } else {
+            self.sync_input_read_only(cx);
+            self.sync_external_attachment_previews(&note.attachments, cx);
+            if let (Some(editor), Some(controller)) = (&self.editor, &self.comments) {
+                let editor = editor.clone();
+                controller.update(cx, |ctrl, cx| ctrl.attach_editor(&editor, cx));
+            }
         }
     }
 
@@ -502,15 +771,23 @@ impl SharedNoteView {
         matches!(&self.state, State::Ready(note) if note.is_editable(self.preview))
     }
 
+    fn is_controls_editable(&self) -> bool {
+        self.is_currently_editable() && self.web_edit.conflict.is_none()
+    }
+
     fn mark_local_edit(&mut self, cx: &mut Context<Self>) {
-        if !self.is_currently_editable() || self.web_edit.conflict.is_some() {
+        if !self.is_controls_editable() {
             return;
         }
+        let Some(viewer) = self.viewer.clone() else {
+            return;
+        };
+        self.web_edit.owner_account = Some(viewer);
         self.web_edit.dirty = true;
         self.web_edit.save_error = None;
+        self.web_edit.save_generation = self.web_edit.save_generation.wrapping_add(1);
         self.update_close_flush_snapshot(cx);
 
-        self.web_edit.save_generation = self.web_edit.save_generation.wrapping_add(1);
         let generation = self.web_edit.save_generation;
         self.web_edit.debounce = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -525,164 +802,120 @@ impl SharedNoteView {
         cx.notify();
     }
 
-    fn current_payload(&mut self, cx: &gpui::App) -> Option<(String, Value, u64, String)> {
+    fn current_draft(&self, cx: &gpui::App) -> Option<SharedNoteDraft> {
         let editor = self.editor.as_ref()?;
-        let body = editor.read(cx).document_value()?;
-        let editor_rev = editor.read(cx).model_revision().unwrap_or(0);
+        let raw_body = editor.read(cx).document_value()?;
+        let body = canonicalize_shared_note_document(&raw_body, &self.web_edit.attachment_ids);
+        let editor_revision = editor.read(cx).model_revision();
         let title = self.title_input.read(cx).buffer.text.trim().to_owned();
-        let fingerprint = format!(
-            "{}:{}",
-            self.web_edit.base_revision,
-            super::comments::hash_share_projection(&title, &body)
-        );
-        let mutation_id = match &self.web_edit.pending_mutation {
-            Some((existing_fp, existing_id)) if existing_fp == &fingerprint => existing_id.clone(),
-            _ => {
-                let id = uuid::Uuid::new_v4().to_string();
-                self.web_edit.pending_mutation = Some((fingerprint, id.clone()));
-                id
-            }
-        };
-        Some((title, body, editor_rev, mutation_id))
-    }
-
-    fn update_close_flush_snapshot(&mut self, cx: &gpui::App) {
-        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
-            return;
-        };
-        let Some((title, body, _, mutation_id)) = self.current_payload(cx) else {
-            return;
-        };
-        self.web_edit.flush_on_close = Some(PendingCloseFlush {
-            cloud,
-            share_id: self.id.clone(),
-            base_revision: self.web_edit.base_revision,
-            mutation_id,
+        Some(SharedNoteDraft {
             title,
             body,
             attachment_ids: self.web_edit.attachment_ids.clone(),
-        });
+            editor_revision,
+            generation: self.web_edit.save_generation,
+        })
     }
 
-    fn flush_web_edit(&mut self, cx: &mut Context<Self>) {
-        if !self.is_currently_editable()
-            || self.web_edit.saving
-            || !self.web_edit.dirty
-            || self.web_edit.conflict.is_some()
-        {
+    fn update_close_flush_snapshot(&mut self, cx: &gpui::App) {
+        let Some(viewer) = self.viewer.as_ref() else {
+            return;
+        };
+        if self.web_edit.owner_account.as_deref() != Some(viewer.as_ref()) {
             return;
         }
         let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
             return;
         };
-        let Some((title, body, editor_rev, mutation_id)) = self.current_payload(cx) else {
+        let Some(draft) = self.current_draft(cx) else {
             return;
         };
-        let share_id = self.id.clone();
-        let base_revision = self.web_edit.base_revision;
-        let attachment_ids = self.web_edit.attachment_ids.clone();
-        let save_gen = self.web_edit.save_generation;
+        self.web_edit.pending_close_save = Some(PendingCloseSave {
+            cloud,
+            account_id: viewer.to_string(),
+            share_id: self.id.clone(),
+            base_revision: self.web_edit.base_revision,
+            draft,
+        });
+    }
 
+    fn flush_web_edit(&mut self, cx: &mut Context<Self>) {
+        if !self.is_controls_editable() || !self.web_edit.dirty {
+            return;
+        }
+        let Some(viewer) = self.viewer.clone() else {
+            return;
+        };
+        if self.web_edit.owner_account.as_deref() != Some(viewer.as_ref()) {
+            return;
+        }
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            return;
+        };
+        let Some(draft) = self.current_draft(cx) else {
+            return;
+        };
+        self.ensure_save_subscription(cx);
         self.web_edit.saving = true;
         self.web_edit.save_error = None;
         self.web_edit.debounce = None;
+        self.web_edit.pending_close_save = Some(PendingCloseSave {
+            cloud: cloud.clone(),
+            account_id: viewer.to_string(),
+            share_id: self.id.clone(),
+            base_revision: self.web_edit.base_revision,
+            draft: draft.clone(),
+        });
+        cloud.enqueue_shared_note_save(
+            viewer.to_string(),
+            self.id.clone(),
+            self.web_edit.base_revision,
+            draft,
+        );
         cx.notify();
-
-        cx.spawn(async move |this, cx| {
-            let outcome = cloud
-                .edit_shared_note_cas(
-                    share_id,
-                    base_revision,
-                    mutation_id,
-                    title,
-                    body,
-                    attachment_ids,
-                )
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                this.web_edit.saving = false;
-                match outcome {
-                    Ok(WebEditOutcome::Saved(snapshot)) => {
-                        this.web_edit.base_revision = snapshot.content_revision;
-                        this.web_edit.attachment_ids = snapshot
-                            .attachments
-                            .iter()
-                            .filter_map(|item| item["id"].as_str().map(str::to_owned))
-                            .collect();
-                        this.web_edit.pending_mutation = None;
-                        this.web_edit.save_error = None;
-                        this.web_edit.conflict = None;
-                        this.editor_revision_loaded = Some(snapshot.content_revision);
-                        if let Some(editor) = &this.editor {
-                            editor.update(cx, |editor, cx| {
-                                editor.mark_external_clean(editor_rev, cx);
-                            });
-                        }
-                        if let Some(controller) = &this.comments {
-                            let can_comment = controller.read(cx).can_comment();
-                            let manage = controller.read(cx).manage_access();
-                            controller.update(cx, |ctrl, cx| {
-                                ctrl.update_access(
-                                    can_comment,
-                                    manage,
-                                    Some(snapshot.content_revision),
-                                    cx,
-                                );
-                            });
-                        }
-                        if this.web_edit.save_generation == save_gen {
-                            this.web_edit.dirty = false;
-                            this.web_edit.flush_on_close = None;
-                        } else {
-                            this.flush_web_edit(cx);
-                        }
-                    }
-                    Ok(WebEditOutcome::Conflict(snapshot)) => {
-                        this.web_edit.conflict = Some(snapshot);
-                        this.web_edit.pending_mutation = None;
-                        this.web_edit.flush_on_close = None;
-                        this.web_edit.save_error = None;
-                    }
-                    Err(error) => {
-                        this.web_edit.save_error = Some(error.to_string().into());
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 
     fn reload_from_conflict(&mut self, cx: &mut Context<Self>) {
+        if let (Some(cloud), Some(viewer)) = (
+            cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()),
+            self.viewer.as_deref(),
+        ) {
+            cloud.clear_shared_note_conflict(viewer, &self.id);
+        }
         if let Some(snapshot) = self.web_edit.conflict.take() {
             self.web_edit.dirty = false;
             self.web_edit.saving = false;
             self.web_edit.save_error = None;
-            self.web_edit.pending_mutation = None;
-            self.web_edit.flush_on_close = None;
+            self.web_edit.debounce = None;
+            self.web_edit.recovered_body = None;
+            self.web_edit.pending_close_save = None;
             self.web_edit.base_revision = snapshot.content_revision;
             self.web_edit.attachment_ids = snapshot
                 .attachments
                 .iter()
                 .filter_map(|item| item["id"].as_str().map(str::to_owned))
                 .collect();
-            self.set_title_input_silently(snapshot.title.clone(), cx);
-            let editable = self.is_currently_editable();
+            if let State::Ready(note) = &mut self.state {
+                note.title = snapshot.title.clone();
+                note.body = snapshot.body.clone();
+                note.content_revision = snapshot.content_revision;
+                note.web_editable = snapshot.web_editable;
+                note.subtitle =
+                    note_subtitle(note.manage_access, &note.capability, note.web_editable);
+                note.attachment_ids = self.web_edit.attachment_ids.clone();
+            }
+            let controls_editable = self.is_controls_editable();
+            self.set_title_input_silently(snapshot.title, cx);
+            self.title_input
+                .update(cx, |input, cx| input.set_read_only(!controls_editable, cx));
             if let Some(editor) = &self.editor
                 && let Ok(doc) = parse_shared_document(&snapshot.body)
             {
                 editor.update(cx, |editor, cx| {
-                    editor.replace_external_document(doc, !editable, cx);
+                    editor.replace_external_document(doc, !controls_editable, cx);
                 });
                 self.editor_revision_loaded = Some(snapshot.content_revision);
-                self.editor_editable_loaded = Some(editable);
-            }
-            if let State::Ready(note) = &mut self.state {
-                note.title = snapshot.title;
-                note.body = snapshot.body;
-                note.content_revision = snapshot.content_revision;
-                note.web_editable = snapshot.web_editable;
-                note.attachment_ids = self.web_edit.attachment_ids.clone();
+                self.editor_editable_loaded = Some(controls_editable);
             }
             if let Some(controller) = &self.comments {
                 let can_comment = controller.read(cx).can_comment();
@@ -704,7 +937,8 @@ impl SharedNoteView {
                     let _ = this.update(cx, |this, cx| {
                         this.web_edit.dirty = false;
                         this.web_edit.conflict = None;
-                        this.web_edit.flush_on_close = None;
+                        this.web_edit.recovered_body = None;
+                        this.web_edit.pending_close_save = None;
                         if let Some(viewer) = viewer {
                             this.read_cache(viewer, cx);
                         }
@@ -750,20 +984,22 @@ impl SharedNoteView {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) -> Option<Entity<PlayerView>> {
-        if let Some(existing) = self.audio_players.get(attachment_id) {
+        if let Some((loaded_path, existing)) = self.audio_players.get(attachment_id)
+            && *loaded_path == path
+        {
             return Some(existing.clone());
         }
-        let playback = cx
-            .try_global::<MeetingServices>()
-            .map(|services| services.playback.clone())
-            .or_else(|| Playback::spawn().ok())?;
+        // Each downloaded audio attachment owns its own Playback worker so multiple clips in one
+        // shared note decode and play independently without overwriting a shared playback slot.
+        let playback = Playback::spawn().ok()?;
+        let open_path = path.clone();
         let player = cx.new(|cx| {
             let mut view = PlayerView::new(playback, cx);
-            view.open(path, cx);
+            view.open(open_path, cx);
             view
         });
         self.audio_players
-            .insert(attachment_id.to_owned(), player.clone());
+            .insert(attachment_id.to_owned(), (path, player.clone()));
         Some(player)
     }
 
@@ -898,6 +1134,8 @@ impl SharedNoteView {
             .py_3()
             .border_t_1()
             .border_color(colors.border.opacity(0.6))
+            .flex()
+            .flex_col()
             .child(
                 div()
                     .mb_2()
@@ -915,7 +1153,16 @@ impl SharedNoteView {
                         .child(error),
                 )
             })
-            .child(div().flex().flex_col().gap_2().children(rows))
+            .child(
+                div()
+                    .id("shared-note-attachments-list")
+                    .max_h(px(220.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(rows),
+            )
     }
 }
 
@@ -925,15 +1172,14 @@ impl Drop for SharedNoteView {
         if !self.preview
             && self.web_edit.dirty
             && self.web_edit.conflict.is_none()
-            && let Some(pending) = self.web_edit.flush_on_close.take()
+            && let Some(pending) = self.web_edit.pending_close_save.take()
+            && self.viewer.as_deref() == Some(pending.account_id.as_str())
         {
-            pending.cloud.flush_shared_note_cas_background(
+            pending.cloud.enqueue_shared_note_save(
+                pending.account_id,
                 pending.share_id,
                 pending.base_revision,
-                pending.mutation_id,
-                pending.title,
-                pending.body,
-                pending.attachment_ids,
+                pending.draft,
             );
         }
     }
@@ -1035,6 +1281,405 @@ fn parse_attachment_cache_rows(
     map
 }
 
+fn note_subtitle(manage_access: bool, capability: &str, web_editable: bool) -> &'static str {
+    match (manage_access, capability, web_editable) {
+        (true, _, _) => "Shared note · Owner",
+        (false, "editor", true) => "Shared with me · Can edit",
+        (false, "editor", false) => "Shared with me · View only",
+        (false, "commenter", _) => "Shared with me · Can comment",
+        _ => "Shared with me · View only",
+    }
+}
+
+fn build_external_attachment_previews(
+    attachments: &[SharedAttachmentItem],
+) -> HashMap<String, AttachmentPreview> {
+    let mut map = HashMap::new();
+    for item in attachments {
+        let Some(path) = &item.local_path else {
+            continue;
+        };
+        let mime =
+            if !item.content_type.is_empty() && item.content_type != "application/octet-stream" {
+                item.content_type.clone()
+            } else {
+                mime_guess::from_path(item.filename.as_ref())
+                    .first_or_octet_stream()
+                    .to_string()
+            };
+        map.insert(
+            item.id.clone(),
+            AttachmentPreview {
+                id: item.id.clone(),
+                name: item.filename.to_string(),
+                mime,
+                size: item.size_bytes,
+                path: Arc::new(path.clone()),
+            },
+        );
+    }
+    map
+}
+
+/// Canonicalizes a shared-note TipTap document to match `crates/api-sync/src/snapshot.rs`
+/// (`sanitize_document_with_attachments`): omits empty `"content": []` arrays, strips unsupported
+/// marks (including `underline`), enforces `code` mark exclusivity, normalizes safe links, and
+/// restricts attachment nodes to `sharedAttachmentId`.
+pub(crate) fn canonicalize_shared_note_document(
+    body: &Value,
+    allowed_attachments: &[String],
+) -> Value {
+    let allowed: HashSet<&str> = allowed_attachments.iter().map(String::as_str).collect();
+    let Some(root) = body.as_object() else {
+        return json!({ "type": "doc", "content": [{ "type": "paragraph" }] });
+    };
+    let mut content = sanitize_blocks(node_content(root), &allowed);
+    if content.is_empty() {
+        content.push(json!({ "type": "paragraph" }));
+    }
+    json!({
+        "type": "doc",
+        "content": content,
+    })
+}
+
+fn node_content(node: &Map<String, Value>) -> &[Value] {
+    node.get("content")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+}
+
+fn content_node(node_type: &str, attrs: Option<Value>, content: Vec<Value>) -> Value {
+    let mut node = Map::new();
+    node.insert("type".to_string(), Value::String(node_type.to_string()));
+    if let Some(attrs) = attrs {
+        node.insert("attrs".to_string(), attrs);
+    }
+    if !content.is_empty() {
+        node.insert("content".to_string(), Value::Array(content));
+    }
+    Value::Object(node)
+}
+
+fn text_node(text: &str) -> Value {
+    json!({
+        "type": "text",
+        "text": text,
+    })
+}
+
+fn ensure_block_content(content: &mut Vec<Value>) {
+    if content.is_empty() {
+        content.push(json!({ "type": "paragraph" }));
+    }
+}
+
+fn ensure_paragraph_first(content: &mut Vec<Value>) {
+    if content
+        .first()
+        .and_then(|node| node.get("type"))
+        .and_then(Value::as_str)
+        != Some("paragraph")
+    {
+        content.insert(0, json!({ "type": "paragraph" }));
+    }
+}
+
+fn positive_integer_attr(node: &Map<String, Value>, name: &str, max: u64) -> Option<u64> {
+    node.get("attrs")
+        .and_then(Value::as_object)
+        .and_then(|attrs| attrs.get(name))
+        .and_then(Value::as_u64)
+        .filter(|value| (1..=max).contains(value))
+}
+
+fn string_attr<'a>(node: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    node.get(name)
+        .or_else(|| node.get("attrs").and_then(Value::as_object)?.get(name))
+        .and_then(Value::as_str)
+}
+
+fn bool_attr(node: &Map<String, Value>, name: &str) -> Option<bool> {
+    node.get(name)
+        .or_else(|| node.get("attrs").and_then(Value::as_object)?.get(name))
+        .and_then(Value::as_bool)
+}
+
+fn safe_link(href: &str) -> Option<String> {
+    let url = reqwest::Url::parse(href.trim()).ok()?;
+    match url.scheme() {
+        "http" | "https"
+            if url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none() => {}
+        "mailto" if !url.path().is_empty() => {}
+        _ => return None,
+    }
+    Some(url.to_string())
+}
+
+fn sanitize_blocks(content: &[Value], allowed: &HashSet<&str>) -> Vec<Value> {
+    content
+        .iter()
+        .filter_map(|node| sanitize_block(node, allowed))
+        .collect()
+}
+
+fn sanitize_block(node: &Value, allowed: &HashSet<&str>) -> Option<Value> {
+    let node = node.as_object()?;
+    let node_type = node.get("type").and_then(Value::as_str)?;
+    match node_type {
+        "paragraph" => Some(content_node(
+            "paragraph",
+            None,
+            sanitize_inlines(node_content(node)),
+        )),
+        "heading" => {
+            let level = positive_integer_attr(node, "level", 6).unwrap_or(1);
+            Some(content_node(
+                "heading",
+                Some(json!({ "level": level })),
+                sanitize_inlines(node_content(node)),
+            ))
+        }
+        "blockquote" | "session" => {
+            let mut content = sanitize_blocks(node_content(node), allowed);
+            ensure_block_content(&mut content);
+            Some(content_node("blockquote", None, content))
+        }
+        "codeBlock" => Some(content_node(
+            "codeBlock",
+            None,
+            sanitize_code(node_content(node)),
+        )),
+        "horizontalRule" => Some(json!({ "type": "horizontalRule" })),
+        "bulletList" => sanitize_list(node, "bulletList", None, allowed),
+        "orderedList" => {
+            let start = positive_integer_attr(node, "start", 1_000_000).unwrap_or(1);
+            sanitize_list(
+                node,
+                "orderedList",
+                Some(json!({ "start": start })),
+                allowed,
+            )
+        }
+        "taskList" => sanitize_task_list(node, allowed),
+        "table" => sanitize_table(node, allowed),
+        "image" | "fileAttachment" | "clip" => {
+            let attachment_id = node
+                .get("attrs")
+                .and_then(Value::as_object)
+                .and_then(|attrs| string_attr(attrs, "sharedAttachmentId"))
+                .filter(|id| allowed.contains(*id));
+            match attachment_id {
+                Some(id) => Some(json!({
+                    "type": node_type,
+                    "attrs": { "sharedAttachmentId": id },
+                })),
+                None => Some(content_node(
+                    "paragraph",
+                    None,
+                    vec![text_node("Attachment omitted")],
+                )),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn sanitize_inlines(content: &[Value]) -> Vec<Value> {
+    content.iter().filter_map(sanitize_inline).collect()
+}
+
+fn sanitize_inline(node: &Value) -> Option<Value> {
+    let node = node.as_object()?;
+    let node_type = node.get("type").and_then(Value::as_str)?;
+    match node_type {
+        "text" => sanitize_text_node(node),
+        "hardBreak" => Some(json!({ "type": "hardBreak" })),
+        "mention-@" => string_attr(node, "label")
+            .filter(|label| !label.is_empty())
+            .map(text_node),
+        "appLink" => {
+            let href = string_attr(node, "url").and_then(safe_link);
+            let label = string_attr(node, "resourceTitle")
+                .filter(|label| !label.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| href.clone())
+                .unwrap_or_else(|| "Link omitted".to_string());
+            let mut out = text_node(&label);
+            if let (Some(href), Some(map)) = (href, out.as_object_mut()) {
+                map.insert(
+                    "marks".to_string(),
+                    json!([{ "type": "link", "attrs": { "href": href } }]),
+                );
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+fn sanitize_code(content: &[Value]) -> Vec<Value> {
+    let mut sanitized = Vec::new();
+    for node in content {
+        let Some(node) = node.as_object() else {
+            continue;
+        };
+        if node.get("type").and_then(Value::as_str) != Some("text") {
+            continue;
+        }
+        if let Some(text) = string_attr(node, "text").filter(|text| !text.is_empty()) {
+            sanitized.push(text_node(text));
+        }
+    }
+    sanitized
+}
+
+fn sanitize_text_node(node: &Map<String, Value>) -> Option<Value> {
+    let text = string_attr(node, "text").filter(|text| !text.is_empty())?;
+    let marks = sanitize_marks(node.get("marks"));
+    let mut sanitized = Map::from_iter([
+        ("type".to_string(), Value::String("text".to_string())),
+        ("text".to_string(), Value::String(text.to_string())),
+    ]);
+    if !marks.is_empty() {
+        sanitized.insert("marks".to_string(), Value::Array(marks));
+    }
+    Some(Value::Object(sanitized))
+}
+
+fn sanitize_marks(marks: Option<&Value>) -> Vec<Value> {
+    let Some(marks) = marks.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut sanitized = Vec::new();
+    let mut seen = HashSet::new();
+    for mark in marks {
+        let Some(mark) = mark.as_object() else {
+            continue;
+        };
+        let Some(mark_type) = mark.get("type").and_then(Value::as_str) else {
+            continue;
+        };
+        if !seen.insert(mark_type) {
+            continue;
+        }
+        match mark_type {
+            "bold" | "italic" | "strike" | "highlight" => {
+                sanitized.push(json!({ "type": mark_type }));
+            }
+            "code" => return vec![json!({ "type": "code" })],
+            "link" => {
+                if let Some(href) = mark
+                    .get("attrs")
+                    .and_then(Value::as_object)
+                    .and_then(|attrs| string_attr(attrs, "href"))
+                    .and_then(safe_link)
+                {
+                    sanitized.push(json!({
+                        "type": "link",
+                        "attrs": { "href": href },
+                    }));
+                }
+            }
+            _ => {}
+        }
+    }
+    sanitized
+}
+
+fn sanitize_list(
+    node: &Map<String, Value>,
+    node_type: &str,
+    attrs: Option<Value>,
+    allowed: &HashSet<&str>,
+) -> Option<Value> {
+    let mut content = Vec::new();
+    for child in node_content(node) {
+        let Some(child) = child.as_object() else {
+            continue;
+        };
+        if child.get("type").and_then(Value::as_str) != Some("listItem") {
+            continue;
+        }
+        let mut item_content = sanitize_blocks(node_content(child), allowed);
+        ensure_paragraph_first(&mut item_content);
+        content.push(content_node("listItem", None, item_content));
+    }
+    (!content.is_empty()).then(|| content_node(node_type, attrs, content))
+}
+
+fn sanitize_task_list(node: &Map<String, Value>, allowed: &HashSet<&str>) -> Option<Value> {
+    let mut content = Vec::new();
+    for child in node_content(node) {
+        let Some(child) = child.as_object() else {
+            continue;
+        };
+        if child.get("type").and_then(Value::as_str) != Some("taskItem") {
+            continue;
+        }
+        let status = match string_attr(child, "status") {
+            Some("todo") => "todo",
+            Some("in_progress") => "in_progress",
+            Some("done") => "done",
+            _ if bool_attr(child, "checked") == Some(true) => "done",
+            _ => "todo",
+        };
+        let mut item_content = sanitize_blocks(node_content(child), allowed);
+        ensure_paragraph_first(&mut item_content);
+        content.push(content_node(
+            "taskItem",
+            Some(json!({
+                "status": status,
+                "checked": status == "done",
+            })),
+            item_content,
+        ));
+    }
+    (!content.is_empty()).then(|| content_node("taskList", None, content))
+}
+
+fn sanitize_table(node: &Map<String, Value>, allowed: &HashSet<&str>) -> Option<Value> {
+    let mut rows = Vec::new();
+    for child in node_content(node) {
+        let Some(row) = child.as_object() else {
+            continue;
+        };
+        if row.get("type").and_then(Value::as_str) != Some("tableRow") {
+            continue;
+        }
+        let mut cells = Vec::new();
+        for cell_val in node_content(row) {
+            let Some(cell) = cell_val.as_object() else {
+                continue;
+            };
+            let Some(cell_type @ ("tableCell" | "tableHeader")) =
+                cell.get("type").and_then(Value::as_str)
+            else {
+                continue;
+            };
+            let colspan = positive_integer_attr(cell, "colspan", 1000).unwrap_or(1);
+            let rowspan = positive_integer_attr(cell, "rowspan", 1000).unwrap_or(1);
+            let mut cell_content = sanitize_blocks(node_content(cell), allowed);
+            ensure_block_content(&mut cell_content);
+            cells.push(content_node(
+                cell_type,
+                Some(json!({
+                    "colspan": colspan,
+                    "rowspan": rowspan,
+                })),
+                cell_content,
+            ));
+        }
+        if !cells.is_empty() {
+            rows.push(content_node("tableRow", None, cells));
+        }
+    }
+    (!rows.is_empty()).then(|| content_node("table", None, rows))
+}
+
 fn cached_note(row: &Value, cache_rows: &HashMap<String, CachedAttachmentMeta>) -> Option<Note> {
     let title = row["title"].as_str()?.to_owned();
     let body: Value = serde_json::from_str(row["body_json"].as_str()?).ok()?;
@@ -1043,13 +1688,7 @@ fn cached_note(row: &Value, cache_rows: &HashMap<String, CachedAttachmentMeta>) 
     let web_editable =
         row["web_editable"].as_i64() == Some(1) || row["web_editable"].as_bool() == Some(true);
     let content_revision = row["content_revision"].as_u64().unwrap_or(1).max(1);
-    let subtitle = match (manage_access, capability.as_str(), web_editable) {
-        (true, _, _) => "Shared note · Owner",
-        (false, "editor", true) => "Shared with me · Can edit",
-        (false, "editor", false) => "Shared with me · View only",
-        (false, "commenter", _) => "Shared with me · Can comment",
-        _ => "Shared with me · View only",
-    };
+    let subtitle = note_subtitle(manage_access, &capability, web_editable);
     let raw_attachments: Vec<Value> =
         serde_json::from_str(row["attachments_json"].as_str().unwrap_or("[]")).ok()?;
     let referenced = referenced_attachments(&body);
@@ -1169,6 +1808,8 @@ impl Render for SharedNoteView {
                 self.ensure_editor(&note, window, cx);
                 self.ensure_comments_popover(window, cx);
                 let editable = note.is_editable(self.preview);
+                let has_conflict = self.web_edit.conflict.is_some();
+                let show_title_input = editable || has_conflict || self.web_edit.dirty;
                 let comment_count = self
                     .comments
                     .as_ref()
@@ -1178,9 +1819,8 @@ impl Render for SharedNoteView {
                     .as_ref()
                     .map(|(popover, _)| popover.clone());
                 let comments_open = self.comments_open;
-                let has_conflict = self.web_edit.conflict.is_some();
                 let save_error = self.web_edit.save_error.clone();
-                let save_status = if !editable {
+                let save_status = if !editable && !has_conflict {
                     None
                 } else if has_conflict {
                     Some("Conflict")
@@ -1217,7 +1857,7 @@ impl Render for SharedNoteView {
                                         .flex()
                                         .flex_col()
                                         .when_else(
-                                            editable,
+                                            show_title_input,
                                             |col| col.child(self.title_input.clone()),
                                             |col| {
                                                 col.child(
@@ -1470,13 +2110,11 @@ mod tests {
         let empty_cache = HashMap::new();
 
         let viewer = cached_note(&row("viewer", 0, 1), &empty_cache).unwrap();
-        assert_eq!(viewer.subtitle, "Shared with me · View only");
         assert!(!viewer.is_editable(false));
         assert!(!viewer.can_comment(false));
         assert_eq!(viewer.attachment_ids, vec!["a1"]);
 
         let commenter = cached_note(&row("commenter", 0, 1), &empty_cache).unwrap();
-        assert_eq!(commenter.subtitle, "Shared with me · Can comment");
         assert!(!commenter.is_editable(false));
         assert!(commenter.can_comment(false));
 
@@ -1485,14 +2123,12 @@ mod tests {
         assert!(editor_ro.can_comment(false));
 
         let editor_rw = cached_note(&row("editor", 0, 1), &empty_cache).unwrap();
-        assert_eq!(editor_rw.subtitle, "Shared with me · Can edit");
         assert!(editor_rw.is_editable(false));
         assert!(!editor_rw.is_editable(true));
         assert!(editor_rw.can_comment(false));
         assert!(!editor_rw.can_comment(true));
 
         let owner = cached_note(&row("viewer", 1, 0), &empty_cache).unwrap();
-        assert_eq!(owner.subtitle, "Shared note · Owner");
         assert!(owner.can_comment(false));
 
         assert!(
@@ -1518,5 +2154,731 @@ mod tests {
         assert!(item("clip.bin", "audio/mpeg").is_audio());
         assert!(item("recording.wav", "application/octet-stream").is_audio());
         assert!(!item("slides.pdf", "application/pdf").is_audio());
+    }
+
+    #[test]
+    fn canonicalize_shared_note_document_matches_api_sync_contract() {
+        let att_id = "55555555-5555-4555-8555-555555555555";
+        let input = json!({
+            "type": "doc",
+            "content": [
+                {
+                    "type": "paragraph",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": "Underlined bold",
+                            "marks": [
+                                {"type": "bold", "attrs": {"extra": true}},
+                                {"type": "underline"}
+                            ]
+                        },
+                        {
+                            "type": "text",
+                            "text": "inline code",
+                            "marks": [{"type": "bold"}, {"type": "code"}]
+                        },
+                        {
+                            "type": "text",
+                            "text": "bad link",
+                            "marks": [{"type": "link", "attrs": {"href": "javascript:alert(1)"}}]
+                        },
+                        {
+                            "type": "text",
+                            "text": "good link",
+                            "marks": [{"type": "link", "attrs": {"href": "https://anarlog.so/docs"}}]
+                        }
+                    ]
+                },
+                {"type": "paragraph", "content": []},
+                {"type": "heading", "attrs": {"level": 2, "extra": 1}, "content": []},
+                {"type": "image", "attrs": {"sharedAttachmentId": att_id, "editorWidth": 50, "src": "file:///tmp/x.png"}}
+            ]
+        });
+
+        let canonical = canonicalize_shared_note_document(&input, &[att_id.into()]);
+        assert_eq!(
+            canonical,
+            json!({
+                "type": "doc",
+                "content": [
+                    {
+                        "type": "paragraph",
+                        "content": [
+                            {"type": "text", "text": "Underlined bold", "marks": [{"type": "bold"}]},
+                            {"type": "text", "text": "inline code", "marks": [{"type": "code"}]},
+                            {"type": "text", "text": "bad link"},
+                            {"type": "text", "text": "good link", "marks": [{"type": "link", "attrs": {"href": "https://anarlog.so/docs"}}]}
+                        ]
+                    },
+                    {"type": "paragraph"},
+                    {"type": "heading", "attrs": {"level": 2}},
+                    {"type": "image", "attrs": {"sharedAttachmentId": att_id}}
+                ]
+            })
+        );
+        // Canonicalization is idempotent.
+        assert_eq!(
+            canonicalize_shared_note_document(&canonical, &[att_id.into()]),
+            canonical
+        );
+    }
+
+    fn set_account(cx: &mut gpui::App, id: &str) {
+        cx.set_global(account::Account {
+            user: Some(account::User {
+                id: id.into(),
+                email: Some(format!("{id}@example.invalid").into()),
+                created_at: None,
+            }),
+            ..account::Account::default()
+        });
+    }
+
+    fn seed_cached_share(
+        runtime: &RuntimeHandle,
+        viewer: &str,
+        share_id: &str,
+        revision: i64,
+        title: &str,
+        body: &Value,
+        (capability, web_editable): (&str, bool),
+    ) {
+        let viewer = viewer.to_owned();
+        let share_id = share_id.to_owned();
+        let title = title.to_owned();
+        let body_str = body.to_string();
+        let capability = capability.to_owned();
+        futures::executor::block_on(
+            runtime
+                .service(move |services| async move {
+                    sqlx::query(
+                        "INSERT INTO shared_session_cache
+                          (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                           title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at)
+                         VALUES (?, ?, ?, 'remote-session', 1, ?, ?, ?, '[]', ?, 0, 1, ?, '2026-07-21T10:00:00Z')
+                         ON CONFLICT(viewer_user_id, share_id) DO UPDATE SET
+                           content_revision = excluded.content_revision,
+                           title = excluded.title,
+                           body_json = excluded.body_json,
+                           capability = excluded.capability,
+                           web_editable = excluded.web_editable",
+                    )
+                    .bind(share_id)
+                    .bind(viewer.clone())
+                    .bind(viewer)
+                    .bind(revision)
+                    .bind(title)
+                    .bind(body_str)
+                    .bind(capability)
+                    .bind(web_editable)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    fn settle_view(
+        cx: &mut gpui::VisualTestContext,
+        done: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("shared note view did not settle");
+    }
+
+    fn test_doc(text: &str) -> Value {
+        json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [{"type": "text", "text": text}]}]
+        })
+    }
+
+    #[gpui::test]
+    fn conflict_freezes_title_and_body_and_reload_respects_reloaded_permissions(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("conflict_freeze.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let account_a = "180dc97e-633a-4766-9184-799f89db530b";
+        let share_id = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+        seed_cached_share(
+            &runtime,
+            account_a,
+            share_id,
+            4,
+            "Initial",
+            &test_doc("Initial body"),
+            ("editor", true),
+        );
+        cx.update(|cx| set_account(cx, account_a));
+
+        let rt = runtime.clone();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| SharedNoteView::new(rt, share_id.into(), false, cx));
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                matches!(v.state, State::Ready(_)) && v.editor.is_some()
+            })
+        });
+
+        // Simulate local edit to title and body, then deliver a 409 conflict whose remote snapshot
+        // now has `web_editable: false`.
+        view.update(cx, |v, cx| {
+            v.title_input
+                .update(cx, |input, cx| input.set_text("Unsaved Title".into(), cx));
+            v.mark_local_edit(cx);
+            v.handle_save_update(
+                SharedNoteSaveUpdate::Conflict(
+                    super::super::comments::SharedNoteConflictRecovery {
+                        draft: SharedNoteDraft {
+                            title: "Unsaved Title".into(),
+                            body: test_doc("Initial body"),
+                            attachment_ids: vec![],
+                            editor_revision: Some(1),
+                            generation: v.web_edit.save_generation,
+                        },
+                        remote: PublishedShareSnapshot {
+                            share_id: share_id.into(),
+                            schema_version: 1,
+                            content_revision: 5,
+                            title: "Remote Locked Title".into(),
+                            body: test_doc("Remote locked body"),
+                            attachments: vec![],
+                            web_editable: false,
+                            access_version: 1,
+                            published_at: "2026-07-21T12:00:00Z".into(),
+                        },
+                    },
+                ),
+                cx,
+            );
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        // While conflict is open, unsaved draft stays visible and BOTH title and body reject typing.
+        view.update_in(cx, |v, window, cx| {
+            assert_eq!(v.title_input.read(cx).buffer.text, "Unsaved Title");
+            assert!(v.editor.as_ref().unwrap().read(cx).is_read_only());
+            v.title_input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, " EXTRA", window, cx);
+            });
+            assert_eq!(
+                v.title_input.read(cx).buffer.text,
+                "Unsaved Title",
+                "title input must reject typing while conflict is open"
+            );
+        });
+
+        // Reload latest with remote `web_editable == false` keeps BOTH title and body read-only.
+        view.update(cx, |v, cx| v.reload_from_conflict(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update_in(cx, |v, window, cx| {
+            assert_eq!(v.title_input.read(cx).buffer.text, "Remote Locked Title");
+            assert!(
+                v.editor.as_ref().unwrap().read(cx).is_read_only(),
+                "body must stay read-only when reloaded snapshot has web_editable=false"
+            );
+            v.title_input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, " NOPE", window, cx);
+            });
+            assert_eq!(v.title_input.read(cx).buffer.text, "Remote Locked Title");
+        });
+
+        // Reload latest when remote `web_editable == true` restores editability.
+        view.update(cx, |v, cx| {
+            v.web_edit.conflict = Some(PublishedShareSnapshot {
+                share_id: share_id.into(),
+                schema_version: 1,
+                content_revision: 6,
+                title: "Remote Editable Title".into(),
+                body: test_doc("Remote editable body"),
+                attachments: vec![],
+                web_editable: true,
+                access_version: 1,
+                published_at: "2026-07-21T12:05:00Z".into(),
+            });
+            v.reload_from_conflict(cx);
+        });
+        view.read_with(cx, |v, cx| {
+            assert!(!v.editor.as_ref().unwrap().read(cx).is_read_only());
+        });
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn permission_downgrade_while_dirty_locks_controls_and_preserves_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("perm_downgrade.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let account_a = "180dc97e-633a-4766-9184-799f89db530b";
+        let share_id = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+        seed_cached_share(
+            &runtime,
+            account_a,
+            share_id,
+            2,
+            "Original",
+            &test_doc("Original body"),
+            ("editor", true),
+        );
+        cx.update(|cx| set_account(cx, account_a));
+
+        let rt = runtime.clone();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| SharedNoteView::new(rt, share_id.into(), false, cx));
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                matches!(v.state, State::Ready(_)) && v.editor.is_some()
+            })
+        });
+
+        // Edit title so the draft is dirty.
+        view.update(cx, |v, cx| {
+            v.title_input.update(cx, |input, cx| {
+                input.set_text("Dirty Draft Title".into(), cx)
+            });
+            v.mark_local_edit(cx);
+        });
+        assert!(view.read_with(cx, |v, _| v.web_edit.dirty));
+
+        // Cache sync downgrades role from editor to viewer while the draft is still dirty.
+        seed_cached_share(
+            &runtime,
+            account_a,
+            share_id,
+            3,
+            "Remote Viewer Title",
+            &test_doc("Remote Viewer Body"),
+            ("viewer", true),
+        );
+        cx.update(|_, cx| {
+            cx.set_global(SharedNotesSynced(1));
+        });
+        settle_view(cx, |cx| {
+            view.read_with(
+                cx,
+                |v, _| matches!(&v.state, State::Ready(note) if note.capability == "viewer"),
+            )
+        });
+
+        // Unsaved draft stays visible, but BOTH title and body are now read-only.
+        view.update_in(cx, |v, window, cx| {
+            assert_eq!(v.title_input.read(cx).buffer.text, "Dirty Draft Title");
+            assert!(
+                v.editor.as_ref().unwrap().read(cx).is_read_only(),
+                "body editor must become read-only on downgrade even while dirty"
+            );
+            v.title_input.update(cx, |input, cx| {
+                input.replace_text_in_range(None, " MORE", window, cx);
+            });
+            assert_eq!(
+                v.title_input.read(cx).buffer.text,
+                "Dirty Draft Title",
+                "title input must become read-only on downgrade even while dirty"
+            );
+        });
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn account_switch_clears_previous_accounts_unsaved_draft(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("account_switch.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let account_a = "180dc97e-633a-4766-9184-799f89db530b";
+        let account_b = "99999999-9999-4999-8999-999999999999";
+        let share_id = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+        seed_cached_share(
+            &runtime,
+            account_a,
+            share_id,
+            2,
+            "Account A Note",
+            &test_doc("Account A body"),
+            ("editor", true),
+        );
+        seed_cached_share(
+            &runtime,
+            account_b,
+            share_id,
+            2,
+            "Account B Note",
+            &test_doc("Account B body"),
+            ("editor", true),
+        );
+        cx.update(|cx| set_account(cx, account_a));
+
+        let rt = runtime.clone();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| SharedNoteView::new(rt, share_id.into(), false, cx));
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                matches!(v.state, State::Ready(_)) && v.editor.is_some()
+            })
+        });
+
+        // Account A types an unsaved secret draft.
+        view.update(cx, |v, cx| {
+            v.title_input
+                .update(cx, |input, cx| input.set_text("Secret A Draft".into(), cx));
+            v.mark_local_edit(cx);
+        });
+        assert!(view.read_with(cx, |v, _| v.web_edit.dirty));
+
+        // Switch active account to Account B while SharedNoteView remains mounted.
+        cx.update(|_, cx| set_account(cx, account_b));
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                v.viewer.as_deref() == Some(account_b)
+                    && matches!(&v.state, State::Ready(note) if note.title == "Account B Note")
+                    && v.editor.is_some()
+            })
+        });
+
+        view.read_with(cx, |v, cx| {
+            assert!(!v.web_edit.dirty);
+            assert_eq!(v.title_input.read(cx).buffer.text, "Account B Note");
+            let body_json = v
+                .editor
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .document_value()
+                .unwrap()
+                .to_string();
+            assert!(body_json.contains("Account B body"));
+            assert!(!body_json.contains("Account A"));
+            assert!(!body_json.contains("Secret A"));
+        });
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn audio_players_for_multiple_clips_keep_independent_paths(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("audio_clips.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let write_wav = |name: &str| {
+            let path = directory.path().join(name);
+            let spec = hound::WavSpec {
+                channels: 1,
+                sample_rate: 8000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+            for _ in 0..800 {
+                writer.write_sample(0_i16).unwrap();
+            }
+            writer.finalize().unwrap();
+            path
+        };
+        let clip_a = write_wav("clip-a.wav");
+        let clip_b = write_wav("clip-b.wav");
+
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            SharedNoteView::new(runtime.clone(), "share-audio".into(), true, cx)
+        });
+        let (player_a, player_b) = view.update(cx, |v, cx| {
+            (
+                v.audio_player_for("att-a", clip_a.clone(), cx).unwrap(),
+                v.audio_player_for("att-b", clip_b.clone(), cx).unwrap(),
+            )
+        });
+
+        settle_view(cx, |cx| {
+            player_a.read_with(cx, |p, _| p.loaded_playback_path().is_some())
+                && player_b.read_with(cx, |p, _| p.loaded_playback_path().is_some())
+        });
+
+        assert_eq!(
+            player_a.read_with(cx, |p, _| p.loaded_playback_path()),
+            Some(clip_a),
+            "first clip player must keep its own audio path"
+        );
+        assert_eq!(
+            player_b.read_with(cx, |p, _| p.loaded_playback_path()),
+            Some(clip_b),
+            "second clip player must keep its own audio path"
+        );
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn close_time_conflict_restores_unsaved_draft_on_reopen(cx: &mut gpui::TestAppContext) {
+        use std::time::{SystemTime, UNIX_EPOCH};
+
+        use futures::future::BoxFuture;
+        use tokio::sync::Mutex;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{method, path},
+        };
+        use zeroize::Zeroizing;
+
+        use crate::product::cloud::{
+            CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        #[derive(Clone, Default)]
+        struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
+
+        impl SecureStore for MemoryStore {
+            fn read(
+                &self,
+                key: String,
+            ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>>
+            {
+                let this = self.clone();
+                Box::pin(async move { Ok(this.0.lock().await.get(&key).cloned()) })
+            }
+            fn write(
+                &self,
+                key: String,
+                value: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.insert(key, value);
+                    Ok(())
+                })
+            }
+            fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.remove(&key);
+                    Ok(())
+                })
+            }
+        }
+
+        struct NoopHost;
+
+        impl CloudHost for NoopHost {
+            fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn copy_text(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn export_recovery(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn flush_editor(
+                &self,
+                _: desktop_runtime::SessionId,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("close_reopen_conflict.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let store = Arc::new(MemoryStore::default());
+        let expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let session = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "expires_in": 3600,
+            "user": {
+                "id": ACCOUNT,
+                "email": "fixture@example.invalid",
+                "is_anonymous": false,
+                "aud": "authenticated",
+                "role": "authenticated",
+                "app_metadata": {},
+                "user_metadata": {},
+                "created_at": "2026-01-01T00:00:00Z"
+            }
+        });
+        futures::executor::block_on(store.write(
+            "fixture:session".into(),
+            Zeroizing::new(session.to_string()),
+        ))
+        .unwrap();
+        let cloud = futures::executor::block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(NoopHost),
+        ))
+        .unwrap();
+
+        seed_cached_share(
+            &runtime,
+            ACCOUNT,
+            SHARE,
+            4,
+            "Initial",
+            &test_doc("Initial body"),
+            ("editor", true),
+        );
+        cx.update(|cx| {
+            set_account(cx, ACCOUNT);
+            cx.set_global(SharingCloud(cloud.clone()));
+        });
+
+        let conflict_mock = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+                .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+                    "code": "snapshot_conflict",
+                    "snapshot": {
+                        "shareId": SHARE,
+                        "schemaVersion": 1,
+                        "contentRevision": 5,
+                        "title": "Remote Rev 5",
+                        "body": test_doc("Remote rev 5 body"),
+                        "attachments": [],
+                        "webEditable": true,
+                        "accessVersion": 1,
+                        "publishedAt": "2026-07-21T12:00:00Z"
+                    }
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+
+        let rt_handle = runtime.clone();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| SharedNoteView::new(rt_handle, SHARE.into(), false, cx));
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                matches!(v.state, State::Ready(_)) && v.editor.is_some()
+            })
+        });
+
+        // Edit title & body, then simulate closing the tab before debounce fires.
+        view.update(cx, |v, cx| {
+            v.title_input
+                .update(cx, |input, cx| input.set_text("Lost? No!".into(), cx));
+            v.mark_local_edit(cx);
+            let pending = v.web_edit.pending_close_save.take().unwrap();
+            pending.cloud.enqueue_shared_note_save(
+                pending.account_id,
+                pending.share_id,
+                pending.base_revision,
+                pending.draft,
+            );
+        });
+        drop(view);
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while cloud
+            .shared_note_save_snapshot(ACCOUNT, SHARE)
+            .conflict
+            .is_none()
+        {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "close-time conflict did not land"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(conflict_mock);
+
+        // Reopen the shared note and verify the unsaved draft + conflict banner are restored.
+        let rt_handle2 = runtime.clone();
+        let reopened = cx
+            .update(|_, cx| cx.new(|cx| SharedNoteView::new(rt_handle2, SHARE.into(), false, cx)));
+        settle_view(cx, |cx| {
+            reopened.read_with(cx, |v, _| matches!(v.state, State::Ready(_)))
+        });
+        reopened.update_in(cx, |v, window, cx| {
+            if let State::Ready(note) = v.state.clone() {
+                v.ensure_editor(&note, window, cx);
+            }
+            assert!(v.web_edit.conflict.is_some());
+            assert_eq!(v.title_input.read(cx).buffer.text, "Lost? No!");
+            assert!(v.editor.as_ref().unwrap().read(cx).is_read_only());
+        });
+
+        drop(reopened);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

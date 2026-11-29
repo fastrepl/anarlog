@@ -119,7 +119,6 @@ pub struct NoteView {
     comments_open: bool,
     comments_popover: Option<(Entity<CommentsPopover>, Subscription)>,
     share_lookup_cancel: CancellationToken,
-    auto_publish_task: Option<Task<()>>,
     /// Summary generations by session; they outlive switching notes, as shipping's tasks do.
     jobs: HashMap<SessionId, summary::SummaryJob>,
     job_poll: Option<Task<()>>,
@@ -213,6 +212,7 @@ struct Details {
     memo: (String, String),
     event_ended: bool,
     has_transcript: bool,
+    published_summary_id: Option<DocumentId>,
     summaries: Vec<DocumentSnapshot>,
     /// Each visible summary's stored title and template, for its tab.
     summary_meta: HashMap<Arc<str>, (Arc<str>, Arc<str>)>,
@@ -522,7 +522,6 @@ impl NoteView {
             comments_open: false,
             comments_popover: None,
             share_lookup_cancel: CancellationToken::new(),
-            auto_publish_task: None,
             jobs: HashMap::new(),
             job_poll: None,
             model: None,
@@ -622,36 +621,38 @@ impl NoteView {
         self.comments_popover = Some((popover, sub));
     }
 
+    fn clear_share_comments(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, _, controller, _)) = self.share_comments.take() {
+            controller.update(cx, |ctrl, cx| ctrl.detach_editor(cx));
+        }
+        self.comments_open = false;
+        self.comments_popover = None;
+    }
+
     fn attach_share_comments_to_summary(&mut self, cx: &mut Context<Self>) {
         let Some((_, _, controller, _)) = &self.share_comments else {
             return;
         };
-        let primary_summary_id = self
+        let editor = self
             .details
-            .summaries
-            .first()
-            .map(|summary| summary.id.clone());
-        let editor = primary_summary_id
-            .and_then(|id| self.summary_editors.get(&id))
-            .or_else(|| self.summary_editors.values().next())
+            .published_summary_id
+            .as_ref()
+            .and_then(|id| self.summary_editors.get(id))
             .map(|summary| summary.editor.clone());
-        if let Some(editor) = editor {
-            controller.update(cx, |ctrl, cx| ctrl.attach_editor(&editor, cx));
+        match editor {
+            Some(editor) => controller.update(cx, |ctrl, cx| ctrl.attach_editor(&editor, cx)),
+            None => controller.update(cx, |ctrl, cx| ctrl.detach_editor(cx)),
         }
     }
 
     fn load_active_share(&mut self, cx: &mut Context<Self>) {
         self.share_lookup_cancel.cancel();
         let Some(session_id) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
-            self.share_comments = None;
-            self.comments_open = false;
-            self.comments_popover = None;
+            self.clear_share_comments(cx);
             return;
         };
         let Some(viewer) = account::current(cx).user.map(|u| u.id) else {
-            self.share_comments = None;
-            self.comments_open = false;
-            self.comments_popover = None;
+            self.clear_share_comments(cx);
             return;
         };
         let cached_managed = sharing::managed(&session_id, cx).map(|m| m.share_id.to_string());
@@ -709,6 +710,7 @@ impl NoteView {
                             });
                         }
                     } else {
+                        this.clear_share_comments(cx);
                         let controller = cx.new(|cx| {
                             CommentsController::new(
                                 share_id.clone(),
@@ -731,46 +733,57 @@ impl NoteView {
                     this.attach_share_comments_to_summary(cx);
 
                     if let Some(row) = row
-                        && let Some(base_rev) = row["web_edit_base_content_revision"].as_u64()
-                        && let Some(base_title) = row["web_edit_base_title"].as_str()
-                        && let Some(base_body) = row["web_edit_base_body_json"]
-                            .as_str()
-                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
                         && let Some(body) = row["body_json"]
                             .as_str()
                             .and_then(|s| serde_json::from_str::<Value>(s).ok())
                         && let Some(cloud) = cx.try_global::<SharingCloud>().map(|c| c.0.clone())
                     {
-                        let attachments = row["attachments_json"]
-                            .as_str()
-                            .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
-                            .unwrap_or_default();
-                        let input = ManagedShareSnapshotInput {
-                            share_id: row["share_id"].as_str().unwrap_or_default().to_owned(),
-                            session_id: session_id.0.to_string(),
-                            workspace_id: row["workspace_id"]
+                        let web_edit_base = if row["web_edit_base_content_revision"].is_null() {
+                            Some(None)
+                        } else if let Some(base_rev) =
+                            row["web_edit_base_content_revision"].as_u64()
+                            && let Some(base_title) = row["web_edit_base_title"].as_str()
+                            && let Some(base_body) = row["web_edit_base_body_json"]
                                 .as_str()
-                                .unwrap_or_default()
-                                .to_owned(),
-                            content_revision: row["content_revision"].as_u64().unwrap_or(1).max(1),
-                            title: row["title"].as_str().unwrap_or_default().to_owned(),
-                            body,
-                            attachments,
-                            web_edit_base: Some(WebEditBase {
+                                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        {
+                            Some(Some(WebEditBase {
                                 content_revision: base_rev,
                                 title: base_title.to_owned(),
                                 body: base_body,
-                            }),
+                            }))
+                        } else {
+                            None
                         };
-                        cx.spawn(async move |_, _| {
-                            let _ = cloud.reconcile_managed_share_snapshot(input).await;
-                        })
-                        .detach();
+                        if let Some(web_edit_base) = web_edit_base {
+                            let attachments = row["attachments_json"]
+                                .as_str()
+                                .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+                                .unwrap_or_default();
+                            let input = ManagedShareSnapshotInput {
+                                share_id: row["share_id"].as_str().unwrap_or_default().to_owned(),
+                                session_id: session_id.0.to_string(),
+                                workspace_id: row["workspace_id"]
+                                    .as_str()
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                content_revision: row["content_revision"]
+                                    .as_u64()
+                                    .unwrap_or(1)
+                                    .max(1),
+                                title: row["title"].as_str().unwrap_or_default().to_owned(),
+                                body,
+                                attachments,
+                                web_edit_base,
+                            };
+                            cx.spawn(async move |_, _| {
+                                let _ = cloud.reconcile_managed_share_snapshot(input).await;
+                            })
+                            .detach();
+                        }
                     }
                 } else {
-                    this.share_comments = None;
-                    this.comments_open = false;
-                    this.comments_popover = None;
+                    this.clear_share_comments(cx);
                 }
                 cx.notify();
             });
@@ -778,19 +791,11 @@ impl NoteView {
         .detach();
     }
 
-    fn schedule_owner_auto_publish(&mut self, session_id: SessionId, cx: &mut Context<Self>) {
-        if self.share_comments.is_none() {
-            return;
-        }
+    fn schedule_owner_auto_publish(&self, session_id: SessionId, cx: &mut Context<Self>) {
         let Some(cloud) = cx.try_global::<SharingCloud>().map(|c| c.0.clone()) else {
             return;
         };
-        self.auto_publish_task = Some(cx.spawn(async move |_, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(1000))
-                .await;
-            let _ = cloud.publish_managed_share_if_changed(session_id).await;
-        }));
+        cloud.schedule_managed_share_auto_publish(session_id, Duration::from_millis(1000));
     }
 
     pub fn has_unsaved_title(&self, cx: &gpui::App) -> bool {
@@ -949,7 +954,6 @@ impl NoteView {
         self.share_comments = None;
         self.comments_open = false;
         self.comments_popover = None;
-        self.auto_publish_task = None;
     }
 
     fn restore_title(&mut self, cx: &mut Context<Self>) {
@@ -1193,6 +1197,7 @@ impl NoteView {
                             this.message = format!("Note details unavailable: {error}");
                         } else if let Some(row) = rows.first() {
                             this.apply_details(row);
+                            this.attach_share_comments_to_summary(cx);
                         }
                         cx.notify();
                     })
@@ -1212,6 +1217,10 @@ impl NoteView {
             .as_str()
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
+        let published_summary_id = summaries
+            .first()
+            .and_then(|row| row["id"].as_str())
+            .map(|id| DocumentId(id.into()));
         // A deleted summary's editor has nothing left to show or save.
         self.summary_editors.retain(|id, _| {
             summaries
@@ -1268,6 +1277,7 @@ impl NoteView {
                 .is_some_and(|ended| ended <= chrono::Utc::now()),
             has_transcript: row["has_transcript"].as_i64().unwrap_or(0) != 0
                 || row["has_transcript"].as_bool().unwrap_or(false),
+            published_summary_id,
             summaries: summaries
                 .into_iter()
                 .filter(|row| {
@@ -1532,11 +1542,13 @@ impl NoteView {
                 this.busy = false;
                 match result {
                     Ok(session) => {
+                        let session_id = session.summary.id.clone();
                         this.current = Some(Arc::new(session));
                         cx.emit(NoteEvent::TitleUpdated(
                             this.current.as_ref().unwrap().clone(),
                         ));
                         this.message.clear();
+                        this.schedule_owner_auto_publish(session_id, cx);
                         if std::mem::take(&mut this.rename_pending) {
                             this.rename(cx);
                         }
@@ -4039,5 +4051,349 @@ mod tests {
             updated_at: "t".into(),
         };
         assert!(snapshot_has_content(&populated_md));
+    }
+
+    #[gpui::test]
+    fn anchored_comments_attach_only_to_published_primary_summary_and_detach_on_change(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Shared Sync", &["first", "second"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+
+        // Open the secondary summary tab so its editor exists, then drop the primary summary
+        // editor from the map to simulate only the secondary summary being open when share
+        // comments attach.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+        });
+        let second_id = DocumentId("second".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&second_id))
+        });
+
+        // Install an active share comments controller for this note while ONLY `second` is open.
+        note.update(cx, |note, cx| {
+            note.summary_editors.remove(&DocumentId("first".into()));
+            let controller = cx.new(|cx| {
+                CommentsController::new(
+                    "73d1e15a-9117-4260-8c78-5081a0c5012e".into(),
+                    true,
+                    true,
+                    Some(1),
+                    cx,
+                )
+            });
+            let sub = cx.subscribe(&controller, |_, _, _: &CommentsEvent, _| {});
+            note.share_comments = Some((
+                session.clone(),
+                "73d1e15a-9117-4260-8c78-5081a0c5012e".into(),
+                controller,
+                sub,
+            ));
+            note.attach_share_comments_to_summary(cx);
+        });
+
+        // Having ONLY the secondary summary open must NOT attach comments to it.
+        let second = summary_editor(&note, "second", cx);
+        assert!(
+            !second.read_with(cx, |e, _| e.can_comment()),
+            "secondary summary must not receive anchored comment controls"
+        );
+
+        // Opening the primary published summary attaches comments to it, leaving secondary detached.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("first".into()), cx);
+        });
+        let first_id = DocumentId("first".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&first_id))
+        });
+        let first = summary_editor(&note, "first", cx);
+        assert!(first.read_with(cx, |e, _| e.can_comment()));
+        assert!(!second.read_with(cx, |e, _| e.can_comment()));
+
+        // When the primary summary is soft-deleted, comments detach from it and move to the new
+        // published primary summary (`second`).
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'first'",
+            vec![],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.details
+                    .published_summary_id
+                    .as_ref()
+                    .map(|d| d.0.as_ref())
+                    == Some("second")
+            })
+        });
+        assert!(
+            !first.read_with(cx, |e, _| e.can_comment()),
+            "removed primary summary must be detached from share comments"
+        );
+        assert!(
+            second.read_with(cx, |e, _| e.can_comment()),
+            "new published primary summary must receive share comments"
+        );
+    }
+
+    #[gpui::test]
+    fn standalone_title_rename_schedules_auto_publish_without_comments_lookup_and_survives_note_switch(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{
+            collections::HashMap,
+            sync::Arc,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        use futures::future::BoxFuture;
+        use tokio::sync::Mutex;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_partial_json, method, path},
+        };
+        use zeroize::Zeroizing;
+
+        use crate::product::cloud::{
+            CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        #[derive(Clone, Default)]
+        struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
+
+        impl SecureStore for MemoryStore {
+            fn read(
+                &self,
+                key: String,
+            ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>>
+            {
+                let this = self.clone();
+                Box::pin(async move { Ok(this.0.lock().await.get(&key).cloned()) })
+            }
+            fn write(
+                &self,
+                key: String,
+                value: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.insert(key, value);
+                    Ok(())
+                })
+            }
+            fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.remove(&key);
+                    Ok(())
+                })
+            }
+        }
+
+        struct NoopHost;
+
+        impl CloudHost for NoopHost {
+            fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn copy_text(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn export_recovery(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn flush_editor(
+                &self,
+                _: SessionId,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let (fixture, cx) = summary_fixture(cx, "Initial Title", &["summary"]);
+        let note = fixture.note.clone();
+        let runtime = fixture.runtime.clone();
+        let session_a = fixture.open.summary.id.clone();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let store = Arc::new(MemoryStore::default());
+        let expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let session = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "expires_in": 3600,
+            "user": {
+                "id": ACCOUNT,
+                "email": "fixture@example.invalid",
+                "is_anonymous": false,
+                "aud": "authenticated",
+                "role": "authenticated",
+                "app_metadata": {},
+                "user_metadata": {},
+                "created_at": "2026-01-01T00:00:00Z"
+            }
+        });
+        futures::executor::block_on(store.write(
+            "fixture:session".into(),
+            Zeroizing::new(session.to_string()),
+        ))
+        .unwrap();
+        let cloud = futures::executor::block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(NoopHost),
+        ))
+        .unwrap();
+        cx.update(|_, cx| cx.set_global(SharingCloud(cloud)));
+
+        // Seed owner workspace, managed share cache, and clean sync state at rev 1.
+        let body_raw = stored_body(&runtime, "summary");
+        let body_val: Value = serde_json::from_str(&body_raw).unwrap();
+        let baseline_hash =
+            crate::product::sharing::comments::hash_share_projection("Initial Title", &body_val);
+        execute(
+            &runtime,
+            "INSERT OR IGNORE INTO workspaces (id, owner_user_id) VALUES (?, ?)",
+            vec![json!(ACCOUNT), json!(ACCOUNT)],
+        );
+        execute(
+            &runtime,
+            "UPDATE sessions SET workspace_id = ?, owner_user_id = ? WHERE id = ?",
+            vec![json!(ACCOUNT), json!(ACCOUNT), json!(session_a.0.as_ref())],
+        );
+        execute(
+            &runtime,
+            "INSERT INTO shared_session_cache
+              (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+               title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at)
+             VALUES (?, ?, ?, ?, 1, 1, 'Initial Title', ?, '[]', 'editor', 1, 1, 1, '2026-07-21T10:00:00Z')",
+            vec![
+                json!(SHARE),
+                json!(ACCOUNT),
+                json!(ACCOUNT),
+                json!(session_a.0.as_ref()),
+                json!(body_raw),
+            ],
+        );
+        execute(
+            &runtime,
+            "INSERT INTO session_share_sync_state
+               (viewer_user_id, share_id, session_id, acknowledged_content_revision, baseline_source_hash, status, updated_at)
+             VALUES (?, ?, ?, 1, ?, 'clean', '2026-07-21T10:00:00Z')",
+            vec![
+                json!(ACCOUNT),
+                json!(SHARE),
+                json!(session_a.0.as_ref()),
+                json!(baseline_hash),
+            ],
+        );
+
+        let publish_mock = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+                .and(body_partial_json(json!({
+                    "title": "Renamed Shared Title"
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE,
+                    "schemaVersion": 1,
+                    "contentRevision": 2,
+                    "title": "Renamed Shared Title",
+                    "body": body_val,
+                    "attachments": [],
+                    "webEditable": true,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-07-21T12:00:00Z"
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+
+        // NoteView has `share_comments == None` (simulating save/rename before lookup completes).
+        assert!(note.read_with(cx, |n, _| n.share_comments.is_none()));
+
+        // Perform a standalone title rename, wait for rename RPC to commit, then immediately
+        // switch to a second note within the 1-second auto-publish debounce window.
+        note.update(cx, |n, cx| {
+            n.title
+                .update(cx, |t, cx| t.set_text("Renamed Shared Title".into(), cx));
+            n.rename(cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |n, _| {
+                n.current
+                    .as_ref()
+                    .is_some_and(|s| s.summary.title.as_ref() == "Renamed Shared Title")
+            })
+        });
+
+        let other = futures::executor::block_on(
+            runtime.create_note("Other Note".into()).unwrap().receive(),
+        )
+        .unwrap();
+        note.update(cx, |n, cx| n.open(other.summary.id.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |n, _| n.session_id() == Some(&other.summary.id))
+        });
+
+        // Wait for the out-of-view 1-second debounced auto-publish to complete.
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        loop {
+            let rev: i64 = futures::executor::block_on(
+                runtime
+                    .service(|services| async move {
+                        Ok(sqlx::query_scalar(
+                            "SELECT content_revision FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
+                        )
+                        .bind(ACCOUNT)
+                        .bind(SHARE)
+                        .fetch_one(services.db.pool())
+                        .await
+                        .unwrap())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            if rev == 2 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "standalone rename auto-publish did not survive switching notes"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        drop(publish_mock);
     }
 }

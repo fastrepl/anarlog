@@ -285,6 +285,7 @@ impl EditorPane {
         let list = ListState::new(list_count, ListAlignment::Top, px(400.));
         let mut model = EditorModel::new(document);
         model.read_only = read_only;
+        model.allow_underline = false;
         let init = EditorInit {
             session_id: SessionId("external-shared-note".into()),
             document: DocumentSnapshot {
@@ -1437,6 +1438,53 @@ impl EditorPane {
         self.backend
     }
 
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    pub(super) fn supports_mark(&self, kind: &str) -> bool {
+        self.backend != EditorBackend::External || kind != "underline"
+    }
+
+    pub fn set_external_attachment_previews(
+        &mut self,
+        previews: HashMap<String, super::AttachmentPreview>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.backend != EditorBackend::External {
+            return;
+        }
+        let next: HashMap<String, Result<super::AttachmentPreview, String>> = previews
+            .into_iter()
+            .map(|(id, preview)| (id, Ok(preview)))
+            .collect();
+        if self.attachment_previews.len() == next.len()
+            && next.iter().all(|(id, next_val)| {
+                matches!(
+                    (self.attachment_previews.get(id), next_val),
+                    (Some(Ok(cur)), Ok(nxt))
+                        if cur.id == nxt.id
+                            && cur.name == nxt.name
+                            && cur.mime == nxt.mime
+                            && cur.size == nxt.size
+                            && cur.path == nxt.path
+                )
+            })
+        {
+            return;
+        }
+        self.attachment_previews = next;
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn attachment_preview_path(&self, id: &str) -> Option<&std::path::Path> {
+        self.attachment_previews
+            .get(id)
+            .and_then(|res| res.as_ref().ok())
+            .map(|preview| preview.path.as_ref().as_path())
+    }
+
     pub fn document_value(&self) -> Option<serde_json::Value> {
         self.model.as_ref().map(|model| model.document.root.value())
     }
@@ -1459,6 +1507,7 @@ impl EditorPane {
         let list_count = document.root.children.render_blocks();
         let mut model = EditorModel::new(document);
         model.read_only = read_only;
+        model.allow_underline = false;
         self.list_count = list_count;
         self.list.reset(self.list_rows());
         self.model = Some(model);
@@ -1620,6 +1669,12 @@ impl EditorPane {
         };
         if let Some(model) = &mut self.model {
             model.read_only = self.read_only;
+        }
+        if self.backend == EditorBackend::External {
+            self.placeholder = (!self.read_only).then(|| "Start writing...".into());
+        }
+        if self.read_only {
+            self.spell_menu = None;
         }
         cx.notify();
     }
@@ -2172,7 +2227,9 @@ impl EditorPane {
                     _ => resize.width,
                 },
             );
-        let controls = !self.read_only && (hovered || selected || draft.is_some());
+        let controls = !self.read_only
+            && self.backend != EditorBackend::External
+            && (hovered || selected || draft.is_some());
         let percent = image_width(node);
         let a11y_label = image_accessible_label(node);
         let drag_label: SharedString = a11y_label.clone().into();
@@ -4065,6 +4122,7 @@ impl Render for EditorPane {
                     let can_comment_selection =
                         self.can_comment && self.capture_selection_comment_anchor().is_some();
                     let read_only = self.read_only;
+                    let supports_underline = self.supports_mark("underline");
                     view.child(gpui::deferred(
                         div()
                             .id("format-toolbar")
@@ -4095,6 +4153,9 @@ impl Render for EditorPane {
                                         ("highlight", "editor/HighlighterIcon.svg", "Highlight"),
                                     ]
                                     .into_iter()
+                                    .filter(move |(kind, _, _)| {
+                                        supports_underline || *kind != "underline"
+                                    })
                                     .map(
                                         |(kind, icon, label)| {
                                             let on = active(kind);
