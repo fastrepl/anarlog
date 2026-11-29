@@ -28,7 +28,6 @@ jobs:
           scripts/pr-description.test.mjs
           scripts/release-version.test.mjs
           scripts/notarize-dmg.test.mjs
-          scripts/changelog-bundle.test.mjs
           scripts/changelog-baseline.test.mjs
           scripts/verify-release-candidate.test.mjs
           scripts/desktop-release-provenance.test.mjs
@@ -36,9 +35,8 @@ jobs:
           scripts/security-dependencies.test.mjs
           scripts/publish-anarlog-skill.test.mjs
           scripts/repack-linux-appimage.test.mjs
-          scripts/verify-linux-audio-qa-run.test.mjs
-          scripts/verify-linux-audio-qa-evidence.test.mjs
           scripts/update-apt-repository.test.mjs
           scripts/verify-apt-repository.test.mjs
           scripts/update-aur-pkgbuild.test.mjs
-          apps/desktop-gpui/parity/defaults.test.mjs
+          apps/desktop-gpui/packaging/prepare-meeting-helpers.test.mjs
+      - run: python3 -m unittest discover -s apps/desktop-gpui/packaging

@@ -9,7 +9,7 @@
 
 - Pool creation, SQLite hook installation, and open policy belong in `db-core` / `db-change`.
 - One-shot SQL execution belongs in `db-execute`.
-- Tauri channels, UniFFI listeners, and React hooks belong in transport or app layers.
+- Desktop runtime watchers, UniFFI listeners, and React hooks belong in transport or app layers.
 
 ## Hard Rules
 

@@ -16,42 +16,13 @@ tasks:
 
   stat: btop -f anarlog -u 500 --preset 1
 
-  clean-plugins:
-    cmds:
-      - find plugins -mindepth 1 -maxdepth 1 -type d ! -exec test -f {}/Cargo.toml \; -exec rm -rf {} \;
-
   diff:
     vars:
       DIFF_FROM: "desktop_v0.0.79"
       DIFF_TO: "desktop_v0.0.80"
-      PATHS: "apps/desktop/src-tauri plugins crates"
+      PATHS: "apps/desktop-gpui crates"
     cmds:
       - git diff {{.DIFF_FROM}} {{.DIFF_TO}} -- {{.PATHS}} | diff2html -i stdin
-
-  jsonschema:
-    cmds:
-      - |
-          jsonschema validate ./plugins/db/seed/schema.json ./plugins/db/seed/onboarding.json
-          jsonschema validate ./plugins/db/seed/schema.json ./plugins/db/seed/dev.json
-
-  i18n:
-    cmds:
-      - |
-          pnpm -F desktop lingui:extract |
-          awk -F '│' '($2 ~ /[^ ]/ && $3 ~ /[0-9-]/) {
-            gsub(/^ *| *$/, "", $2);
-            gsub(/[^0-9-]/, "", $3);
-            gsub(/^ *| *$/, "", $4);
-            printf "{\"language\":\"%s\",\"total\":%d,\"missing\":%d}\n",
-              $2,
-              ($3 == "-" ? 0: $3),
-              ($4 == "-" ? 0: $4)
-          }'
-
-  stt:
-    cmds:
-      - chmod +x ./apps/desktop/src-tauri/resources/stt-aarch64-apple-darwin
-      - chmod +x ./apps/desktop/src-tauri/resources/passthrough-aarch64-apple-darwin
 
   db:
     env:

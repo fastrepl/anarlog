@@ -5,7 +5,7 @@ pub const STABLE_IDENTIFIER: &str = "com.hyprnote.stable";
 /// Stable's identifier before the rename; its secrets live in stable's keychain service.
 pub const LEGACY_STABLE_IDENTIFIER: &str = "com.hyprnote.Hyprnote";
 
-/// The shipping app's release channels, as configured in `apps/desktop/src-tauri/tauri.conf*.json`.
+/// The shipping app's release channels, as configured in `apps/desktop-gpui/packaging/config/desktop.conf*.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
     Dev,
@@ -87,22 +87,22 @@ impl Channel {
 mod tests {
     use super::*;
 
-    fn tauri_config(channel: Channel) -> serde_json::Value {
+    fn desktop_config(channel: Channel) -> serde_json::Value {
         let file = match channel {
-            Channel::Dev => "tauri.conf.json".to_string(),
-            channel => format!("tauri.conf.{}.json", channel.name()),
+            Channel::Dev => "desktop.conf.json".to_string(),
+            channel => format!("desktop.conf.{}.json", channel.name()),
         };
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../apps/desktop/src-tauri")
+            .join("../../apps/desktop-gpui/packaging/config")
             .join(file);
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
     }
 
     #[test]
-    fn channels_match_the_shipping_tauri_configs() {
+    fn channels_match_the_shipping_desktop_configs() {
         for channel in Channel::ALL {
-            let config = tauri_config(channel);
-            let schemes: Vec<&str> = config["plugins"]["deep-link"]["desktop"]["schemes"]
+            let config = desktop_config(channel);
+            let schemes: Vec<&str> = config["deepLink"]["schemes"]
                 .as_array()
                 .unwrap()
                 .iter()

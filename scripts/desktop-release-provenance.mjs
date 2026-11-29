@@ -768,14 +768,16 @@ export async function verifyGpuiArtifacts({
   version,
   candidateSha,
   workflowRunId,
+  desktopConfigPath,
   tauriConfigPath,
   includeLinux = true,
   includeWindows = true,
   artifactFilter = null,
   planOutput = null,
 }) {
+  const configPath = desktopConfigPath ?? tauriConfigPath;
   invariant(artifactDir, "Missing GPUI artifact directory");
-  invariant(tauriConfigPath, "Missing Tauri config path");
+  invariant(configPath, "Missing desktop config path");
   invariant(
     manifest?.schemaVersion === 1,
     "Unsupported GPUI provenance manifest schema",
@@ -883,11 +885,12 @@ export async function verifyGpuiArtifacts({
     diskEntry.sha256 = actual.sha256;
   }
 
-  const tauriConfig = await readJson(tauriConfigPath);
-  const pubkeyBase64 = tauriConfig?.plugins?.updater?.pubkey;
+  const desktopConfig = await readJson(configPath);
+  const pubkeyBase64 =
+    desktopConfig?.updater?.pubkey ?? desktopConfig?.plugins?.updater?.pubkey;
   invariant(
     typeof pubkeyBase64 === "string" && pubkeyBase64.trim().length > 0,
-    "Tauri config is missing plugins.updater.pubkey",
+    "Desktop config is missing updater.pubkey",
   );
 
   const selectedArtifacts = selectedGpuiArtifactNames({
@@ -1156,7 +1159,8 @@ async function main() {
       version: args.version,
       candidateSha: args["candidate-sha"],
       workflowRunId: args["run-id"],
-      tauriConfigPath: args["tauri-config"],
+      desktopConfigPath:
+        args["desktop-config"] ?? args.config ?? args["tauri-config"],
       includeLinux: normalizeBoolean(
         args["include-linux"] ?? "true",
         "include-linux",

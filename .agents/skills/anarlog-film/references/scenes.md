@@ -81,7 +81,7 @@ routes.forEach((r, i) => r.classList.toggle("on", pick?.[1] === i));
 wires.forEach((w, i) => w.setAttribute("class", pick?.[1] === i ? "wire ok" : "wire"));
 ```
 
-The active row also gets a yellow sweep behind its label. Only list providers the settings UI actually offers (`apps/desktop/src/settings/ai/`).
+The active row also gets a yellow sweep behind its label. Only list providers the settings UI actually offers (`apps/desktop-gpui/src/product/providers.rs`).
 
 ## managed_settings.json policy lock (local zone)
 

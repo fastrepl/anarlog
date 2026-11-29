@@ -32,9 +32,6 @@ from pathlib import Path
 PACKAGING = Path(__file__).resolve().parent
 CONFIG_DIR = PACKAGING / "config"
 REPO = PACKAGING.parents[2]
-# Temporary Wave 3A transition fallback while desktop_cd_gpui.yaml and `cargo xtask prepare-binaries`
-# still stage sidecars under apps/desktop/src-tauri/. Wave 3B switches CD to stage in PACKAGING.
-LEGACY_SIDECAR_DIR = REPO / "apps/desktop/src-tauri"
 MEETING_HELPERS_DIR = REPO / "target/meeting-helpers"
 
 APP_STORE_IDENTIFIER = "com.hyprnote.desktop"
@@ -340,7 +337,7 @@ def resolve_meeting_helpers(
 
 
 def default_sidecar_dirs():
-    return [PACKAGING, LEGACY_SIDECAR_DIR]
+    return [PACKAGING]
 
 
 def resolve_sidecar(sidecar, target, exe, search_dirs=None):
@@ -360,12 +357,9 @@ def resolve_macos_file(src_rel, binary_path, packaging_dir=PACKAGING):
     if direct.exists():
         return direct
     if Path(src_rel).name == "mlx.metallib":
-        for candidate in (
-            Path(binary_path).resolve().parent / "mlx.metallib",
-            LEGACY_SIDECAR_DIR / "resources/mlx.metallib",
-        ):
-            if candidate.is_file():
-                return candidate
+        candidate = Path(binary_path).resolve().parent / "mlx.metallib"
+        if candidate.is_file():
+            return candidate
     return None
 
 
@@ -392,8 +386,7 @@ def patch_bundle_type_marker(binary_path: Path, bundle_kind: str) -> bool:
 
 
 def sign_updater_artifact(artifact_path: Path, env=None) -> Path:
-    """Creates `<artifact>.sig` using `UPDATER_SIGNER`, `updater-core`'s `sign-updater-artifact`,
-    or the interim `tauri signer` fallback until PR #8329 merges."""
+    """Creates `<artifact>.sig` using `UPDATER_SIGNER` or `updater-core`'s `sign-updater-artifact`."""
     run_env = dict(os.environ if env is None else env)
     sig_path = artifact_path.with_name(artifact_path.name + ".sig")
     sig_path.unlink(missing_ok=True)
@@ -404,7 +397,7 @@ def sign_updater_artifact(artifact_path: Path, env=None) -> Path:
         subprocess.run(
             [*command, str(artifact_path)], cwd=REPO, env=run_env, check=True
         )
-    elif (REPO / "crates/updater-core/src/bin/sign-updater-artifact.rs").is_file():
+    else:
         subprocess.run(
             [
                 "cargo",
@@ -417,14 +410,6 @@ def sign_updater_artifact(artifact_path: Path, env=None) -> Path:
                 "--",
                 str(artifact_path),
             ],
-            cwd=REPO,
-            env=run_env,
-            check=True,
-        )
-    else:
-        pnpm = shutil.which("pnpm") or "pnpm"
-        subprocess.run(
-            [pnpm, "-F", "desktop", "tauri", "signer", "sign", str(artifact_path)],
             cwd=REPO,
             env=run_env,
             check=True,

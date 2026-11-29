@@ -15,9 +15,8 @@ You need:
 
 - Node.js 22 or later
 - pnpm 11.1.1
-- Rust 1.94.0
+- Rust (`rust-toolchain.toml` for the root workspace and `apps/desktop-gpui/rust-toolchain.toml` for the desktop app)
 - [process-compose](https://f1bonacc1.github.io/process-compose/installation/) 1.122.0 or later (`brew install process-compose` on macOS)
-- The [Tauri v2 system dependencies](https://v2.tauri.app/start/prerequisites/)
 - On Apple Silicon Macs, Xcode with its Metal Toolchain component. The Command Line Tools alone cannot compile the MLX shader library used by Soniqo local transcription. Xcode 26 and later install the component separately with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -downloadComponent MetalToolchain`; Xcode does not need to be selected with `xcode-select`.
 
 On Debian or Ubuntu, install the supported toolchains and system packages with:
@@ -37,14 +36,14 @@ The desktop app and website start without secrets for local-first workflows.
 ## Run the apps
 
 ```bash
-# Tauri desktop app
+# GPUI desktop app
 pnpm dev:desktop
 
 # Website
 pnpm dev:web
 ```
 
-Process Compose manages the processes and logs. It runs the shared UI build through Turbo before starting either app. The existing `pnpm exec turbo dev:desktop` and `pnpm exec turbo dev:web` commands also work.
+Process Compose manages the processes and logs, and runs the shared UI build through Turbo before starting the website. The existing `pnpm exec turbo dev:desktop` and `pnpm exec turbo dev:web` commands also work.
 
 On macOS, install and select the full Xcode application, including its Metal
 toolchain (`xcodebuild -downloadComponent MetalToolchain`). Command Line Tools
@@ -68,7 +67,7 @@ Provider credentials and service-specific configuration are not required for `pn
 
 Use the Process Compose TUI to view logs or restart individual processes. Logs are also written under `.process-compose/<target>/`, with rotation; set `PC_LOG_DIR` to override that directory. The launcher disables the TUI automatically without a terminal, or you can set `PC_DISABLE_TUI=1`.
 
-The control ports are 18080 for `pnpm dev`, 18081 for desktop, 18082 for web, and 18083 for API. Set `PC_PORT_NUM` to override a control port; app ports remain 1422 (desktop Vite), 3000 (web), and 3001 (API). Stop other apps using those app ports before starting the same services here.
+The control ports are 18080 for `pnpm dev`, 18081 for desktop, 18082 for web, and 18083 for API. Set `PC_PORT_NUM` to override a control port; app ports remain 3000 (web) and 3001 (API). Stop other apps using those app ports before starting the same services here.
 
 ```bash
 # Validate configuration without starting apps
@@ -90,7 +89,7 @@ Cloud project. Existing connections with broader scopes must be reauthorized.
 
 To test hosted transcription and summaries while keeping Drive requests local,
 set `VITE_API_URL=http://localhost:3001` and
-`VITE_AI_API_URL=https://api.anarlog.so` in `apps/desktop/.env`, then restart the
+`VITE_AI_API_URL=https://api.anarlog.so` in `apps/desktop-gpui/.env`, then restart the
 desktop dev process. This requires an account and Pro entitlement accepted by
 the hosted service. The local API can remain `ANARLOG_SERVICE=core`. Omitting
 `VITE_AI_API_URL` keeps AI requests on `VITE_API_URL`. Explicit provider base URL
@@ -125,21 +124,20 @@ build that exposes the action.
 
 ## Find the right code
 
-| Path             | Scope                                                   |
-| ---------------- | ------------------------------------------------------- |
-| `apps/desktop`   | React desktop UI and Tauri application                  |
-| `apps/web`       | Marketing site, account portal, and shared-note pages   |
-| `apps/api`       | Hosted API routes                                       |
-| `apps/cli`       | CLI and MCP server                                      |
-| `apps/mobile`    | Expo mobile client                                      |
-| `plugins/*`      | Tauri plugin boundaries                                 |
-| `crates/*`       | Rust libraries and services                             |
-| `packages/*`     | Shared TypeScript packages                              |
-| `crates/db-app`  | SQLite schema and migrations                            |
-| `supabase`       | Hosted database schema, functions, and tests            |
-| `skills/anarlog` | Published CLI and MCP agent skill                       |
-| `enterprise`     | Commercially licensed capture and deployment components |
-| `docs`           | Mintlify product and reference documentation            |
+| Path                | Scope                                                   |
+| ------------------- | ------------------------------------------------------- |
+| `apps/desktop-gpui` | Native Rust desktop app built on GPUI                   |
+| `apps/web`          | Marketing site, account portal, and shared-note pages   |
+| `apps/api`          | Hosted API routes                                       |
+| `apps/cli`          | CLI and MCP server                                      |
+| `apps/mobile`       | Expo mobile client                                      |
+| `crates/*`          | Rust libraries and services                             |
+| `packages/*`        | Shared TypeScript packages                              |
+| `crates/db-app`     | SQLite schema and migrations                            |
+| `supabase`          | Hosted database schema, functions, and tests            |
+| `skills/anarlog`    | Published CLI and MCP agent skill                       |
+| `enterprise`        | Commercially licensed capture and deployment components |
+| `docs`              | Mintlify product and reference documentation            |
 
 Sessions are the core data entity. Notes, transcripts, and summaries are all backed by sessions. ProseMirror documents use the TipTap JSON dialect.
 
@@ -157,17 +155,18 @@ On Linux, the full format check cannot run the macOS-only Swift formatter. Run a
 Run checks for every package you changed. Common commands include:
 
 ```bash
-# Desktop TypeScript
-pnpm -F desktop typecheck
-pnpm -F desktop test
-pnpm exec oxlint --quiet --format=github apps/desktop/src/
+# Desktop (run from apps/desktop-gpui)
+cargo fmt --check
+cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
 
-# Changes spanning TypeScript packages
+# TypeScript lint and typecheck
+pnpm exec oxlint --quiet --format=github apps/web/src/ apps/mobile/src/ packages/
 pnpm -r typecheck
 
-# Rust
-cargo check
-cargo test -p <affected-package>
+# Root Rust workspace
+cargo check --locked
+cargo test --locked -p <affected-package>
 ```
 
 For documentation changes:

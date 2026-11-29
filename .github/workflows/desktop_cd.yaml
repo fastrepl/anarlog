@@ -1,4 +1,6 @@
-# https://docs.crabnebula.dev/cloud/ci/tauri-v2-workflow/
+# Builds, signs, notarizes, and verifies the GPUI desktop packages across macOS, Linux, and
+# Windows, recording an immutable provenance manifest as a workflow artifact. Packages stay on the
+# workflow run; publication to CrabNebula happens separately in desktop_publish.yaml.
 on:
   workflow_dispatch:
     inputs:
@@ -15,7 +17,7 @@ on:
         type: string
         default: ""
       include_linux:
-        description: "Build and include Linux beta artifacts"
+        description: "Build and include Linux artifacts"
         type: boolean
         default: true
       include_windows:
@@ -27,13 +29,6 @@ on:
         required: false
         type: string
         default: ""
-      app:
-        description: "Desktop app to build; gpui keeps its packages on the run"
-        type: choice
-        default: tauri
-        options:
-          - tauri
-          - gpui
 
   workflow_call:
     inputs:
@@ -53,20 +48,17 @@ on:
       version:
         type: string
         default: ""
-      app:
-        type: string
-        default: tauri
 
-# GPUI runs never touch CrabNebula, so they stay out of the stable release group.
+permissions:
+  contents: read
+
 concurrency:
-  group: ${{ inputs.app != 'gpui' && inputs.channel == 'stable' && 'desktop-stable-release' || format('{0}-{1}-{2}{3}', github.workflow, github.ref, inputs.channel, inputs.app == 'gpui' && '-gpui' || '') }}
+  group: ${{ format('{0}-{1}-{2}', github.workflow, github.ref, inputs.channel) }}
   cancel-in-progress: ${{ inputs.channel != 'stable' }}
+
 env:
-  CN_APPLICATION: "fastrepl/hyprnote2"
   RELEASE_CHANNEL: ${{ inputs.channel }}
-  TAURI_CONF_PATH: ./src-tauri/tauri.conf.${{ inputs.channel }}.json
   APP_BINARY: ${{ inputs.channel == 'stable' && 'anarlog' || format('anarlog-{0}', inputs.channel) }}
-  NODE_OPTIONS: "--max-old-space-size=4096"
 
 jobs:
   compute-version:
@@ -75,25 +67,52 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       candidate_sha: ${{ steps.version.outputs.candidate_sha }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.candidate_sha || github.sha }}
           lfs: true
           fetch-depth: 0
           fetch-tags: true
-      - run: |
-          git remote set-url origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh auth setup-git
           git fetch --tags --force
       - env:
           CHANNEL: ${{ inputs.channel }}
           CANDIDATE_SHA: ${{ inputs.candidate_sha || github.sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           case "$CHANNEL" in stable|staging) ;; *) exit 1 ;; esac
           if [[ "$CHANNEL" != "staging" ]]; then
             git fetch origin main --no-tags
             bash scripts/verify-release-candidate.sh "$CANDIDATE_SHA"
           fi
-      - uses: ./.github/actions/doxxer_install
+      - if: ${{ inputs.channel != 'staging' && inputs.include_windows }}
+        name: Verify stable Windows signing configuration
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME }}
+          AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          WINDOWS_SIGNER_ORGANIZATION: ${{ vars.WINDOWS_SIGNER_ORGANIZATION }}
+        run: |
+          missing=()
+          [[ -n "$AZURE_CLIENT_ID" ]] || missing+=("AZURE_CLIENT_ID")
+          [[ -n "$AZURE_TENANT_ID" ]] || missing+=("AZURE_TENANT_ID")
+          [[ -n "$AZURE_SUBSCRIPTION_ID" ]] || missing+=("AZURE_SUBSCRIPTION_ID")
+          [[ -n "$AZURE_ARTIFACT_SIGNING_ENDPOINT" ]] || missing+=("AZURE_ARTIFACT_SIGNING_ENDPOINT")
+          [[ -n "$AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME" ]] || missing+=("AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME")
+          [[ -n "$AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME" ]] || missing+=("AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME")
+          [[ -n "$WINDOWS_SIGNER_ORGANIZATION" ]] || missing+=("WINDOWS_SIGNER_ORGANIZATION")
+          if [[ ${#missing[@]} -gt 0 ]]; then
+            echo "::error::Stable Windows release signing configuration is missing: ${missing[*]}"
+            exit 1
+          fi
+      - uses: $/.github/actions/doxxer_install
       - id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
@@ -116,61 +135,15 @@ jobs:
             VERSION=$(doxxer --config doxxer.desktop.toml next dev)
           fi
           CANDIDATE_SHA=$(git rev-parse HEAD)
-          echo "candidate_sha=$CANDIDATE_SHA" >> $GITHUB_OUTPUT
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "candidate_sha=$CANDIDATE_SHA" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Computed version: $VERSION (commit $CANDIDATE_SHA)"
 
-  cn-draft:
-    if: ${{ inputs.app != 'gpui' && inputs.channel != 'staging' }}
+  macos:
     needs: compute-version
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          ref: ${{ inputs.candidate_sha || github.sha }}
-      - run: ./scripts/version.sh "./apps/desktop/src-tauri/tauri.conf.json" "$APP_VERSION"
-        env:
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-      - if: ${{ inputs.include_windows }}
-        name: Verify stable signing configuration
-        env:
-          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
-          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
-          AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME }}
-          AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME }}
-          WINDOWS_SIGNER_ORGANIZATION: ${{ vars.WINDOWS_SIGNER_ORGANIZATION }}
-        run: |
-          missing=()
-          [[ -n "$AZURE_CLIENT_ID" ]] || missing+=("AZURE_CLIENT_ID")
-          [[ -n "$AZURE_TENANT_ID" ]] || missing+=("AZURE_TENANT_ID")
-          [[ -n "$AZURE_SUBSCRIPTION_ID" ]] || missing+=("AZURE_SUBSCRIPTION_ID")
-          [[ -n "$AZURE_ARTIFACT_SIGNING_ENDPOINT" ]] || missing+=("AZURE_ARTIFACT_SIGNING_ENDPOINT")
-          [[ -n "$AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME" ]] || missing+=("AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME")
-          [[ -n "$AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME" ]] || missing+=("AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME")
-          [[ -n "$WINDOWS_SIGNER_ORGANIZATION" ]] || missing+=("WINDOWS_SIGNER_ORGANIZATION")
-          if [[ ${#missing[@]} -gt 0 ]]; then
-            echo "::error::Stable Windows release signing configuration is missing: ${missing[*]}"
-            exit 1
-          fi
-      - uses: ./.github/actions/cn_release
-        with:
-          cmd: draft
-          app: ${{ env.CN_APPLICATION }}
-          key: ${{ secrets.CN_API_KEY }}
-          channel: ${{ env.RELEASE_CHANNEL }}
-          framework: tauri
-          working-directory: ./apps/desktop
-
-  build-macos:
-    needs: [compute-version, cn-draft]
-    if: ${{ inputs.app != 'gpui' && !cancelled() && (needs.cn-draft.result == 'success' || needs.cn-draft.result == 'skipped') }}
-    permissions:
-      contents: write
     runs-on: macos-26
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
@@ -182,69 +155,67 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      APP_VERSION: ${{ needs.compute-version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/${{ matrix.target }}/release/bundle
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.candidate_sha || github.sha }}
-          lfs: true
-          fetch-depth: 0
-          fetch-tags: true
-          submodules: recursive
-      - run: |
-          git remote set-url origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-          git fetch --tags --force
-      - uses: ./.github/actions/macos_tcc
-      - run: ./scripts/version.sh "./apps/desktop/src-tauri/tauri.conf.json" "$APP_VERSION"
-        env:
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-      - uses: ./.github/actions/install_desktop_deps
+          ref: ${{ needs.compute-version.outputs.candidate_sha }}
+          persist-credentials: false
+      - uses: $/.github/actions/macos_tcc
+      - uses: $/.github/actions/install_desktop_deps
         with:
           target: macos
-      - uses: ./.github/actions/rust_install
+      - uses: $/.github/actions/rust_install
         with:
           platform: macos
-      - run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> $GITHUB_ENV
-      - uses: ./.github/actions/pnpm_install
-      - run: pnpm -F ui build
-      - run: |
-          TAURI_ENV_TARGET_TRIPLE=${{ matrix.target }} cargo xtask prepare-binaries
-          ./scripts/sidecar.sh "./apps/desktop/$TAURI_CONF_PATH" "binaries/char-chrome-native-host"
-          ./scripts/sidecar.sh "./apps/desktop/$TAURI_CONF_PATH" "binaries/check-permissions"
-          ./scripts/sidecar.sh "./apps/desktop/$TAURI_CONF_PATH" "resources/cli/anarlog-cli"
-        env:
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-      - uses: ./.github/actions/apple_cert
+      # The GPUI workspace pins its own toolchain.
+      - working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      - run: TARGET_TRIPLE="$TARGET" cargo xtask prepare-binaries
+      - uses: $/.github/actions/apple_cert
         id: apple-cert
         with:
           apple-certificate: ${{ secrets.APPLE_CERTIFICATE }}
           apple-certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           keychain-password: ${{ secrets.KEYCHAIN_PASSWORD }}
-      - run: |
-          CLOUDSYNC_DYLIB="../../crates/cloudsync/vendor/cloudsync/macos/${{ matrix.arch }}/cloudsync.dylib"
-          codesign --force --sign "${{ steps.apple-cert.outputs.cert-id }}" --timestamp --options runtime "$CLOUDSYNC_DYLIB"
+      - env:
+          CLOUDSYNC_DYLIB: crates/cloudsync/vendor/cloudsync/macos/${{ matrix.arch }}/cloudsync.dylib
+          SIGNING_IDENTITY: ${{ steps.apple-cert.outputs.cert-id }}
+        run: |
+          codesign --force --sign "$SIGNING_IDENTITY" --timestamp --options runtime "$CLOUDSYNC_DYLIB"
           codesign --verify --strict --verbose=2 "$CLOUDSYNC_DYLIB"
-        working-directory: ./apps/desktop
-      - run: |
-          BUILD_ARGS=(--target "${{ matrix.target }}" --config "$TAURI_CONF_PATH" --verbose)
-          if [[ "$RELEASE_CHANNEL" != "staging" ]]; then
-            BUILD_ARGS+=(--config ./src-tauri/tauri.conf.$RELEASE_CHANNEL-macos.json)
-          fi
-          if [[ "${{ matrix.target }}" == "x86_64-apple-darwin" ]]; then
-            BUILD_ARGS+=(--config ./src-tauri/tauri.conf.macos-intel.json)
-          fi
-          if [[ "$RELEASE_CHANNEL" == "staging" ]]; then
-            BUILD_ARGS+=(--features devtools)
-          fi
-          pnpm -F desktop tauri build "${BUILD_ARGS[@]}"
+      - working-directory: apps/desktop-gpui
         env:
-          # https://v2.tauri.app/reference/environment-variables/
-          CI: false
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
-          VITE_POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN_HYPRNOTE_2 }}
+          ANARLOG_CHANNEL: ${{ inputs.channel }}
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN_HYPRNOTE_2 }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_APP_URL: "https://anarlog.so"
+          VITE_API_URL: "https://api.anarlog.so"
+          VITE_APP_VERSION: ${{ needs.compute-version.outputs.version }}
+        run: |
+          if [[ "$RELEASE_CHANNEL" != "staging" ]]; then
+            if [[ "$POSTHOG_API_KEY" != phc_* ]]; then
+              echo "::error::Missing or invalid POSTHOG_API_KEY for $RELEASE_CHANNEL"
+              exit 1
+            fi
+            if [[ -z "$SENTRY_DSN" ]]; then
+              echo "::error::Missing SENTRY_DSN_HYPRNOTE_2 for $RELEASE_CHANNEL"
+              exit 1
+            fi
+          fi
+          cargo build --locked --release --target "$TARGET"
+      - env:
+          # Opt in to the DMG's Finder layout styling.
+          CI: false
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -253,26 +224,26 @@ jobs:
           APPLE_SIGNING_IDENTITY: ${{ steps.apple-cert.outputs.cert-id }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-          VITE_APP_URL: "https://anarlog.so"
-          VITE_API_URL: "https://api.anarlog.so"
-          VITE_PRO_PRODUCT_ID: ${{ secrets.VITE_PRO_PRODUCT_ID }}
-          VITE_APP_VERSION: ${{ needs.compute-version.outputs.version }}
+        run: |
+          python3 apps/desktop-gpui/packaging/bundle.py bundle \
+            --channel "$RELEASE_CHANNEL" \
+            --target "$TARGET" \
+            --version "$APP_VERSION" \
+            --binary "apps/desktop-gpui/target/$TARGET/release/desktop-gpui" \
+            --bundles app,dmg \
+            --team-id "$APPLE_TEAM_ID"
       - if: ${{ inputs.channel != 'staging' }}
         id: macos-symbols
         name: Generate and verify macOS debug symbols
         run: |
           shopt -s nullglob
-          app_dir="apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos"
-          apps=("$app_dir"/*.app)
+          apps=("$BUNDLE_DIR"/macos/*.app)
           if [[ ${#apps[@]} -ne 1 ]]; then
-            echo "::error::Expected one macOS app for ${{ matrix.target }}, found ${#apps[@]}"
+            echo "::error::Expected one macOS app for $TARGET, found ${#apps[@]}"
             exit 1
           fi
-
           binary="${apps[0]}/Contents/MacOS/$APP_BINARY"
-          dsym="apps/desktop/src-tauri/target/${{ matrix.target }}/release/$APP_BINARY.dSYM"
+          dsym="apps/desktop-gpui/target/$TARGET/release/$APP_BINARY.dSYM"
           dsymutil "$binary" -o "$dsym"
 
           binary_uuid=$(dwarfdump --uuid "$binary" | awk '{print $2}')
@@ -281,14 +252,14 @@ jobs:
             echo "::error::dSYM UUID does not match the packaged binary"
             exit 1
           fi
-
           echo "Verified dSYM UUID $dsym_uuid"
           echo "path=$dsym" >> "$GITHUB_OUTPUT"
       - if: ${{ inputs.channel != 'staging' }}
-        uses: ./.github/actions/sentry_cli
+        uses: $/.github/actions/sentry_cli
       - if: ${{ inputs.channel != 'staging' }}
         name: Upload macOS debug symbols to Sentry
         env:
+          DSYM_PATH: ${{ steps.macos-symbols.outputs.path }}
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
@@ -311,82 +282,68 @@ jobs:
             --org fastrepl \
             --project anarlog \
             --include-sources \
-            "${{ steps.macos-symbols.outputs.path }}"
-      - if: ${{ inputs.channel != 'staging' }}
-        name: Verify macOS updater signature
-        run: |
-          shopt -s nullglob
-          updater_dir="apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos"
-          apps=("$updater_dir"/*.app)
-          artifacts=("$updater_dir"/*.app.tar.gz)
-          signatures=("$updater_dir"/*.app.tar.gz.sig)
-          if [[ ${#apps[@]} -ne 1 || ${#artifacts[@]} -ne 1 || ${#signatures[@]} -ne 1 ]]; then
-            echo "Expected one macOS app, updater artifact, and signature for ${{ matrix.target }}"
-            exit 1
-          fi
-          app_version=$(plutil -extract CFBundleShortVersionString raw -o - "${apps[0]}/Contents/Info.plist")
-          if [[ "$app_version" != "${{ needs.compute-version.outputs.version }}" ]]; then
-            echo "Expected macOS app version ${{ needs.compute-version.outputs.version }}, got $app_version"
-            exit 1
-          fi
-          cargo run --locked -p updater-core --bin verify-updater-signature -- \
-            "${artifacts[0]}" \
-            "${signatures[0]}" \
-            apps/desktop/src-tauri/tauri.conf.json
-      - name: Verify packaged macOS CLI and MCP
-        env:
-          EXPECTED_VERSION: ${{ needs.compute-version.outputs.version }}
-          PACKAGE_DIR: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos
-        run: |
-          shopt -s nullglob
-          apps=("$PACKAGE_DIR"/*.app)
-          if [[ ${#apps[@]} -ne 1 ]]; then
-            echo "Expected one packaged macOS app"
-            exit 1
-          fi
-          python3 scripts/verify-packaged-cli.py "${apps[0]}" "$EXPECTED_VERSION"
+            "$DSYM_PATH"
       - id: find-dmg
-        shell: bash
         run: |
-          DMG_FILE=$(find "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/" -name "*.dmg" -type f | head -1)
-          if [[ -z "$DMG_FILE" ]]; then
-            echo "::error::No DMG found in bundle output"
+          shopt -s nullglob
+          dmgs=("$BUNDLE_DIR"/dmg/*.dmg)
+          if [[ ${#dmgs[@]} -ne 1 ]]; then
+            echo "::error::Expected one DMG in $BUNDLE_DIR/dmg, found ${#dmgs[@]}"
             exit 1
           fi
-          echo "path=$DMG_FILE" >> $GITHUB_OUTPUT
-      - uses: ./.github/actions/macos_notarize_dmg
+          echo "path=${dmgs[0]}" >> "$GITHUB_OUTPUT"
+      - uses: $/.github/actions/macos_notarize_dmg
         with:
           dmg-path: ${{ steps.find-dmg.outputs.path }}
           signing-identity: ${{ steps.apple-cert.outputs.cert-id }}
           apple-id: ${{ secrets.APPLE_ID }}
           apple-password: ${{ secrets.APPLE_PASSWORD }}
           apple-team-id: ${{ secrets.APPLE_TEAM_ID }}
-      - run: |
-          mkdir -p target/release/
-          find target/${{ matrix.target }}/release -type f -not -path "*/\.*" -exec cp {} target/release/ \;
-        shell: bash
-        working-directory: ./apps/desktop/src-tauri
+      - env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          shopt -s nullglob
+          apps=("$BUNDLE_DIR"/macos/*.app)
+          if [[ ${#apps[@]} -ne 1 ]]; then
+            echo "::error::Expected one macOS app in $BUNDLE_DIR/macos, found ${#apps[@]}"
+            exit 1
+          fi
+          xcrun stapler validate "${apps[0]}"
+          python3 apps/desktop-gpui/packaging/bundle.py verify \
+            --channel "$RELEASE_CHANNEL" \
+            --target "$TARGET" \
+            --version "$APP_VERSION" \
+            --bundles app,dmg \
+            --team-id "$APPLE_TEAM_ID" \
+            "$BUNDLE_DIR"
+          python3 scripts/verify-packaged-cli.py "${apps[0]}" "$APP_VERSION"
       - if: ${{ inputs.channel != 'staging' }}
-        uses: ./.github/actions/cn_release
+        run: |
+          shopt -s nullglob
+          artifacts=("$BUNDLE_DIR"/macos/*.app.tar.gz)
+          if [[ ${#artifacts[@]} -ne 1 ]]; then
+            echo "::error::Expected one macOS updater artifact, found ${#artifacts[@]}"
+            exit 1
+          fi
+          cargo run --locked -p updater-core --bin verify-updater-signature -- \
+            "${artifacts[0]}" \
+            "${artifacts[0]}.sig" \
+            apps/desktop-gpui/packaging/config/desktop.conf.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          cmd: upload
-          app: ${{ env.CN_APPLICATION }}
-          key: ${{ secrets.CN_API_KEY }}
-          channel: ${{ env.RELEASE_CHANNEL }}
-          framework: tauri
-          working-directory: ./apps/desktop
-      - if: ${{ inputs.channel == 'staging' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: hyprnote-staging-macos-${{ matrix.artifact_name }}
-          path: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-          retention-days: 3
+          name: anarlog-gpui-${{ inputs.channel }}-macos-${{ matrix.artifact_name }}
+          path: |
+            ${{ env.BUNDLE_DIR }}/dmg/*.dmg
+            ${{ env.BUNDLE_DIR }}/macos/*.app.tar.gz
+            ${{ env.BUNDLE_DIR }}/macos/*.app.tar.gz.sig
+          if-no-files-found: error
+          retention-days: 7
 
-  build-linux:
-    needs: [compute-version, cn-draft]
-    if: ${{ inputs.app != 'gpui' && inputs.include_linux && !cancelled() && (needs.cn-draft.result == 'success' || needs.cn-draft.result == 'skipped') }}
+  linux:
+    needs: compute-version
+    if: ${{ inputs.include_linux }}
     strategy:
-      fail-fast: true
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
@@ -396,6 +353,7 @@ jobs:
             debian_arch: amd64
             file_arch: x86-64
             docker_arch: amd64
+            appimage_arch: x86_64
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             rust_platform: linux-aarch64
@@ -403,75 +361,66 @@ jobs:
             debian_arch: arm64
             file_arch: ARM aarch64
             docker_arch: arm64
+            appimage_arch: aarch64
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
         shell: bash
+    env:
+      APP_VERSION: ${{ needs.compute-version.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/${{ matrix.target }}/release/bundle
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.candidate_sha || github.sha }}
-          lfs: true
-          fetch-depth: 0
-          fetch-tags: true
-          submodules: recursive
-      - run: ./scripts/version.sh "./apps/desktop/src-tauri/tauri.conf.json" "$APP_VERSION"
-        env:
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-      - uses: ./.github/actions/install_desktop_deps
+          ref: ${{ needs.compute-version.outputs.candidate_sha }}
+          persist-credentials: false
+      - uses: $/.github/actions/install_desktop_deps
         with:
           target: linux
-      - uses: ./.github/actions/rust_install
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22.23.4"
+      - uses: $/.github/actions/rust_install
         with:
           platform: ${{ matrix.rust_platform }}
-      - uses: ./.github/actions/pnpm_install
-      - run: pnpm -F ui build
-      - run: |
-          TAURI_ENV_TARGET_TRIPLE=${{ matrix.target }} cargo xtask prepare-binaries
-          ./scripts/sidecar.sh "./apps/desktop/$TAURI_CONF_PATH" "binaries/char-chrome-native-host"
-          ./scripts/sidecar.sh "./apps/desktop/$TAURI_CONF_PATH" "resources/cli/anarlog-cli"
+      - working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - run: TARGET_TRIPLE="$TARGET" cargo xtask prepare-binaries
+      - working-directory: apps/desktop-gpui
         env:
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-      - run: |
-          BUILD_ARGS=(
-            --ci
-            --bundles appimage,deb
-            --target "${{ matrix.target }}"
-            --config "$TAURI_CONF_PATH"
-            --verbose
-          )
-          if [[ "$RELEASE_CHANNEL" == "staging" ]]; then
-            BUILD_ARGS+=(--features devtools)
-          fi
-          pnpm -F desktop tauri build "${BUILD_ARGS[@]}"
-        env:
+          ANARLOG_CHANNEL: ${{ inputs.channel }}
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
           POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
-          VITE_POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN_HYPRNOTE_2 }}
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_APP_URL: https://anarlog.so
           VITE_API_URL: https://api.anarlog.so
-          VITE_PRO_PRODUCT_ID: ${{ secrets.VITE_PRO_PRODUCT_ID }}
           VITE_APP_VERSION: ${{ needs.compute-version.outputs.version }}
-      - run: node scripts/repack-linux-appimage.mjs "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage"
-        env:
-          ARCH: ${{ matrix.target == 'aarch64-unknown-linux-gnu' && 'aarch64' || 'x86_64' }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ "$RELEASE_CHANNEL" != "staging" ]]; then
+            if [[ "$POSTHOG_API_KEY" != phc_* ]]; then
+              echo "::error::Missing or invalid POSTHOG_API_KEY for $RELEASE_CHANNEL"
+              exit 1
+            fi
+            if [[ -z "$SENTRY_DSN" ]]; then
+              echo "::error::Missing SENTRY_DSN_HYPRNOTE_2 for $RELEASE_CHANNEL"
+              exit 1
+            fi
+          fi
+          cargo build --locked --release --target "$TARGET"
       - if: ${{ inputs.channel != 'staging' }}
-        uses: ./.github/actions/sentry_cli
+        uses: $/.github/actions/sentry_cli
       - if: ${{ inputs.channel != 'staging' }}
         name: Upload Linux debug symbols to Sentry
         env:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
-          binary="apps/desktop/src-tauri/target/${{ matrix.target }}/release/$APP_BINARY"
+          binary="apps/desktop-gpui/target/$TARGET/release/desktop-gpui"
           sentry-cli debug-files check "$binary"
 
           response=$(
@@ -494,75 +443,73 @@ jobs:
             --project anarlog \
             --include-sources \
             "$binary"
-      - run: |
+      - env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          python3 apps/desktop-gpui/packaging/bundle.py bundle \
+            --channel "$RELEASE_CHANNEL" \
+            --target "$TARGET" \
+            --version "$APP_VERSION" \
+            --binary "apps/desktop-gpui/target/$TARGET/release/desktop-gpui" \
+            --bundles deb,appimage
+      - env:
+          ARCH: ${{ matrix.appimage_arch }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/repack-linux-appimage.mjs "$BUNDLE_DIR/appimage"
+      - env:
+          DEBIAN_ARCH: ${{ matrix.debian_arch }}
+          FILE_ARCH: ${{ matrix.file_arch }}
+        run: |
+          python3 apps/desktop-gpui/packaging/bundle.py verify \
+            --channel "$RELEASE_CHANNEL" \
+            --target "$TARGET" \
+            --version "$APP_VERSION" \
+            --bundles deb,appimage \
+            "$BUNDLE_DIR"
+
           shopt -s nullglob
-          appimage_dir="apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage"
-          deb_dir="apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb"
-          appimages=("$appimage_dir"/*.AppImage)
-          debs=("$deb_dir"/*.deb)
-          appimage_signatures=("$appimage_dir"/*.AppImage.sig)
-          deb_signatures=("$deb_dir"/*.deb.sig)
-
+          appimages=("$BUNDLE_DIR"/appimage/*.AppImage)
+          debs=("$BUNDLE_DIR"/deb/*.deb)
           if [[ ${#appimages[@]} -ne 1 || ${#debs[@]} -ne 1 ]]; then
-            echo "Expected one AppImage and one .deb for ${{ matrix.target }}"
+            echo "::error::Expected one AppImage and one .deb for $TARGET"
             exit 1
           fi
-          if [[ ${#appimage_signatures[@]} -ne 1 || ${#deb_signatures[@]} -ne 1 ]]; then
-            echo "Expected AppImage and .deb updater signatures for ${{ matrix.target }}"
-            exit 1
-          fi
-
           package_arch=$(dpkg-deb --field "${debs[0]}" Architecture)
-          if [[ "$package_arch" != "${{ matrix.debian_arch }}" ]]; then
-            echo "Expected Debian architecture ${{ matrix.debian_arch }}, got $package_arch"
+          if [[ "$package_arch" != "$DEBIAN_ARCH" ]]; then
+            echo "::error::Expected Debian architecture $DEBIAN_ARCH, got $package_arch"
             exit 1
           fi
-          package_version=$(dpkg-deb --field "${debs[0]}" Version)
-          if [[ "$package_version" != "${{ needs.compute-version.outputs.version }}" ]]; then
-            echo "Expected Debian version ${{ needs.compute-version.outputs.version }}, got $package_version"
-            exit 1
-          fi
-          if [[ "$(basename "${appimages[0]}")" != *"${{ needs.compute-version.outputs.version }}"* ]]; then
-            echo "AppImage filename does not contain version ${{ needs.compute-version.outputs.version }}"
-            exit 1
-          fi
-          if ! file "${appimages[0]}" | grep -Fq "${{ matrix.file_arch }}"; then
+          if ! file "${appimages[0]}" | grep -Fq "$FILE_ARCH"; then
             file "${appimages[0]}"
-            echo "AppImage architecture does not match ${{ matrix.target }}"
+            echo "::error::AppImage architecture does not match $TARGET"
             exit 1
           fi
           if [[ "$RELEASE_CHANNEL" != "staging" ]]; then
-            cargo run --locked -p updater-core --bin verify-updater-signature -- \
-              "${appimages[0]}" \
-              "${appimage_signatures[0]}" \
-              apps/desktop/src-tauri/tauri.conf.json
-            cargo run --locked -p updater-core --bin verify-updater-signature -- \
-              "${debs[0]}" \
-              "${deb_signatures[0]}" \
-              apps/desktop/src-tauri/tauri.conf.json
+            for package in "${appimages[0]}" "${debs[0]}"; do
+              cargo run --locked -p updater-core --bin verify-updater-signature -- \
+                "$package" "$package.sig" apps/desktop-gpui/packaging/config/desktop.conf.json
+            done
           fi
 
           cli_package="$RUNNER_TEMP/anarlog-cli-package"
           dpkg-deb --extract "${debs[0]}" "$cli_package"
-          python3 scripts/verify-packaged-cli.py \
-            "$cli_package" "$package_version"
+          python3 scripts/verify-packaged-cli.py "$cli_package" "$APP_VERSION"
 
-          bundles=("$appimage_dir"/* "$deb_dir"/*)
-          for bundle in "${bundles[@]}"; do
-            [[ -f "$bundle" && "$bundle" != *.sha256 ]] || continue
-            # Record the basename, like the CI job does, so `sha256sum -c` works
-            # against the uploaded artifact instead of a CI-only path.
-            name=$(basename "$bundle")
-            (cd "$(dirname "$bundle")" && sha256sum "$name" > "$name.sha256")
+          for package in "${appimages[0]}" "${debs[0]}"; do
+            # The basename, so `sha256sum -c` works against the downloaded artifact.
+            (cd "$(dirname "$package")" && sha256sum "$(basename "$package")" > "$(basename "$package").sha256")
           done
-      - run: |
-          deb=$(find "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb" -maxdepth 1 -name '*.deb' -type f -print -quit)
-          binary_name="$APP_BINARY"
+      - env:
+          DOCKER_ARCH: ${{ matrix.docker_arch }}
+        run: |
+          deb=$(find "$BUNDLE_DIR/deb" -maxdepth 1 -name '*.deb' -type f -print -quit)
           docker run --rm \
-            --platform linux/${{ matrix.docker_arch }} \
+            --platform "linux/$DOCKER_ARCH" \
             --volume "$PWD:/workspace:ro" \
             --env DEB_PATH="/workspace/$deb" \
-            --env BINARY_PATH="/usr/bin/$binary_name" \
+            --env BINARY_PATH="/usr/bin/$APP_BINARY" \
             --env ANARLOG_DISABLE_SENTRY=1 \
             --env RUST_BACKTRACE=1 \
             ubuntu:24.04 \
@@ -581,96 +528,184 @@ jobs:
                 exit 1
               fi
             '
-      - run: |
-          mkdir -p target/release
-          find target/${{ matrix.target }}/release/bundle/appimage target/${{ matrix.target }}/release/bundle/deb \
-            -maxdepth 1 -type f -exec cp {} target/release/ \;
-        working-directory: ./apps/desktop/src-tauri
+      - env:
+          DOCKER_ARCH: ${{ matrix.docker_arch }}
+        run: |
+          appimage=$(find "$BUNDLE_DIR/appimage" -maxdepth 1 -name '*.AppImage' -type f -print -quit)
+          if [[ -z "$appimage" ]]; then
+            echo "::error::Missing AppImage in $BUNDLE_DIR/appimage"
+            exit 1
+          fi
+          docker run --rm \
+            --platform "linux/$DOCKER_ARCH" \
+            --volume "$PWD:/workspace:ro" \
+            --env APPIMAGE_PATH="/workspace/$appimage" \
+            --env APP_BINARY="$APP_BINARY" \
+            --env ANARLOG_DISABLE_SENTRY=1 \
+            --env RUST_BACKTRACE=1 \
+            ubuntu:24.04 \
+            bash -euxo pipefail -c '
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                ca-certificates \
+                dbus-x11 \
+                libasound2t64 \
+                libegl1 \
+                libfontconfig1 \
+                libfreetype6 \
+                libfribidi0 \
+                libgl1 \
+                libglx-mesa0 \
+                libharfbuzz0b \
+                libpipewire-0.3-0 \
+                libwayland-client0 \
+                libwayland-cursor0 \
+                libwayland-egl1 \
+                libwayland-server0 \
+                libx11-xcb1 \
+                xvfb
+              if dpkg-query -s libxkbcommon-x11-0 2>/dev/null | grep -Fq "Status: install ok installed"; then
+                echo "Unexpected host libxkbcommon-x11-0 in minimal AppImage smoke container"
+                exit 1
+              fi
+              cp "$APPIMAGE_PATH" /tmp/anarlog.AppImage
+              chmod +x /tmp/anarlog.AppImage
+              mkdir -p /tmp/home /tmp/runtime
+              chmod 700 /tmp/runtime
+              start_seconds=$SECONDS
+              set +e
+              APPIMAGE_EXTRACT_AND_RUN=1 \
+                HOME=/tmp/home \
+                NO_AT_BRIDGE=1 \
+                XDG_RUNTIME_DIR=/tmp/runtime \
+                timeout --signal=TERM --kill-after=5s 20s \
+                xvfb-run -a dbus-run-session -- /tmp/anarlog.AppImage >/tmp/anarlog-appimage.log 2>&1 &
+              smoke_pid=$!
+              set -e
+
+              app_started=""
+              for _ in {1..20}; do
+                for exe in /proc/[0-9]*/exe; do
+                  target=$(readlink -f "$exe" 2>/dev/null || true)
+                  if [[ "$target" == */usr/bin/"$APP_BINARY" ]]; then
+                    app_started=1
+                    break
+                  fi
+                done
+                if [[ -n "$app_started" ]]; then
+                  break
+                fi
+                if ! kill -0 "$smoke_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 1
+              done
+
+              set +e
+              wait "$smoke_pid"
+              status=$?
+              set -e
+              elapsed=$((SECONDS - start_seconds))
+              cat /tmp/anarlog-appimage.log
+              if [[ -z "$app_started" ]]; then
+                echo "AppImage did not launch $APP_BINARY within 20 seconds"
+                exit 1
+              fi
+              case "$status" in
+                124)
+                  ;;
+                137)
+                  if (( elapsed < 20 )); then
+                    echo "Anarlog AppImage was killed after ${elapsed}s before the 20s smoke timeout (status $status)"
+                    exit 1
+                  fi
+                  ;;
+                *)
+                  echo "Anarlog AppImage exited before the smoke timeout with status $status"
+                  exit 1
+                  ;;
+              esac
+            '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: anarlog-${{ inputs.channel }}-linux-${{ matrix.artifact_name }}
+          name: anarlog-gpui-${{ inputs.channel }}-linux-${{ matrix.artifact_name }}
           path: |
-            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*
-            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*
+            ${{ env.BUNDLE_DIR }}/appimage/*.AppImage*
+            ${{ env.BUNDLE_DIR }}/deb/*.deb*
           if-no-files-found: error
           retention-days: 7
-      - if: ${{ inputs.channel != 'staging' }}
-        uses: ./.github/actions/cn_release
-        with:
-          cmd: upload
-          app: ${{ env.CN_APPLICATION }}
-          key: ${{ secrets.CN_API_KEY }}
-          channel: ${{ env.RELEASE_CHANNEL }}
-          framework: tauri
-          working-directory: ./apps/desktop
 
-  build-windows:
-    needs: [compute-version, cn-draft]
-    if: ${{ inputs.app != 'gpui' && inputs.include_windows && !cancelled() && (needs.cn-draft.result == 'success' || needs.cn-draft.result == 'skipped') }}
+  windows:
+    needs: compute-version
+    if: ${{ inputs.include_windows }}
     permissions:
       contents: read
       id-token: write
     runs-on: windows-latest
+    env:
+      APP_VERSION: ${{ needs.compute-version.outputs.version }}
+      TARGET: x86_64-pc-windows-msvc
+      BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/x86_64-pc-windows-msvc/release/bundle
+      CLI_SIDECAR: apps/desktop-gpui/packaging/resources/cli/anarlog-cli-x86_64-pc-windows-msvc.exe
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          ref: ${{ inputs.candidate_sha || github.sha }}
-          lfs: true
-          fetch-depth: 0
-          fetch-tags: true
-          submodules: recursive
-      - run: ./scripts/version.sh "./apps/desktop/src-tauri/tauri.conf.json" "$APP_VERSION"
-        env:
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-        shell: bash
-      - uses: ./.github/actions/rust_install
+          ref: ${{ needs.compute-version.outputs.candidate_sha }}
+          persist-credentials: false
+      - uses: $/.github/actions/rust_install
         with:
           platform: windows
-      - uses: ./.github/actions/pnpm_install
-      - run: pnpm -F ui build
+      - shell: bash
+        working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
       - shell: bash
         run: |
-          cargo build --locked --release -p anarlog-cli --target x86_64-pc-windows-msvc
-          cp \
-            target/x86_64-pc-windows-msvc/release/anarlog.exe \
-            apps/desktop/src-tauri/resources/cli/anarlog-cli-x86_64-pc-windows-msvc.exe
-          ./scripts/sidecar.sh \
-            "./apps/desktop/$TAURI_CONF_PATH" \
-            resources/cli/anarlog-cli
+          cargo build --locked --release -p anarlog-cli --target "$TARGET"
+          mkdir -p "$(dirname "$CLI_SIDECAR")"
+          cp "target/$TARGET/release/anarlog.exe" "$CLI_SIDECAR"
+      - shell: bash
+        working-directory: apps/desktop-gpui
         env:
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-      - name: Build Windows app
-        shell: bash
-        run: |
-          BUILD_ARGS=(
-            --ci
-            --target x86_64-pc-windows-msvc
-            --config "$TAURI_CONF_PATH"
-            --verbose
-          )
-          if [[ "$RELEASE_CHANNEL" == "staging" ]]; then
-            BUILD_ARGS+=(--bundles nsis --features devtools --no-sign)
-          else
-            BUILD_ARGS+=(--no-bundle --no-sign)
-          fi
-          pnpm -F desktop tauri build "${BUILD_ARGS[@]}"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
-          VITE_POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN_HYPRNOTE_2 }}
+          ANARLOG_CHANNEL: ${{ inputs.channel }}
           CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
-          APP_VERSION: ${{ needs.compute-version.outputs.version }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
+          SENTRY_DSN: ${{ secrets.SENTRY_DSN_HYPRNOTE_2 }}
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
           VITE_APP_URL: https://anarlog.so
           VITE_API_URL: https://api.anarlog.so
-          VITE_PRO_PRODUCT_ID: ${{ secrets.VITE_PRO_PRODUCT_ID }}
           VITE_APP_VERSION: ${{ needs.compute-version.outputs.version }}
+        run: |
+          if [[ "$RELEASE_CHANNEL" != "staging" ]]; then
+            if [[ "$POSTHOG_API_KEY" != phc_* ]]; then
+              echo "::error::Missing or invalid POSTHOG_API_KEY for $RELEASE_CHANNEL"
+              exit 1
+            fi
+            if [[ -z "$SENTRY_DSN" ]]; then
+              echo "::error::Missing SENTRY_DSN_HYPRNOTE_2 for $RELEASE_CHANNEL"
+              exit 1
+            fi
+          fi
+          cargo build --locked --release --target "$TARGET"
+      # Stamp the NSIS bundle-type marker before Authenticode signing so bundling leaves the signed binary untouched.
+      - shell: bash
+        run: |
+          python -c '
+          from pathlib import Path
+          import sys
+          path = Path(sys.argv[1])
+          data = path.read_bytes()
+          old, new = b"__TAURI_BUNDLE_TYPE_VAR_UNK", b"__TAURI_BUNDLE_TYPE_VAR_NSS"
+          count = data.count(old)
+          if count != 1:
+              raise SystemExit(f"Expected 1 bundle-type marker in {path}, found {count}")
+          path.write_bytes(data.replace(old, new, 1))
+          ' "apps/desktop-gpui/target/$TARGET/release/desktop-gpui.exe"
       - if: ${{ inputs.channel != 'staging' }}
-        uses: ./.github/actions/sentry_cli
+        uses: $/.github/actions/sentry_cli
       - if: ${{ inputs.channel != 'staging' }}
         name: Upload Windows debug symbols to Sentry
         shell: bash
@@ -678,10 +713,7 @@ jobs:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
-          release_dir="apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release"
-          # Tauri renames the exe to mainBinaryName (anarlog.exe) but the PDB
-          # keeps the cargo target name (desktop.pdb), so glob instead of
-          # hardcoding a name that never exists.
+          release_dir="apps/desktop-gpui/target/$TARGET/release"
           shopt -s nullglob
           pdbs=("$release_dir"/*.pdb)
           if [[ ${#pdbs[@]} -eq 0 ]]; then
@@ -712,126 +744,135 @@ jobs:
             --org fastrepl \
             --project anarlog \
             --include-sources \
-            "$release_dir/$APP_BINARY.exe" \
+            "$release_dir/desktop-gpui.exe" \
             "${pdbs[@]}"
       - if: ${{ inputs.channel != 'staging' }}
-        name: Sign in to Azure
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
       - if: ${{ inputs.channel != 'staging' }}
-        name: Sign Windows binaries
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
         with:
           endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
           signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME }}
           certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME }}
           files: |
-            ${{ github.workspace }}\apps\desktop\src-tauri\target\x86_64-pc-windows-msvc\release\${{ env.APP_BINARY }}.exe
-            ${{ github.workspace }}\apps\desktop\src-tauri\resources\cli\anarlog-cli-x86_64-pc-windows-msvc.exe
+            ${{ github.workspace }}\apps\desktop-gpui\target\x86_64-pc-windows-msvc\release\desktop-gpui.exe
+            ${{ github.workspace }}\apps\desktop-gpui\packaging\resources\cli\anarlog-cli-x86_64-pc-windows-msvc.exe
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-      - if: ${{ inputs.channel != 'staging' }}
-        name: Bundle signed Windows app
-        shell: bash
+      # Bundle unsigned so stable can Authenticode-sign the installer before creating the updater signature.
+      - shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          pnpm -F desktop tauri bundle \
-            --ci \
+          python apps/desktop-gpui/packaging/bundle.py bundle \
+            --channel "$RELEASE_CHANNEL" \
+            --target "$TARGET" \
+            --version "$APP_VERSION" \
+            --binary "apps/desktop-gpui/target/$TARGET/release/desktop-gpui.exe" \
             --bundles nsis \
-            --target x86_64-pc-windows-msvc \
-            --config "$TAURI_CONF_PATH" \
-            --verbose \
             --no-sign
-      - if: ${{ inputs.channel != 'staging' }}
-        id: windows-installer
-        name: Locate Windows installer
+      - id: installer
         shell: pwsh
         run: |
-          $bundleDir = "apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
-          $installers = @(Get-ChildItem $bundleDir -Filter "*.exe")
+          $installers = @(Get-ChildItem "$env:BUNDLE_DIR/nsis" -Filter "*-setup.exe")
           if ($installers.Count -ne 1) {
-            throw "Expected one NSIS installer in $bundleDir, found $($installers.Count)"
+            throw "Expected one NSIS installer in $env:BUNDLE_DIR/nsis, found $($installers.Count)"
           }
           "path=$($installers[0].FullName)" |
             Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
       - if: ${{ inputs.channel != 'staging' }}
-        name: Sign Windows installer
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
         with:
           endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
           signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT_NAME }}
           certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_CERTIFICATE_PROFILE_NAME }}
-          files: ${{ steps.windows-installer.outputs.path }}
+          files: ${{ steps.installer.outputs.path }}
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
       - if: ${{ inputs.channel != 'staging' }}
-        name: Sign Windows updater artifact
         shell: pwsh
         env:
-          INSTALLER_PATH: ${{ steps.windows-installer.outputs.path }}
+          INSTALLER_PATH: ${{ steps.installer.outputs.path }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          $installer = $env:INSTALLER_PATH
-          $signaturePath = "$installer.sig"
+          $signaturePath = "$env:INSTALLER_PATH.sig"
           Remove-Item $signaturePath -Force -ErrorAction SilentlyContinue
-          pnpm -F desktop tauri signer sign $installer
+          cargo run --locked -p updater-core --bin sign-updater-artifact -- `
+            $env:INSTALLER_PATH
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $signaturePath)) {
             throw "Could not create the Windows updater signature"
           }
+          cargo run --locked -p updater-core --bin verify-updater-signature -- `
+            $env:INSTALLER_PATH $signaturePath apps/desktop-gpui/packaging/config/desktop.conf.json
+          if ($LASTEXITCODE -ne 0) {
+            throw "Windows updater signature verification failed"
+          }
+      - shell: bash
+        run: |
+          verify_args=()
+          if [[ "$RELEASE_CHANNEL" == "staging" ]]; then
+            verify_args+=(--no-sign)
+          fi
+          python apps/desktop-gpui/packaging/bundle.py verify \
+            --channel "$RELEASE_CHANNEL" \
+            --target "$TARGET" \
+            --version "$APP_VERSION" \
+            --bundles nsis \
+            "${verify_args[@]}" \
+            "$BUNDLE_DIR"
       - shell: pwsh
         env:
-          EXPECTED_VERSION: ${{ needs.compute-version.outputs.version }}
-          RELEASE_CHANNEL: ${{ inputs.channel }}
+          INSTALLER_PATH: ${{ steps.installer.outputs.path }}
           WINDOWS_SIGNER_ORGANIZATION: ${{ vars.WINDOWS_SIGNER_ORGANIZATION }}
         run: |
-          $config = Get-Content "apps/desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
-          if ($config.version -ne $env:EXPECTED_VERSION) {
-            throw "Expected app version $env:EXPECTED_VERSION, got $($config.version)"
+          $installRoot = Join-Path $env:RUNNER_TEMP "anarlog-cli-package"
+          $installation = Start-Process -FilePath $env:INSTALLER_PATH `
+            -ArgumentList @("/S", "/D=$installRoot") -PassThru
+          if (-not $installation.WaitForExit(120000)) {
+            $installation.Kill()
+            throw "Windows package installation timed out"
+          }
+          if ($installation.ExitCode -ne 0) {
+            throw "Windows package installation failed: $($installation.ExitCode)"
+          }
+          python scripts/verify-packaged-cli.py $installRoot $env:APP_VERSION
+          if ($LASTEXITCODE -ne 0) {
+            throw "Packaged Windows CLI verification failed"
           }
 
+          $installedApp = Join-Path $installRoot "$env:APP_BINARY.exe"
+          $reportRaw = & $installedApp --print-package
+          if ($LASTEXITCODE -ne 0) {
+            throw "Installed Windows app --print-package failed with exit code $LASTEXITCODE"
+          }
+          $report = ($reportRaw -join "`n") | ConvertFrom-Json
+          if (
+            $report.channel -ne $env:RELEASE_CHANNEL -or
+            $report.version -ne $env:APP_VERSION -or
+            $report.bundle_type -ne "Nsis"
+          ) {
+            throw "Unexpected installed Windows package report: $($report | ConvertTo-Json -Compress)"
+          }
+
+          # Stable checks what the installer put down, verifying the pre-patched app stayed validly signed.
           if ($env:RELEASE_CHANNEL -ne "staging") {
-            $stableConfig = Get-Content "apps/desktop/src-tauri/tauri.conf.$env:RELEASE_CHANNEL.json" | ConvertFrom-Json
-            if ($stableConfig.bundle.windows.webviewInstallMode.type -ne "offlineInstaller") {
-              throw "Stable Windows releases must bundle the offline WebView2 installer for Microsoft Store compatibility"
-            }
-          }
-
-          $bundleDir = "apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
-          $installers = @(Get-ChildItem $bundleDir -Filter "*.exe")
-          if ($installers.Count -ne 1) {
-            throw "Expected one NSIS installer in $bundleDir, found $($installers.Count)"
-          }
-          if ($installers[0].Name -notmatch [regex]::Escape($env:EXPECTED_VERSION)) {
-            throw "Installer filename does not contain version $env:EXPECTED_VERSION"
-          }
-
-          if ($env:RELEASE_CHANNEL -ne "staging") {
-            $updaterSignatures = @(Get-ChildItem $bundleDir -Filter "*.exe.sig")
-            $expectedUpdaterSignature = "$($installers[0].FullName).sig"
-            if (
-              $updaterSignatures.Count -ne 1 -or
-              $updaterSignatures[0].FullName -ne $expectedUpdaterSignature
-            ) {
-              throw "Expected the NSIS installer and its updater signature for the stable release"
-            }
-
-            $appBinary = "apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/$env:APP_BINARY.exe"
-            $sidecarBinary = "apps/desktop/src-tauri/resources/cli/anarlog-cli-x86_64-pc-windows-msvc.exe"
-            foreach ($signedFile in @($appBinary, $sidecarBinary, $installers[0].FullName)) {
+            $signedFiles = @(
+              $env:INSTALLER_PATH,
+              $installedApp,
+              (Join-Path $installRoot "anarlog-cli.exe")
+            )
+            foreach ($signedFile in $signedFiles) {
               $signature = Get-AuthenticodeSignature $signedFile
               if ($signature.Status -ne "Valid") {
                 throw "Invalid Authenticode signature for $signedFile`: $($signature.Status)"
-              }
-              if (-not $signature.SignerCertificate) {
-                throw "Authenticode signer certificate is missing for $signedFile"
               }
               $signerOrganization = $signature.SignerCertificate.GetNameInfo(
                 [System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName,
@@ -846,203 +887,71 @@ jobs:
             }
           }
 
-          $hash = (Get-FileHash -Algorithm SHA256 $installers[0].FullName).Hash.ToLowerInvariant()
-          "$hash  $($installers[0].Name)" |
-            Out-File "$($installers[0].FullName).sha256" -Encoding ascii -NoNewline
-      - name: Verify installed Windows CLI and MCP
-        shell: pwsh
-        env:
-          EXPECTED_VERSION: ${{ needs.compute-version.outputs.version }}
-        run: |
-          $bundleDir = "apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
-          $installer = @(Get-ChildItem $bundleDir -Filter "*.exe")
-          if ($installer.Count -ne 1) {
-            throw "Expected one Windows installer"
-          }
-          $installRoot = Join-Path $env:RUNNER_TEMP "anarlog-cli-package"
-          $installation = Start-Process -FilePath $installer[0].FullName `
-            -ArgumentList @("/S", "/D=$installRoot") -PassThru
-          if (-not $installation.WaitForExit(120000)) {
-            $installation.Kill()
-            throw "Windows package installation timed out"
-          }
-          if ($installation.ExitCode -ne 0) {
-            throw "Windows package installation failed: $($installation.ExitCode)"
-          }
-          python scripts/verify-packaged-cli.py $installRoot $env:EXPECTED_VERSION
-          if ($LASTEXITCODE -ne 0) {
-            throw "Packaged Windows CLI verification failed"
-          }
-      - if: ${{ inputs.channel != 'staging' }}
-        name: Verify Windows updater signature
-        shell: bash
-        run: |
-          shopt -s nullglob
-          bundle_dir="apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
-          installers=("$bundle_dir"/*.exe)
-          cargo run --locked -p updater-core --bin verify-updater-signature -- \
-            "${installers[0]}" \
-            "${installers[0]}.sig" \
-            apps/desktop/src-tauri/tauri.conf.json
-      - shell: pwsh
-        run: |
-          $source = "apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
-          $destination = "apps/desktop/src-tauri/target/release"
-          New-Item -ItemType Directory -Force -Path $destination | Out-Null
-          Copy-Item "$source/*" $destination
+          $installer = Get-Item $env:INSTALLER_PATH
+          $hash = (Get-FileHash -Algorithm SHA256 $installer.FullName).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" |
+            Out-File "$($installer.FullName).sha256" -Encoding ascii -NoNewline
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: anarlog-${{ inputs.channel }}-windows-x64
-          path: apps/desktop/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*
+          name: anarlog-gpui-${{ inputs.channel }}-windows-x64
+          path: ${{ env.BUNDLE_DIR }}/nsis/*-setup.exe*
           if-no-files-found: error
           retention-days: 7
-      - if: ${{ inputs.channel != 'staging' }}
-        uses: ./.github/actions/cn_release
-        with:
-          cmd: upload
-          app: ${{ env.CN_APPLICATION }}
-          key: ${{ secrets.CN_API_KEY }}
-          channel: ${{ env.RELEASE_CHANNEL }}
-          framework: tauri
-          working-directory: ./apps/desktop
 
-  build-gpui:
-    if: ${{ inputs.app == 'gpui' }}
-    needs: compute-version
-    permissions:
-      contents: read
-      id-token: write
-    uses: $/.github/workflows/desktop_cd_gpui.yaml
-    with:
-      channel: ${{ inputs.channel }}
-      candidate_sha: ${{ needs.compute-version.outputs.candidate_sha }}
-      version: ${{ needs.compute-version.outputs.version }}
-      include_linux: ${{ inputs.include_linux }}
-      include_windows: ${{ inputs.include_windows }}
-    secrets:
-      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-      VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
-      VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-      POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
-      SENTRY_DSN_HYPRNOTE_2: ${{ secrets.SENTRY_DSN_HYPRNOTE_2 }}
-      INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
-      INFISICAL_SENTRY_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
-
-  verify-cn-release:
-    permissions:
-      contents: write
-    if: ${{ inputs.channel != 'staging' && !cancelled() && needs.build-macos.result == 'success' && (!inputs.include_linux || needs.build-linux.result == 'success') && (!inputs.include_windows || needs.build-windows.result == 'success') }}
-    needs: [compute-version, build-macos, build-windows, build-linux]
+  # Hashes of exactly what the run uploaded, so desktop_publish.yaml can verify what it ships.
+  provenance:
+    needs: [compute-version, macos, linux, windows]
+    if: ${{ !cancelled() && needs.compute-version.result == 'success' && needs.macos.result == 'success' && (!inputs.include_linux || needs.linux.result == 'success') && (!inputs.include_windows || needs.windows.result == 'success') }}
     runs-on: ubuntu-latest
+    env:
+      APP_VERSION: ${{ needs.compute-version.outputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          ref: ${{ inputs.candidate_sha || github.sha }}
-      - id: release
-        uses: ./.github/actions/cn_release
-        with:
-          raw: >-
-            release show ${{ env.CN_APPLICATION }} ${{ needs.compute-version.outputs.version }}
-            --channel ${{ env.RELEASE_CHANNEL }}
-          key: ${{ secrets.CN_API_KEY }}
+          pattern: anarlog-gpui-${{ inputs.channel }}-*
+          path: artifacts
       - env:
-          EXPECTED_VERSION: ${{ needs.compute-version.outputs.version }}
-          RELEASE: ${{ steps.release.outputs.raw }}
+          CANDIDATE_SHA: ${{ needs.compute-version.outputs.candidate_sha }}
         run: |
-          ACTUAL_VERSION=$(echo "$RELEASE" | jq -r '.version // empty')
-          if [[ "$ACTUAL_VERSION" != "$EXPECTED_VERSION" ]]; then
-            echo "::error::Expected CrabNebula release $EXPECTED_VERSION, got $ACTUAL_VERSION"
+          if [[ ! "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Expected a 40-character lowercase candidate commit SHA, got '$CANDIDATE_SHA'"
             exit 1
           fi
-
-          EXPECTED_PLATFORMS=(
-            "dmg-aarch64"
-            "dmg-x86_64"
-          )
-          if [[ "${{ inputs.include_linux }}" == "true" ]]; then
-            EXPECTED_PLATFORMS+=(
-              "appimage-x86_64"
-              "debian-x86_64"
-              "appimage-aarch64"
-              "debian-aarch64"
-            )
-          fi
-          if [[ "${{ inputs.include_windows }}" == "true" ]]; then
-            EXPECTED_PLATFORMS+=("nsis-x86_64")
-          fi
-
-          INVALID_PLATFORMS=()
-          for platform in "${EXPECTED_PLATFORMS[@]}"; do
-            if ! echo "$RELEASE" | jq -e --arg platform "$platform" \
-              '[.assets[]? | select(.publicPlatform == $platform and ((.size // 0) | tonumber) > 0)] | length == 1' > /dev/null; then
-              INVALID_PLATFORMS+=("$platform")
-            fi
-          done
-
-          if [[ "${#INVALID_PLATFORMS[@]}" -gt 0 ]]; then
-            echo "::error::CrabNebula release $EXPECTED_VERSION has missing, duplicate, or empty download assets: ${INVALID_PLATFORMS[*]}"
+          mkdir -p provenance
+          (cd artifacts && find . -type f | sort) | while read -r file; do
+            path="artifacts/${file#./}"
+            artifact="${file#./}"
+            jq -n \
+              --arg artifact "${artifact%%/*}" \
+              --arg name "$(basename "$file")" \
+              --argjson size "$(stat -c %s "$path")" \
+              --arg sha256 "$(sha256sum "$path" | cut -d ' ' -f 1)" \
+              '{artifact: $artifact, name: $name, size: $size, sha256: $sha256}'
+          done | jq -s \
+            --arg sha "${CANDIDATE_SHA,,}" \
+            --arg run_id "$GITHUB_RUN_ID" \
+            --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg version "$APP_VERSION" \
+            --arg channel "$RELEASE_CHANNEL" \
+            '{
+              schemaVersion: 1,
+              app: "gpui",
+              sourceWorkflow: ".github/workflows/desktop_cd.yaml",
+              workflowRunId: $run_id,
+              runAttempt: $run_attempt,
+              candidateSha: $sha,
+              version: $version,
+              channel: $channel,
+              assets: .
+            }' > provenance/manifest.json
+          if [[ "$(jq '.assets | length' provenance/manifest.json)" -eq 0 ]]; then
+            echo "::error::No GPUI artifacts to record"
             exit 1
           fi
-
-          EXPECTED_UPDATE_PLATFORMS=(
-            "darwin-aarch64"
-            "darwin-x86_64"
-          )
-          if [[ "${{ inputs.include_linux }}" == "true" ]]; then
-            EXPECTED_UPDATE_PLATFORMS+=(
-              "linux-x86_64-appimage"
-              "linux-x86_64-deb"
-              "linux-aarch64-appimage"
-              "linux-aarch64-deb"
-            )
-          fi
-          if [[ "${{ inputs.include_windows }}" == "true" ]]; then
-            EXPECTED_UPDATE_PLATFORMS+=("windows-x86_64-nsis")
-          fi
-
-          INVALID_UPDATE_PLATFORMS=()
-          for platform in "${EXPECTED_UPDATE_PLATFORMS[@]}"; do
-            if ! echo "$RELEASE" | jq -e --arg platform "$platform" \
-              '[.assets[]? | select(.updatePlatform == $platform and ((.signature // "") | length) > 0 and ((.size // 0) | tonumber) > 0)] | length == 1' > /dev/null; then
-              INVALID_UPDATE_PLATFORMS+=("$platform")
-            fi
-          done
-
-          if [[ "${#INVALID_UPDATE_PLATFORMS[@]}" -gt 0 ]]; then
-            echo "::error::CrabNebula release $EXPECTED_VERSION has missing, duplicate, unsigned, or empty updater assets: ${INVALID_UPDATE_PLATFORMS[*]}"
-            exit 1
-          fi
-      - name: Record release provenance
-        if: inputs.channel == 'stable'
-        env:
-          CN_ASSET_ID: ${{ steps.release.outputs.cli-asset-id }}
-          CN_SHA256: ${{ steps.release.outputs.cli-sha256 }}
-          CN_VERSION: ${{ steps.release.outputs.cli-version }}
-          RELEASE: ${{ steps.release.outputs.raw }}
-          VERSION: ${{ needs.compute-version.outputs.version }}
-        run: |
-          mkdir -p release-provenance
-          printf '%s' "$RELEASE" > "$RUNNER_TEMP/crabnebula-release.json"
-          node scripts/desktop-release-provenance.mjs create \
-            --release "$RUNNER_TEMP/crabnebula-release.json" \
-            --output release-provenance/manifest.json \
-            --version "$VERSION" \
-            --candidate-sha "$GITHUB_SHA" \
-            --run-id "$GITHUB_RUN_ID" \
-            --cn-version "$CN_VERSION" \
-            --cn-asset-id "$CN_ASSET_ID" \
-            --cn-sha256 "$CN_SHA256"
+          cat provenance/manifest.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: inputs.channel == 'stable'
         with:
-          name: desktop-release-provenance-${{ needs.compute-version.outputs.version }}-${{ github.sha }}
-          path: release-provenance/manifest.json
+          name: desktop-gpui-provenance-${{ inputs.channel }}-${{ needs.compute-version.outputs.version }}-${{ needs.compute-version.outputs.candidate_sha }}
+          path: provenance/manifest.json
           if-no-files-found: error
           retention-days: 30
