@@ -469,7 +469,7 @@ mod linux {
         let mut hints = WmSizeHints::from_reply(&reply)
             .ok()
             .flatten()
-            .unwrap_or_else(WmSizeHints::new);
+            .unwrap_or_default();
         let scale = if native_scale.is_finite() && native_scale > 0.0 {
             native_scale
         } else {
