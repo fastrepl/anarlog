@@ -659,7 +659,7 @@ mod tests {
     #[test]
     fn initial_message_only_for_providers_that_need_it() {
         let params = ListenParams {
-            model: Some("stt-v5".to_string()),
+            model: Some("stt-v6".to_string()),
             languages: vec![ISO639::En.into()],
             sample_rate: 16000,
             channels: 1,
@@ -678,7 +678,7 @@ mod tests {
         let msg = initial_msg.unwrap();
         assert!(msg.contains("api_key"));
         assert!(msg.contains("test-key"));
-        assert!(msg.contains("stt-rt-v5"));
+        assert!(msg.contains("stt-rt-v6"));
 
         let params = ListenParams {
             model: Some("nova-3".to_string()),

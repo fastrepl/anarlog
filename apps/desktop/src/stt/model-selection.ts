@@ -17,7 +17,7 @@ const DEFAULT_EXTERNAL_STT_MODELS: Record<string, string> = {
   cartesia: "ink-2",
   cloudflare_workers_ai: "nova-3",
   gladia: "solaria-1",
-  soniox: "stt-rt-v5",
+  soniox: "stt-rt-v6",
   elevenlabs: "scribe_v2",
   mistral: "voxtral-mini-2602",
   meta: "muse-voice-transcribe-1.0",
@@ -69,9 +69,9 @@ export function normalizeStoredSttModel(
     return "avalon-v1.5";
   }
 
-  // Soniox removed v3 and v4 (v4 survives only as a server-side alias of v5).
-  if (provider === "soniox" && model?.match(/^stt-(?:async-|rt-)?v[3-5]$/)) {
-    return "stt-rt-v5";
+  // Soniox deprecated v5 (removal 2026-12-15) and removed v3/v4 in favor of v6.
+  if (provider === "soniox" && model?.match(/^stt-(?:async-|rt-)?v[3-6]$/)) {
+    return "stt-rt-v6";
   }
 
   // OpenAI retires the gpt-4o transcribe pair on 2027-02-26; gpt-transcribe
@@ -142,10 +142,10 @@ const normalizeSavedModel = (
   }
 
   if (
-    savedModel?.match(/^stt-(?:async-|rt-)?v[3-5]$/) &&
-    models.some((model) => model.id === "stt-rt-v5")
+    savedModel?.match(/^stt-(?:async-|rt-)?v[3-6]$/) &&
+    models.some((model) => model.id === "stt-rt-v6")
   ) {
-    return "stt-rt-v5";
+    return "stt-rt-v6";
   }
 
   if (

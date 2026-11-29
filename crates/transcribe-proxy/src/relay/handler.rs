@@ -84,7 +84,7 @@ impl WebSocketProxy {
         WebSocketProxyBuilder::default()
     }
 
-    async fn connect_upstream(
+    pub(crate) async fn connect_upstream(
         &self,
     ) -> Result<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>, crate::ProxyError> {
         let mut req = self
@@ -108,7 +108,7 @@ impl WebSocketProxy {
                 Ok(stream)
             }
             Ok(Err(_e)) => {
-                tracing::error!(
+                tracing::warn!(
                     error.type = "upstream_connect_failed",
                     anarlog.duration_ms = connect_start.elapsed().as_millis() as u64,
                     "upstream_connect_failed"
@@ -118,7 +118,7 @@ impl WebSocketProxy {
                 ))
             }
             Err(_) => {
-                tracing::error!(
+                tracing::warn!(
                     error.type = "upstream_connect_timeout",
                     anarlog.timeout_ms = self.connect_timeout.as_millis() as u64,
                     "upstream_connect_timeout"
@@ -128,9 +128,11 @@ impl WebSocketProxy {
         }
     }
 
-    pub async fn handle(&self, client_socket: WebSocket) -> Result<(), crate::ProxyError> {
-        let upstream_stream = self.connect_upstream().await?;
-
+    pub(crate) async fn run_connected(
+        &self,
+        client_socket: WebSocket,
+        upstream_stream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+    ) {
         Self::run_proxy_loop(
             client_socket,
             upstream_stream,
@@ -144,7 +146,11 @@ impl WebSocketProxy {
             self.upstream_readiness.clone(),
         )
         .await;
+    }
 
+    pub async fn handle(&self, client_socket: WebSocket) -> Result<(), crate::ProxyError> {
+        let upstream_stream = self.connect_upstream().await?;
+        self.run_connected(client_socket, upstream_stream).await;
         Ok(())
     }
 

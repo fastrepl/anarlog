@@ -24,8 +24,11 @@ describe("normalizeStoredSttModel", () => {
     expect(normalizeStoredSttModel("aquavoice", "avalon-v1.5")).toBe(
       "avalon-v1.5",
     );
-    expect(normalizeStoredSttModel("soniox", "stt-rt-v4")).toBe("stt-rt-v5");
-    expect(normalizeStoredSttModel("soniox", "stt-async-v3")).toBe("stt-rt-v5");
+    expect(normalizeStoredSttModel("soniox", "stt-v5")).toBe("stt-rt-v6");
+    expect(normalizeStoredSttModel("soniox", "stt-rt-v5")).toBe("stt-rt-v6");
+    expect(normalizeStoredSttModel("soniox", "stt-async-v5")).toBe("stt-rt-v6");
+    expect(normalizeStoredSttModel("soniox", "stt-rt-v4")).toBe("stt-rt-v6");
+    expect(normalizeStoredSttModel("soniox", "stt-async-v3")).toBe("stt-rt-v6");
     expect(normalizeStoredSttModel("openai", "gpt-4o-mini-transcribe")).toBe(
       "gpt-transcribe",
     );
@@ -69,10 +72,10 @@ describe("getPreferredProviderModel", () => {
   test("falls back to the first available model when none is remembered", () => {
     expect(
       getPreferredProviderModel(undefined, [
+        { id: "stt-rt-v6" },
         { id: "stt-rt-v5" },
-        { id: "stt-rt-v4" },
       ]),
-    ).toBe("stt-rt-v5");
+    ).toBe("stt-rt-v6");
   });
 
   test("falls back to the first available model when the remembered model is gone", () => {
@@ -155,24 +158,39 @@ describe("getPreferredProviderModel", () => {
       expected: "avalon-v1.5",
     },
     {
+      saved: "stt-v6",
+      models: [{ id: "stt-rt-v6" }],
+      expected: "stt-rt-v6",
+    },
+    {
       saved: "stt-v5",
-      models: [{ id: "stt-rt-v5" }],
-      expected: "stt-rt-v5",
+      models: [{ id: "stt-rt-v6" }],
+      expected: "stt-rt-v6",
+    },
+    {
+      saved: "stt-rt-v5",
+      models: [{ id: "stt-rt-v6" }],
+      expected: "stt-rt-v6",
+    },
+    {
+      saved: "stt-async-v5",
+      models: [{ id: "stt-rt-v6" }],
+      expected: "stt-rt-v6",
     },
     {
       saved: "stt-async-v4",
-      models: [{ id: "stt-rt-v5" }],
-      expected: "stt-rt-v5",
+      models: [{ id: "stt-rt-v6" }],
+      expected: "stt-rt-v6",
     },
     {
       saved: "stt-rt-v4",
-      models: [{ id: "stt-rt-v5" }],
-      expected: "stt-rt-v5",
+      models: [{ id: "stt-rt-v6" }],
+      expected: "stt-rt-v6",
     },
     {
       saved: "stt-rt-v3",
-      models: [{ id: "stt-rt-v5" }],
-      expected: "stt-rt-v5",
+      models: [{ id: "stt-rt-v6" }],
+      expected: "stt-rt-v6",
     },
     {
       saved: "gpt-4o-transcribe",

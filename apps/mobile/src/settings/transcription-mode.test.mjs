@@ -33,6 +33,7 @@ test("mobile model modes match desktop for every preset remote model", () => {
       );
     }
   }
+  assert.equal(supportsLiveTranscription("soniox", "stt-async-v6"), false);
   assert.equal(supportsLiveTranscription("soniox", "stt-async-v5"), false);
   assert.equal(supportsLiveTranscription("custom", "whisper-1"), false);
   assert.equal(supportsLiveTranscription("assemblyai", ""), false);
@@ -43,6 +44,7 @@ test("a saved recording uses the corresponding batch model after live failure", 
     ["assemblyai", "universal-3-5-pro-realtime", "universal-3-5-pro"],
     ["openai", "gpt-live-transcribe", "gpt-transcribe"],
     ["deepgram", "flux-general-en", "nova-3-general"],
+    ["soniox", "stt-rt-v6", "stt-async-v6"],
     ["soniox", "stt-rt-v5", "stt-async-v5"],
     ["soniox", "my-custom-model", "my-custom-model"],
     [
@@ -67,10 +69,10 @@ test("new Soniox setups start live while saved batch models remain supported", (
   assert.equal(supportsLiveTranscription(config.provider, config.model), true);
   assert.equal(
     batchTranscriptionModel(config.provider, config.model),
-    "stt-async-v5",
+    "stt-async-v6",
   );
   assert.equal(
-    batchTranscriptionModel("soniox", "stt-async-v5"),
-    "stt-async-v5",
+    batchTranscriptionModel("soniox", "stt-async-v6"),
+    "stt-async-v6",
   );
 });

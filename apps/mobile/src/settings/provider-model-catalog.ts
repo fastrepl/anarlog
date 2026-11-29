@@ -47,7 +47,7 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
   aws_transcribe: ["amazon-transcribe"],
   azure_speech: ["fast-transcription"],
   elevenlabs: ["scribe_v2", "scribe_v2_realtime"],
-  soniox: ["stt-rt-v5"],
+  soniox: ["stt-rt-v6"],
   speechmatics: ["enhanced", "standard"],
   groq: ["whisper-large-v3-turbo", "whisper-large-v3"],
   mistral: ["voxtral-mini-2602", "voxtral-mini-transcribe-realtime-2602"],

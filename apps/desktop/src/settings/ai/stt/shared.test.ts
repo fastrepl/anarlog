@@ -12,7 +12,7 @@ describe("STT model deprecation", () => {
     expect(isDeprecatedSttModel("openrouter", "openai/gpt-transcribe")).toBe(
       false,
     );
-    expect(isDeprecatedSttModel("soniox", "stt-rt-v5")).toBe(false);
+    expect(isDeprecatedSttModel("soniox", "stt-rt-v6")).toBe(false);
   });
 
   test("only lists models the provider APIs still accept", () => {
@@ -41,7 +41,7 @@ describe("STT model deprecation", () => {
     expect(providers.openrouter.models).not.toContain(
       "openai/gpt-4o-mini-transcribe",
     );
-    expect(providers.soniox.models).toEqual(["stt-rt-v5"]);
+    expect(providers.soniox.models).toEqual(["stt-rt-v6"]);
     expect(nari.disabled).toBe(false);
     expect(nari.baseUrl).toBe("https://api.narilabs.com");
     expect(nari.models).toEqual(["qwen3-asr-fast", "qwen3-asr"]);

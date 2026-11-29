@@ -32,8 +32,8 @@ Anarlog Cloud uses managed routes. Settings displays the managed selection as **
 
 The managed Transcription route chooses a provider from the meeting's languages and whether Anarlog needs live or after-recording transcription.
 
-- Soniox is the primary provider for live and after-recording transcription when it supports the selected languages. It uses **Soniox 5**: `stt-rt-v5` live and `stt-async-v5` after recording.
-- Deepgram is an eligible fallback and resolves the route to **Nova 3** or **Nova 2**, depending on language support.
+- Soniox is the primary provider for live and after-recording transcription when it supports the selected languages. It uses **Soniox 6**: `stt-rt-v6` live and `stt-async-v6` after recording.
+- Deepgram is the primary fallback for live and after-recording transcription and resolves the route to **Nova 3** (`nova-3`, or `nova-3-medical` for specific regional English variants).
 - AssemblyAI currently resolves it to **Universal 3.5 Pro**: `universal-3-5-pro-realtime` for live transcription and `universal-3-5-pro` after recording.
 - The eligible fallback pool also includes configured routes for Gladia (currently **Solaria 1**), ElevenLabs, OpenAI, Mistral, and Alibaba Cloud Model Studio.
 
@@ -136,7 +136,7 @@ Desktop 1.4.30 and later transcribes **AssemblyAI Universal-3.5 Pro** (`universa
 
 The new live-only providers keep credentials unverified until transcription starts. If live transcription fails, keep the recording and retry with a provider that supports after-recording transcription.
 
-Settings may still show older model IDs for compatibility. Prefer the current Gemini 3.5, Universal 3.5, Soniox 5, Smallest AI Pulse, and GPT Transcribe models when you configure a provider yourself.
+Settings may still show older model IDs for compatibility. Prefer the current Gemini 3.5, Universal 3.5, Soniox 6, Deepgram Nova 3, Smallest AI Pulse, and GPT Transcribe models when you configure a provider yourself.
 
 ## Choose a setup
 

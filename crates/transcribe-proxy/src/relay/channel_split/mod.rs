@@ -130,16 +130,28 @@ impl ChannelSplitProxy {
         .into_response()
     }
 
-    async fn handle(
+    pub(crate) async fn connect_upstreams(
         &self,
-        client_socket: axum::extract::ws::WebSocket,
-    ) -> Result<(), crate::ProxyError> {
+    ) -> Result<
+        (
+            WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+            WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+        ),
+        crate::ProxyError,
+    > {
         tracing::info!("connecting_to_upstream(channel_split)");
-        let (mic_upstream, spk_upstream) = tokio::try_join!(
+        tokio::try_join!(
             Self::connect_upstream(&self.mic_request, self.connect_timeout),
             Self::connect_upstream(&self.spk_request, self.connect_timeout),
-        )?;
+        )
+    }
 
+    pub(crate) async fn run_connected(
+        &self,
+        client_socket: axum::extract::ws::WebSocket,
+        mic_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+        spk_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+    ) {
         let start_time = Instant::now();
 
         self.run_relay(client_socket, mic_upstream, spk_upstream)
@@ -154,6 +166,15 @@ impl ChannelSplitProxy {
             anarlog.duration_ms = %(duration.as_millis() as u64),
             "channel_split_proxy_closed"
         );
+    }
+
+    async fn handle(
+        &self,
+        client_socket: axum::extract::ws::WebSocket,
+    ) -> Result<(), crate::ProxyError> {
+        let (mic_upstream, spk_upstream) = self.connect_upstreams().await?;
+        self.run_connected(client_socket, mic_upstream, spk_upstream)
+            .await;
 
         Ok(())
     }

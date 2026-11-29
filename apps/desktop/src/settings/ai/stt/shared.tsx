@@ -118,6 +118,10 @@ const displayModelId = (model: string): string => {
     return "Universal 3 Pro";
   }
 
+  if (model === "stt-v6" || model === "stt-rt-v6" || model === "stt-async-v6") {
+    return "Soniox 6";
+  }
+
   if (model === "stt-v5" || model === "stt-rt-v5" || model === "stt-async-v5") {
     return "Soniox 5";
   }
@@ -1079,7 +1083,7 @@ const _PROVIDERS = [
       />
     ),
     baseUrl: "https://api.soniox.com",
-    models: ["stt-rt-v5"],
+    models: ["stt-rt-v6"],
     requirements: [{ kind: "requires_config", fields: ["api_key"] }],
     links: {
       models: {
