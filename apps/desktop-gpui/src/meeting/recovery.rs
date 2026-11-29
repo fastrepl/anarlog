@@ -461,6 +461,7 @@ pub async fn recover_startup(
                 session.clone(),
                 primary.transcript.clone(),
                 prepared.contains(&primary.transcript),
+                false,
             )
             .await
         }.await;
@@ -501,7 +502,7 @@ pub async fn discard(
     if !retained {
         super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
     }
-    finalize_marker(runtime, session, transcript, false).await
+    finalize_marker(runtime, session, transcript, false, retained).await
 }
 
 /// The recorder's chunk directory, where it leaves a partial chunk it can't decode in place.
@@ -577,7 +578,7 @@ pub async fn acknowledge_finalization(
     session: SessionId,
     transcript: Arc<str>,
 ) -> Result<()> {
-    finalize_marker(runtime, session, transcript, true).await
+    finalize_marker(runtime, session, transcript, true, false).await
 }
 
 async fn finalize_marker(
@@ -585,14 +586,38 @@ async fn finalize_marker(
     session: SessionId,
     transcript: Arc<str>,
     require_transcript: bool,
+    discard_processing_audio: bool,
 ) -> Result<()> {
     runtime.submit(move |services| async move {
-        services.executor.execute_transaction(vec![
+        let mut statements = vec![
             statement("UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST(unixepoch('now') * 1000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
                 vec![json!(transcript), json!(session)], require_transcript.then_some(1)),
             statement("DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
                 vec![json!(format!("capture_lifecycle_pending:{}", session.0)), json!(transcript)], Some(1)),
-        ]).await.map_err(failure)?;
+        ];
+        if discard_processing_audio {
+            // Move a cataloged retained recording out of `processing` without implying complete
+            // transcription so age-based retention can expire it after recovery is discarded.
+            statements.push(statement(
+                "UPDATE session_attachments \
+                 SET metadata_json = json_set( \
+                     CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, \
+                     '$.transcript_status', \
+                     'discarded' \
+                 ), \
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+                 WHERE id = ? \
+                   AND session_id = ? \
+                   AND source_type = 'session_audio' \
+                   AND source_id = 'primary' \
+                   AND deleted_at IS NULL \
+                   AND json_valid(metadata_json) \
+                   AND json_extract(metadata_json, '$.transcript_status') = 'processing'",
+                vec![json!(format!("session-audio:{}", session.0)), json!(session)],
+                None,
+            ));
+        }
+        services.executor.execute_transaction(statements).await.map_err(failure)?;
         Ok(())
     })?.receive().await
 }

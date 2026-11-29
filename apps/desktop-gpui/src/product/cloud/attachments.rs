@@ -57,6 +57,30 @@ pub struct AttachmentSyncTrigger(pub futures::channel::mpsc::UnboundedSender<()>
 
 impl Global for AttachmentSyncTrigger {}
 
+/// Cached device-wide `cloud_sync_enabled` preference (defaults to `true` to match
+/// `Sync::enabled`). Updated whenever cloud sync loads, refreshes, or is toggled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloudSyncPreference(pub bool);
+
+impl Default for CloudSyncPreference {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+impl Global for CloudSyncPreference {}
+
+pub fn cloud_sync_enabled(cx: &gpui::App) -> bool {
+    cx.try_global::<CloudSyncPreference>()
+        .is_none_or(|pref| pref.0)
+}
+
+pub fn set_cloud_sync_enabled(enabled: bool, cx: &mut gpui::App) {
+    if cx.try_global::<CloudSyncPreference>().map(|pref| pref.0) != Some(enabled) {
+        cx.set_global(CloudSyncPreference(enabled));
+    }
+}
+
 /// Bumps `AttachmentsSynced` and updates `AttachmentService`'s process-wide generation so open
 /// editors and audio players refresh their attachment state.
 pub fn bump_attachments_synced(cx: &mut gpui::App) -> u64 {
@@ -84,6 +108,7 @@ pub enum AttachmentBackupStatus {
     LocalOnly,
     Syncing,
     BackedUp,
+    Removing,
 }
 
 /// Private cloud backup state for a local owner `session_attachments` record.
@@ -99,7 +124,11 @@ pub struct AttachmentCloudBackup {
 impl AttachmentCloudBackup {
     pub fn status(&self) -> AttachmentBackupStatus {
         if !self.enabled {
-            AttachmentBackupStatus::LocalOnly
+            if self.backed_up {
+                AttachmentBackupStatus::Removing
+            } else {
+                AttachmentBackupStatus::LocalOnly
+            }
         } else if self.backed_up && !self.uploading {
             AttachmentBackupStatus::BackedUp
         } else {

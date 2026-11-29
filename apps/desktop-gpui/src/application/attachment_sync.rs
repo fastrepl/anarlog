@@ -1,11 +1,16 @@
 //! Background cloud attachment sync lifecycle (`apps/desktop/src/attachment-sync/lifecycle.tsx`).
 //! Runs only while signed in, Pro, cloud sync enabled, and E2EE unlocked, bumping
-//! `AttachmentsSynced` whenever downloads finish so open editors and players refresh.
+//! `AttachmentsSynced` whenever transfers finish so open editors and players refresh.
 
 use std::{path::PathBuf, time::Duration};
 
-use futures::{StreamExt, channel::mpsc};
-use gpui::Context;
+use desktop_runtime::{CancellationToken, Result};
+use futures::{
+    StreamExt,
+    channel::mpsc,
+    future::{BoxFuture, LocalBoxFuture},
+};
+use gpui::{AsyncApp, Context, WeakEntity};
 
 use super::ApplicationView;
 use crate::product::{
@@ -13,7 +18,8 @@ use crate::product::{
     cloud::{
         CloudServices,
         attachments::{
-            AttachmentSyncRunner, AttachmentSyncTrigger, MAX_JOBS_PER_PASS, bump_attachments_synced,
+            AttachmentSyncPassReport, AttachmentSyncRunner, AttachmentSyncTrigger,
+            MAX_JOBS_PER_PASS, bump_attachments_synced, set_cloud_sync_enabled,
         },
         auth::SecureAuthProvider,
     },
@@ -22,26 +28,70 @@ use crate::product::{
 const PASS_INTERVAL: Duration = Duration::from_secs(20);
 
 pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<ApplicationView>) {
+    let runner = AttachmentSyncRunner::new(cloud.clone(), vault);
+    watch_passes(
+        PASS_INTERVAL,
+        cx,
+        {
+            let cloud = cloud.clone();
+            move |this, mut cx| {
+                let cloud = cloud.clone();
+                Box::pin(async move {
+                    if let Ok(sync_enabled) = cloud.cloud_sync_enabled().await {
+                        cx.update(|cx| set_cloud_sync_enabled(sync_enabled, cx));
+                        if !sync_enabled {
+                            return false;
+                        }
+                    }
+                    let paused = this
+                        .update(&mut cx, |this, _| this.writers_paused || this.closing)
+                        .unwrap_or(true);
+                    let pro = cx.update(|cx| account::is_pro(cx));
+                    !paused && pro && cloud.identity().account_id.is_some() && cloud.e2ee_unlocked()
+                })
+            }
+        },
+        {
+            let cloud = cloud.clone();
+            move |this, cx| {
+                let paused = this
+                    .update(cx, |this, _| this.writers_paused || this.closing)
+                    .unwrap_or(true);
+                !paused && cloud.e2ee_unlocked()
+            }
+        },
+        |this, cx| this.update(cx, |this, _| this.background_cancel()).ok(),
+        move |cancel| {
+            let runner = runner.clone();
+            Box::pin(async move { runner.run_pass(&cancel).await })
+        },
+    );
+}
+
+/// Installs `AttachmentSyncTrigger` and runs attachment sync passes whenever woken by the trigger
+/// or `interval`, bumping `AttachmentsSynced` whenever uploads, downloads, or deletes complete.
+pub(crate) fn watch_passes<V: 'static>(
+    interval: Duration,
+    cx: &mut Context<V>,
+    mut is_eligible: impl FnMut(WeakEntity<V>, AsyncApp) -> LocalBoxFuture<'static, bool> + 'static,
+    mut can_continue: impl FnMut(&WeakEntity<V>, &mut AsyncApp) -> bool + 'static,
+    mut cancel_token: impl FnMut(&WeakEntity<V>, &mut AsyncApp) -> Option<CancellationToken> + 'static,
+    mut run_pass: impl FnMut(CancellationToken) -> BoxFuture<'static, Result<AttachmentSyncPassReport>>
+    + 'static,
+) {
     let (trigger_tx, mut trigger_rx) = mpsc::unbounded();
     cx.set_global(AttachmentSyncTrigger(trigger_tx));
-    let runner = AttachmentSyncRunner::new(cloud.clone(), vault);
     cx.spawn(async move |this, cx| {
         loop {
-            let paused = this
-                .update(cx, |this, _| this.writers_paused || this.closing)
-                .unwrap_or(true);
-            let pro = cx.update(|cx| account::is_pro(cx));
-            let eligible =
-                !paused && pro && cloud.identity().account_id.is_some() && cloud.e2ee_unlocked();
-            if eligible {
+            if is_eligible(this.clone(), cx.clone()).await {
                 loop {
-                    let Ok(cancel) = this.update(cx, |this, _| this.background_cancel()) else {
+                    let Some(cancel) = cancel_token(&this, cx) else {
                         break;
                     };
                     if cancel.is_cancelled() {
                         break;
                     }
-                    match runner.run_pass(&cancel).await {
+                    match run_pass(cancel).await {
                         Ok(report) => {
                             if !report.restored.is_empty()
                                 || report.uploaded > 0
@@ -60,15 +110,12 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
                             break;
                         }
                     }
-                    let still_paused = this
-                        .update(cx, |this, _| this.writers_paused || this.closing)
-                        .unwrap_or(true);
-                    if still_paused || !cloud.e2ee_unlocked() {
+                    if !can_continue(&this, cx) {
                         break;
                     }
                 }
             }
-            let timer = cx.background_executor().timer(PASS_INTERVAL);
+            let timer = cx.background_executor().timer(interval);
             let wake = async {
                 if trigger_rx.next().await.is_some() {
                     return;

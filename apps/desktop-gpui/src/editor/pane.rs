@@ -92,6 +92,9 @@ pub struct EditorPane {
     attachment_previews: HashMap<String, CachedAttachmentPreview>,
     attachment_loading: HashSet<String>,
     attachment_backup_pending: HashSet<String>,
+    attachment_backup_focuses: HashMap<u64, FocusHandle>,
+    rendered_attachment_backup_controls: Rc<RefCell<HashSet<u64>>>,
+    device_cloud_sync_enabled: Option<bool>,
     pending_attachment: Option<super::AttachmentPreview>,
     attachment_importing: bool,
     pub(super) find: Option<Found>,
@@ -280,6 +283,12 @@ impl EditorPane {
             .detach();
         cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify())
             .detach();
+        cx.observe_global::<crate::product::cloud::attachments::CloudSyncPreference>(|this, cx| {
+            this.device_cloud_sync_enabled =
+                Some(crate::product::cloud::attachments::cloud_sync_enabled(cx));
+            cx.notify();
+        })
+        .detach();
         cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(|this, cx| {
             let generation = cx
                 .try_global::<crate::product::cloud::attachments::AttachmentsSynced>()
@@ -291,7 +300,27 @@ impl EditorPane {
             cx.notify();
         })
         .detach();
-        let focus = cx.focus_handle();
+        let device_cloud_sync_enabled = cx
+            .try_global::<crate::product::cloud::attachments::CloudSyncPreference>()
+            .map(|pref| pref.0);
+        if device_cloud_sync_enabled.is_none() {
+            let runtime = context.runtime.clone();
+            let check = cx
+                .background_executor()
+                .spawn(async move { read_cloud_sync_enabled(&runtime).await });
+            cx.spawn(async move |entity, cx| {
+                if let Ok(enabled) = check.await {
+                    let _ = entity.update(cx, |this, cx| {
+                        if this.device_cloud_sync_enabled.is_none() {
+                            this.device_cloud_sync_enabled = Some(enabled);
+                            cx.notify();
+                        }
+                    });
+                }
+            })
+            .detach();
+        }
+        let focus = cx.focus_handle().tab_stop(true);
         cx.on_focus(&focus, window, |this, _, _| this.focused = true)
             .detach();
         cx.on_blur(&focus, window, |this, _, cx| {
@@ -377,10 +406,10 @@ impl EditorPane {
                 match loaded {
                     Ok((document, journal, receiver)) => {
                         this.list_count = document.root.children.render_blocks();
-                        this.list.reset(this.list_rows());
                         let mut model = EditorModel::new(document);
                         model.read_only = this.read_only;
                         this.model = Some(model);
+                        this.reset_list(cx);
                         this.journal = Some(journal);
                         this.message.clear();
                         events = Some(receiver);
@@ -469,6 +498,9 @@ impl EditorPane {
             attachment_previews: HashMap::new(),
             attachment_loading: HashSet::new(),
             attachment_backup_pending: HashSet::new(),
+            attachment_backup_focuses: HashMap::new(),
+            rendered_attachment_backup_controls: Rc::new(RefCell::new(HashSet::new())),
+            device_cloud_sync_enabled,
             pending_attachment: None,
             attachment_importing: false,
             find: None,
@@ -1130,7 +1162,7 @@ impl EditorPane {
         let index = surface::block_index(&model.document, resize.start);
         self.edited(before, result, cx);
         if let Some(index) = index.filter(|index| *index < self.list_count) {
-            self.list.splice(index..index + 1, 1);
+            self.splice_list_block(index, cx);
         }
     }
 
@@ -1196,7 +1228,7 @@ impl EditorPane {
         self.edited(before, result, cx);
         for index in blocks {
             if index < self.list_count {
-                self.list.splice(index..index + 1, 1);
+                self.splice_list_block(index, cx);
             }
         }
         self.refresh_find();
@@ -1402,12 +1434,12 @@ impl EditorPane {
                 dirty: true,
             });
             let count = model.document.root.children.render_blocks();
+            let caret_block = surface::block_index(&model.document, model.selection.head);
             if count != self.list_count {
                 self.list_count = count;
-                self.list.reset(self.list_rows());
-            } else if let Some(index) = surface::block_index(&model.document, model.selection.head)
-            {
-                self.list.splice(index..index + 1, 1);
+                self.reset_list(cx);
+            } else if let Some(index) = caret_block {
+                self.splice_list_block(index, cx);
             }
             self.reveal_caret();
         }
@@ -1644,12 +1676,127 @@ impl EditorPane {
 
     pub fn set_footer(&mut self, footer: Option<gpui::AnyView>, cx: &mut Context<Self>) {
         self.footer = footer;
-        self.list.reset(self.list_rows());
+        self.reset_list(cx);
         cx.notify();
     }
 
     fn list_rows(&self) -> usize {
         self.list_count + usize::from(self.footer.is_some())
+    }
+
+    fn attachment_backup_focus(&mut self, node_id: u64, cx: &mut Context<Self>) -> FocusHandle {
+        self.attachment_backup_focuses
+            .entry(node_id)
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    fn block_attachment_focus(
+        &mut self,
+        index: usize,
+        cx: &mut Context<Self>,
+    ) -> Option<FocusHandle> {
+        let node_id = {
+            let model = self.model.as_ref()?;
+            let (node, _, _) = surface::block_layout(&model.document, index)?;
+            matches!(node.kind(), "image" | "fileAttachment").then_some(node.id)?
+        };
+        Some(self.attachment_backup_focus(node_id, cx))
+    }
+
+    pub(super) fn reset_list(&mut self, cx: &mut Context<Self>) {
+        let rows = self.list_rows();
+        let handles: Vec<Option<FocusHandle>> = (0..rows)
+            .map(|index| {
+                if index < self.list_count {
+                    self.block_attachment_focus(index, cx)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        self.list.reset(0);
+        self.list.splice_focusable(0..0, handles);
+    }
+
+    fn splice_list_block(&mut self, index: usize, cx: &mut Context<Self>) {
+        let handle = self.block_attachment_focus(index, cx);
+        self.list.splice_focusable(index..index + 1, [handle]);
+    }
+
+    pub(super) fn reveal_focused_attachment_backup(&mut self, window: &Window) {
+        let Some(focused_node_id) = self
+            .attachment_backup_focuses
+            .iter()
+            .find_map(|(&node_id, handle)| handle.is_focused(window).then_some(node_id))
+        else {
+            return;
+        };
+        self.pending_reveal = None;
+        let Some(model) = &self.model else {
+            return;
+        };
+        for index in 0..self.list_count {
+            if let Some((node, _, _)) = surface::block_layout(&model.document, index)
+                && node.id == focused_node_id
+            {
+                self.list.scroll_to_reveal_item(index);
+                break;
+            }
+        }
+    }
+
+    fn focus_adjacent_attachment_backup(
+        &mut self,
+        current_node_id: u64,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_toggle_cloud_backup(cx) {
+            return false;
+        }
+        let Some(model) = &self.model else {
+            return false;
+        };
+        let blocks: Vec<(usize, u64)> = (0..self.list_count)
+            .filter_map(|index| {
+                let (node, _, _) = surface::block_layout(&model.document, index)?;
+                if !matches!(node.kind(), "image" | "fileAttachment") {
+                    return None;
+                }
+                let doc_id = node
+                    .attr("attachmentId")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|id| !id.is_empty())?;
+                let has_backup = self
+                    .attachment_previews
+                    .get(doc_id)
+                    .and_then(|cached| cached.result.as_ref().ok())
+                    .and_then(|preview| preview.backup.as_ref())
+                    .is_some();
+                has_backup.then_some((index, node.id))
+            })
+            .collect();
+        let Some(pos) = blocks.iter().position(|(_, id)| *id == current_node_id) else {
+            return false;
+        };
+        let target = if forward {
+            blocks.get(pos + 1).copied()
+        } else if pos > 0 {
+            blocks.get(pos - 1).copied()
+        } else {
+            None
+        };
+        let Some((target_index, target_node_id)) = target else {
+            return false;
+        };
+        let focus = self.attachment_backup_focus(target_node_id, cx);
+        self.pending_reveal = None;
+        self.list.scroll_to_reveal_item(target_index);
+        focus.focus(window, cx);
+        cx.notify();
+        true
     }
 
     pub fn configure_attachments(&mut self, vault: std::path::PathBuf, cx: &mut Context<Self>) {
@@ -1676,6 +1823,10 @@ impl EditorPane {
             self.attachment_previews.clear();
             self.attachment_loading.clear();
             self.attachment_backup_pending.clear();
+            self.attachment_backup_focuses.clear();
+            self.rendered_attachment_backup_controls
+                .borrow_mut()
+                .clear();
         }
         cx.notify();
     }
@@ -1702,10 +1853,49 @@ impl EditorPane {
         self.attachment_backup_pending.contains(id)
     }
 
-    fn show_cloud_backup_control(&self, backup: &super::AttachmentCloudBackup, cx: &App) -> bool {
+    #[cfg(test)]
+    pub(crate) fn rendered_attachment_backup_focus_handles(&self) -> Vec<FocusHandle> {
+        let rendered = self.rendered_attachment_backup_controls.borrow();
+        let mut ids: Vec<u64> = rendered.iter().copied().collect();
+        ids.sort_unstable();
+        ids.into_iter()
+            .filter_map(|id| self.attachment_backup_focuses.get(&id).cloned())
+            .collect()
+    }
+
+    pub(super) fn has_rendered_attachment_backup_controls(&self, cx: &App) -> bool {
+        self.can_toggle_cloud_backup(cx)
+            && !self.rendered_attachment_backup_controls.borrow().is_empty()
+    }
+
+    pub(super) fn is_attachment_backup_focused(&self, window: &Window) -> bool {
+        self.rendered_attachment_backup_controls
+            .borrow()
+            .iter()
+            .any(|id| {
+                self.attachment_backup_focuses
+                    .get(id)
+                    .is_some_and(|handle| handle.is_focused(window))
+            })
+    }
+
+    fn is_cloud_sync_enabled(&self, cx: &App) -> bool {
+        self.device_cloud_sync_enabled
+            .unwrap_or_else(|| crate::product::cloud::attachments::cloud_sync_enabled(cx))
+    }
+
+    pub(crate) fn can_toggle_cloud_backup(&self, cx: &App) -> bool {
         !self.read_only
             && crate::product::account::current(cx).signed_in()
-            && (crate::product::account::is_pro(cx) || backup.enabled)
+            && crate::product::account::is_pro(cx)
+            && self.is_cloud_sync_enabled(cx)
+    }
+
+    fn show_cloud_backup_status(&self, backup: &super::AttachmentCloudBackup, cx: &App) -> bool {
+        self.can_toggle_cloud_backup(cx)
+            || (!self.read_only
+                && crate::product::account::current(cx).signed_in()
+                && backup.backed_up)
     }
 
     pub(crate) fn toggle_attachment_cloud_backup(
@@ -1715,10 +1905,7 @@ impl EditorPane {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only
-            || self.attachment_backup_pending.contains(&doc_id)
-            || (enabled && !crate::product::account::is_pro(cx))
-        {
+        if !self.can_toggle_cloud_backup(cx) || self.attachment_backup_pending.contains(&doc_id) {
             return;
         }
         let Some(service) = self.attachment_service.clone() else {
@@ -1726,24 +1913,32 @@ impl EditorPane {
         };
         self.attachment_backup_pending.insert(doc_id.clone());
         cx.notify();
+        let runtime = self.context.runtime.clone();
         let session = self.init.session_id.clone();
         let cancel = self.watch_cancel.clone();
         let resolve_doc_id = doc_id.clone();
         let job = cx.background_executor().spawn(async move {
+            if matches!(read_cloud_sync_enabled(&runtime).await, Ok(false)) {
+                return Ok(None);
+            }
             let updated = service
                 .set_cloud_sync_enabled(session.clone(), catalog_id, enabled)
                 .await?;
             if !updated {
                 return Err("Attachment is unavailable".to_string());
             }
-            Ok(service.resolve(session, resolve_doc_id, cancel).await)
+            Ok(Some(service.resolve(session, resolve_doc_id, cancel).await))
         });
         cx.spawn(async move |entity, cx| {
             let result = job.await;
             let _ = entity.update(cx, |this, cx| {
                 this.attachment_backup_pending.remove(&doc_id);
                 match result {
-                    Ok(resolved) => {
+                    Ok(None) => {
+                        this.device_cloud_sync_enabled = Some(false);
+                        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
+                    }
+                    Ok(Some(resolved)) => {
                         let synced =
                             crate::product::cloud::attachments::notify_attachment_sync_changed(cx);
                         match resolved {
@@ -1920,13 +2115,16 @@ impl EditorPane {
         .detach();
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn attachment_cloud_backup_control(
-        &self,
+        &mut self,
         doc_id: String,
         node_id: u64,
         backup: &super::AttachmentCloudBackup,
         colors: crate::ui::theme::Theme,
         overlay: bool,
+        interactive: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let pending = self.attachment_backup_pending.contains(&doc_id);
@@ -1942,12 +2140,52 @@ impl EditorPane {
                 gpui::Hsla::from(gpui::rgb(0x3b82f6)),
                 crate::i18n::t("Syncing...", cx),
             ),
+            super::AttachmentBackupStatus::Removing => (
+                "product/RefreshIcon.svg",
+                colors.muted_foreground,
+                crate::i18n::t("Removing…", cx),
+            ),
             super::AttachmentBackupStatus::LocalOnly => (
                 "product/CloudOffIcon.svg",
                 colors.muted_foreground,
                 crate::i18n::t("Local only", cx),
             ),
         };
+        if !interactive {
+            return div()
+                .id(("attachment-cloud-backup", node_id))
+                .a11y_text(status_label)
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .px_2()
+                .py(px(3.))
+                .border_1()
+                .border_color(colors.border)
+                .bg(if overlay {
+                    colors.card.opacity(0.95)
+                } else {
+                    colors.card
+                })
+                .when(overlay, |view| view.shadow_sm())
+                .text_xs()
+                .text_color(colors.muted_foreground)
+                .child(
+                    gpui::svg()
+                        .path(icon_path)
+                        .size(px(13.))
+                        .flex_shrink_0()
+                        .text_color(icon_color),
+                )
+                .child(status_label)
+                .into_any_element();
+        }
+        let focus = self.attachment_backup_focus(node_id, cx);
+        self.rendered_attachment_backup_controls
+            .borrow_mut()
+            .insert(node_id);
+        let focused = focus.is_focused(window);
         let action_label = if backup.enabled {
             crate::i18n::t("Remove attachment from cloud backup", cx)
         } else {
@@ -1957,10 +2195,14 @@ impl EditorPane {
         let catalog_id = backup.catalog_id.clone();
         let doc_id_press = doc_id.clone();
         let catalog_id_press = catalog_id.clone();
+        let doc_id_key = doc_id.clone();
+        let catalog_id_key = catalog_id.clone();
+        let click_focus = focus.clone();
         let tooltip_text: SharedString = action_label.into();
 
         div()
             .id(("attachment-cloud-backup", node_id))
+            .track_focus(&focus)
             .a11y_switch(action_label, backup.enabled)
             .a11y_disabled(pending)
             .flex()
@@ -1970,8 +2212,10 @@ impl EditorPane {
             .px_2()
             .py(px(3.))
             .border_1()
-            .border_color(colors.border)
-            .bg(if overlay {
+            .border_color(if focused { colors.ring } else { colors.border })
+            .bg(if focused {
+                colors.accent
+            } else if overlay {
                 colors.card.opacity(0.95)
             } else {
                 colors.card
@@ -1983,6 +2227,49 @@ impl EditorPane {
             } else {
                 colors.muted_foreground
             })
+            .on_key_down(
+                cx.listener(move |this, event: &gpui::KeyDownEvent, window, cx| {
+                    let key = event.keystroke.key.as_str();
+                    let modifiers = event.keystroke.modifiers;
+                    if matches!(key, "space" | "enter")
+                        && !modifiers.control
+                        && !modifiers.alt
+                        && !modifiers.platform
+                    {
+                        cx.stop_propagation();
+                        if !pending {
+                            this.toggle_attachment_cloud_backup(
+                                doc_id_key.clone(),
+                                catalog_id_key.clone(),
+                                next_enabled,
+                                cx,
+                            );
+                        }
+                    } else if key == "tab"
+                        && !modifiers.control
+                        && !modifiers.alt
+                        && !modifiers.platform
+                    {
+                        if !this.focus_adjacent_attachment_backup(
+                            node_id,
+                            !modifiers.shift,
+                            window,
+                            cx,
+                        ) {
+                            if modifiers.shift {
+                                window.focus_prev(cx);
+                            } else {
+                                window.focus_next(cx);
+                            }
+                            this.reveal_focused_attachment_backup(window);
+                        }
+                        cx.stop_propagation();
+                    } else if key == "escape" {
+                        this.focus.focus(window, cx);
+                        cx.stop_propagation();
+                    }
+                }),
+            )
             .when_else(
                 pending,
                 |view| view.opacity(0.5),
@@ -1999,7 +2286,8 @@ impl EditorPane {
                         })
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
+                            cx.listener(move |this, _, window, cx| {
+                                click_focus.focus(window, cx);
                                 this.dragging = false;
                                 cx.stop_propagation();
                                 this.toggle_attachment_cloud_backup(
@@ -2104,10 +2392,18 @@ impl EditorPane {
             );
         let controls = !self.read_only && (hovered || selected || draft.is_some());
         let backup_overlay = backup.and_then(|(doc_id, backup)| {
-            let show = self.show_cloud_backup_control(&backup, cx)
-                && (controls || backup.enabled || self.attachment_backup_pending.contains(&doc_id));
-            show.then(|| {
-                self.attachment_cloud_backup_control(doc_id, id, &backup, colors, true, cx)
+            self.show_cloud_backup_status(&backup, cx).then(|| {
+                let interactive = self.can_toggle_cloud_backup(cx);
+                self.attachment_cloud_backup_control(
+                    doc_id,
+                    id,
+                    &backup,
+                    colors,
+                    true,
+                    interactive,
+                    window,
+                    cx,
+                )
             })
         });
         let percent = image_width(node);
@@ -2368,26 +2664,27 @@ impl EditorPane {
                 let colors = theme(window);
                 let path = preview.path.clone();
                 let image = preview.mime.starts_with("image/");
-                let drag_label: SharedString = preview.name.clone().into();
+                let name = preview.name.clone();
+                let size = preview.size;
+                let backup = is_local_owner.then(|| preview.backup.clone()).flatten();
+                let drag_label: SharedString = name.clone().into();
                 let reorderable = !self.read_only && self.is_top_level_atom(start, node.id);
-                let backup_control = if is_local_owner {
-                    preview
-                        .backup
-                        .as_ref()
-                        .filter(|backup| self.show_cloud_backup_control(backup, cx))
-                        .map(|backup| {
-                            self.attachment_cloud_backup_control(
-                                id.clone(),
-                                node.id,
-                                backup,
-                                colors,
-                                false,
-                                cx,
-                            )
-                        })
-                } else {
-                    None
-                };
+                let backup_control = backup
+                    .filter(|backup| self.show_cloud_backup_status(backup, cx))
+                    .map(|backup| {
+                        let interactive = self.can_toggle_cloud_backup(cx);
+                        self.attachment_cloud_backup_control(
+                            id.clone(),
+                            node.id,
+                            &backup,
+                            colors,
+                            false,
+                            interactive,
+                            window,
+                            cx,
+                        )
+                    });
+                let image_path = path.as_ref().clone();
                 Some(
                     div()
                         .id(("attachment", node.id))
@@ -2409,11 +2706,7 @@ impl EditorPane {
                                 |drag, _, _, cx| cx.new(|_| drag.clone()),
                             )
                         })
-                        .a11y_button(format!(
-                            "{}, {:.1} KB",
-                            preview.name,
-                            preview.size as f64 / 1024.
-                        ))
+                        .a11y_button(format!("{}, {:.1} KB", name, size as f64 / 1024.))
                         .a11y_press(cx, {
                             let path = path.clone();
                             move |this, _, cx| this.open_attachment_file(path.clone(), cx)
@@ -2430,37 +2723,35 @@ impl EditorPane {
                         )
                         .when(image, |view| {
                             view.child(
-                                gpui::img(preview.path.as_ref().clone())
+                                gpui::img(image_path)
                                     .w(px(40.))
                                     .h(px(40.))
                                     .object_fit(gpui::ObjectFit::Contain),
                             )
                         })
                         .child(
-                            div()
-                                .min_w_0()
-                                .flex_1()
-                                .text_sm()
-                                .child(preview.name.clone())
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .child(format!("{:.1} KB", preview.size as f64 / 1024.)),
-                                ),
+                            div().min_w_0().flex_1().text_sm().child(name).child(
+                                div()
+                                    .text_xs()
+                                    .child(format!("{:.1} KB", size as f64 / 1024.)),
+                            ),
                         )
                         .when_some(backup_control, |view, control| view.child(control))
                         .child(self.attachment_remove_control(start, node.id, cx))
                         .into_any_element(),
                 )
             }
-            Some(Err(error)) => Some(
-                div()
-                    .p_3()
-                    .border_1()
-                    .child(error.clone())
-                    .child(self.attachment_remove_control(start, node.id, cx))
-                    .into_any_element(),
-            ),
+            Some(Err(error)) => {
+                let error = error.clone();
+                Some(
+                    div()
+                        .p_3()
+                        .border_1()
+                        .child(error)
+                        .child(self.attachment_remove_control(start, node.id, cx))
+                        .into_any_element(),
+                )
+            }
             None => None,
         }
     }
@@ -2674,8 +2965,8 @@ impl EditorPane {
                                 model.read_only = this.read_only;
                                 if model.document.resolve(selection.head).is_ok() && model.document.resolve(selection.anchor).is_ok() { model.select(selection); }
                                 this.list_count = model.document.root.children.render_blocks();
-                                this.list.reset(this.list_rows());
                                 this.model = Some(model);
+                                this.reset_list(cx);
                                 this.init.document = remote;
                                 this.external = None;
                                 this.projection.clear();
@@ -2766,10 +3057,10 @@ impl EditorPane {
                     Ok(document) if this.journal.as_ref().is_some_and(|journal| journal.rebase_if_clean(snapshot.clone())) => {
                         this.spell_menu = None;
                         this.list_count = document.root.children.render_blocks();
-                        this.list.reset(this.list_rows());
                         let mut model = EditorModel::new(document);
                         model.read_only = this.read_only;
                         this.model = Some(model);
+                        this.reset_list(cx);
                         this.init.document = snapshot;
                         this.projection.clear();
                         this.message = "Remote revision loaded. Undo history was reset to protect remote edits.".into();
@@ -2829,7 +3120,7 @@ impl EditorPane {
                     }
                     this.projection.insert(id, projected);
                     if index < this.list_count {
-                        this.list.splice(index..index + 1, 1);
+                        this.splice_list_block(index, cx);
                     }
                     if this.pending_reveal.is_some() {
                         this.reveal_caret();
@@ -3139,6 +3430,10 @@ impl EditorPane {
     }
 
     fn finish_reveal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_attachment_backup_focused(window) {
+            self.pending_reveal = None;
+            return;
+        }
         let Some(head) = self.pending_reveal else {
             return;
         };
@@ -3399,6 +3694,12 @@ impl Render for EditorPane {
             }),
             cx,
         );
+        self.rendered_attachment_backup_controls
+            .borrow_mut()
+            .clear();
+        if !self.can_toggle_cloud_backup(cx) {
+            self.attachment_backup_focuses.clear();
+        }
         self.refresh_find();
         if !cx.has_active_drag() {
             self.drop_cursor = None;
@@ -4342,4 +4643,31 @@ pub(crate) fn drag_scroll_delta(pointer_y: Pixels, viewport: gpui::Bounds<Pixels
     } else {
         px(0.)
     }
+}
+
+async fn read_cloud_sync_enabled(runtime: &desktop_runtime::RuntimeHandle) -> Result<bool, String> {
+    runtime
+        .submit(|services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT id, value_json, 0 AS oversized, 0 AS source_rank FROM app_settings \
+                     WHERE id IN ('cloud_sync_enabled', 'legacy_settings_document', 'legacy_main_values_document') \
+                     UNION ALL SELECT id, value_json, 0, 1 FROM synced_preferences WHERE id = 'cloud_sync_enabled'"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            let decoded = crate::product::settings::decode(&rows)?;
+            Ok(decoded
+                .get("cloud_sync_enabled")
+                .filter(|setting| setting.source != "Default")
+                .and_then(|setting| setting.value.as_bool())
+                .unwrap_or(true))
+        })
+        .map_err(|error| error.to_string())?
+        .receive()
+        .await
+        .map_err(|error| error.to_string())
 }

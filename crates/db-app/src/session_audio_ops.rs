@@ -165,6 +165,8 @@ pub async fn mark_session_audio_absent(
     pool: &SqlitePool,
     session_id: &str,
 ) -> Result<(), sqlx::Error> {
+    let attachment_id = session_audio_attachment_id(session_id);
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query(
         "INSERT INTO attachment_local_state (
            attachment_id, session_id, relative_path, availability, updated_at
@@ -172,12 +174,29 @@ pub async fn mark_session_audio_absent(
          ON CONFLICT(attachment_id) DO UPDATE SET
            session_id = excluded.session_id,
            availability = excluded.availability,
-           updated_at = excluded.updated_at",
+           updated_at = excluded.updated_at
+         WHERE attachment_local_state.availability != excluded.availability",
     )
-    .bind(session_audio_attachment_id(session_id))
+    .bind(&attachment_id)
     .bind(session_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "UPDATE attachment_transfer_jobs
+         SET phase = 'completed',
+             completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             last_error = '',
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE attachment_id = ?
+           AND session_id = ?
+           AND direction = 'download'
+           AND phase IN ('queued', 'retry_wait', 'failed')",
+    )
+    .bind(&attachment_id)
+    .bind(session_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 

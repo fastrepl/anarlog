@@ -1,4 +1,4 @@
-mod attachment_sync;
+pub(crate) mod attachment_sync;
 mod automation;
 mod chrome;
 mod cloud_api;

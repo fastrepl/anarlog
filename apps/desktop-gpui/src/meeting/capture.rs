@@ -1538,8 +1538,41 @@ mod callback_tests {
         assert_eq!(row[0]["status"], "processing");
         assert_eq!(row[0]["availability"], "present");
 
-        // 2. Clean finalization with completed transcription catalogs and marks transcription
-        // complete, making the recording eligible for Share popover's "Share audio" toggle.
+        // Share audio eligibility depends on the cataloged local recording, not transcription
+        // completion, so it already qualifies as soon as cataloging succeeds.
+        let query_id = session_id.clone();
+        let share_attachments_processing = runtime
+            .submit(move |services| async move {
+                crate::product::cloud::shared_attachments::load_session_share_attachments(
+                    services.db.pool(),
+                    &query_id,
+                )
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let share_audio_before_complete =
+            crate::product::sharing::share_audio_item(&share_attachments_processing, &[], None)
+                .expect(
+                    "cataloged recording must already qualify for Share audio while processing",
+                );
+        assert_eq!(
+            share_audio_before_complete.id.as_ref(),
+            expected_attachment_id
+        );
+        assert_eq!(
+            share_audio_before_complete.source_type.as_ref(),
+            "session_audio"
+        );
+        assert!(share_audio_before_complete.local_present);
+        assert!(share_audio_before_complete.available);
+        assert!(!share_audio_before_complete.included);
+
+        // 2. Clean finalization independently marks transcription complete while keeping the
+        // recording eligible for Share popover's "Share audio" toggle.
         let complete_state = Arc::new(Mutex::new(State {
             session: Some(session.clone()),
             phase: Phase::Listening,
@@ -1584,7 +1617,7 @@ mod callback_tests {
         assert_eq!(status, "complete");
 
         let share_audio = crate::product::sharing::share_audio_item(&share_attachments, &[], None)
-            .expect("cataloged live recording must appear in Share audio toggle");
+            .expect("cataloged live recording must remain in Share audio toggle");
         assert_eq!(share_audio.id.as_ref(), expected_attachment_id);
         assert_eq!(share_audio.source_type.as_ref(), "session_audio");
         assert!(share_audio.local_present);
@@ -1633,6 +1666,139 @@ mod callback_tests {
             crate::product::sharing::share_audio_item(&share_attachments_after, &[], None)
                 .is_none()
         );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn live_capture_in_nested_vault_folder_catalogs_audio_for_sharing_and_rejects_escape() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("nested-audio.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let note = runtime
+            .create_note("Nested Folder Recording".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let session = note.summary.id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let nested_dir = storage
+            .vault_base()
+            .unwrap()
+            .join("sessions")
+            .join("Projects")
+            .join(&session_id);
+        std::fs::create_dir_all(&nested_dir).unwrap();
+        let audio_file = nested_dir.join("audio.mp3");
+        let audio_bytes = b"ID3-nested-recording-payload";
+        std::fs::write(&audio_file, audio_bytes).unwrap();
+
+        // An audio path outside the resolved vault session directory must be rejected.
+        let outside_file = dir.path().join("audio.mp3");
+        std::fs::write(&outside_file, b"outside-vault-audio").unwrap();
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let escaped_state = Arc::new(Mutex::new(State {
+            session: Some(session.clone()),
+            phase: Phase::Listening,
+            retention: Retention::Forever,
+            incomplete: false,
+            ..State::default()
+        }));
+        handle_lifecycle(
+            &runtime,
+            &escaped_state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session_id.clone(),
+                audio_path: Some(outside_file.to_string_lossy().into_owned()),
+                error: None,
+            },
+        )
+        .await
+        .unwrap();
+        let query_id = session_id.clone();
+        let escaped_count: i64 = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar("SELECT COUNT(*) FROM session_attachments WHERE session_id = ?")
+                    .bind(&query_id)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(escaped_count, 0);
+
+        // Finalizing with the nested vault recording catalogs `session_audio` and makes it
+        // shareable via `share_audio_item`.
+        let nested_state = Arc::new(Mutex::new(State {
+            session: Some(session.clone()),
+            phase: Phase::Listening,
+            retention: Retention::Forever,
+            incomplete: false,
+            ..State::default()
+        }));
+        handle_lifecycle(
+            &runtime,
+            &nested_state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session_id.clone(),
+                audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                error: None,
+            },
+        )
+        .await
+        .unwrap();
+
+        let query_id = session_id.clone();
+        let (filename, size_bytes, status, share_attachments) = runtime
+            .submit(move |services| async move {
+                let (filename, size_bytes, status): (String, i64, String) = sqlx::query_as(
+                    "SELECT filename, size_bytes,
+                            json_extract(metadata_json, '$.transcript_status')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)?;
+                let attachments =
+                    crate::product::cloud::shared_attachments::load_session_share_attachments(
+                        services.db.pool(),
+                        &query_id,
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok((filename, size_bytes, status, attachments))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(filename, "audio.mp3");
+        assert_eq!(size_bytes, audio_bytes.len() as i64);
+        assert_eq!(status, "complete");
+
+        let share_audio = crate::product::sharing::share_audio_item(&share_attachments, &[], None)
+            .expect("nested vault recording must appear in Share audio toggle");
+        assert_eq!(
+            share_audio.id.as_ref(),
+            format!("session-audio:{session_id}")
+        );
+        assert!(share_audio.local_present);
+        assert!(share_audio.available);
 
         runtime.shutdown().await.unwrap();
     }
@@ -2923,7 +3089,6 @@ async fn finish(
         persistence,
         transcript,
         retained,
-        recovery_directory,
         duration_seconds,
         provider,
         batch,
@@ -2943,7 +3108,6 @@ async fn finish(
             state.persistence.clone(),
             state.transcript.clone(),
             state.retention != Retention::Never,
-            state.repair.as_ref().map(|repair| repair.directory.clone()),
             state.capture_start.elapsed().as_secs(),
             state.provider.clone(),
             state.batch,
@@ -2956,23 +3120,42 @@ async fn finish(
     if let Some(persistence) = persistence {
         persistence.retire().await?;
     }
-    if retained && audio_path.is_some() {
-        let directory = recovery_directory.or_else(|| {
-            storage
-                .vault_base()
-                .ok()
-                .and_then(|vault| session_directory(&vault, &session).ok())
-        });
-        if let Some(directory) = directory
-            && let Err(catalog_error) =
-                super::upload::catalog_session_audio(runtime, directory, session.clone()).await
+    let validated_audio = if retained
+        && let Some(raw_audio_path) = audio_path.as_deref()
+        && let Ok(vault) = storage.vault_base()
+    {
+        let session_for_audio = session.clone();
+        let raw_path = PathBuf::from(raw_audio_path);
+        match tokio::task::spawn_blocking(move || {
+            super::retention::validate_session_audio_path(&vault, &session_for_audio, &raw_path)
+        })
+        .await
+        .map_err(failure)
+        .and_then(|result| result)
         {
-            tracing::warn!(
-                session_id = %session.0,
-                %catalog_error,
-                "failed to catalog recorded audio"
-            );
+            Ok(validated) => Some(validated),
+            Err(validation_error) => {
+                tracing::warn!(
+                    session_id = %session.0,
+                    %validation_error,
+                    "ignoring finalized audio path outside resolved session directory"
+                );
+                None
+            }
         }
+    } else {
+        None
+    };
+    if let Some(validated_path) = validated_audio.clone()
+        && let Err(catalog_error) =
+            super::upload::catalog_session_audio_file(runtime, validated_path, session.clone())
+                .await
+    {
+        tracing::warn!(
+            session_id = %session.0,
+            %catalog_error,
+            "failed to catalog recorded audio"
+        );
     }
     if let Some(error) = error {
         emit_capture_finish_events(
@@ -3037,7 +3220,7 @@ async fn finish(
         }
         super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
     }
-    if retained && audio_path.is_some() {
+    if validated_audio.is_some() {
         super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
     if let Some(transcript) = transcript {

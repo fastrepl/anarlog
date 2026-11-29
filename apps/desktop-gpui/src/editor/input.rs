@@ -73,6 +73,10 @@ impl EditorPane {
             return;
         }
 
+        if self.is_attachment_backup_focused(window) {
+            return;
+        }
+
         // Node-selected image handling (shipping's ProseMirror NodeSelection on images):
         // Escape deselects without leaving the editor; Backspace/Delete removes the image;
         // arrows deselect and move adjacent; modifier-only chords don't drop selection.
@@ -653,6 +657,16 @@ impl EditorPane {
                     model.table_move(!modifiers.shift)
                 } else if model.is_in_list() {
                     model.indent_list(modifiers.shift)
+                } else if !modifiers.shift
+                    && !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && self.has_rendered_attachment_backup_controls(cx)
+                {
+                    window.focus_next(cx);
+                    self.reveal_focused_attachment_backup(window);
+                    cx.stop_propagation();
+                    return;
                 } else {
                     // Parity with keymap.ts:893-899: absorb Tab cleanly outside lists/tables.
                     Ok(())

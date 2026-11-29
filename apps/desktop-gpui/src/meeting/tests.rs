@@ -1985,6 +1985,177 @@ async fn retained_startup_recovery_keeps_unreadable_partial_audio_until_discarde
 }
 
 #[tokio::test]
+async fn discarding_retained_recovery_clears_processing_status_for_age_based_expiry() {
+    let fixture = Fixture::new().await;
+    let nested_directory = fixture
+        .directory
+        .join("sessions")
+        .join("Projects")
+        .join(fixture.session.0.as_ref());
+    std::fs::create_dir_all(nested_directory.join("audio-recovery")).unwrap();
+    let retained_audio = nested_directory.join("audio.wav");
+    std::fs::write(&retained_audio, b"RIFF-retained-recording").unwrap();
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        nested_directory.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+    let partial = nested_directory
+        .join("audio-recovery")
+        .join("1000-0-0.part");
+    std::fs::write(&partial, b"unreadable partial").unwrap();
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": fixture.transcript,
+                "retainAudio": true,
+                "startedAt": 1000
+            }),
+        )
+        .await;
+
+    let resolver: super::recovery::RecoveryResolver =
+        Arc::new(|_, _| Box::pin(async { Err(super::model::failure("Nothing to transcribe.")) }));
+    let interrupted = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap()
+    .remove(0);
+    assert!(interrupted.result.is_err());
+    assert!(retained_audio.exists());
+
+    super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        interrupted.session,
+        interrupted.transcript,
+        interrupted.retained,
+    )
+    .await
+    .unwrap();
+
+    // Retained recording remains on disk immediately after discard, but leaves `processing`
+    // without implying successful transcription.
+    assert!(retained_audio.exists());
+    assert!(!partial.exists());
+    let rows = fixture
+        .sql(
+            "SELECT json_extract(metadata_json, '$.transcript_status') AS status
+             FROM session_attachments
+             WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["status"], "discarded");
+
+    // Age-based retention can now expire and delete the retained recording.
+    let expired = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(1),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert_eq!(expired, vec![fixture.session.clone()]);
+    assert!(!retained_audio.exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn retention_cleanup_skips_writes_for_no_audio_and_already_absent_sessions() {
+    let fixture = Fixture::new().await;
+    let no_audio = fixture
+        .runtime
+        .create_note("No audio note".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .summary
+        .id;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("audio.wav"), b"RIFF-audio").unwrap();
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        directory.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+    super::upload::mark_session_audio_transcription_complete(
+        &fixture.runtime,
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+
+    let first = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(1),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert_eq!(first, vec![fixture.session.clone()]);
+    assert!(!directory.join("audio.wav").exists());
+
+    // The expired note without any recording must not receive an `attachment_local_state` row.
+    let no_audio_rows = fixture
+        .sql(
+            "SELECT attachment_id FROM attachment_local_state WHERE session_id = ?",
+            vec![json!(no_audio)],
+        )
+        .await;
+    assert!(no_audio_rows.is_empty());
+
+    // Pin `updated_at` on the now-absent recording and verify a second sweep does not rewrite it.
+    let sentinel = "2020-01-01T00:00:00.000Z";
+    fixture
+        .sql(
+            "UPDATE attachment_local_state SET updated_at = ? WHERE session_id = ?",
+            vec![json!(sentinel), json!(fixture.session)],
+        )
+        .await;
+    let second = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(1),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert!(second.is_empty());
+    let updated_at = fixture
+        .sql(
+            "SELECT availability, updated_at FROM attachment_local_state WHERE session_id = ?",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    assert_eq!(updated_at.len(), 1);
+    assert_eq!(updated_at[0]["availability"], "absent");
+    assert_eq!(updated_at[0]["updated_at"], sentinel);
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn cleanup_preserves_audio_owned_by_durable_finalization_marker() {
     let fixture = Fixture::new().await;
     let directory =

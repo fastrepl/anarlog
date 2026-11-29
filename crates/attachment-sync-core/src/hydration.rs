@@ -145,7 +145,13 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
                attachment.cloud_object_key <> ''
                AND (
                  attachment.deleted_at IS NOT NULL
-                 OR attachment.cloud_sync_enabled = 0
+                 OR (
+                   attachment.cloud_sync_enabled = 0
+                   AND NOT (
+                     attachment.source_type = 'session_audio'
+                     AND COALESCE(local.availability, '') = 'absent'
+                   )
+                 )
                )
              )
              OR (
@@ -159,6 +165,10 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
                  OR (
                    attachment.cloud_object_key <> ''
                    AND COALESCE(local.availability, 'absent') <> 'present'
+                   AND NOT (
+                     attachment.source_type = 'session_audio'
+                     AND COALESCE(local.availability, '') = 'absent'
+                   )
                  )
                )
              )
@@ -2246,5 +2256,156 @@ mod tests {
         .unwrap();
         assert_eq!(del_phase_2, "completed");
         assert_eq!(avail_2, "absent");
+    }
+
+    #[tokio::test]
+    async fn reconcile_excludes_retention_removed_session_audio_while_allowing_explicit_restore() {
+        let db = test_db().await;
+        let sha = "e".repeat(64);
+        let key_retained_on =
+            "11111111-1111-4111-8111-111111111111/44444444-4444-4444-8444-444444444444.anb1";
+        let key_retained_off =
+            "11111111-1111-4111-8111-111111111111/55555555-5555-4555-8555-555555555555.anb1";
+        let key_remote_new =
+            "11111111-1111-4111-8111-111111111111/66666666-6666-4666-8666-666666666666.anb1";
+        let key_tombstoned =
+            "11111111-1111-4111-8111-111111111111/77777777-7777-4777-8777-777777777777.anb1";
+
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, title) VALUES
+               ('s-retained-on', 'ws1', 'Retained On'),
+               ('s-retained-off', 'ws1', 'Retained Off'),
+               ('s-remote-new', 'ws1', 'Remote New'),
+               ('s-tombstoned', 'ws1', 'Tombstoned')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        // 1. Retention-removed backed-up session_audio (cloud_sync_enabled = 1, local = 'absent').
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, filename, relative_path, content_type,
+               size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+               source_type, source_id
+             ) VALUES ('session-audio:s-retained-on', 'ws1', 's-retained-on', 'audio.mp3', 'audio.mp3',
+                       'audio/mpeg', 512, ?, 'private_cloud', ?, 1, 'session_audio', 'primary')",
+        )
+        .bind(&sha)
+        .bind(key_retained_on)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+             VALUES ('session-audio:s-retained-on', 's-retained-on', 'audio.mp3', 'absent')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        // 2. Retention-removed disabled session_audio (cloud_sync_enabled = 0, local = 'absent').
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, filename, relative_path, content_type,
+               size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+               source_type, source_id
+             ) VALUES ('session-audio:s-retained-off', 'ws1', 's-retained-off', 'audio.mp3', 'audio.mp3',
+                       'audio/mpeg', 512, ?, 'private_cloud', ?, 0, 'session_audio', 'primary')",
+        )
+        .bind(&sha)
+        .bind(key_retained_off)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+             VALUES ('session-audio:s-retained-off', 's-retained-off', 'audio.mp3', 'absent')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        // 3. Newly synced remote session_audio with no local state row yet.
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, filename, relative_path, content_type,
+               size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+               source_type, source_id
+             ) VALUES ('session-audio:s-remote-new', 'ws1', 's-remote-new', 'audio.mp3', 'audio.mp3',
+                       'audio/mpeg', 512, ?, 'private_cloud', ?, 1, 'session_audio', 'primary')",
+        )
+        .bind(&sha)
+        .bind(key_remote_new)
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        // 4. Tombstoned backed-up session_audio (local = 'absent') still schedules cloud delete.
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, filename, relative_path, content_type,
+               size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+               source_type, source_id, deleted_at
+             ) VALUES ('session-audio:s-tombstoned', 'ws1', 's-tombstoned', 'audio.mp3', 'audio.mp3',
+                       'audio/mpeg', 512, ?, 'private_cloud', ?, 1, 'session_audio', 'primary',
+                       '2026-07-18T00:00:00.000Z')",
+        )
+        .bind(&sha)
+        .bind(key_tombstoned)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+             VALUES ('session-audio:s-tombstoned', 's-tombstoned', 'audio.mp3', 'absent')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        let enqueued = reconcile_transfer_jobs(db.pool()).await.unwrap();
+        assert_eq!(enqueued, 2);
+
+        let jobs: Vec<(String, String)> = sqlx::query_as(
+            "SELECT attachment_id, direction FROM attachment_transfer_jobs ORDER BY attachment_id",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(
+            jobs,
+            vec![
+                (
+                    "session-audio:s-remote-new".to_string(),
+                    "download".to_string(),
+                ),
+                (
+                    "session-audio:s-tombstoned".to_string(),
+                    "delete".to_string(),
+                ),
+            ]
+        );
+
+        // Explicit user restore still queues a download for retention-removed audio and survives
+        // subsequent reconciliation passes.
+        assert!(
+            enqueue_attachment_hydration(
+                db.pool(),
+                "s-retained-on",
+                "session-audio:s-retained-on",
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(reconcile_transfer_jobs(db.pool()).await.unwrap(), 0);
+        let explicit_phase: String = sqlx::query_scalar(
+            "SELECT phase FROM attachment_transfer_jobs
+             WHERE attachment_id = 'session-audio:s-retained-on' AND direction = 'download'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(explicit_phase, "queued");
     }
 }

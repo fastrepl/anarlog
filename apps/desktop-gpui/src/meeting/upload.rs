@@ -247,6 +247,59 @@ pub async fn import_audio(
     Ok(path)
 }
 
+fn audio_file_metadata(
+    path: &Path,
+) -> std::io::Result<anlg_fs_sync_core::audio::AudioFileMetadata> {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    use std::io::Read;
+
+    let Some(filename) = path.file_name().and_then(|name| name.to_str()) else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "audio_filename_missing",
+        ));
+    };
+    let content_type = match filename {
+        "audio.mp3" => "audio/mpeg",
+        "audio.wav" => "audio/wav",
+        "audio.ogg" => "audio/ogg",
+        _ => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "unsupported_audio_filename",
+            ));
+        }
+    };
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut size_bytes = 0_u64;
+    loop {
+        let bytes_read = file.read(&mut buffer)?;
+        if bytes_read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..bytes_read]);
+        size_bytes = size_bytes
+            .checked_add(bytes_read as u64)
+            .ok_or_else(|| std::io::Error::other("audio_file_too_large"))?;
+    }
+    let sha256 = hasher
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut output, byte| {
+            write!(&mut output, "{byte:02x}").unwrap();
+            output
+        });
+    Ok(anlg_fs_sync_core::audio::AudioFileMetadata {
+        filename: filename.to_string(),
+        content_type: content_type.to_string(),
+        size_bytes,
+        sha256,
+    })
+}
+
 /// Shipping's `catalogLocalSessionAudio` (`plugins/session/src/attachments.rs::catalog_session_audio`):
 /// hashes the retained recording in `directory` and catalogs `session-audio:{session_id}` as
 /// locally present with `transcript_status = 'processing'` inside one `BEGIN IMMEDIATE` transaction.
@@ -261,6 +314,27 @@ pub(crate) async fn catalog_session_audio(
             .map_err(failure)?
             .map_err(failure)?
             .ok_or_else(|| failure("audio_path_not_found"))?;
+    catalog_session_audio_metadata(runtime, metadata, session).await
+}
+
+/// Catalogs a specific validated finalized recording file path as `session-audio:{session_id}`.
+pub(crate) async fn catalog_session_audio_file(
+    runtime: &RuntimeHandle,
+    audio_path: PathBuf,
+    session: SessionId,
+) -> Result<()> {
+    let metadata = tokio::task::spawn_blocking(move || audio_file_metadata(&audio_path))
+        .await
+        .map_err(failure)?
+        .map_err(failure)?;
+    catalog_session_audio_metadata(runtime, metadata, session).await
+}
+
+async fn catalog_session_audio_metadata(
+    runtime: &RuntimeHandle,
+    metadata: anlg_fs_sync_core::audio::AudioFileMetadata,
+    session: SessionId,
+) -> Result<()> {
     runtime
         .submit(move |services| async move {
             let session = session.0.to_string();
@@ -1818,6 +1892,144 @@ mod tests {
         let rows = fixture.rows("SELECT a.deleted_at IS NOT NULL AS deleted, l.availability FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = ?").await;
         assert_eq!(rows[0]["deleted"], 1);
         assert_eq!(rows[0]["availability"], "absent");
+    }
+
+    #[tokio::test]
+    async fn retention_removal_of_backed_up_audio_cancels_queued_restore_and_skips_rehydration() {
+        let fixture = Fixture::new().await;
+        let directory = fixture.audio_directory();
+        import_audio(
+            &fixture.runtime,
+            directory.clone(),
+            fixture.session.clone(),
+            fixture.wav(),
+            quiet(),
+        )
+        .await
+        .unwrap();
+
+        let session_id = fixture.session.0.to_string();
+        let attachment_id = format!("session-audio:{session_id}");
+        let object_key =
+            "11111111-1111-4111-8111-111111111111/88888888-8888-4888-8888-888888888888.anb1";
+        let words =
+            json!([{"id": "w1", "text": "hello", "start_ms": 0, "end_ms": 400, "channel": 0}])
+                .to_string();
+        let s_id = session_id.clone();
+        let att_id = attachment_id.clone();
+        fixture
+            .runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('audio_retention', '\"none\"')",
+                )
+                .execute(services.db.pool())
+                .await
+                .map_err(failure)?;
+                sqlx::query(
+                    "INSERT INTO transcripts (id, session_id, started_at_ms, words_json)
+                     VALUES ('t1', ?, 0, ?)",
+                )
+                .bind(&s_id)
+                .bind(&words)
+                .execute(services.db.pool())
+                .await
+                .map_err(failure)?;
+                sqlx::query(
+                    "UPDATE session_attachments
+                     SET storage_kind = 'private_cloud',
+                         cloud_object_key = ?,
+                         cloud_sync_enabled = 1,
+                         metadata_json = '{\"transcript_status\":\"complete\"}'
+                     WHERE id = ?",
+                )
+                .bind(object_key)
+                .bind(&att_id)
+                .execute(services.db.pool())
+                .await
+                .map_err(failure)?;
+                sqlx::query(
+                    "INSERT INTO attachment_transfer_jobs (
+                       id, attachment_id, session_id, workspace_id, direction,
+                       expected_sha256, expected_size_bytes, object_key, phase
+                     )
+                     SELECT 'queued-restore', id, session_id, workspace_id, 'download',
+                            sha256, size_bytes, cloud_object_key, 'queued'
+                     FROM session_attachments WHERE id = ?",
+                )
+                .bind(&att_id)
+                .execute(services.db.pool())
+                .await
+                .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert!(
+            apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
+                .await
+                .unwrap()
+        );
+        assert!(!directory.join("audio.mp3").exists());
+
+        let s_id = session_id.clone();
+        let att_id = attachment_id.clone();
+        let (live_key, availability, queued_phase, reconciled, explicit_enqueued) = fixture
+            .runtime
+            .submit(move |services| async move {
+                let pool = services.db.pool();
+                let (live_key, availability): (String, String) = sqlx::query_as(
+                    "SELECT a.cloud_object_key, l.availability
+                     FROM session_attachments a
+                     JOIN attachment_local_state l ON l.attachment_id = a.id
+                     WHERE a.id = ? AND a.deleted_at IS NULL",
+                )
+                .bind(&att_id)
+                .fetch_one(pool)
+                .await
+                .map_err(failure)?;
+                let queued_phase: String = sqlx::query_scalar(
+                    "SELECT phase FROM attachment_transfer_jobs WHERE id = 'queued-restore'",
+                )
+                .fetch_one(pool)
+                .await
+                .map_err(failure)?;
+                let reconciled = anlg_attachment_sync_core::reconcile_transfer_jobs(pool)
+                    .await
+                    .map_err(failure)?;
+                let active_downloads: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM attachment_transfer_jobs
+                     WHERE attachment_id = ? AND direction = 'download' AND phase <> 'completed'",
+                )
+                .bind(&att_id)
+                .fetch_one(pool)
+                .await
+                .map_err(failure)?;
+                assert_eq!(active_downloads, 0);
+                let explicit_enqueued =
+                    anlg_attachment_sync_core::enqueue_attachment_hydration(pool, &s_id, &att_id)
+                        .await
+                        .map_err(failure)?;
+                Ok((
+                    live_key,
+                    availability,
+                    queued_phase,
+                    reconciled,
+                    explicit_enqueued,
+                ))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(live_key, object_key);
+        assert_eq!(availability, "absent");
+        assert_eq!(queued_phase, "completed");
+        assert_eq!(reconciled, 0);
+        assert!(explicit_enqueued);
     }
 
     #[tokio::test]
