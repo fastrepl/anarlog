@@ -4,6 +4,10 @@ use std::{
     sync::Arc,
 };
 
+use anlg_camera_watermark_core::{
+    CameraAccess, CameraAvailability, CameraBackground, CameraScene, CameraWatermarkState,
+    ExtensionSetup,
+};
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use futures::future::{Either, select};
 use gpui::{
@@ -84,6 +88,9 @@ pub struct PreferencesView {
     /// The transcript last copied from "Last dictation", for its Copied label.
     pub(super) dictation_copied: Option<SharedString>,
     pub(super) ticket: super::ticket::Ticket,
+    camera_state: Option<CameraWatermarkState>,
+    camera_adding: bool,
+    camera_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -162,6 +169,9 @@ impl PreferencesView {
             dictation_try,
             dictation_copied: None,
             ticket,
+            camera_state: None,
+            camera_adding: false,
+            camera_error: None,
             _subscriptions: subscriptions,
         };
         this.watch(cx);
@@ -422,6 +432,9 @@ impl PreferencesView {
         if matches!(section, "meetings" | "dictation") && self.section != section {
             self.load_microphones(cx);
         }
+        if section == "meetings" {
+            self.load_camera_state(cx);
+        }
         self.section = section;
         cx.notify();
     }
@@ -458,6 +471,315 @@ impl PreferencesView {
             }
         })
         .detach();
+    }
+
+    fn load_camera_state(&mut self, cx: &mut Context<Self>) {
+        let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
+            self.camera_state = None;
+            return;
+        };
+        let watermark = camera.watermark().clone();
+        self.camera_state = Some(watermark.state());
+        let Ok(reply) = self
+            .runtime
+            .service(move |_| async move { Ok(watermark.refreshed_state().await) })
+        else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Ok(state) = reply.receive().await {
+                let _ = this.update(cx, |this, cx| {
+                    this.camera_state = Some(state);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn set_camera_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
+            return;
+        };
+        self.camera_error = None;
+        match camera.watermark().set_enabled(enabled) {
+            Ok(state) => self.camera_state = Some(state),
+            Err(error) => self.camera_error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn set_camera_auto_switch(&mut self, auto_switch: bool, cx: &mut Context<Self>) {
+        let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
+            return;
+        };
+        self.camera_error = None;
+        match camera.watermark().set_auto_switch(auto_switch) {
+            Ok(state) => self.camera_state = Some(state),
+            Err(error) => self.camera_error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn set_camera_background(&mut self, value: String, cx: &mut Context<Self>) {
+        let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
+            return;
+        };
+        self.camera_error = None;
+        match camera
+            .watermark()
+            .set_background(camera_background_from_value(&value))
+        {
+            Ok(state) => self.camera_state = Some(state),
+            Err(error) => self.camera_error = Some(error.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn add_camera_extension(&mut self, cx: &mut Context<Self>) {
+        if self.camera_adding {
+            return;
+        }
+        let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
+            return;
+        };
+        self.camera_adding = true;
+        self.camera_error = None;
+        let watermark = camera.watermark().clone();
+        match self
+            .runtime
+            .service(move |_| async move { Ok(watermark.add_extension().await) })
+        {
+            Ok(reply) => {
+                cx.spawn(async move |this, cx| {
+                    let result = reply.receive().await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.camera_adding = false;
+                        match result {
+                            Ok(state) => this.camera_state = Some(state),
+                            Err(error) => this.camera_error = Some(error.to_string()),
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+            Err(error) => {
+                self.camera_adding = false;
+                self.camera_error = Some(error.to_string());
+            }
+        }
+        cx.notify();
+    }
+
+    fn allow_camera_access(&mut self, cx: &mut Context<Self>) {
+        let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
+            return;
+        };
+        self.camera_error = None;
+        self.camera_state = Some(camera.watermark().allow_camera());
+        cx.notify();
+    }
+
+    fn open_camera_extension_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(camera) = crate::meeting::camera::CameraService::installed(cx) else {
+            return;
+        };
+        self.camera_error = None;
+        if let Err(error) = camera.watermark().open_extension_settings() {
+            self.camera_error = Some(error.to_string());
+            cx.notify();
+        }
+    }
+
+    fn camera_section_visible(&self) -> bool {
+        self.camera_state
+            .as_ref()
+            .is_some_and(|state| matches!(state.availability, CameraAvailability::Available))
+    }
+
+    /// Shipping's `CameraWatermarkSettings` (`apps/desktop/src/settings/general/camera-watermark.tsx`),
+    /// shown beneath Audio in Meetings settings when Anarlog Camera is bundled on macOS.
+    fn camera_section(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !self.camera_section_visible() {
+            return None;
+        }
+        let state = self.camera_state.as_ref()?;
+        let colors = theme(window);
+        let enabled = state.prefs.enabled;
+        let auto_switch = state.prefs.auto_switch;
+        let background = camera_background_value(state.prefs.background);
+        let switch_apps = state
+            .automation
+            .switches_camera
+            .iter()
+            .copied()
+            .map(crate::meeting::camera::app_display_name)
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let mut rows = div().flex().flex_col().gap_4().child(controls::setting_row(
+            "Anarlog Camera",
+            None,
+            false,
+            controls::switch(
+                "switch-camera-watermark-enabled",
+                enabled,
+                true,
+                &colors,
+                cx.listener(move |this, _, _, cx| this.set_camera_enabled(!enabled, cx)),
+            )
+            .aria_label("Anarlog Camera"),
+            &colors,
+        ));
+
+        if enabled && state.extension != ExtensionSetup::Active {
+            let detail: SharedString = match state.extension {
+                ExtensionSetup::NeedsApproval => {
+                    "Approve Anarlog Camera in System Settings under Login Items & Extensions."
+                        .into()
+                }
+                ExtensionSetup::Failed => format!(
+                    "macOS couldn't add the camera: {}",
+                    state
+                        .extension_failure
+                        .as_deref()
+                        .unwrap_or("unknown error")
+                )
+                .into(),
+                ExtensionSetup::NotAdded | ExtensionSetup::Active => {
+                    "macOS asks you to approve the camera once.".into()
+                }
+            };
+            let action = if state.extension == ExtensionSetup::NeedsApproval {
+                controls::outline_button(
+                    "camera-open-extension-settings",
+                    "Open System Settings",
+                    true,
+                    &colors,
+                    Some(Box::new(cx.listener(|this, _, _, cx| {
+                        this.open_camera_extension_settings(cx)
+                    }))),
+                )
+            } else {
+                let label = if self.camera_adding {
+                    "Adding…"
+                } else {
+                    "Add camera"
+                };
+                controls::outline_button(
+                    "camera-add-extension",
+                    label,
+                    !self.camera_adding,
+                    &colors,
+                    Some(Box::new(
+                        cx.listener(|this, _, _, cx| this.add_camera_extension(cx)),
+                    )),
+                )
+            };
+            rows = rows.child(controls::setting_row(
+                "Add Anarlog Camera to macOS",
+                Some(detail),
+                false,
+                action,
+                &colors,
+            ));
+        }
+
+        if enabled && state.camera_access != CameraAccess::Allowed {
+            let detail: SharedString = if state.camera_access == CameraAccess::Denied {
+                "Turn on Anarlog Camera in System Settings under Privacy & Security, Camera.".into()
+            } else {
+                "Anarlog Camera needs your camera to show you.".into()
+            };
+            let control: AnyElement = if state.camera_access == CameraAccess::NotAsked {
+                controls::outline_button(
+                    "camera-allow-access",
+                    "Allow camera",
+                    true,
+                    &colors,
+                    Some(Box::new(
+                        cx.listener(|this, _, _, cx| this.allow_camera_access(cx)),
+                    )),
+                )
+                .into_any_element()
+            } else {
+                div().into_any_element()
+            };
+            rows = rows.child(controls::setting_row(
+                "Camera access",
+                Some(detail),
+                false,
+                control,
+                &colors,
+            ));
+        }
+
+        if !switch_apps.is_empty() {
+            rows = rows.child(controls::setting_row(
+                "Switch my camera automatically",
+                Some(
+                    format!(
+                        "When Anarlog records a call in {switch_apps}, switch its camera to Anarlog Camera."
+                    )
+                    .into(),
+                ),
+                false,
+                controls::switch(
+                    "switch-camera-watermark-auto-switch",
+                    enabled && auto_switch,
+                    enabled,
+                    &colors,
+                    cx.listener(move |this, _, _, cx| this.set_camera_auto_switch(!auto_switch, cx)),
+                )
+                .aria_label("Switch my camera automatically"),
+                &colors,
+            ));
+        }
+
+        rows = rows.child(controls::setting_row(
+            "Background",
+            None,
+            true,
+            self.dropdown_select(
+                "camera-background",
+                vec![
+                    SelectOption::new("none", "None"),
+                    SelectOption::new("blur", "Blur"),
+                    SelectOption::new("studio", "Studio"),
+                    SelectOption::new("dusk", "Dusk"),
+                    SelectOption::new("daylight", "Daylight"),
+                ],
+                background,
+                "Background",
+                enabled,
+                false,
+                controls::CONTROL_WIDTH,
+                |this, value, cx| this.set_camera_background(value, cx),
+                window,
+                cx,
+            ),
+            &colors,
+        ));
+
+        if let Some(error) = &self.camera_error {
+            rows = rows.child(
+                div()
+                    .text_xs()
+                    .text_color(colors.destructive)
+                    .child(error.clone()),
+            );
+        }
+
+        Some(
+            div()
+                .id("settings-camera-watermark")
+                .flex()
+                .flex_col()
+                .child(controls::section_title("Camera").mb_4())
+                .child(rows)
+                .into_any_element(),
+        )
     }
 
     /// `SettingsPrivacy`: changing the app lock needs device authentication first.
@@ -702,6 +1024,38 @@ impl PreferencesView {
     }
 }
 
+fn camera_background_value(background: CameraBackground) -> &'static str {
+    match background {
+        CameraBackground::None => "none",
+        CameraBackground::Blur => "blur",
+        CameraBackground::Scene {
+            scene: CameraScene::Studio,
+        } => "studio",
+        CameraBackground::Scene {
+            scene: CameraScene::Dusk,
+        } => "dusk",
+        CameraBackground::Scene {
+            scene: CameraScene::Daylight,
+        } => "daylight",
+    }
+}
+
+fn camera_background_from_value(value: &str) -> CameraBackground {
+    match value {
+        "blur" => CameraBackground::Blur,
+        "studio" => CameraBackground::Scene {
+            scene: CameraScene::Studio,
+        },
+        "dusk" => CameraBackground::Scene {
+            scene: CameraScene::Dusk,
+        },
+        "daylight" => CameraBackground::Scene {
+            scene: CameraScene::Daylight,
+        },
+        _ => CameraBackground::None,
+    }
+}
+
 impl Drop for PreferencesView {
     fn drop(&mut self) {
         self.cancellation.cancel();
@@ -715,7 +1069,13 @@ impl Render for PreferencesView {
             "app" => self.general(window, cx),
             "appearance" => self.appearance(window, cx),
             "notifications" => self.notifications(window, cx),
-            "meetings" => self.meetings(window, cx),
+            "meetings" => div()
+                .flex()
+                .flex_col()
+                .gap(px(32.))
+                .child(self.meetings(window, cx))
+                .children(self.camera_section(window, cx))
+                .into_any_element(),
             "privacy" => self.privacy(window, cx),
             "dictation" => self.dictation(window, cx),
             "dictionary" => self.dictionary(window, cx),
@@ -853,6 +1213,110 @@ mod tests {
             view.read_with(cx, |view, _| assert_eq!(view.flag("lock_app"), expected));
         }
         drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn camera_section_hides_when_unavailable_and_persists_prefs_when_bundled(
+        cx: &mut TestAppContext,
+    ) {
+        use anlg_camera_watermark_core::CameraWatermark;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        // Unavailable camera (no bundled helper) stays hidden.
+        let unavailable = CameraWatermark::new(
+            Some(directory.path().join("camera-unavailable.json")),
+            None,
+            directory.path().join("agent-none"),
+            Arc::new(|_| {}),
+        );
+        cx.update(|cx| {
+            crate::meeting::camera::CameraService::install(
+                cx,
+                crate::meeting::camera::CameraService::from_watermark(unavailable),
+            );
+        });
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        view.update(cx, |view, cx| view.select("meetings", cx));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(!view.camera_section_visible());
+        });
+
+        // Bundled helper on macOS becomes available and persists toggle + background changes.
+        #[cfg(target_os = "macos")]
+        {
+            let prefs_path = directory.path().join("camera-available.json");
+            let fake_helper = directory.path().join("anarlog-camera");
+            std::fs::write(&fake_helper, "#!/bin/sh\nexit 0\n").unwrap();
+            let available = CameraWatermark::new(
+                Some(prefs_path.clone()),
+                Some(fake_helper),
+                directory.path().join("agent-ok"),
+                Arc::new(|_| {}),
+            );
+            cx.update(|_, cx| {
+                crate::meeting::camera::CameraService::install(
+                    cx,
+                    crate::meeting::camera::CameraService::from_watermark(available),
+                );
+            });
+            view.update(cx, |view, cx| {
+                view.load_camera_state(cx);
+                view.set_camera_auto_switch(true, cx);
+                view.set_camera_background("studio".into(), cx);
+            });
+            cx.run_until_parked();
+            view.read_with(cx, |view, _| {
+                assert!(view.camera_section_visible());
+                let state = view.camera_state.as_ref().unwrap();
+                assert!(state.prefs.auto_switch);
+                assert_eq!(
+                    state.prefs.background,
+                    CameraBackground::Scene {
+                        scene: CameraScene::Studio
+                    }
+                );
+            });
+            let persisted = std::fs::read_to_string(&prefs_path).unwrap();
+            assert!(persisted.contains("\"auto_switch\": true"));
+            assert!(persisted.contains("\"studio\""));
+        }
+
+        for (raw, expected) in [
+            ("none", CameraBackground::None),
+            ("blur", CameraBackground::Blur),
+            (
+                "studio",
+                CameraBackground::Scene {
+                    scene: CameraScene::Studio,
+                },
+            ),
+            (
+                "dusk",
+                CameraBackground::Scene {
+                    scene: CameraScene::Dusk,
+                },
+            ),
+            (
+                "daylight",
+                CameraBackground::Scene {
+                    scene: CameraScene::Daylight,
+                },
+            ),
+        ] {
+            assert_eq!(camera_background_from_value(raw), expected);
+            assert_eq!(camera_background_value(expected), raw);
+        }
+
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

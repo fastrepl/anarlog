@@ -5,9 +5,11 @@
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
+use anlg_audio::meeting::{CaptureAuthority, CaptureEngine, NoticeOutcome};
+use anlg_transcription_core::browser_meeting::StartReply;
+use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId, ShutdownPhase};
 use futures::{
-    FutureExt,
+    FutureExt, StreamExt,
     future::{Either, select},
 };
 use gpui::{Context, Task};
@@ -16,9 +18,14 @@ use serde_json::{Value, json};
 use super::ApplicationView;
 use crate::{
     meeting::{
+        browser::{
+            ExtensionStartCommand, MeetingBrowserBridge, NEEDS_CALL_RECORDER, NoticeCoordinator,
+        },
+        camera::{self, CameraService},
         capture::Phase,
         host,
         model::failure,
+        playback,
         schedule::{
             apps::{self, MeetingApps, MicApp},
             auto_start::{self, Live, Meeting, Outcome, Scheduler, Step},
@@ -123,6 +130,9 @@ pub(super) struct MeetingSchedule {
     capture: Option<(SessionId, Vec<Task<()>>)>,
     disclosure: Option<Task<()>>,
     disclosed: VecDeque<SessionId>,
+    notices: Option<NoticeCoordinator>,
+    browser: Option<Arc<MeetingBrowserBridge>>,
+    account: Option<Arc<str>>,
 }
 
 fn now_ms() -> i64 {
@@ -173,6 +183,7 @@ impl ApplicationView {
             return;
         }
         self.schedule.started = true;
+        self.start_meeting_integrations(cx);
         // Every meeting in the calendars' history outgrows a watch's 1,000 rows, so a small
         // watch signals changes and each change reads the meetings in full.
         self.schedule.tasks.push(spawn_schedule_watch(
@@ -235,8 +246,187 @@ impl ApplicationView {
         self.schedule_tick(cx);
     }
 
+    fn start_meeting_integrations(&mut self, cx: &mut Context<Self>) {
+        let Some(services) = self.services.clone() else {
+            return;
+        };
+        let viewer = self.viewer();
+        self.schedule.account = viewer.clone();
+        services
+            .capture
+            .set_account(viewer.map(|account| account.to_string()));
+
+        let sandbox_root = self.editor_vault.parent();
+        let (camera, mut guidance_rx) =
+            CameraService::new(crate::platform::package::channel(), sandbox_root);
+        CameraService::install(cx, camera.clone());
+        let watermark = camera.watermark().clone();
+        services.capture.register_observer(watermark.observer());
+        watermark.launch();
+
+        let close_watermark = watermark.clone();
+        let _ = self.runtime.register_shutdown(
+            ShutdownPhase::StopServices,
+            Box::new(move || {
+                Box::pin(async move {
+                    close_watermark.close();
+                    Ok(())
+                })
+            }),
+        );
+
+        self.schedule.tasks.push(cx.spawn(async move |_, cx| {
+            while let Some(guidance) = guidance_rx.next().await {
+                cx.update(|cx| camera::show_guidance_toast(&guidance, cx));
+            }
+        }));
+
+        let notices = NoticeCoordinator::new(self.runtime.clone());
+        notices.set_enabled(self.schedule.flag("consent_auto_send_chat", false));
+        self.schedule.notices = Some(notices.clone());
+
+        let (bridge, mut start_rx) =
+            MeetingBrowserBridge::new(services.capture.clone(), watermark, notices);
+        self.schedule.browser = Some(bridge.clone());
+        let starts = bridge.starts().clone();
+        self.schedule.tasks.push(cx.spawn(async move |this, cx| {
+            while let Some(command) = start_rx.next().await {
+                match command {
+                    ExtensionStartCommand::Request(request) => {
+                        let starts = starts.clone();
+                        let this = this.clone();
+                        cx.spawn(async move |cx| {
+                            let check = this.update(cx, |this, _| {
+                                if this.closing || this.writers_paused {
+                                    return Err("Anarlog is busy. Try again shortly.".to_string());
+                                }
+                                if !matches!(this.live_phase().0, Phase::Idle | Phase::Failed) {
+                                    return Err(
+                                        "Anarlog is already recording a meeting. Stop it first."
+                                            .to_string(),
+                                    );
+                                }
+                                let Some(services) = this.services.as_ref() else {
+                                    return Err(
+                                        "Anarlog is still starting. Try again shortly.".to_string()
+                                    );
+                                };
+                                if services.capture.meeting_router().capability(None).engine
+                                    != CaptureEngine::NativeMeeting
+                                {
+                                    return Err(NEEDS_CALL_RECORDER.to_string());
+                                }
+                                Ok(this.runtime.clone())
+                            });
+                            let runtime = match check {
+                                Ok(Ok(runtime)) => runtime,
+                                Ok(Err(message)) => {
+                                    starts.reply(StartReply::Refused {
+                                        request_id: request.request_id,
+                                        message,
+                                    });
+                                    return;
+                                }
+                                Err(_) => {
+                                    starts.reply(StartReply::Refused {
+                                        request_id: request.request_id,
+                                        message: "Open Anarlog, then click the extension again."
+                                            .to_string(),
+                                    });
+                                    return;
+                                }
+                            };
+                            let created = match runtime.create_note("".into()) {
+                                Ok(reply) => reply.receive().await,
+                                Err(error) => Err(error),
+                            };
+                            match created {
+                                Ok(session) => {
+                                    let session_id = session.summary.id;
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.workspace.update(cx, |workspace, cx| {
+                                            workspace.open_route(
+                                                Route::Session(session_id.clone()),
+                                                true,
+                                                cx,
+                                            );
+                                        });
+                                    });
+                                    starts.reply(StartReply::Session {
+                                        request_id: request.request_id,
+                                        session_id: session_id.0.to_string(),
+                                    });
+                                }
+                                Err(error) => {
+                                    starts.reply(StartReply::Refused {
+                                        request_id: request.request_id,
+                                        message: error.to_string(),
+                                    });
+                                }
+                            }
+                        })
+                        .detach();
+                    }
+                    ExtensionStartCommand::Go(go) => {
+                        if !go.go {
+                            continue;
+                        }
+                        let starts = starts.clone();
+                        let this = this.clone();
+                        cx.spawn(async move |cx| {
+                            let start_reply = this.update(cx, |this, _| {
+                                let Some(services) = this.services.as_ref() else {
+                                    return Err(desktop_runtime::ServiceError::Closed);
+                                };
+                                let _ = services.playback.send(playback::Command::Pause);
+                                services.capture.start_extension(
+                                    SessionId(go.session_id.as_str().into()),
+                                    go.request_id.clone(),
+                                )
+                            });
+                            let outcome = match start_reply {
+                                Ok(Ok(reply)) => host::acknowledged(Ok(reply)).await,
+                                Ok(Err(error)) => Err(error),
+                                Err(_) => Err(desktop_runtime::ServiceError::Closed),
+                            };
+                            starts.reply(StartReply::Done {
+                                request_id: go.request_id,
+                                session_id: go.session_id,
+                                message: outcome.err().map(|error| error.to_string()),
+                            });
+                        })
+                        .detach();
+                    }
+                }
+            }
+        }));
+
+        let enable_bridge = bridge.clone();
+        let _ = self.runtime.service(move |_| async move {
+            if let Err(error) = enable_bridge.enable().await {
+                tracing::info!(%error, "browser_meeting_bridge_off");
+                enable_bridge.disable().await;
+            }
+            Ok(())
+        });
+
+        let disable_bridge = bridge;
+        let _ = self.runtime.register_shutdown(
+            ShutdownPhase::StopServices,
+            Box::new(move || {
+                Box::pin(async move {
+                    disable_bridge.disable().await;
+                    Ok(())
+                })
+            }),
+        );
+    }
+
     pub(super) fn schedule_preferences(&mut self, snapshot: Arc<Snapshot>, cx: &mut Context<Self>) {
         self.schedule.preferences = Some(snapshot);
+        if let Some(notices) = &self.schedule.notices {
+            notices.set_enabled(self.schedule.flag("consent_auto_send_chat", false));
+        }
         // Turning automatic stop off withdraws a stop it already has under way.
         if !self.schedule.flag("auto_stop_meetings", true) {
             self.schedule.pending = None;
@@ -253,6 +443,15 @@ impl ApplicationView {
     /// Called every native tick: reacts to capture phase changes like shipping's listener
     /// store subscriptions.
     pub(super) fn schedule_capture_phase(&mut self, cx: &mut Context<Self>) {
+        if let Some(services) = &self.services {
+            let viewer = self.viewer();
+            if self.schedule.account != viewer {
+                self.schedule.account = viewer.clone();
+                services
+                    .capture
+                    .set_account(viewer.map(|account| account.to_string()));
+            }
+        }
         let current = self.live_phase();
         let previous = self.schedule.phase.replace(current.clone());
         if previous.as_ref() == Some(&current) {
@@ -756,7 +955,8 @@ impl ApplicationView {
     }
 
     /// Shipping's `sendMeetingRecordingDisclosure`: up to 30 attempts a second apart while
-    /// the session keeps listening, each attempt recorded once.
+    /// the session keeps listening, each attempt recorded once and coordinated through
+    /// `local_meeting_notice_claims` so the browser extension and native sender never double-post.
     fn post_disclosure(
         &mut self,
         session: SessionId,
@@ -764,10 +964,37 @@ impl ApplicationView {
         cx: &mut Context<Self>,
     ) -> Task<()> {
         let runtime = self.runtime.clone();
+        let notices = self.schedule.notices.clone();
+        let authority = self
+            .services
+            .as_ref()
+            .map(|services| services.capture.meeting_runtime().clone());
+        let capture = self
+            .services
+            .as_ref()
+            .and_then(|services| services.capture.active_capture())
+            .filter(|capture| capture.session_id == session.0.as_ref());
         cx.spawn(async move |this, cx| {
+            let claimed = match (&notices, &capture, &authority) {
+                (Some(notices), Some(capture), Some(authority)) => {
+                    if !notices.claim_native(capture, authority.as_ref()).await {
+                        return;
+                    }
+                    true
+                }
+                _ => false,
+            };
             let cancelled = |cx: &mut gpui::AsyncApp| {
                 this.update(cx, |this, _| !this.listening(&session))
                     .unwrap_or(true)
+            };
+            let extension_took_over = || {
+                capture
+                    .as_ref()
+                    .zip(authority.as_ref())
+                    .is_some_and(|(capture, authority)| {
+                        authority.extension_handles_actions(capture)
+                    })
             };
             let mut target = ("unknown", "unknown");
             let mut reason = "meeting chat disclosure was not sent".to_owned();
@@ -777,7 +1004,17 @@ impl ApplicationView {
                         .timer(capture::DISCLOSURE_RETRY)
                         .await;
                 }
-                if cancelled(cx) {
+                if cancelled(cx) || extension_took_over() {
+                    if claimed && let (Some(notices), Some(capture)) = (&notices, &capture) {
+                        notices
+                            .settle(
+                                capture,
+                                NoticeOutcome::CancelledBeforeDispatch,
+                                target.0,
+                                "cancelled",
+                            )
+                            .await;
+                    }
                     record_disclosure(&runtime, &session, target, Delivery::Cancelled, "").await;
                     return;
                 }
@@ -798,6 +1035,12 @@ impl ApplicationView {
                     Ok(result) => {
                         target = capture::disclosure_target(&result.platform, &result.surface);
                         if result.sent {
+                            if claimed && let (Some(notices), Some(capture)) = (&notices, &capture)
+                            {
+                                notices
+                                    .settle(capture, NoticeOutcome::Sent, target.0, "")
+                                    .await;
+                            }
                             record_disclosure(&runtime, &session, target, Delivery::Sent, "").await;
                             let _ = this.update(cx, |this, _| {
                                 this.schedule.disclosed.push_back(session.clone());
@@ -816,6 +1059,11 @@ impl ApplicationView {
                         reason = error;
                     }
                 }
+            }
+            if claimed && let (Some(notices), Some(capture)) = (&notices, &capture) {
+                notices
+                    .settle(capture, NoticeOutcome::NotSent, target.0, &reason)
+                    .await;
             }
             record_disclosure(&runtime, &session, target, Delivery::NotSent, &reason).await;
             tracing::warn!(%reason, "meeting disclosure was not sent");

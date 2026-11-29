@@ -3,13 +3,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anlg_audio::AudioProvider;
+use anlg_audio::{
+    AudioProvider,
+    meeting::{CaptureAuthority, CaptureEndReason, CaptureIdentity, MeetingLifecycleObserver},
+};
 use anlg_listener_core::{
     DegradedError, ListenerRuntime, LiveTranscriptSegment, SessionDataEvent, SessionErrorEvent,
     SessionLifecycleEvent, SessionProgressEvent, TranscriptionMode,
     actors::{RootActor, RootArgs, RootMsg, SessionParams},
 };
 use anlg_storage::StorageRuntime;
+use anlg_transcription_core::meeting::{MeetingAudioRouter, MeetingError, MeetingRuntime};
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
 use ractor::{Actor, ActorRef};
@@ -83,8 +87,12 @@ struct RepairContext {
     job: Arc<tokio::sync::Mutex<()>>,
 }
 
+/// Recordings started without a signed-in library still need one consistent owner.
+const LOCAL_ACCOUNT: &str = "local";
+
 struct State {
     session: Option<SessionId>,
+    capture: Option<CaptureIdentity>,
     transcript: Option<Arc<str>>,
     phase: Phase,
     status: Arc<str>,
@@ -118,6 +126,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             session: None,
+            capture: None,
             transcript: None,
             phase: Phase::Idle,
             status: "Ready".into(),
@@ -152,7 +161,9 @@ impl Default for State {
 struct Adapter {
     storage: Arc<dyn StorageRuntime>,
     state: Arc<Mutex<State>>,
-    events: mpsc::Sender<SessionLifecycleEvent>,
+    meeting_runtime: Arc<MeetingRuntime>,
+    meeting_router: Arc<MeetingAudioRouter>,
+    events: mpsc::Sender<(SessionLifecycleEvent, Option<String>)>,
     overload: tokio::sync::Notify,
 }
 
@@ -166,8 +177,44 @@ impl StorageRuntime for Adapter {
 }
 
 impl ListenerRuntime for Adapter {
+    fn capture_is_current(&self, capture_id: &str) -> bool {
+        self.meeting_runtime
+            .active()
+            .is_some_and(|active| active.identity.capture_id == capture_id)
+    }
+
     fn emit_lifecycle(&self, event: SessionLifecycleEvent) {
-        if self.events.try_send(event).is_err() {
+        self.emit_capture_lifecycle(event, None);
+    }
+
+    fn emit_capture_lifecycle(&self, event: SessionLifecycleEvent, capture_id: Option<&str>) {
+        match &event {
+            SessionLifecycleEvent::Finalizing { .. } => {
+                // The recording stopped: nothing may act for it any more, even while it finalizes.
+                finish_recorded(
+                    &self.meeting_router,
+                    capture_id,
+                    CaptureEndReason::UserStopped,
+                );
+            }
+            SessionLifecycleEvent::Inactive { error, .. } => {
+                finish_recorded(
+                    &self.meeting_router,
+                    capture_id,
+                    if error.is_some() {
+                        CaptureEndReason::CaptureFailed
+                    } else {
+                        CaptureEndReason::UserStopped
+                    },
+                );
+            }
+            SessionLifecycleEvent::Active { .. } => {}
+        }
+        if self
+            .events
+            .try_send((event, capture_id.map(str::to_owned)))
+            .is_err()
+        {
             self.fail(failure(
                 "Capture lifecycle queue failed; recording is stopping for recovery.",
             ));
@@ -176,6 +223,11 @@ impl ListenerRuntime for Adapter {
     }
 
     fn emit_progress(&self, event: SessionProgressEvent) {
+        if let SessionProgressEvent::Connected { session_id, .. } = &event
+            && let Some(capture) = self.meeting_runtime.active_for_session(session_id)
+        {
+            let _ = self.meeting_runtime.transcription_connected(&capture);
+        }
         let (session, status) = match event {
             SessionProgressEvent::AudioInitializing { session_id } => {
                 (session_id, "Initializing audio")
@@ -361,6 +413,24 @@ impl Adapter {
     }
 }
 
+fn finish_recorded(
+    router: &MeetingAudioRouter,
+    capture_id: Option<&str>,
+    reason: CaptureEndReason,
+) {
+    let Some(capture_id) = capture_id else {
+        return;
+    };
+    let capture = router
+        .runtime()
+        .active()
+        .map(|active| active.identity)
+        .filter(|identity| identity.capture_id == capture_id);
+    if let Some(capture) = capture {
+        router.finish_capture(&capture, reason);
+    }
+}
+
 fn matches_session(state: &State, id: &str) -> bool {
     state
         .session
@@ -382,13 +452,23 @@ mod callback_tests {
         }
     }
 
+    fn test_meeting() -> (Arc<MeetingRuntime>, Arc<MeetingAudioRouter>) {
+        let runtime = MeetingRuntime::new(PathBuf::from("/nonexistent"));
+        let audio: Arc<dyn AudioProvider> = Arc::new(anlg_audio_mock::MockAudio::new(0));
+        let router = MeetingAudioRouter::new(audio, runtime.clone());
+        (runtime, router)
+    }
+
     #[test]
     fn lifecycle_overload_never_waits_and_marks_recovery() {
         let (events, _receiver) = mpsc::channel(1);
         let state = Arc::new(Mutex::new(State::default()));
+        let (meeting_runtime, meeting_router) = test_meeting();
         let adapter = Adapter {
             storage: Arc::new(Storage),
             state: state.clone(),
+            meeting_runtime,
+            meeting_router,
             events,
             overload: tokio::sync::Notify::new(),
         };
@@ -401,6 +481,44 @@ mod callback_tests {
         let state = state.lock().unwrap();
         assert!(state.incomplete);
         assert!(state.error.is_some());
+    }
+
+    #[test]
+    fn adapter_tracks_current_capture_and_finishes_on_capture_lifecycle() {
+        let (events, _receiver) = mpsc::channel(4);
+        let state = Arc::new(Mutex::new(State::default()));
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let capture = meeting_runtime
+            .begin_recording(LOCAL_ACCOUNT, "fixture", None)
+            .unwrap();
+        let adapter = Adapter {
+            storage: Arc::new(Storage),
+            state,
+            meeting_runtime: meeting_runtime.clone(),
+            meeting_router,
+            events,
+            overload: tokio::sync::Notify::new(),
+        };
+        assert!(adapter.capture_is_current(&capture.capture_id));
+        assert!(!adapter.capture_is_current("stale-capture"));
+
+        // A late event for a different capture must not end the current one.
+        adapter.emit_capture_lifecycle(
+            SessionLifecycleEvent::Finalizing {
+                session_id: "fixture".into(),
+            },
+            Some("stale-capture"),
+        );
+        assert!(adapter.capture_is_current(&capture.capture_id));
+
+        adapter.emit_capture_lifecycle(
+            SessionLifecycleEvent::Finalizing {
+                session_id: "fixture".into(),
+            },
+            Some(&capture.capture_id),
+        );
+        assert!(!adapter.capture_is_current(&capture.capture_id));
+        assert!(meeting_runtime.active().is_none());
     }
 
     #[tokio::test]
@@ -421,13 +539,17 @@ mod callback_tests {
             activity: Some(activities.acquire(session.clone()).unwrap()),
             ..State::default()
         }));
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(Storage);
         // Stop handles this itself when the session ended before it drained the queue.
         let ended = SessionLifecycleEvent::Inactive {
             session_id: "fixture".into(),
             audio_path: None,
             error: Some("audio_stream_failed".into()),
         };
-        handle_lifecycle(&runtime, &state, ended).await.unwrap_err();
+        handle_lifecycle(&runtime, &state, &meeting_router, &storage, ended)
+            .await
+            .unwrap_err();
         assert_eq!(state.lock().unwrap().phase, Phase::Failed);
         activities.acquire(session).unwrap();
         runtime.shutdown().await.unwrap();
@@ -452,17 +574,23 @@ mod callback_tests {
             ..State::default()
         }));
         let (sender, _commands) = mpsc::channel(1);
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(Storage);
         let capture = CaptureService {
             sender,
             state: state.clone(),
             activities: Activities::default(),
+            meeting_runtime,
+            meeting_router: meeting_router.clone(),
         };
         let ended = SessionLifecycleEvent::Inactive {
             session_id: "fixture".into(),
             audio_path: None,
             error: Some("audio_stream_failed".into()),
         };
-        let err = handle_lifecycle(&runtime, &state, ended).await.unwrap_err();
+        let err = handle_lifecycle(&runtime, &state, &meeting_router, &storage, ended)
+            .await
+            .unwrap_err();
         let update = capture.take_update(3);
         assert_eq!(update.phase, Phase::Failed);
         assert_eq!(
@@ -482,9 +610,12 @@ mod callback_tests {
             session: Some(SessionId("fixture".into())),
             ..State::default()
         }));
+        let (meeting_runtime, meeting_router) = test_meeting();
         let adapter = Adapter {
             storage: Arc::new(Storage),
             state: state.clone(),
+            meeting_runtime,
+            meeting_router,
             events,
             overload: tokio::sync::Notify::new(),
         };
@@ -509,8 +640,13 @@ mod callback_tests {
 }
 
 enum Command {
-    Start(SessionId, oneshot::Sender<Result<()>>),
+    Start {
+        session: SessionId,
+        extension_start: Option<String>,
+        reply: oneshot::Sender<Result<()>>,
+    },
     Stop(oneshot::Sender<Result<()>>),
+    StopCapture(CaptureIdentity, oneshot::Sender<Result<bool>>),
     Devices(oneshot::Sender<Result<Devices>>),
     Microphone(Option<String>, oneshot::Sender<Result<()>>),
     AudioPath(SessionId, oneshot::Sender<Result<PathBuf>>),
@@ -526,6 +662,8 @@ pub struct CaptureService {
     sender: mpsc::Sender<Command>,
     state: Arc<Mutex<State>>,
     pub activities: Activities,
+    meeting_runtime: Arc<MeetingRuntime>,
+    meeting_router: Arc<MeetingAudioRouter>,
 }
 
 impl CaptureService {
@@ -540,10 +678,41 @@ impl CaptureService {
         let shared = state.clone();
         let activities = Activities::default();
         let capture_activities = activities.clone();
+        let staging_root = storage
+            .global_base()
+            .map(|base| base.join("meeting-capture"))
+            .unwrap_or_else(|_| std::env::temp_dir().join("anarlog-meeting-capture"));
+        let meeting_runtime = MeetingRuntime::new(staging_root);
+        let meeting_router = MeetingAudioRouter::new(audio, meeting_runtime.clone());
+
+        let helper_sender = sender.clone();
+        meeting_router.on_helper_end(move |capture, reason| {
+            tracing::info!(?reason, "meeting_capture_ended_by_helper");
+            let sender = helper_sender.clone();
+            let capture = capture.clone();
+            let (reply, _) = oneshot::channel();
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    let _ = sender.send(Command::StopCapture(capture, reply)).await;
+                });
+            } else {
+                let _ = sender.try_send(Command::StopCapture(capture, reply));
+            }
+        });
+
+        let thread_runtime = meeting_runtime.clone();
+        let thread_router = meeting_router.clone();
         std::thread::Builder::new().name("meeting-capture".into()).spawn(move || {
             let executor = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build();
             let (events, mut lifecycle) = mpsc::channel(16);
-            let adapter = Arc::new(Adapter { storage, state: shared.clone(), events, overload: tokio::sync::Notify::new() });
+            let adapter = Arc::new(Adapter {
+                storage,
+                state: shared.clone(),
+                meeting_runtime: thread_runtime.clone(),
+                meeting_router: thread_router.clone(),
+                events,
+                overload: tokio::sync::Notify::new(),
+            });
             let executor = match executor { Ok(executor) => executor, Err(error) => { adapter.fail(failure(error)); return; } };
             executor.block_on(async move {
                 let group = match PersistenceGroup::install(&runtime).await {
@@ -551,7 +720,16 @@ impl CaptureService {
                     Err(error) => { adapter.fail(error); return; }
                 };
                 shared.lock().unwrap_or_else(|poison| poison.into_inner()).persistence_group = Some(group);
-                let (root, root_task) = match Actor::spawn(None, RootActor, RootArgs { runtime: adapter.clone(), audio: audio.clone() }).await {
+                let (root, root_task) = match Actor::spawn(
+                    None,
+                    RootActor,
+                    RootArgs {
+                        runtime: adapter.clone(),
+                        audio: thread_router.clone(),
+                    },
+                )
+                .await
+                {
                     Ok(root) => root,
                     Err(error) => { adapter.fail(failure(error)); return; }
                 };
@@ -563,13 +741,13 @@ impl CaptureService {
                                 adapter.fail(failure(error));
                             }
                         }
-                        Some(event) = lifecycle.recv() => {
-                            if let Err(error) = handle_lifecycle(&runtime, &shared, event).await {
+                        Some((event, _capture_id)) = lifecycle.recv() => {
+                            if let Err(error) = handle_lifecycle(&runtime, &shared, &thread_router, &adapter.storage, event).await {
                                 adapter.fail(error);
                             }
                         }
                         command = commands.recv() => match command {
-                            Some(Command::Start(session, reply)) => {
+                            Some(Command::Start { session, extension_start, reply }) => {
                                 let resolver = resolver.clone();
                                 let selected = microphone.clone();
                                 let resolve: StartResolver = Arc::new(move |id| {
@@ -581,23 +759,75 @@ impl CaptureService {
                                         Ok(config)
                                     })
                                 });
-                                let result = start(&runtime, &root, &shared, &resolve, adapter.storage.clone(), &capture_activities, session).await;
+                                let result = start(
+                                    &runtime,
+                                    &root,
+                                    &shared,
+                                    &resolve,
+                                    adapter.storage.clone(),
+                                    &capture_activities,
+                                    &thread_runtime,
+                                    &thread_router,
+                                    session,
+                                    extension_start.as_deref(),
+                                )
+                                .await;
                                 if let Err(error) = &result {
                                     let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
                                     if state.phase == Phase::Loading {
                                         state.phase = Phase::Failed;
                                         state.status = "Recording could not start.".into();
+                                        state.error = Some(error.clone());
+                                        state.revision += 1;
                                     }
-                                    state.error = Some(error.clone());
-                                    state.revision += 1;
                                 }
                                 let _ = reply.send(result);
                             }
                             Some(Command::Stop(reply)) => {
                                 let mut result = root.call(RootMsg::StopSession, Some(Duration::from_secs(30))).await
                                     .map_err(failure).and_then(|reply| reply.success_or_else(|| failure("Capture stop timed out; finalization is still pending.")));
-                                while let Ok(event) = lifecycle.try_recv() {
-                                    if let Err(error) = handle_lifecycle(&runtime, &shared, event).await {
+                                while let Ok((event, _capture_id)) = lifecycle.try_recv() {
+                                    if let Err(error) = handle_lifecycle(&runtime, &shared, &thread_router, &adapter.storage, event).await {
+                                        adapter.fail(error.clone());
+                                        result = Err(error);
+                                    }
+                                }
+                                let _ = reply.send(result);
+                            }
+                            Some(Command::StopCapture(capture, reply)) => {
+                                let mut result: Result<bool> = async {
+                                    let mut stopped = root
+                                        .call(
+                                            |r| RootMsg::StopCaptureIfActive(capture.capture_id.clone(), r),
+                                            Some(Duration::from_secs(30)),
+                                        )
+                                        .await
+                                        .map_err(failure)
+                                        .and_then(|reply| {
+                                            reply.success_or_else(|| {
+                                                failure("Capture stop timed out; finalization is still pending.")
+                                            })
+                                        })?;
+                                    if !stopped && thread_runtime.is_current(&capture) {
+                                        thread_router.finish_capture(&capture, CaptureEndReason::UserStopped);
+                                        stopped = root
+                                            .call(
+                                                |r| RootMsg::StopCaptureIfActive(capture.capture_id.clone(), r),
+                                                Some(Duration::from_secs(30)),
+                                            )
+                                            .await
+                                            .map_err(failure)
+                                            .and_then(|reply| {
+                                                reply.success_or_else(|| {
+                                                    failure("Capture stop timed out; finalization is still pending.")
+                                                })
+                                            })?;
+                                    }
+                                    Ok(stopped)
+                                }
+                                .await;
+                                while let Ok((event, _capture_id)) = lifecycle.try_recv() {
+                                    if let Err(error) = handle_lifecycle(&runtime, &shared, &thread_router, &adapter.storage, event).await {
                                         adapter.fail(error.clone());
                                         result = Err(error);
                                     }
@@ -605,14 +835,14 @@ impl CaptureService {
                                 let _ = reply.send(result);
                             }
                             Some(Command::Devices(reply)) => {
-                                let audio = audio.clone();
+                                let audio = thread_router.clone();
                                 let result = tokio::task::spawn_blocking(move || Devices {
                                     default: audio.default_device_name(), microphones: audio.list_mic_devices(),
                                 }).await.map_err(failure);
                                 let _ = reply.send(result);
                             }
                             Some(Command::Microphone(selection, reply)) => {
-                                let audio = audio.clone();
+                                let audio = thread_router.clone();
                                 let device = selection.clone();
                                 let result = tokio::task::spawn_blocking(move || audio.probe_mic(device).map_err(failure)).await.map_err(failure).and_then(|result| result);
                                 if result.is_ok() { microphone = Some(selection); }
@@ -645,13 +875,61 @@ impl CaptureService {
             sender,
             state,
             activities,
+            meeting_runtime,
+            meeting_router,
         })
+    }
+
+    pub fn meeting_runtime(&self) -> &Arc<MeetingRuntime> {
+        &self.meeting_runtime
+    }
+
+    pub fn meeting_router(&self) -> &Arc<MeetingAudioRouter> {
+        &self.meeting_router
+    }
+
+    pub fn register_observer(&self, observer: Arc<dyn MeetingLifecycleObserver>) {
+        self.meeting_runtime.register_observer(observer);
+    }
+
+    pub fn active_capture(&self) -> Option<CaptureIdentity> {
+        self.meeting_runtime.active().map(|active| active.identity)
+    }
+
+    /// Updates the signed-in account on the meeting runtime; signing out or switching accounts
+    /// ends any active recording for the previous account.
+    pub fn set_account(&self, account_id: Option<String>) {
+        let account_id = account_id.filter(|id| !id.is_empty());
+        if let Some(capture) = self.meeting_router.set_account(account_id) {
+            tracing::info!("meeting_capture_ended_by_account_change");
+            let _ = self.stop_capture(capture);
+        }
     }
 
     pub fn start(&self, session: SessionId) -> Result<oneshot::Receiver<Result<()>>> {
         let (reply, receive) = oneshot::channel();
         self.sender
-            .try_send(Command::Start(session, reply))
+            .try_send(Command::Start {
+                session,
+                extension_start: None,
+                reply,
+            })
+            .map_err(|_| ServiceError::Busy)?;
+        Ok(receive)
+    }
+
+    pub fn start_extension(
+        &self,
+        session: SessionId,
+        request_id: String,
+    ) -> Result<oneshot::Receiver<Result<()>>> {
+        let (reply, receive) = oneshot::channel();
+        self.sender
+            .try_send(Command::Start {
+                session,
+                extension_start: Some(request_id),
+                reply,
+            })
             .map_err(|_| ServiceError::Busy)?;
         Ok(receive)
     }
@@ -660,6 +938,17 @@ impl CaptureService {
         let (reply, receive) = oneshot::channel();
         self.sender
             .try_send(Command::Stop(reply))
+            .map_err(|_| ServiceError::Busy)?;
+        Ok(receive)
+    }
+
+    pub fn stop_capture(
+        &self,
+        capture: CaptureIdentity,
+    ) -> Result<oneshot::Receiver<Result<bool>>> {
+        let (reply, receive) = oneshot::channel();
+        self.sender
+            .try_send(Command::StopCapture(capture, reply))
             .map_err(|_| ServiceError::Busy)?;
         Ok(receive)
     }
@@ -789,6 +1078,32 @@ fn report_start_failure(stage: &'static str, error: &ServiceError, provider: Opt
     );
 }
 
+fn begin_capture(
+    meeting_runtime: &Arc<MeetingRuntime>,
+    meeting_router: &Arc<MeetingAudioRouter>,
+    session: &SessionId,
+    extension_start: Option<&str>,
+) -> Result<CaptureIdentity> {
+    let account_id = meeting_runtime
+        .account()
+        .filter(|account| !account.is_empty())
+        .unwrap_or_else(|| LOCAL_ACCOUNT.to_string());
+    let attempt = || meeting_runtime.begin_recording(&account_id, &session.0, extension_start);
+    match attempt() {
+        Ok(capture) => Ok(capture),
+        Err(MeetingError::CaptureActive) if extension_start.is_none() => {
+            // A stale capture the recorder no longer runs must not block the next user recording.
+            if let Some(stale) = meeting_runtime.active() {
+                meeting_router.finish_capture(&stale.identity, CaptureEndReason::CaptureFailed);
+            }
+            attempt().map_err(failure)
+        }
+        Err(MeetingError::CaptureActive) => Err(ServiceError::Busy),
+        Err(error) => Err(failure(error)),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn start(
     runtime: &RuntimeHandle,
     root: &ActorRef<RootMsg>,
@@ -796,7 +1111,10 @@ async fn start(
     resolver: &StartResolver,
     storage: Arc<dyn StorageRuntime>,
     activities: &Activities,
+    meeting_runtime: &Arc<MeetingRuntime>,
+    meeting_router: &Arc<MeetingAudioRouter>,
     session: SessionId,
+    extension_start: Option<&str>,
 ) -> Result<()> {
     {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -907,8 +1225,19 @@ async fn start(
             return Err(error);
         }
     };
+    let capture_identity =
+        match begin_capture(meeting_runtime, meeting_router, &session, extension_start) {
+            Ok(capture) => capture,
+            Err(error) => {
+                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                return Err(error);
+            }
+        };
+    let _ = meeting_runtime.set_transcript_start(&capture_identity, started as i64);
+    let hook_directory = directory.clone();
     {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+        state.capture = Some(capture_identity.clone());
         state.transcript = Some(transcript.clone());
         state.persistence = Some(persistence);
         state.retention = config.retention;
@@ -926,6 +1255,9 @@ async fn start(
         state.history.clear();
         state.last_activity = Instant::now();
         state.last_final = Instant::now();
+    }
+    if let Ok(vault_base) = storage.vault_base() {
+        super::hooks::before_listening_started(&vault_base, &hook_directory).await;
     }
     let background_state = shared.clone();
     let background_runtime = runtime.clone();
@@ -958,9 +1290,16 @@ async fn start(
             }
         }
     });
+    let abort_start = |shared: &Arc<Mutex<State>>| {
+        meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
+        let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+        state.capture = None;
+        state.activity = None;
+    };
+    let capture_id = capture_identity.capture_id.clone();
     let response = match root
         .call(
-            |reply| RootMsg::StartSession(config.params, reply),
+            |reply| RootMsg::StartCapture(config.params, capture_id, reply),
             Some(Duration::from_secs(30)),
         )
         .await
@@ -968,6 +1307,7 @@ async fn start(
     {
         Ok(response) => response,
         Err(error) => {
+            abort_start(shared);
             report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
@@ -977,6 +1317,7 @@ async fn start(
     {
         Ok(result) => result,
         Err(error) => {
+            abort_start(shared);
             report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
@@ -998,6 +1339,7 @@ async fn start(
             Ok(())
         }
         Err(error) => {
+            abort_start(shared);
             report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
             Err(error)
         }
@@ -1044,6 +1386,8 @@ async fn prepare(
 async fn handle_lifecycle(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
+    meeting_router: &Arc<MeetingAudioRouter>,
+    storage: &Arc<dyn StorageRuntime>,
     event: SessionLifecycleEvent,
 ) -> Result<()> {
     match event {
@@ -1081,7 +1425,7 @@ async fn handle_lifecycle(
         SessionLifecycleEvent::Inactive {
             session_id, error, ..
         } => {
-            let result = finish(runtime, shared, session_id, error).await;
+            let result = finish(runtime, shared, meeting_router, storage, session_id, error).await;
             // A capture that fails to finish must not stay busy or expose Phase::Failed without its error.
             if let Err(ref error) = result {
                 let repair = {
@@ -1089,6 +1433,7 @@ async fn handle_lifecycle(
                     state.phase = Phase::Failed;
                     state.error = Some(error.clone());
                     state.incomplete = true;
+                    state.capture = None;
                     state.revision += 1;
                     state.activity.take();
                     state.repair.clone()
@@ -1160,6 +1505,8 @@ fn emit_capture_finish_events(
 async fn finish(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
+    meeting_router: &Arc<MeetingAudioRouter>,
+    storage: &Arc<dyn StorageRuntime>,
     session_id: String,
     error: Option<String>,
 ) -> Result<()> {
@@ -1260,22 +1607,31 @@ async fn finish(
         return Err(failure(error));
     }
     if let Some(transcript) = transcript {
+        let session = session_id.clone();
         runtime.submit(move |services| async move {
             services.executor.execute_transaction(vec![
                 statement("UPDATE transcripts SET ended_at_ms = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?", vec![json!(transcript)], Some(1)),
                 statement("DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
-                    vec![json!(format!("capture_lifecycle_pending:{session_id}")), json!(transcript)], Some(1)),
+                    vec![json!(format!("capture_lifecycle_pending:{session}")), json!(transcript)], Some(1)),
             ]).await.map_err(failure)?;
             Ok(())
         })?.receive().await?;
     }
+    meeting_router.adopt(&session_id);
     let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
     state.phase = Phase::Idle;
+    state.capture = None;
     state.activity = None;
     state.status = "Recording saved".into();
     state.persistence = None;
     state.revision += 1;
     drop(state);
+    if let Ok(vault_base) = storage.vault_base()
+        && let Ok(directory) =
+            session_directory(&vault_base, &SessionId(session_id.as_str().into()))
+    {
+        super::hooks::spawn_after_listening_stopped(vault_base, directory);
+    }
     emit_capture_finish_events(
         duration_seconds,
         transcription_requested,

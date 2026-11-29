@@ -32,6 +32,23 @@ from pathlib import Path
 PACKAGING = Path(__file__).resolve().parent
 REPO = PACKAGING.parents[2]
 TAURI_DIR = REPO / "apps/desktop/src-tauri"
+MEETING_HELPERS_DIR = REPO / "target/meeting-helpers"
+
+APP_STORE_IDENTIFIER = "com.hyprnote.desktop"
+MEETING_CAPTURE_BIN = "binaries/anarlog-meeting-capture"
+MEETING_EXTENSION_RESOURCE = "browser-meeting-extension"
+MEETING_EXTENSION_CONFIG = "browser-meeting-extension/native-host.json"
+CAMERA_HELPER_SRC = "Anarlog Camera.app"
+CAMERA_HELPER_DEST = "Helpers/Anarlog Camera.app"
+CAMERA_HELPER_EXECUTABLE = "Contents/MacOS/anarlog-camera"
+
+# Must match `host_name` in crates/transcription-core/src/browser_meeting/host.rs.
+MEETING_NATIVE_HOSTS = {
+    "com.hyprnote.stable": "so.anarlog.browser_meeting",
+    "com.hyprnote.nightly": "so.anarlog.nightly.browser_meeting",
+    "com.hyprnote.staging": "so.anarlog.staging.browser_meeting",
+    "com.hyprnote.dev": "so.anarlog.dev.browser_meeting",
+}
 
 # The sidecars desktop_cd.yaml stages per platform (with tauri.macos.conf.json). The bundler
 # copies `<path>-<target>` to the executable's directory as `<file name>`.
@@ -140,6 +157,99 @@ def load_config(channel, target):
     return config
 
 
+def is_macos_direct_distribution(config, target):
+    return (
+        platform_of(target) == "macos"
+        and config.get("identifier") != APP_STORE_IDENTIFIER
+    )
+
+
+def validate_native_host_config(path, identifier):
+    expected_host = MEETING_NATIVE_HOSTS.get(identifier)
+    if not expected_host:
+        return f"no Meet native host configured for identifier {identifier!r}"
+    if not path.is_file():
+        return f"Missing Meet extension config {path}"
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        return f"Invalid Meet extension config {path}: {error}"
+    if not isinstance(data, dict):
+        return f"Invalid Meet extension config {path}: expected JSON object"
+    if data.get("version") != 1:
+        return f"Unsupported Meet extension config version in {path}: {data.get('version')!r}"
+    if data.get("nativeHost") != expected_host:
+        return (
+            f"Meet extension config {path} nativeHost is {data.get('nativeHost')!r}, "
+            f"expected {expected_host!r}"
+        )
+    extension_id = data.get("extensionId")
+    if (
+        not isinstance(extension_id, str)
+        or len(extension_id) != 32
+        or any(ch < "a" or ch > "p" for ch in extension_id)
+    ):
+        return f"Invalid Chrome extensionId in {path}: {extension_id!r}"
+    return None
+
+
+def resolve_meeting_helpers(
+    config,
+    target,
+    *,
+    no_sign=False,
+    tauri_dir=TAURI_DIR,
+    helpers_dir=MEETING_HELPERS_DIR,
+):
+    """Collects macOS direct-distribution meeting helpers (capture helper, Meet extension, and
+    Anarlog Camera.app). Skips App Store and non-macOS builds. Signed release bundling fails
+    closed if any helper artifact is missing; `--no-sign` dev bundling tolerates missing helpers
+    and bundles whichever ones are staged."""
+    plan = {
+        "external_bin": [],
+        "resources": {},
+        "macos_files": {},
+        "missing": [],
+    }
+    if not is_macos_direct_distribution(config, target):
+        return plan
+
+    capture_sidecar = tauri_dir / f"{MEETING_CAPTURE_BIN}-{target}"
+    if capture_sidecar.is_file():
+        plan["external_bin"].append(MEETING_CAPTURE_BIN)
+    else:
+        plan["missing"].append(str(capture_sidecar))
+
+    extension_src = helpers_dir / MEETING_EXTENSION_RESOURCE
+    extension_cfg = extension_src / "native-host.json"
+    cfg_error = validate_native_host_config(extension_cfg, config["identifier"])
+    if extension_src.is_dir() and cfg_error is None:
+        plan["resources"][os.path.relpath(extension_src, tauri_dir)] = (
+            MEETING_EXTENSION_RESOURCE
+        )
+    elif extension_src.is_dir() and no_sign:
+        plan["resources"][os.path.relpath(extension_src, tauri_dir)] = (
+            MEETING_EXTENSION_RESOURCE
+        )
+    else:
+        plan["missing"].append(cfg_error or str(extension_cfg))
+
+    camera_src = helpers_dir / CAMERA_HELPER_SRC
+    camera_bin = camera_src / CAMERA_HELPER_EXECUTABLE
+    if camera_src.is_dir() and camera_bin.is_file():
+        plan["macos_files"][CAMERA_HELPER_DEST] = os.path.relpath(camera_src, tauri_dir)
+    else:
+        plan["missing"].append(str(camera_bin))
+
+    if plan["missing"] and not no_sign:
+        sys.exit(
+            "Missing macOS direct-distribution meeting helpers: "
+            + ", ".join(plan["missing"])
+            + ". Run apps/desktop/src-tauri/scripts/prepare-meeting-helpers.mjs first."
+        )
+    return plan
+
+
 def bundle(args):
     platform = platform_of(args.target)
     requested_bundles(args)
@@ -167,9 +277,17 @@ def bundle(args):
             + ". Stage them as desktop_cd.yaml does (see apps/desktop-gpui/README.md)."
         )
 
+    helpers = resolve_meeting_helpers(config, args.target, no_sign=args.no_sign)
+    external_bin = sorted(set(EXTERNAL_BIN[platform] + helpers["external_bin"]))
+    bundle_overrides = {"externalBin": external_bin}
+    if helpers["resources"]:
+        bundle_overrides["resources"] = helpers["resources"]
+    if helpers["macos_files"]:
+        bundle_overrides["macOS"] = {"files": helpers["macos_files"]}
+
     overrides = {
         "version": args.version,
-        "bundle": {"externalBin": EXTERNAL_BIN[platform]},
+        "bundle": bundle_overrides,
     }
     generated = out / args.target / "tauri.gpui.generated.json"
     generated.write_text(json.dumps(overrides, indent=2) + "\n")
@@ -323,6 +441,8 @@ def verify_macos(config, args, checks):
         path = contents / destination
         checks.expect(source is None or path.exists(), f"Missing bundle file {path}")
 
+    verify_macos_meeting_helpers(config, args, contents, checks)
+
     check_binary(
         binary,
         {
@@ -346,6 +466,43 @@ def verify_macos(config, args, checks):
 
     if not args.no_sign and shutil.which("codesign"):
         verify_macos_signature(config, args, app, checks)
+
+
+def verify_macos_meeting_helpers(config, args, contents, checks):
+    capture_helper = contents / "MacOS" / Path(MEETING_CAPTURE_BIN).name
+    extension_dir = contents / "Resources" / MEETING_EXTENSION_RESOURCE
+    extension_cfg = contents / "Resources" / MEETING_EXTENSION_CONFIG
+    camera_app = contents / CAMERA_HELPER_DEST
+    camera_bin = camera_app / CAMERA_HELPER_EXECUTABLE
+
+    if not is_macos_direct_distribution(config, args.target):
+        checks.expect(
+            not capture_helper.exists(),
+            f"App Store bundle must not include {capture_helper}",
+        )
+        checks.expect(
+            not extension_dir.exists(),
+            f"App Store bundle must not include {extension_dir}",
+        )
+        checks.expect(
+            not camera_app.exists(),
+            f"App Store bundle must not include {camera_app}",
+        )
+        return
+
+    if not args.no_sign or capture_helper.exists():
+        checks.expect(
+            capture_helper.is_file() and not capture_helper.is_symlink(),
+            f"Missing meeting capture helper {capture_helper}",
+        )
+    if not args.no_sign or extension_cfg.exists():
+        error = validate_native_host_config(extension_cfg, config["identifier"])
+        checks.expect(error is None, error or "")
+    if not args.no_sign or camera_app.exists():
+        checks.expect(
+            camera_bin.is_file() and not camera_bin.is_symlink(),
+            f"Missing Anarlog Camera helper executable {camera_bin}",
+        )
 
 
 def verify_macos_signature(config, args, app, checks):

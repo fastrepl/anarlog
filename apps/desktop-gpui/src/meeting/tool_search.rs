@@ -4,11 +4,14 @@
 use std::collections::HashSet;
 
 use chrono::{Local, TimeZone};
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
+use desktop_runtime::{
+    CancellationToken, CreatedAtFilter, Result, RuntimeHandle, SearchFilters, SearchOptions,
+    SearchRequest, ServiceError,
+};
 use serde_json::{Value, json};
 
 use super::{config::CloudResolver, model::failure};
-use crate::chat::search::{SearchIndex, normalize, session_timestamp};
+use crate::chat::search::{LIMIT as SEARCH_LIMIT, normalize, session_timestamp};
 
 const DEFAULT_CONTENT_LIMIT: u32 = 5;
 const MAX_CONTENT_LIMIT: u32 = 10;
@@ -114,11 +117,20 @@ impl Bounds {
             && self.gt.is_none_or(|gt| at > gt)
             && self.lt.is_none_or(|lt| at < lt)
     }
+
+    fn into_filter(self) -> CreatedAtFilter {
+        CreatedAtFilter {
+            gte: self.gte,
+            lte: self.lte,
+            gt: self.gt,
+            lt: self.lt,
+            eq: self.eq,
+        }
+    }
 }
 
 pub async fn search_meetings(
     runtime: &RuntimeHandle,
-    index: &SearchIndex,
     query: String,
     filters: Option<Value>,
     limit: usize,
@@ -126,8 +138,8 @@ pub async fn search_meetings(
     cancellation: CancellationToken,
 ) -> Result<Value> {
     let bounds = Bounds::parse(filters.as_ref());
-    let matches = |at: i64| bounds.as_ref().is_none_or(|bounds| bounds.matches(at));
     if !folders.is_empty() {
+        let matches = |at: i64| bounds.as_ref().is_none_or(|bounds| bounds.matches(at));
         let sessions = folder_sessions(runtime, folders, &cancellation)
             .await?
             .into_iter()
@@ -178,21 +190,46 @@ pub async fn search_meetings(
         results.truncate(limit);
         return Ok(json!({"results": results}));
     }
-    let hits = index
-        .search(runtime, normalize(&query), Some("session"), cancellation)?
-        .receive()
-        .await?;
+    if limit == 0 {
+        return Ok(json!({"results": []}));
+    }
+    let normalized = normalize(&query);
+    let empty_query = normalized.is_empty();
+    let mut hits = crate::chat::search::query(
+        runtime,
+        SearchRequest {
+            query: normalized,
+            collection: None,
+            filters: SearchFilters {
+                created_at: bounds.map(Bounds::into_filter),
+                doc_type: Some("session".into()),
+                facet: None,
+            },
+            limit: limit.max(SEARCH_LIMIT),
+            options: SearchOptions::default(),
+        },
+        cancellation,
+    )
+    .await?
+    .hits;
+    if empty_query {
+        hits.sort_by(|a, b| {
+            b.document
+                .created_at
+                .cmp(&a.document.created_at)
+                .then(a.document.id.cmp(&b.document.id))
+        });
+    }
     let results = hits
         .into_iter()
-        .filter(|hit| matches(hit.created_at))
         .take(limit)
         .map(|hit| {
             json!({
-                "id": hit.id,
-                "title": hit.title,
-                "excerpt": hit.content.chars().take(180).collect::<String>(),
+                "id": hit.document.id,
+                "title": hit.document.title,
+                "excerpt": hit.document.content.chars().take(180).collect::<String>(),
                 "score": hit.score,
-                "created_at": hit.created_at,
+                "created_at": hit.document.created_at,
             })
         })
         .collect::<Vec<_>>();
@@ -769,6 +806,70 @@ mod tests {
             .map(|row| text(row, "id"))
             .collect::<Vec<_>>();
         assert_eq!(ids, ["in"]);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn search_meetings_filters_by_session_type_and_created_at_in_tantivy() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("search.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let cancellation = CancellationToken::new();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title, created_at) VALUES \
+                         ('old', 'Launch retrospective', '2026-01-01T12:00:00.000Z'), \
+                         ('recent', 'Launch review', '2026-06-15T12:00:00.000Z')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO humans (id, name, memo) VALUES ('h1', 'Launch Bot', 'launch')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        let june_start = chrono::DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let filtered = search_meetings(
+            &runtime,
+            "launch".into(),
+            Some(json!({
+                "created_at": {
+                    "kind": "absolute",
+                    "gte": june_start
+                }
+            })),
+            5,
+            &[],
+            cancellation,
+        )
+        .await
+        .unwrap();
+        let results = filtered["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["id"], "recent");
+
         runtime.shutdown().await.unwrap();
     }
 }
