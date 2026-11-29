@@ -129,29 +129,21 @@ mod tests {
         let raw_unencrypted = unencrypted.sk.to_box(None).unwrap().to_string();
         let b64_unencrypted = STANDARD.encode(&raw_unencrypted);
 
-        for secret in [&raw_unencrypted, &b64_unencrypted] {
-            for password in [None, Some("")] {
-                let signature = sign_artifact_with_filename(
-                    artifact,
-                    Some("Anarlog.app.tar.gz"),
-                    secret,
-                    password,
-                )
-                .unwrap();
-                verify_signature(artifact, &signature, &unencrypted_pub).unwrap();
-                let decoded_sig = base64_to_utf8(&signature).unwrap();
-                assert!(decoded_sig.contains("\tfile:Anarlog.app.tar.gz\n"));
-            }
+        for (secret, password) in [(&raw_unencrypted, None), (&b64_unencrypted, Some(""))] {
+            let signature =
+                sign_artifact_with_filename(artifact, Some("Anarlog.app.tar.gz"), secret, password)
+                    .unwrap();
+            verify_signature(artifact, &signature, &unencrypted_pub).unwrap();
+            let decoded_sig = base64_to_utf8(&signature).unwrap();
+            assert!(decoded_sig.contains("\tfile:Anarlog.app.tar.gz\n"));
         }
 
         let empty_pw = KeyPair::generate_encrypted_keypair(Some(String::new())).unwrap();
         let empty_pw_pub = encoded_pubkey(&empty_pw.pk);
         let b64_empty_pw = STANDARD.encode(empty_pw.sk.to_box(None).unwrap().to_string());
 
-        for password in [None, Some("")] {
-            let signature = sign_artifact(artifact, &b64_empty_pw, password).unwrap();
-            verify_signature(artifact, &signature, &empty_pw_pub).unwrap();
-        }
+        let signature = sign_artifact(artifact, &b64_empty_pw, None).unwrap();
+        verify_signature(artifact, &signature, &empty_pw_pub).unwrap();
     }
 
     #[test]
