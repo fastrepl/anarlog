@@ -20,11 +20,42 @@ use crate::product::{
 };
 
 #[derive(Clone, Serialize, Deserialize)]
+pub(super) struct LocalSourceBaseline {
+    pub title: String,
+    pub body: Value,
+    pub participants: Vec<String>,
+    pub meeting_at: String,
+}
+
+impl From<&ShareSource> for LocalSourceBaseline {
+    fn from(source: &ShareSource) -> Self {
+        Self {
+            title: source.title.clone(),
+            body: source.body.clone(),
+            participants: source.participants.clone(),
+            meeting_at: source.meeting_at.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct KeptWebSnapshot {
+    pub revision: u64,
+    pub title: String,
+    pub body: Value,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Publication {
     pub share_id: String,
     pub workspace_id: String,
     pub revision: u64,
     pub pending: Option<Value>,
+    /// Local desktop draft baseline captured when `pending` carries a kept web snapshot
+    /// (such as an audio toggle after Keep Web), so both replay paths preserve the
+    /// unchanged-draft fingerprint instead of fingerprinting the web payload.
+    #[serde(default)]
+    pub pending_local_baseline: Option<LocalSourceBaseline>,
     pub conflict: Option<Value>,
     #[serde(default)]
     pub attachments: Vec<Value>,
@@ -32,6 +63,10 @@ pub(super) struct Publication {
     /// only after the note changes.
     #[serde(default)]
     pub source: Option<String>,
+    /// Durable copy of the accepted web snapshot at `revision` when Keep Web diverged from the
+    /// local desktop draft, surviving ephemeral shared-cache eviction across account switches.
+    #[serde(default)]
+    pub kept_web_snapshot: Option<KeptWebSnapshot>,
 }
 
 pub(super) struct ShareSource {
@@ -254,9 +289,11 @@ impl Core {
                 workspace_id: workspace,
                 revision: 0,
                 pending: None,
+                pending_local_baseline: None,
                 conflict: None,
                 attachments: Vec::new(),
                 source: None,
+                kept_web_snapshot: None,
             });
             self.save_share_state(services, lease, session, &publication)
                 .await?;
@@ -449,15 +486,46 @@ impl Core {
         scope: &Scope,
         state: &Publication,
     ) -> Result<Value> {
+        self.draft_with_legacy_fingerprint(services, lease, scope, state)
+            .await
+            .map(|(draft, _)| draft)
+    }
+
+    async fn draft_with_legacy_fingerprint(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        scope: &Scope,
+        state: &Publication,
+    ) -> Result<(Value, String)> {
+        let session = scope
+            .session_id
+            .as_ref()
+            .ok_or_else(|| failure("Select a meeting"))?;
         let source = self.share_source(services, lease, scope).await?;
         let ids = state
             .attachments
             .iter()
             .map(|attachment| text(attachment, "id").and_then(uuid))
             .collect::<Result<Vec<_>>>()?;
-        Ok(
-            json!({"baseRevision": state.revision, "mutationId": uuid::Uuid::new_v4().to_string(), "title": source.title, "body": source.body, "attachmentIds": ids, "participants": source.participants, "meetingAt": source.meeting_at}),
+        let legacy_raw_fingerprint = fingerprint(&json!({
+            "title": source.title,
+            "body": source.body,
+            "attachmentIds": ids,
+            "participants": source.participants,
+            "meetingAt": source.meeting_at,
+        }));
+        let body = super::shared_attachments::rewrite_body_for_published_attachments(
+            services.db.pool(),
+            session.0.as_ref(),
+            &source.body,
+            &state.attachments,
         )
+        .await?;
+        Ok((
+            json!({"baseRevision": state.revision, "mutationId": uuid::Uuid::new_v4().to_string(), "title": source.title, "body": body, "attachmentIds": ids, "participants": source.participants, "meetingAt": source.meeting_at}),
+            legacy_raw_fingerprint,
+        ))
     }
 
     pub(super) async fn publish(
@@ -481,11 +549,16 @@ impl Core {
         loop {
             let retried = state.pending.is_some();
             if !retried {
-                let pending = self.draft(services, lease, scope, &state).await?;
-                if state.source.as_deref() == Some(fingerprint(&pending).as_str()) {
+                let (pending, legacy_raw_fingerprint) = self
+                    .draft_with_legacy_fingerprint(services, lease, scope, &state)
+                    .await?;
+                if state.source.as_deref() == Some(fingerprint(&pending).as_str())
+                    || state.source.as_deref() == Some(legacy_raw_fingerprint.as_str())
+                {
                     return Ok(());
                 }
                 state.pending = Some(pending);
+                state.pending_local_baseline = None;
                 self.save_share_state(services, lease, session, &state)
                     .await?;
             }
@@ -546,12 +619,41 @@ impl Core {
         state.revision = snapshot["contentRevision"]
             .as_u64()
             .ok_or_else(|| failure("Invalid published revision"))?;
-        state.source = state.pending.take().as_ref().map(fingerprint);
         state.attachments = snapshot["attachments"]
             .as_array()
             .cloned()
             .ok_or_else(|| failure("Invalid attachment list"))?;
-        self.save_share_state(services, lease, session, state).await
+        let pending = state.pending.take();
+        let pending_local_baseline = state.pending_local_baseline.take();
+        state.source = super::shared_attachments::published_source_fingerprint(
+            services.db.pool(),
+            session.0.as_ref(),
+            pending.as_ref(),
+            pending_local_baseline.as_ref(),
+            &state.attachments,
+        )
+        .await?;
+        state.kept_web_snapshot = if pending_local_baseline.is_some() {
+            Some(KeptWebSnapshot {
+                revision: state.revision,
+                title: snapshot["title"].as_str().unwrap_or_default().to_owned(),
+                body: snapshot["body"].clone(),
+            })
+        } else {
+            None
+        };
+        self.save_share_state(services, lease, session, state)
+            .await?;
+        if let Ok(account_id) = account(lease) {
+            super::shared_attachments::sync_audio_marker_best_effort(
+                services.db.pool(),
+                account_id,
+                session.0.as_ref(),
+                &state.attachments,
+            )
+            .await;
+        }
+        Ok(())
     }
 }
 

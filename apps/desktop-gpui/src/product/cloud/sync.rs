@@ -15,7 +15,7 @@ use anlg_e2ee::{
 use desktop_runtime::{Result, Services};
 use reqwest::Method;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 use super::{
     Core, account,
@@ -49,6 +49,7 @@ struct ActiveSession {
 #[derive(Default)]
 pub(super) struct Sync {
     pub hook: Arc<E2eeSyncHook>,
+    synced_write_barrier: Arc<RwLock<()>>,
     task: Mutex<Option<ReplicaSyncTask>>,
     watch: Mutex<Option<WitnessWatchTask>>,
     telemetry_task: Mutex<Option<tokio::task::AbortHandle>>,
@@ -69,6 +70,18 @@ impl Drop for Sync {
 }
 
 impl Sync {
+    pub fn workspace_key(&self, remote_ws_id: &str) -> Option<WorkspaceKey> {
+        self.hook.workspace_key(remote_ws_id)
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        !self.hook.snapshot().is_empty()
+    }
+
+    pub fn synced_write_guard(&self) -> Arc<RwLock<()>> {
+        self.synced_write_barrier.clone()
+    }
+
     pub async fn stop(&self) {
         self.hook.clear();
         if let Some(handle) = self.telemetry_task.lock().await.take() {
@@ -326,29 +339,34 @@ impl Sync {
         }
         let projection = projection(&credentials, owner)?;
         let shared = keyrings(&credentials, &recovery, &projection)?;
-        anlg_db_app::claim_cloudsync_workspace_cancellable(services.db.pool(), owner, || {
-            lease.cancelled.is_cancelled()
-        })
-        .await
-        .map_err(|_| {
-            failure("Library belongs to another account. Connect this local library explicitly")
-        })?;
-        lease.check()?;
-        anlg_db_app::stage_cloudsync_workspace_reconciliation_cancellable(
-            services.db.pool(),
-            &projection,
-            || lease.cancelled.is_cancelled(),
-        )
-        .await
-        .map_err(|_| failure("Could not stage workspace changes; local data was retained"))?;
-        anlg_db_app::commit_cloudsync_workspace_projection_cancellable(
-            services.db.pool(),
-            &projection,
-            false,
-            || lease.cancelled.is_cancelled(),
-        )
-        .await
-        .map_err(|_| failure("Could not persist workspace membership"))?;
+        {
+            // Hold exclusive write guard while workspace bootstrap/reconciliation runs so
+            // attachment delete-guard commits cannot interleave with projection writes.
+            let _write_guard = self.synced_write_barrier.write().await;
+            anlg_db_app::claim_cloudsync_workspace_cancellable(services.db.pool(), owner, || {
+                lease.cancelled.is_cancelled()
+            })
+            .await
+            .map_err(|_| {
+                failure("Library belongs to another account. Connect this local library explicitly")
+            })?;
+            lease.check()?;
+            anlg_db_app::stage_cloudsync_workspace_reconciliation_cancellable(
+                services.db.pool(),
+                &projection,
+                || lease.cancelled.is_cancelled(),
+            )
+            .await
+            .map_err(|_| failure("Could not stage workspace changes; local data was retained"))?;
+            anlg_db_app::commit_cloudsync_workspace_projection_cancellable(
+                services.db.pool(),
+                &projection,
+                false,
+                || lease.cancelled.is_cancelled(),
+            )
+            .await
+            .map_err(|_| failure("Could not persist workspace membership"))?;
+        }
         self.hook
             .set_workspaces(owner, &recovery, shared)
             .map_err(|_| failure("Invalid workspace key"))?;
@@ -607,6 +625,7 @@ impl Sync {
                 self.recovery(&core.auth, owner).await?;
             }
             Action::ConnectLocalLibrary => {
+                let _write_guard = self.synced_write_barrier.write().await;
                 let binding = anlg_db_app::ensure_cloudsync_workspace_binding(services.db.pool())
                     .await
                     .map_err(|_| failure("Could not read library identity"))?;
