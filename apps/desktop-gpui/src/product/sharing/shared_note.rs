@@ -1801,6 +1801,7 @@ fn build_external_attachment_previews(
                 mime,
                 size: item.size_bytes,
                 path: Arc::new(path.clone()),
+                backup: None,
             },
         );
     }

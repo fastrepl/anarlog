@@ -18,7 +18,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 pub use crate::product::cloud::attachments::{
-    AttachmentHydrationState, AttachmentResolution, set_attachment_cloud_sync_enabled,
+    AttachmentBackupStatus, AttachmentCloudBackup, AttachmentHydrationState, AttachmentResolution,
+    set_attachment_cloud_sync_enabled,
 };
 
 pub const MAX_BYTES: u64 = anlg_e2ee::ATTACHMENT_BLOB_MAX_PLAINTEXT_BYTES;
@@ -159,9 +160,28 @@ struct CatalogAttachment {
     relative_path: String,
     local_id: String,
     cloud_object_key: String,
+    cloud_sync_enabled: bool,
+    active_upload: bool,
+    failed_upload: bool,
+    active_removal: bool,
+    failed_removal: bool,
     updated_at: String,
     local_availability: String,
     other_live_present: bool,
+}
+
+impl CatalogAttachment {
+    fn cloud_backup(&self) -> AttachmentCloudBackup {
+        AttachmentCloudBackup {
+            catalog_id: self.row_id.clone(),
+            enabled: self.cloud_sync_enabled,
+            backed_up: !self.cloud_object_key.is_empty(),
+            uploading: self.active_upload,
+            upload_failed: self.failed_upload,
+            removing: self.active_removal,
+            delete_failed: self.failed_removal,
+        }
+    }
 }
 
 enum ResolveStep {
@@ -272,6 +292,13 @@ pub struct AttachmentPreview {
     pub mime: String,
     pub size: u64,
     pub path: Arc<PathBuf>,
+    pub backup: Option<AttachmentCloudBackup>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentPreviewError {
+    pub message: String,
+    pub backup: Option<AttachmentCloudBackup>,
 }
 
 fn failure(error: impl std::fmt::Display) -> ServiceError {
@@ -402,6 +429,7 @@ fn save_reader_streaming(
             mime,
             size: total_bytes,
             path: Arc::new(dest_path),
+            backup: None,
         },
         checksum,
     ))
@@ -585,6 +613,24 @@ impl AttachmentService {
         GLOBAL_SYNC_GENERATION.fetch_max(generation, Ordering::AcqRel);
     }
 
+    /// Atomically advances the process-wide sync generation strictly past both the current global
+    /// generation and `min_prev` so `AttachmentsSynced` bumps always invalidate cached previews.
+    pub fn bump_sync_generation(min_prev: u64) -> u64 {
+        let mut current = GLOBAL_SYNC_GENERATION.load(Ordering::Acquire);
+        loop {
+            let next = current.max(min_prev).saturating_add(1);
+            match GLOBAL_SYNC_GENERATION.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return next,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
     pub fn with_generation(mut self, generation: u64) -> Self {
         self.generation = generation;
         self.ready_cache = Arc::new(Mutex::new(HashMap::new()));
@@ -594,6 +640,10 @@ impl AttachmentService {
     pub fn generation(&self) -> u64 {
         self.generation
             .max(GLOBAL_SYNC_GENERATION.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn vault(&self) -> &Path {
+        self.vault.as_ref()
     }
 
     pub async fn import(
@@ -621,9 +671,24 @@ impl AttachmentService {
         attachment_id: String,
         enabled: bool,
     ) -> Result<bool, String> {
-        set_attachment_cloud_sync_enabled(&self.runtime, session, attachment_id, enabled)
-            .await
-            .map_err(|error| error.to_string())
+        let updated = set_attachment_cloud_sync_enabled(
+            &self.runtime,
+            session.clone(),
+            attachment_id,
+            enabled,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        if updated {
+            let next = GLOBAL_SYNC_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+            self.ready_cache
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .retain(|(cached_session, _, entry_gen), _| {
+                    cached_session != &session && *entry_gen >= next
+                });
+        }
+        Ok(updated)
     }
 
     async fn import_source_with_max_bytes(
@@ -667,7 +732,7 @@ impl AttachmentService {
                 let worker_session = session.clone();
                 let worker_vault = vault.clone();
                 let worker_cancel = cancel.clone();
-                let (preview, checksum) = tokio::task::spawn_blocking(move || match source {
+                let (mut preview, checksum) = tokio::task::spawn_blocking(move || match source {
                     Source::File(source) => save_file_streaming(
                         &worker_vault,
                         &worker_session.0,
@@ -699,6 +764,7 @@ impl AttachmentService {
                                 mime,
                                 size: bytes.len() as u64,
                                 path: Arc::new(saved.path.into()),
+                                backup: None,
                             },
                             checksum,
                         ))
@@ -725,13 +791,14 @@ impl AttachmentService {
                     let _ = release_rx.await;
                 }
 
+                let metadata_id = uuid::Uuid::new_v4().to_string();
                 let db_result = if cancel.is_cancelled() {
                     Err(ServiceError::Cancelled)
                 } else {
                     let db_session = session.clone();
                     let db_preview = preview.clone();
+                    let db_metadata_id = metadata_id.clone();
                     match services.submit(move |services| async move {
-                        let metadata_id = uuid::Uuid::new_v4().to_string();
                         let relative = format!("attachments/{}", db_preview.id);
                         let statement =
                             |sql: &str, params, expected_rows_affected| TransactionStatement {
@@ -750,7 +817,7 @@ impl AttachmentService {
                                       (id,workspace_id,session_id,filename,relative_path,content_type,size_bytes,sha256,source_type,source_id)
                                       SELECT ?,workspace_id,id,?,?,?,?,?,'note_upload',? FROM sessions WHERE id=? AND deleted_at IS NULL",
                                     vec![
-                                        json!(metadata_id),
+                                        json!(db_metadata_id),
                                         json!(db_preview.name),
                                         json!(relative),
                                         json!(db_preview.mime),
@@ -764,7 +831,7 @@ impl AttachmentService {
                                 statement(
                                     "INSERT INTO attachment_local_state (attachment_id,session_id,relative_path,availability)
                                       VALUES (?,?,?,'present')",
-                                    vec![json!(metadata_id), json!(db_session), json!(relative)],
+                                    vec![json!(db_metadata_id), json!(db_session), json!(relative)],
                                     Some(1),
                                 ),
                                 statement(
@@ -772,7 +839,7 @@ impl AttachmentService {
                                       (id,attachment_id,session_id,workspace_id,direction,expected_sha256,expected_size_bytes)
                                       SELECT ?,id,session_id,workspace_id,'upload',sha256,size_bytes FROM session_attachments
                                       WHERE id=? AND cloud_sync_enabled=1 AND cloud_object_key='' AND deleted_at IS NULL",
-                                    vec![json!(uuid::Uuid::new_v4().to_string()), json!(metadata_id)],
+                                    vec![json!(uuid::Uuid::new_v4().to_string()), json!(db_metadata_id)],
                                     None,
                                 ),
                             ])
@@ -801,6 +868,15 @@ impl AttachmentService {
                     }
                     return Err(error);
                 }
+                preview.backup = Some(AttachmentCloudBackup {
+                    catalog_id: metadata_id,
+                    enabled: false,
+                    backed_up: false,
+                    uploading: false,
+                    upload_failed: false,
+                    removing: false,
+                    delete_failed: false,
+                });
                 Ok(preview)
             })
             .map_err(|error| error.to_string())?
@@ -969,6 +1045,7 @@ impl AttachmentService {
                             return Ok(RecheckStep::Retry);
                         }
                         if let Some(path) = local_path {
+                            let backup = current.cloud_backup();
                             return Ok(RecheckStep::Resolved(AttachmentResolution {
                                 id: recheck_id,
                                 name: current.name,
@@ -976,6 +1053,7 @@ impl AttachmentService {
                                 size: current.size,
                                 state: AttachmentHydrationState::Ready,
                                 path: Some(Arc::new(path)),
+                                backup: Some(backup),
                             }));
                         }
                         let resolution = resolve_missing_local_attachment(
@@ -1001,14 +1079,15 @@ impl AttachmentService {
             .map_err(|error| error.to_string())
     }
 
-    /// Resolves a local file preview for an attachment. Only `Ready` results are cached; cloud
-    /// hydration states remain uncached so re-resolution succeeds once `AttachmentsSynced` bumps.
-    pub async fn resolve(
+    /// Resolves a local file preview for an attachment while preserving catalogued cloud backup
+    /// state on pathless results so the editor can keep backup status and removal-retry controls
+    /// visible when a local file is missing. Only `Ready` results are cached.
+    pub async fn resolve_preview(
         &self,
         session: SessionId,
         id: String,
         cancel: CancellationToken,
-    ) -> Result<AttachmentPreview, String> {
+    ) -> Result<AttachmentPreview, AttachmentPreviewError> {
         let generation = self.generation();
         let cache_key = (session.clone(), id.clone(), generation);
         if let Some(cached) = self
@@ -1022,7 +1101,13 @@ impl AttachmentService {
             return Ok(cached);
         }
 
-        let resolution = self.resolve_state(session, id, cancel).await?;
+        let resolution = self
+            .resolve_state(session, id, cancel)
+            .await
+            .map_err(|message| AttachmentPreviewError {
+                message,
+                backup: None,
+            })?;
         match (resolution.state, resolution.path) {
             (AttachmentHydrationState::Ready, Some(path)) => {
                 let preview = AttachmentPreview {
@@ -1031,6 +1116,7 @@ impl AttachmentService {
                     mime: resolution.mime,
                     size: resolution.size,
                     path,
+                    backup: resolution.backup,
                 };
                 let mut cache = self
                     .ready_cache
@@ -1043,14 +1129,32 @@ impl AttachmentService {
                 cache.insert(cache_key, preview.clone());
                 Ok(preview)
             }
-            (AttachmentHydrationState::Downloading, _) => {
-                Err("Downloading attachment from cloud…".into())
-            }
-            (AttachmentHydrationState::CloudOnly, _) => {
-                Err("Attachment is stored in the cloud and queued for download".into())
-            }
-            _ => Err("Attachment is not available locally".into()),
+            (AttachmentHydrationState::Downloading, _) => Err(AttachmentPreviewError {
+                message: "Downloading attachment from cloud…".into(),
+                backup: resolution.backup,
+            }),
+            (AttachmentHydrationState::CloudOnly, _) => Err(AttachmentPreviewError {
+                message: "Attachment is stored in the cloud and queued for download".into(),
+                backup: resolution.backup,
+            }),
+            _ => Err(AttachmentPreviewError {
+                message: "Attachment is not available locally".into(),
+                backup: resolution.backup,
+            }),
         }
+    }
+
+    /// Resolves a local file preview for an attachment. Only `Ready` results are cached; cloud
+    /// hydration states remain uncached so re-resolution succeeds once `AttachmentsSynced` bumps.
+    pub async fn resolve(
+        &self,
+        session: SessionId,
+        id: String,
+        cancel: CancellationToken,
+    ) -> Result<AttachmentPreview, String> {
+        self.resolve_preview(session, id, cancel)
+            .await
+            .map_err(|error| error.message)
     }
 }
 
@@ -1091,8 +1195,58 @@ async fn load_catalog_attachment(
         .executor
         .execute(
             "SELECT a.id, a.filename, a.content_type, a.size_bytes, a.sha256,
-                    a.relative_path, a.cloud_object_key, a.updated_at,
+                    a.relative_path, a.cloud_object_key, a.cloud_sync_enabled, a.updated_at,
                     COALESCE(l.availability, '') AS local_availability,
+                    EXISTS(
+                      SELECT 1
+                      FROM attachment_transfer_jobs AS job
+                      WHERE job.attachment_id = a.id
+                        AND job.session_id = a.session_id
+                        AND job.direction = 'upload'
+                        AND job.expected_sha256 = a.sha256
+                        AND job.expected_size_bytes = a.size_bytes
+                        AND job.phase NOT IN ('completed', 'failed')
+                    ) AS active_upload,
+                    EXISTS(
+                      SELECT 1
+                      FROM attachment_transfer_jobs AS job
+                      WHERE job.attachment_id = a.id
+                        AND job.session_id = a.session_id
+                        AND job.direction = 'upload'
+                        AND job.expected_sha256 = a.sha256
+                        AND job.expected_size_bytes = a.size_bytes
+                        AND job.phase = 'failed'
+                    ) AS failed_upload,
+                    EXISTS(
+                      SELECT 1
+                      FROM attachment_transfer_jobs AS job
+                      WHERE job.attachment_id = a.id
+                        AND job.session_id = a.session_id
+                        AND (
+                          job.direction = 'delete'
+                          OR (a.cloud_sync_enabled = 0 AND job.direction = 'download')
+                        )
+                        AND a.cloud_object_key <> ''
+                        AND job.object_key = a.cloud_object_key
+                        AND job.expected_sha256 = a.sha256
+                        AND job.expected_size_bytes = a.size_bytes
+                        AND job.phase NOT IN ('completed', 'failed')
+                    ) AS active_removal,
+                    EXISTS(
+                      SELECT 1
+                      FROM attachment_transfer_jobs AS job
+                      WHERE job.attachment_id = a.id
+                        AND job.session_id = a.session_id
+                        AND (
+                          job.direction = 'delete'
+                          OR (a.cloud_sync_enabled = 0 AND job.direction = 'download')
+                        )
+                        AND a.cloud_object_key <> ''
+                        AND job.object_key = a.cloud_object_key
+                        AND job.expected_sha256 = a.sha256
+                        AND job.expected_size_bytes = a.size_bytes
+                        AND job.phase = 'failed'
+                    ) AS failed_removal,
                     EXISTS(
                       SELECT 1
                       FROM session_attachments AS other
@@ -1134,6 +1288,16 @@ async fn load_catalog_attachment(
         })
         .ok_or_else(|| failure("Attachment has no valid local reference"))?
         .to_owned();
+    let cloud_sync_enabled = row["cloud_sync_enabled"].as_i64().unwrap_or(0) != 0
+        || row["cloud_sync_enabled"].as_bool().unwrap_or(false);
+    let active_upload = row["active_upload"].as_i64().unwrap_or(0) != 0
+        || row["active_upload"].as_bool().unwrap_or(false);
+    let failed_upload = row["failed_upload"].as_i64().unwrap_or(0) != 0
+        || row["failed_upload"].as_bool().unwrap_or(false);
+    let active_removal = row["active_removal"].as_i64().unwrap_or(0) != 0
+        || row["active_removal"].as_bool().unwrap_or(false);
+    let failed_removal = row["failed_removal"].as_i64().unwrap_or(0) != 0
+        || row["failed_removal"].as_bool().unwrap_or(false);
     let other_live_present = row["other_live_present"].as_i64().unwrap_or(0) != 0
         || row["other_live_present"].as_bool().unwrap_or(false);
     Ok(CatalogAttachment {
@@ -1148,6 +1312,11 @@ async fn load_catalog_attachment(
             .as_str()
             .unwrap_or_default()
             .to_owned(),
+        cloud_sync_enabled,
+        active_upload,
+        failed_upload,
+        active_removal,
+        failed_removal,
         updated_at: row["updated_at"].as_str().unwrap_or_default().to_owned(),
         local_availability: row["local_availability"]
             .as_str()
@@ -1163,6 +1332,7 @@ async fn resolve_missing_local_attachment(
     id: &str,
     record: &CatalogAttachment,
 ) -> Result<AttachmentResolution, ServiceError> {
+    let backup = Some(record.cloud_backup());
     if record.cloud_object_key.is_empty() {
         return Ok(AttachmentResolution {
             id: id.to_owned(),
@@ -1171,6 +1341,7 @@ async fn resolve_missing_local_attachment(
             size: record.size,
             state: AttachmentHydrationState::Missing,
             path: None,
+            backup,
         });
     }
 
@@ -1194,6 +1365,11 @@ async fn resolve_missing_local_attachment(
         _ if record.local_availability == "present" && !record.other_live_present => {
             AttachmentHydrationState::Missing
         }
+        // Keep terminally failed opt-out preservation downloads or deletes in `failed` instead of
+        // silently re-queueing hydration during editor reads; the owner retries explicitly.
+        _ if !record.cloud_sync_enabled && record.failed_removal => {
+            AttachmentHydrationState::Missing
+        }
         _ => {
             if let Err(error) =
                 enqueue_attachment_hydration(services.db.pool(), session.0.as_ref(), &record.row_id)
@@ -1211,6 +1387,7 @@ async fn resolve_missing_local_attachment(
         size: record.size,
         state,
         path: None,
+        backup,
     })
 }
 
@@ -1779,6 +1956,223 @@ mod tests {
             assert_eq!(preview.id, ids[index]);
             assert!(preview.path.is_file());
         }
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn resolve_state_distinguishes_terminal_failed_upload_from_retrying_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("failed-status.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let note = runtime
+            .create_note("Failed Upload".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let session = note.summary.id;
+        let service = AttachmentService::new(runtime.clone(), vault);
+
+        let imported = service
+            .import_bytes(
+                session.clone(),
+                "slides.pdf".into(),
+                b"%PDF-1.7-fail".to_vec(),
+            )
+            .await
+            .unwrap();
+        let catalog_id = imported.backup.as_ref().unwrap().catalog_id.clone();
+
+        assert!(
+            service
+                .set_cloud_sync_enabled(session.clone(), catalog_id.clone(), true)
+                .await
+                .unwrap()
+        );
+
+        // Retrying upload job still reports `Syncing`.
+        let job_att = catalog_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET phase = 'retry_wait', last_error = 'temporary network timeout'
+                     WHERE attachment_id = ? AND direction = 'upload'",
+                )
+                .bind(&job_att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let retrying = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            retrying.backup.as_ref().unwrap().status(),
+            AttachmentBackupStatus::Syncing
+        );
+
+        // Terminal failed upload job (e.g. HTTP 507) reports `Failed`.
+        let job_att = catalog_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET phase = 'failed', last_error = 'HTTP 507 insufficient storage'
+                     WHERE attachment_id = ? AND direction = 'upload'",
+                )
+                .bind(&job_att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let failed = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            failed.backup.as_ref().unwrap().status(),
+            AttachmentBackupStatus::Failed
+        );
+
+        // Simulate a backed-up attachment opted out (`enabled = false`, `backed_up = true`):
+        // retrying delete stays `Removing`, terminal failed delete surfaces `Failed`
+        // (`removal_failed() == true`), and retrying via `set_cloud_sync_enabled(..., false)`
+        // replaces the failed job without re-enabling backup.
+        let obj_key = format!("ws/{}.anb1", uuid::Uuid::new_v4());
+        let att_for_backup = catalog_id.clone();
+        let key_for_backup = obj_key.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE session_attachments
+                     SET storage_kind = 'private_cloud', cloud_object_key = ?
+                     WHERE id = ?",
+                )
+                .bind(&key_for_backup)
+                .bind(&att_for_backup)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(
+            service
+                .set_cloud_sync_enabled(session.clone(), catalog_id.clone(), false)
+                .await
+                .unwrap()
+        );
+
+        let att_for_retry = catalog_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET phase = 'retry_wait', last_error = 'temporary timeout'
+                     WHERE attachment_id = ? AND direction = 'delete'",
+                )
+                .bind(&att_for_retry)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let retrying_delete = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let retrying_backup = retrying_delete.backup.as_ref().unwrap();
+        assert_eq!(retrying_backup.status(), AttachmentBackupStatus::Removing);
+        assert!(!retrying_backup.removal_failed());
+
+        let att_for_fail = catalog_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET phase = 'failed', last_error = 'HTTP 400 delete rejected'
+                     WHERE attachment_id = ? AND direction = 'delete'",
+                )
+                .bind(&att_for_fail)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let failed_delete = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let failed_backup = failed_delete.backup.as_ref().unwrap();
+        assert_eq!(failed_backup.status(), AttachmentBackupStatus::Failed);
+        assert!(failed_backup.removal_failed());
+        assert!(!failed_backup.enabled);
+        assert!(failed_backup.backed_up);
+
+        // Retrying removal without re-enabling completes the failed delete job and queues a new one.
+        assert!(
+            service
+                .set_cloud_sync_enabled(session.clone(), catalog_id.clone(), false)
+                .await
+                .unwrap()
+        );
+        let retried_delete = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let retried_backup = retried_delete.backup.as_ref().unwrap();
+        assert_eq!(retried_backup.status(), AttachmentBackupStatus::Removing);
+        assert!(!retried_backup.removal_failed());
+        assert!(!retried_backup.enabled);
 
         runtime.shutdown().await.unwrap();
     }

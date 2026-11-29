@@ -328,7 +328,10 @@ impl SyncView {
             let result = state.await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(state) => this.state = Some(Ok(state)),
+                    Ok(state) => {
+                        super::attachments::set_cloud_sync_enabled(state.enabled, cx);
+                        this.state = Some(Ok(state));
+                    }
                     Err(error) => {
                         if !matches!(this.state, Some(Ok(_))) {
                             this.state = Some(Err(error.to_string()));
@@ -451,6 +454,7 @@ impl SyncView {
             let result = state.await;
             let _ = this.update(cx, |this, cx| {
                 if let Ok(state) = result {
+                    super::attachments::set_cloud_sync_enabled(state.enabled, cx);
                     if state.block == Some(SyncBlock::SetupRequired) {
                         this.open_setup(cx);
                     } else if state.enabled {

@@ -22,7 +22,8 @@ use zeroize::Zeroizing;
 use super::{
     CloudHost, CloudServices, ConflictDecision,
     attachments::{
-        AttachmentHydrationState, AttachmentSyncRunner, set_attachment_cloud_sync_enabled,
+        AttachmentHydrationState, AttachmentSyncPassMode, AttachmentSyncRunner,
+        set_attachment_cloud_sync_enabled,
     },
     auth::SecureStore,
     shared_attachments::{
@@ -118,8 +119,11 @@ fn test_tus_config() -> TusUploadConfig {
     }
 }
 
-async fn fixture_cloud(runtime: &RuntimeHandle, server: &MockServer) -> CloudServices {
-    let store = Arc::new(MemoryStore::default());
+async fn fixture_cloud_with_store(
+    runtime: &RuntimeHandle,
+    server: &MockServer,
+    store: Arc<MemoryStore>,
+) -> CloudServices {
     let session_json = json!({
         "access_token": "fixture-token",
         "refresh_token": "fixture-refresh",
@@ -147,6 +151,10 @@ async fn fixture_cloud(runtime: &RuntimeHandle, server: &MockServer) -> CloudSer
     CloudServices::new(runtime.clone(), config, store, Arc::new(FixtureHost))
         .await
         .unwrap()
+}
+
+async fn fixture_cloud(runtime: &RuntimeHandle, server: &MockServer) -> CloudServices {
+    fixture_cloud_with_store(runtime, server, Arc::new(MemoryStore::default())).await
 }
 
 async fn seed_session_with_workspace(runtime: &RuntimeHandle, title: &str) -> SessionId {
@@ -4864,6 +4872,870 @@ async fn legacy_keep_web_journal_with_inline_attachment_is_not_overwritten_by_co
         .expect("conflict_review must surface the journaled web edit conflict");
     assert_eq!(review.remote_revision, 5);
     assert_eq!(review.remote_title, "Web Title Rev 5");
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn delete_only_pass_removes_opted_out_backup_and_507_upload_reports_terminal_failure() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("delete-only-and-507.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Opt Out & 507").await;
+    let vault = dir.path().join("vault");
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
+
+    // 1. Seed one pending upload (must be skipped in DeleteOnly mode) and one opted-out backup
+    //    (must be deleted in DeleteOnly mode).
+    let up_body = b"pending-upload-payload";
+    let up_saved = FsSyncCore::new(vault.clone())
+        .attachment_save(session_id.0.as_ref(), up_body, "upload.pdf")
+        .unwrap();
+    let up_att_id = Uuid::new_v4().to_string();
+    let up_rel = format!("attachments/{}", up_saved.attachment_id);
+    let up_sha = sha256_hex(up_body);
+
+    let del_body = b"downgraded-opt-out-payload";
+    let del_saved = FsSyncCore::new(vault.clone())
+        .attachment_save(session_id.0.as_ref(), del_body, "remove-me.pdf")
+        .unwrap();
+    let del_att_id = Uuid::new_v4().to_string();
+    let del_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    let del_rel = format!("attachments/{}", del_saved.attachment_id);
+    let del_sha = sha256_hex(del_body);
+
+    {
+        let sess = session_id.clone();
+        let up_att = up_att_id.clone();
+        let up_rel_copy = up_rel.clone();
+        let up_sha_copy = up_sha.clone();
+        let del_att = del_att_id.clone();
+        let del_key_copy = del_key.clone();
+        let del_rel_copy = del_rel.clone();
+        let del_sha_copy = del_sha.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES
+                       (?, ?, ?, 'upload.pdf', ?, 'application/pdf', ?, ?, 'local_file', '', 1, 'note_upload', 'upload.pdf'),
+                       (?, ?, ?, 'remove-me.pdf', ?, 'application/pdf', ?, ?, 'private_cloud', ?, 1, 'note_upload', 'remove-me.pdf')",
+                )
+                .bind(&up_att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&up_rel_copy)
+                .bind(up_body.len() as i64)
+                .bind(&up_sha_copy)
+                .bind(&del_att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&del_rel_copy)
+                .bind(del_body.len() as i64)
+                .bind(&del_sha_copy)
+                .bind(&del_key_copy)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES
+                       (?, ?, ?, 'present'),
+                       (?, ?, ?, 'present')",
+                )
+                .bind(&up_att)
+                .bind(sess.0.as_ref())
+                .bind(&up_rel_copy)
+                .bind(&del_att)
+                .bind(sess.0.as_ref())
+                .bind(&del_rel_copy)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), del_att_id.clone(), false)
+            .await
+            .unwrap()
+    );
+
+    let mock_delete = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete"))
+        .respond_with(|req: &WireRequest| {
+            let body: serde_json::Value = req.body_json().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "objectKey": body["objectKey"],
+                "attachmentRef": body["attachmentRef"],
+                "versionRef": body["versionRef"],
+                "deleteRequestId": body["deleteRequestId"],
+                "deleteFenceId": "fence-delete-only-1",
+                "deleteGeneration": 1,
+                "deleteNotBefore": "2026-11-30T00:00:00Z"
+            }))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let forbid_reserve = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+
+    let delete_report = runner
+        .run_pass_with_mode(
+            AttachmentSyncPassMode::DeleteOnly,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_report.processed, 1);
+    assert_eq!(delete_report.deleted, 1);
+    assert_eq!(delete_report.uploaded, 0);
+    assert_eq!(delete_report.failed, 0);
+    drop(mock_delete);
+    drop(forbid_reserve);
+
+    let cleared_key: String = {
+        let del_att = del_att_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(sqlx::query_scalar(
+                    "SELECT cloud_object_key FROM session_attachments WHERE id = ?",
+                )
+                .bind(&del_att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert!(
+        cleared_key.is_empty(),
+        "DeleteOnly pass must finish removing opted-out cloud backup"
+    );
+
+    // 2. Full pass hitting HTTP 507 on upload reserve persists terminal `failed` and reports
+    //    `report.failed == 1` so the watcher wakes open editors to render `Failed`.
+    let mock_507 = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(ResponseTemplate::new(507).set_body_json(json!({
+            "error": { "code": "storage_quota_exceeded" }
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let fail_report = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(fail_report.processed, 1);
+    assert_eq!(fail_report.uploaded, 0);
+    assert_eq!(fail_report.failed, 1);
+    drop(mock_507);
+
+    let job_phase: String = {
+        let up_att = up_att_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(sqlx::query_scalar(
+                    "SELECT phase FROM attachment_transfer_jobs
+                     WHERE attachment_id = ? AND direction = 'upload'",
+                )
+                .bind(&up_att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(job_phase, "failed");
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn paused_sync_set_enabled_false_retains_delete_only_cleanup_without_restarting_replica() {
+    use super::calls::{CloudCalls, SyncCommand};
+
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("paused-sync-delete-only.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            recovery_key.expose_code(),
+        )
+        .await
+        .unwrap();
+    let cloud = fixture_cloud_with_store(&runtime, &server, store.clone()).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+    assert!(cloud.e2ee_unlocked());
+
+    let session_id = seed_session_with_workspace(&runtime, "Paused Sync Cleanup").await;
+    let vault = dir.path().join("vault");
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+
+    let seed_backed_up = |name: &'static str, body: &'static [u8]| {
+        let runtime = runtime.clone();
+        let vault = vault.clone();
+        let session_id = session_id.clone();
+        async move {
+            let saved = FsSyncCore::new(vault)
+                .attachment_save(session_id.0.as_ref(), body, name)
+                .unwrap();
+            let att_id = Uuid::new_v4().to_string();
+            let obj_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+            let rel = format!("attachments/{}", saved.attachment_id);
+            let sha = sha256_hex(body);
+            let att_copy = att_id.clone();
+            let key_copy = obj_key.clone();
+            let rel_copy = rel.clone();
+            let sess_copy = session_id.clone();
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query(
+                        "INSERT INTO session_attachments (
+                           id, workspace_id, session_id, filename, relative_path, content_type,
+                           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                           source_type, source_id
+                         ) VALUES (?, ?, ?, ?, ?, 'application/pdf', ?, ?, 'private_cloud', ?, 1, 'note_upload', ?)",
+                    )
+                    .bind(&att_copy)
+                    .bind(ACCOUNT)
+                    .bind(sess_copy.0.as_ref())
+                    .bind(name)
+                    .bind(&rel_copy)
+                    .bind(body.len() as i64)
+                    .bind(&sha)
+                    .bind(&key_copy)
+                    .bind(name)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    sqlx::query(
+                        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                         VALUES (?, ?, ?, 'present')",
+                    )
+                    .bind(&att_copy)
+                    .bind(sess_copy.0.as_ref())
+                    .bind(&rel_copy)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            att_id
+        }
+    };
+
+    let att_first = seed_backed_up("paused-first.pdf", b"first-paused-pdf").await;
+    let att_cold = seed_backed_up("paused-cold.pdf", b"cold-restart-paused-pdf").await;
+
+    // Also seed a pending upload that must stay untouched while Cloud Sync is paused.
+    let pending_body = b"pending-upload-while-paused";
+    let pending_saved = FsSyncCore::new(vault.clone())
+        .attachment_save(session_id.0.as_ref(), pending_body, "skip-upload.pdf")
+        .unwrap();
+    let pending_att_id = Uuid::new_v4().to_string();
+    let pending_rel = format!("attachments/{}", pending_saved.attachment_id);
+    let pending_sha = sha256_hex(pending_body);
+    {
+        let sess = session_id.clone();
+        let att = pending_att_id.clone();
+        let rel = pending_rel.clone();
+        let sha = pending_sha.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'skip-upload.pdf', ?, 'application/pdf', ?, ?, 'local_file', '', 1, 'note_upload', 'skip-upload.pdf')",
+                )
+                .bind(&att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&rel)
+                .bind(pending_body.len() as i64)
+                .bind(&sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, ?, 'present')",
+                )
+                .bind(&att)
+                .bind(sess.0.as_ref())
+                .bind(&rel)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // Pause Cloud Sync through the real settings command.
+    cloud.sync(SyncCommand::SetEnabled(false)).await.unwrap();
+    assert!(!cloud.e2ee_unlocked());
+    let state = cloud.sync_state().await.unwrap();
+    assert!(!state.enabled);
+    assert!(!state.status.running);
+    assert!(!state.status.configured);
+
+    // Watcher mode selection must still select DeleteOnly when paused.
+    let (sync_pref, mode) =
+        crate::application::attachment_sync::resolve_pass_mode(&cloud, false, true).await;
+    assert_eq!(sync_pref, Some(false));
+    assert_eq!(mode, Some(AttachmentSyncPassMode::DeleteOnly));
+
+    // Opt out of the first backed-up PDF while Cloud Sync is paused.
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_first.clone(), false)
+            .await
+            .unwrap()
+    );
+
+    let forbid_credentials = Mock::given(method("POST"))
+        .and(path("/sync/replica/credentials"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let forbid_reserve = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let mock_delete = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete"))
+        .respond_with(|req: &WireRequest| {
+            let body: serde_json::Value = req.body_json().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "objectKey": body["objectKey"],
+                "attachmentRef": body["attachmentRef"],
+                "versionRef": body["versionRef"],
+                "deleteRequestId": body["deleteRequestId"],
+                "deleteFenceId": "fence-paused-delete",
+                "deleteGeneration": 1,
+                "deleteNotBefore": "2026-11-30T00:00:00Z"
+            }))
+        })
+        .expect(2)
+        .mount_as_scoped(&server)
+        .await;
+
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths.clone());
+    let report = runner
+        .run_pass_with_mode(mode.unwrap(), &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(report.deleted, 1);
+    assert_eq!(report.uploaded, 0);
+    assert!(!cloud.e2ee_unlocked());
+    let after_state = cloud.sync_state().await.unwrap();
+    assert!(!after_state.enabled);
+    assert!(!after_state.status.running);
+    assert!(!after_state.status.configured);
+
+    let first_key: String = {
+        let att_first = att_first.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(sqlx::query_scalar(
+                    "SELECT cloud_object_key FROM session_attachments WHERE id = ?",
+                )
+                .bind(&att_first)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert!(first_key.is_empty());
+
+    // Simulate a cold restart while Cloud Sync is already paused (fresh CloudServices with empty
+    // hook & empty in-memory attachment key cache): opting out must unlock the personal key from
+    // the keychain on demand without starting replication or hitting /sync/replica/credentials.
+    let cold_cloud = fixture_cloud_with_store(&runtime, &server, store).await;
+    assert!(!cold_cloud.e2ee_unlocked());
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_cold.clone(), false)
+            .await
+            .unwrap()
+    );
+    let cold_runner = AttachmentSyncRunner::with_paths(cold_cloud.clone(), vault, paths);
+    let cold_report = cold_runner
+        .run_pass_with_mode(
+            AttachmentSyncPassMode::DeleteOnly,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(cold_report.deleted, 1);
+    assert_eq!(cold_report.uploaded, 0);
+    assert!(!cold_cloud.e2ee_unlocked());
+    let cold_state = cold_cloud.sync_state().await.unwrap();
+    assert!(!cold_state.status.running);
+    assert!(!cold_state.status.configured);
+    drop(mock_delete);
+    drop(forbid_reserve);
+    drop(forbid_credentials);
+
+    let cold_key: String = runtime
+        .read(CancellationToken::new(), move |services| async move {
+            Ok(
+                sqlx::query_scalar("SELECT cloud_object_key FROM session_attachments WHERE id = ?")
+                    .bind(&att_cold)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap(),
+            )
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(cold_key.is_empty());
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn delete_only_completes_preservation_download_then_removes_remote_backup() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("delete-only-preservation.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Preservation DeleteOnly").await;
+    let vault = dir.path().join("vault");
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
+
+    let plaintext = b"%PDF-1.7 preservation payload that user moved before delete ran".to_vec();
+    let plaintext_sha = sha256_hex(&plaintext);
+    let saved = FsSyncCore::new(vault.clone())
+        .attachment_save(session_id.0.as_ref(), &plaintext, "contract.pdf")
+        .unwrap();
+    let att_id = Uuid::new_v4().to_string();
+    let object_id = Uuid::new_v4().to_string();
+    let object_key = format!("{ACCOUNT}/{object_id}.anb1");
+    let relative = format!("attachments/{}", saved.attachment_id);
+
+    // Seal a real E2EE ciphertext blob so the preservation download verifies & decrypts cleanly.
+    let ws_key = recovery_key.workspace_key(ACCOUNT).unwrap();
+    let context = anlg_e2ee::AttachmentBlobContext::new(ACCOUNT, &att_id, &object_id).unwrap();
+    let expected_plain =
+        anlg_attachment_sync_core::plaintext_metadata(&plaintext_sha, plaintext.len() as i64)
+            .unwrap();
+    let sealed_path = dir.path().join("sealed-preservation.anb1");
+    let (blob_meta, guard) = anlg_attachment_sync_core::seal_attachment_to_cache(
+        ws_key,
+        context,
+        std::path::PathBuf::from(&saved.path),
+        sealed_path.clone(),
+        expected_plain,
+    )
+    .await
+    .unwrap();
+    guard.disarm();
+    let ciphertext = std::fs::read(&sealed_path).unwrap();
+    let cipher_sha = blob_meta.ciphertext.sha256_hex();
+    let cipher_size = blob_meta.ciphertext.size_bytes;
+
+    // Also seed a cloud-only attachment with cloud_sync_enabled = 1 that must NOT be hydrated.
+    let other_att_id = Uuid::new_v4().to_string();
+    let other_obj_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let rel = relative.clone();
+        let sha = plaintext_sha.clone();
+        let key = object_key.clone();
+        let other_att = other_att_id.clone();
+        let other_key = other_obj_key.clone();
+        let plaintext_len = plaintext.len() as i64;
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES
+                       (?, ?, ?, 'contract.pdf', ?, 'application/pdf', ?, ?, 'private_cloud', ?, 1, 'note_upload', 'contract.pdf'),
+                       (?, ?, ?, 'other.pdf', 'attachments/other.pdf', 'application/pdf', ?, ?, 'private_cloud', ?, 1, 'note_upload', 'other.pdf')",
+                )
+                .bind(&att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&rel)
+                .bind(plaintext_len)
+                .bind(&sha)
+                .bind(&key)
+                .bind(&other_att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(plaintext_len)
+                .bind(&sha)
+                .bind(&other_key)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, ?, 'present')",
+                )
+                .bind(&att)
+                .bind(sess.0.as_ref())
+                .bind(&rel)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // Opt out while local file is recorded present, then move/delete local file before delete runs.
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), false)
+            .await
+            .unwrap()
+    );
+    std::fs::remove_file(&saved.path).unwrap();
+    assert!(!std::path::Path::new(&saved.path).exists());
+
+    let download_path = format!("/storage/v1/object/sign/attachment-backups/{object_key}");
+    let signed_download_url = format!("{}{download_path}?token=preserve-dl", server.uri());
+
+    let mock_cancel = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete/cancel"))
+        .respond_with(|req: &WireRequest| {
+            let body: serde_json::Value = req.body_json().unwrap();
+            ResponseTemplate::new(200).set_body_json(body)
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let mock_download_grant = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/download"))
+        .and(body_json(json!({ "objectKey": object_key })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "objectId": object_id,
+            "objectKey": object_key,
+            "ciphertextSizeBytes": cipher_size,
+            "ciphertextSha256": cipher_sha,
+            "formatVersion": 1,
+            "signedUrl": signed_download_url,
+            "expiresAt": "2099-01-01T00:00:00Z"
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let mock_blob_get = Mock::given(method("GET"))
+        .and(path(download_path))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(ciphertext))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let mock_delete = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete"))
+        .respond_with(|req: &WireRequest| {
+            let body: serde_json::Value = req.body_json().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "objectKey": body["objectKey"],
+                "attachmentRef": body["attachmentRef"],
+                "versionRef": body["versionRef"],
+                "deleteRequestId": body["deleteRequestId"],
+                "deleteFenceId": "fence-after-preserve",
+                "deleteGeneration": 1,
+                "deleteNotBefore": "2026-11-30T00:00:00Z"
+            }))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let report = runner
+        .run_pass_with_mode(
+            AttachmentSyncPassMode::DeleteOnly,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.restored.len(), 1);
+    assert_eq!(report.restored[0].attachment_id, att_id);
+    assert_eq!(report.deleted, 1);
+    assert_eq!(report.failed, 0);
+    drop(mock_cancel);
+    drop(mock_download_grant);
+    drop(mock_blob_get);
+    drop(mock_delete);
+
+    // Local file is restored with exact plaintext bytes and remote backup is cleared.
+    assert_eq!(std::fs::read(&saved.path).unwrap(), plaintext);
+    let (storage_kind, remaining_key, availability): (String, String, String) = {
+        let att_id = att_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(sqlx::query_as(
+                    "SELECT a.storage_kind, a.cloud_object_key, l.availability
+                     FROM session_attachments AS a
+                     JOIN attachment_local_state AS l ON l.attachment_id = a.id
+                     WHERE a.id = ?",
+                )
+                .bind(&att_id)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(storage_kind, "local_file");
+    assert!(remaining_key.is_empty());
+    assert_eq!(availability, "present");
+
+    // General enabled cloud-only attachment was NOT touched by DeleteOnly.
+    let other_jobs: i64 = runtime
+        .read(CancellationToken::new(), move |services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT COUNT(*) FROM attachment_transfer_jobs WHERE attachment_id = ?",
+            )
+            .bind(&other_att_id)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(other_jobs, 0);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn session_audio_restore_publication_waits_for_session_audio_lock() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("session-audio-restore-lock.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Audio Restore Lock").await;
+    let vault = dir.path().join("vault");
+    let session_dir = vault.join("sessions").join(session_id.0.as_ref());
+    std::fs::create_dir_all(&session_dir).unwrap();
+    let old_mp3 = session_dir.join("audio.mp3");
+    let restored_wav = session_dir.join("audio.wav");
+    std::fs::write(&old_mp3, b"ID3-old-mp3").unwrap();
+
+    let activities = crate::meeting::retention::Activities::default();
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths)
+        .with_session_audio_locks(activities.session_audio_locks());
+
+    let wav_plaintext = b"RIFF-serialized-replacement-wav".to_vec();
+    let wav_sha = sha256_hex(&wav_plaintext);
+    let att_id = format!("session-audio:{}", session_id.0);
+    let object_id = Uuid::new_v4().to_string();
+    let object_key = format!("{ACCOUNT}/{object_id}.anb1");
+    let source_wav = dir.path().join("source.wav");
+    std::fs::write(&source_wav, &wav_plaintext).unwrap();
+    let ws_key = recovery_key.workspace_key(ACCOUNT).unwrap();
+    let context = anlg_e2ee::AttachmentBlobContext::new(ACCOUNT, &att_id, &object_id).unwrap();
+    let expected_plain =
+        anlg_attachment_sync_core::plaintext_metadata(&wav_sha, wav_plaintext.len() as i64)
+            .unwrap();
+    let sealed_path = dir.path().join("sealed-audio.anb1");
+    let (blob_meta, guard) = anlg_attachment_sync_core::seal_attachment_to_cache(
+        ws_key,
+        context,
+        source_wav,
+        sealed_path.clone(),
+        expected_plain,
+    )
+    .await
+    .unwrap();
+    guard.disarm();
+    let ciphertext = std::fs::read(&sealed_path).unwrap();
+    let cipher_sha = blob_meta.ciphertext.sha256_hex();
+    let cipher_size = blob_meta.ciphertext.size_bytes;
+
+    {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let sha = wav_sha.clone();
+        let key = object_key.clone();
+        let wav_len = wav_plaintext.len() as i64;
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (
+                       ?, ?, ?, 'audio.wav', 'audio.wav', 'audio/wav',
+                       ?, ?, 'private_cloud', ?, 1, 'session_audio', 'primary'
+                     )",
+                )
+                .bind(&att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(wav_len)
+                .bind(&sha)
+                .bind(&key)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let download_path = format!("/storage/v1/object/sign/attachment-backups/{object_key}");
+    let signed_download_url = format!("{}{download_path}?token=audio-lock", server.uri());
+    let (blob_served_tx, blob_served_rx) = tokio::sync::oneshot::channel::<()>();
+    let blob_served_tx = Arc::new(std::sync::Mutex::new(Some(blob_served_tx)));
+
+    let _mock_grant = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/download"))
+        .and(body_json(json!({ "objectKey": object_key })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "objectId": object_id,
+            "objectKey": object_key,
+            "ciphertextSizeBytes": cipher_size,
+            "ciphertextSha256": cipher_sha,
+            "formatVersion": 1,
+            "signedUrl": signed_download_url,
+            "expiresAt": "2099-01-01T00:00:00Z"
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let _mock_blob = Mock::given(method("GET"))
+        .and(path(download_path))
+        .respond_with(move |_req: &WireRequest| {
+            if let Some(tx) = blob_served_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            ResponseTemplate::new(200).set_body_bytes(ciphertext.clone())
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    // Hold the session audio lock (as retention does during fencing + unlink) while the download
+    // runs; restore must download/decrypt without blocking, then wait at the commit lock before
+    // publishing audio.wav.
+    let retention_guard = activities.lock_session_audio(session_id.0.as_ref()).await;
+    let restore_task = tokio::spawn({
+        let runner = runner.clone();
+        async move { runner.run_pass(&CancellationToken::new()).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), blob_served_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(
+        !restore_task.is_finished(),
+        "session_audio restore commit must wait while retention holds the session audio lock"
+    );
+    assert!(
+        !restored_wav.exists(),
+        "audio.wav must not be published before the session audio lock is released"
+    );
+
+    // Retention finishes unlinking the old MP3 and releases the lock.
+    std::fs::remove_file(&old_mp3).unwrap();
+    drop(retention_guard);
+
+    let report = tokio::time::timeout(Duration::from_secs(5), restore_task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.restored.len(), 1);
+    assert_eq!(report.restored[0].relative_path, "audio.wav");
+    assert!(!old_mp3.exists());
+    assert_eq!(std::fs::read(&restored_wav).unwrap(), wav_plaintext);
 
     runtime.shutdown().await.unwrap();
 }
