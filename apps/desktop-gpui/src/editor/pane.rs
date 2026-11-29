@@ -823,6 +823,12 @@ impl EditorPane {
         };
         let before = model.revision;
         let result = model.move_block_atom(drag.start, drag.id, target.position());
+        if result.is_ok()
+            && let Some((_, selected_id)) = self.selected_image
+            && let Some(new_pos) = model.document.position_at_id(selected_id)
+        {
+            self.selected_image = Some((new_pos, selected_id));
+        }
         self.edited(before, result, cx);
         self.focus.focus(window, cx);
     }

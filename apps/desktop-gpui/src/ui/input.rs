@@ -346,16 +346,26 @@ pub(crate) struct A11yRunSpan {
     pub id: accesskit::NodeId,
     pub byte_start: usize,
     pub char_lengths: Vec<usize>,
+    pub soft_wrap_end: bool,
 }
 
+pub(crate) fn resolve_a11y_position_with_affinity(
+    spans: &[A11yRunSpan],
+    position: accesskit::TextPosition,
+) -> Option<(usize, bool)> {
+    let span = spans.iter().find(|span| span.id == position.node)?;
+    let count = position.character_index.min(span.char_lengths.len());
+    let delta: usize = span.char_lengths.iter().take(count).sum();
+    let wrap_end = span.soft_wrap_end && count == span.char_lengths.len();
+    Some((span.byte_start + delta, wrap_end))
+}
+
+#[cfg(test)]
 pub(crate) fn resolve_a11y_position(
     spans: &[A11yRunSpan],
     position: accesskit::TextPosition,
 ) -> Option<usize> {
-    let span = spans.iter().find(|span| span.id == position.node)?;
-    let count = position.character_index.min(span.char_lengths.len());
-    let delta: usize = span.char_lengths.iter().take(count).sum();
-    Some(span.byte_start + delta)
+    resolve_a11y_position_with_affinity(spans, position).map(|(byte, _)| byte)
 }
 
 pub(crate) fn to_accesskit_rect(bounds: Bounds<Pixels>, scale: f32) -> accesskit::Rect {
@@ -1053,16 +1063,19 @@ impl TextInput {
         cx: &mut Context<Self>,
     ) {
         let spans = self.a11y_runs.borrow();
-        let Some(anchor) = resolve_a11y_position(&spans, selection.anchor) else {
+        let Some((anchor, _)) = resolve_a11y_position_with_affinity(&spans, selection.anchor)
+        else {
             return;
         };
-        let Some(focus) = resolve_a11y_position(&spans, selection.focus) else {
+        let Some((focus, focus_wrap_end)) =
+            resolve_a11y_position_with_affinity(&spans, selection.focus)
+        else {
             return;
         };
         let len = self.buffer.text.len();
         self.buffer.anchor = clamp_char_boundary(&self.buffer.text, anchor.min(len));
         self.buffer.cursor = clamp_char_boundary(&self.buffer.text, focus.min(len));
-        self.wrap_end = false;
+        self.wrap_end = focus_wrap_end && focus <= len;
         self.preferred_x = None;
         self.reveal = true;
         self.reset_caret(cx);
@@ -1325,6 +1338,7 @@ impl Render for TextInput {
                     self.buffer.text.clone()
                 };
                 let selection = (self.buffer.anchor, self.buffer.cursor);
+                let focus_wrap_end = self.wrap_end;
                 let multiline = self.multiline;
                 view.aria_value(text.clone())
                     .a11y_synthetic_children(move |builder| {
@@ -1336,6 +1350,7 @@ impl Render for TextInput {
                             builder,
                             &text,
                             Some(selection),
+                            focus_wrap_end,
                             multiline,
                             &geometry,
                         );
@@ -1977,12 +1992,15 @@ struct TextRunGeometry<'a> {
     row_origin_x: Pixels,
     line_height: Pixels,
     scale: f32,
+    soft_wrap_end: bool,
     measure_x: Option<&'a dyn Fn(usize) -> Pixels>,
 }
 
+type PendingA11yRun = (accesskit::NodeId, accesskit::Node, usize, Vec<usize>, bool);
+
 fn push_text_run_chunks<B: super::a11y::A11yTreeSink>(
     builder: &mut B,
-    runs: &mut Vec<(accesskit::NodeId, accesskit::Node, usize, Vec<usize>)>,
+    runs: &mut Vec<PendingA11yRun>,
     slice: &str,
     global_byte_start: usize,
     geometry: TextRunGeometry<'_>,
@@ -1992,6 +2010,7 @@ fn push_text_run_chunks<B: super::a11y::A11yTreeSink>(
         row_origin_x,
         line_height,
         scale,
+        soft_wrap_end,
         measure_x,
     } = geometry;
     let graphemes: Vec<(usize, &str)> = slice.grapheme_indices(true).collect();
@@ -2001,7 +2020,8 @@ fn push_text_run_chunks<B: super::a11y::A11yTreeSink>(
         graphemes.chunks(u8::MAX as usize).collect()
     };
     let first = runs.len();
-    for chunk in chunks {
+    let chunk_count = chunks.len();
+    for (chunk_ix, chunk) in chunks.into_iter().enumerate() {
         let start = chunk.first().map_or(0, |(offset, _)| *offset);
         let end = chunk.last().map_or(0, |(offset, g)| offset + g.len());
         let mut run = accesskit::Node::new(Role::TextRun);
@@ -2068,7 +2088,14 @@ fn push_text_run_chunks<B: super::a11y::A11yTreeSink>(
             run.set_previous_on_line(previous.0);
         }
         let lengths = chunk.iter().map(|(_, g)| g.len()).collect();
-        runs.push((id, run, global_byte_start + start, lengths));
+        let is_soft_wrap_end = soft_wrap_end && chunk_ix + 1 == chunk_count;
+        runs.push((
+            id,
+            run,
+            global_byte_start + start,
+            lengths,
+            is_soft_wrap_end,
+        ));
     }
 }
 
@@ -2076,10 +2103,11 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
     builder: &mut B,
     text: &str,
     selection: Option<(usize, usize)>,
+    focus_wrap_end: bool,
     multiline: bool,
     geometry: &A11yInputLayout,
 ) -> Vec<A11yRunSpan> {
-    let mut runs: Vec<(accesskit::NodeId, accesskit::Node, usize, Vec<usize>)> = Vec::new();
+    let mut runs: Vec<PendingA11yRun> = Vec::new();
     let scale = geometry.scale;
     let line_height = geometry.line_height;
 
@@ -2100,6 +2128,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                 row_origin_x: bounds.left(),
                 line_height: bounds.size.height,
                 scale,
+                soft_wrap_end: false,
                 measure_x: Some(&measure),
             },
         );
@@ -2147,6 +2176,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                         row_origin_x: origin.x,
                         line_height,
                         scale,
+                        soft_wrap_end: vrow.row_ix < last_vrow_ix,
                         measure_x: Some(&measure),
                     },
                 );
@@ -2168,6 +2198,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                         row_origin_x: origin.x,
                         line_height,
                         scale,
+                        soft_wrap_end: false,
                         measure_x: None,
                     },
                 );
@@ -2190,6 +2221,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                     row_origin_x: origin.x,
                     line_height,
                     scale,
+                    soft_wrap_end: false,
                     measure_x: None,
                 },
             );
@@ -2197,11 +2229,22 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
         }
     }
 
-    let position = |offset: usize| {
-        let (id, _, start, lengths) = runs
+    let position = |offset: usize, prefer_wrap_end: bool| {
+        if prefer_wrap_end
+            && let Some((id, _, _, lengths, _)) =
+                runs.iter().find(|(_, _, start, lengths, wrap)| {
+                    *wrap && *start + lengths.iter().sum::<usize>() == offset
+                })
+        {
+            return Some(accesskit::TextPosition {
+                node: *id,
+                character_index: lengths.len(),
+            });
+        }
+        let (id, _, start, lengths, _) = runs
             .iter()
             .rev()
-            .find(|(_, _, start, _)| *start <= offset)
+            .find(|(_, _, start, _, _)| *start <= offset)
             .or(runs.first())?;
         let mut byte = *start;
         let character_index = lengths
@@ -2219,20 +2262,21 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
     };
     let selection = selection.and_then(|(anchor, focus)| {
         Some(accesskit::TextSelection {
-            anchor: position(anchor)?,
-            focus: position(focus)?,
+            anchor: position(anchor, false)?,
+            focus: position(focus, focus_wrap_end)?,
         })
     });
     if let Some(selection) = selection {
         builder.parent_node().set_text_selection(selection);
     }
     let mut spans = Vec::with_capacity(runs.len());
-    for (id, run, byte_start, char_lengths) in runs {
+    for (id, run, byte_start, char_lengths, soft_wrap_end) in runs {
         builder.push_child(id, run);
         spans.push(A11yRunSpan {
             id,
             byte_start,
             char_lengths,
+            soft_wrap_end,
         });
     }
     spans
@@ -2671,6 +2715,7 @@ mod tests {
                 &this.buffer.text,
                 Some((0, 0)),
                 false,
+                false,
                 &this.a11y_layout.borrow(),
             );
             sink.assert_valid_tree();
@@ -2722,6 +2767,7 @@ mod tests {
                 &mut sink,
                 &this.buffer.text,
                 Some((2, 2)),
+                false,
                 true,
                 &this.a11y_layout.borrow(),
             );
@@ -2739,6 +2785,54 @@ mod tests {
                 sink.parent.text_selection().unwrap().focus.node,
                 empty_at_end[0].id
             );
+        });
+
+        // Soft-wrap boundary preserves trailing affinity at end of first visual row vs leading
+        // affinity at start of the next visual row even though both share the same byte offset.
+        multi.update(cx, |this, cx| {
+            this.set_text("hello world".into(), cx);
+            let row0 = accesskit::NodeId(10);
+            let row1 = accesskit::NodeId(11);
+            *this.a11y_runs.borrow_mut() = vec![
+                A11yRunSpan {
+                    id: row0,
+                    byte_start: 0,
+                    char_lengths: vec![1; 6],
+                    soft_wrap_end: true,
+                },
+                A11yRunSpan {
+                    id: row1,
+                    byte_start: 6,
+                    char_lengths: vec![1; 5],
+                    soft_wrap_end: false,
+                },
+            ];
+            let end_of_row0 = accesskit::TextPosition {
+                node: row0,
+                character_index: 6,
+            };
+            this.apply_a11y_selection(
+                accesskit::TextSelection {
+                    anchor: end_of_row0,
+                    focus: end_of_row0,
+                },
+                cx,
+            );
+            assert_eq!(this.buffer.cursor, 6);
+            assert!(this.wrap_end);
+            let start_of_row1 = accesskit::TextPosition {
+                node: row1,
+                character_index: 0,
+            };
+            this.apply_a11y_selection(
+                accesskit::TextSelection {
+                    anchor: start_of_row1,
+                    focus: start_of_row1,
+                },
+                cx,
+            );
+            assert_eq!(this.buffer.cursor, 6);
+            assert!(!this.wrap_end);
         });
     }
 
