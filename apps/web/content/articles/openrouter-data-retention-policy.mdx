@@ -14,6 +14,17 @@ That leaves two retention questions: what OpenRouter stores and what the receivi
 
 Freshness review: October 6, 2026.
 
+## How does OpenRouter privacy and Zero Data Retention (ZDR) routing work?
+
+**OpenRouter does not store prompt or response bodies by default, and its Zero Data Retention (ZDR) setting filters which underlying provider endpoints can receive your requests.** By default, OpenRouter stores only request metadata (such as token counts and latency) unless you opt into **Private Input & Output Logging** in Observability or **OpenRouter Use of Inputs/Outputs** (for a 1% usage discount) in Privacy.
+
+Four routing controls determine how OpenRouter handles sensitive requests:
+
+- **ZDR enforcement:** Enabled through account privacy settings, guardrails, or `provider.zdr: true` per request (account and guardrail locks cannot be overridden per request), filtering eligible provider endpoints rather than merely toggling OpenRouter's own logs. However, on self-serve accounts without a Safety Retention preference selected, `provider.zdr: true` alone can still route to **Safety Retention** endpoints (which may retain prompts and responses from unflagged requests for abuse monitoring). Because OpenRouter Guardrails apply the **ZDR only** preference only while ZDR enforcement is active, readers relying on strict zero-retention routing must both enable **Zero Data Retention enforcement** in OpenRouter Privacy or Guardrail settings (or send `provider.zdr: true` when not overridden by account or guardrail locks) and explicitly select **ZDR only** for each applicable model group.
+- **Fallback routing:** Fallbacks across providers are enabled by default when load-balancing on price, so configure an allowed-provider list or disable fallbacks explicitly when unapproved providers must never receive data.
+- **Caching and tool exclusions:** In-memory prompt caching is treated as compatible with ZDR, whereas plugins and third-party tool backends are not automatically covered by ZDR filtering.
+- **In-region endpoints:** Business and Enterprise plans can send requests to `https://eu.openrouter.ai` or `https://us.openrouter.ai`, which fail closed instead of falling back outside the chosen region.
+
 ## What OpenRouter Itself Keeps From Your Requests
 
 According to [OpenRouter's data-collection guide](https://openrouter.ai/docs/guides/privacy/data-collection), it does not store prompts or responses unless you opt into content logging or data sharing. It does store request metadata, including token counts and latency, for reporting and model ranking.
@@ -33,7 +44,7 @@ For confidential meeting text, keep both off unless the logging requirement and 
 
 [Zero Data Retention enforcement](https://openrouter.ai/docs/guides/features/zdr) filters the underlying model endpoints eligible to receive your request. It is not a switch that merely disables OpenRouter's own prompt logging.
 
-You can enforce it in account privacy settings, through guardrails, or per request with `provider.zdr: true`. Account and guardrail enforcement cannot be disabled by setting the request value to false. Current account settings also support separate model-group scopes.
+You can enforce it in account privacy settings, through guardrails, or per request with `provider.zdr: true`. Account and guardrail enforcement cannot be disabled by setting the request value to false. Current account settings also support separate model-group scopes: on self-serve accounts without a Safety Retention preference selected, `provider.zdr: true` alone can still route to **Safety Retention** endpoints (which may retain prompts and responses from unflagged requests for abuse monitoring). Because Guardrails apply the **ZDR only** preference only while ZDR enforcement is active, both enable **Zero Data Retention enforcement** in OpenRouter Privacy or Guardrail settings (or send `provider.zdr: true` when not overridden by account or guardrail locks) and explicitly select **ZDR only** for each applicable model group when you require strict zero-retention routing.
 
 ZDR and no-training controls answer different questions. A provider can exclude data from training while retaining it for abuse monitoring. Check the exact endpoint rather than inferring its policy from the model name.
 
@@ -75,7 +86,7 @@ See Anarlog's [Models and providers documentation](https://docs.anarlog.so/model
 
 Anarlog supports OpenRouter as an API provider option. When you bring your own OpenRouter API key, your meeting data routes through OpenRouter under your account settings.
 
-Configure account-level OpenRouter privacy controls for your own key, including the model groups that require ZDR and allowed providers. Keep both private logging and data-discount sharing off if you do not want stored content. These account controls matter even when another app sends the request.
+Anarlog's built-in OpenRouter client does not send a per-request `provider.zdr` flag, so do not rely on the per-request API parameter described above when using your own OpenRouter key in Anarlog. Before relying on strict zero-retention routing, configure account-level OpenRouter privacy controls for that key: enable **Zero Data Retention enforcement** (either in your OpenRouter account Privacy settings, or in a guardrail assigned to the API key, its owner, or the workspace default guardrail) and explicitly select **ZDR only** for each applicable model group. Selecting **ZDR only** without enabling account or guardrail ZDR enforcement—or creating a guardrail without assigning it—leaves routing unfiltered by ZDR, because Guardrails enforce the **ZDR only** preference only when assigned and active. Also set your allowed providers and keep both private logging and data-discount sharing off if you do not want stored content. These account controls matter even when another app sends the request.
 
 The screenshot shows the OpenRouter configuration panel, not an active OpenRouter model or proof that ZDR is enabled. Check your OpenRouter account settings separately.
 
