@@ -24,6 +24,20 @@ pub enum Error {
     InvalidDocumentType(String),
 }
 
+impl From<anlg_search_core::Error> for Error {
+    fn from(error: anlg_search_core::Error) -> Self {
+        match error {
+            anlg_search_core::Error::Io(err) => Self::Io(err),
+            anlg_search_core::Error::Tantivy(err) => Self::Tantivy(err),
+            anlg_search_core::Error::QueryParser(err) => Self::QueryParser(err),
+            anlg_search_core::Error::IndexNotInitialized => Self::IndexNotInitialized,
+            anlg_search_core::Error::CollectionNotFound(name) => Self::CollectionNotFound(name),
+            anlg_search_core::Error::DocumentNotFound(id) => Self::DocumentNotFound(id),
+            anlg_search_core::Error::InvalidDocumentType(kind) => Self::InvalidDocumentType(kind),
+        }
+    }
+}
+
 impl Serialize for Error {
     fn serialize<S>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error>
     where

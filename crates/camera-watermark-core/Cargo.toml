@@ -1,0 +1,23 @@
+[package]
+name = "camera-watermark-core"
+version = "0.1.0"
+edition = "2024"
+description = "Core state, helper IPC, and automatic switching for Anarlog Camera"
+
+[features]
+default = []
+specta = ["dep:specta"]
+
+[dependencies]
+anlg-audio = { workspace = true }
+anlg-detect = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+specta = { workspace = true, features = ["derive"], optional = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+tempfile = { workspace = true }

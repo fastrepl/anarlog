@@ -440,14 +440,14 @@ async fn a_send_press_that_may_have_sent_is_never_retried_even_after_a_restart()
 
 #[test]
 fn a_failed_send_press_reads_as_unconfirmed_not_unsent() {
-    let result = |sent: bool, send_action: Option<&str>| anlg_detect::MeetingChatSendResult {
+    let result = |sent: bool, send_action: Option<&str>| crate::MeetingChatSendResult {
         sent,
-        app: Some(anlg_detect::MeetingApp {
+        app: Some(crate::MeetingApp {
             id: "com.tinyspeck.slackmacgap".into(),
             name: "Slack".into(),
         }),
-        platform: anlg_detect::MeetingPlatform::Slack,
-        surface: anlg_detect::MeetingSurface::Native,
+        platform: crate::MeetingPlatform::Slack,
+        surface: crate::MeetingSurface::Native,
         input_label: None,
         send_action: send_action.map(str::to_string),
         warnings: Vec::new(),

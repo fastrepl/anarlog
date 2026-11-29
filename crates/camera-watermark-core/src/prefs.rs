@@ -4,7 +4,8 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 /// A built-in scene the camera draws behind the person (`WatermarkBackground.Scene`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum CameraScene {
     Studio,
@@ -23,7 +24,8 @@ impl CameraScene {
 }
 
 /// What Anarlog Camera puts behind the person.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CameraBackground {
     None,
@@ -52,7 +54,8 @@ impl CameraBackground {
 }
 
 /// The person's camera choices. Everything is off until they opt in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CameraPrefs {
     pub enabled: bool,
     pub auto_switch: bool,

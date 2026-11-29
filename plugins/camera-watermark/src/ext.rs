@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use tauri::Manager;
 
-use crate::camera::CameraWatermark;
+use crate::CameraWatermark;
 
 pub trait CameraWatermarkPluginExt<R: tauri::Runtime> {
     fn camera_watermark(&self) -> Arc<CameraWatermark>;

@@ -16,5 +16,5 @@ pub mod vault;
 pub mod webview_storage;
 
 pub use channel::Channel;
-pub use paths::Locations;
+pub use paths::{Locations, app_cache_dir, app_cache_dir_in, app_data_dir, app_data_dir_in};
 pub use secure_store::{SecretSlot, SecureStore};

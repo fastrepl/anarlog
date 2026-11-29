@@ -21,6 +21,7 @@ anlg-listener-core = { workspace = true }
 anlg-listener2-core = { workspace = true }
 anlg-transcript = { workspace = true }
 
+dirs = { workspace = true }
 futures-util = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

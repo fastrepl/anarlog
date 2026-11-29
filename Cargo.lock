@@ -1564,15 +1564,23 @@ dependencies = [
 name = "attachment-sync-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "db-app",
+ "db-core",
  "e2ee",
  "futures-util",
  "reqwest 0.13.2",
+ "serde",
+ "serde_json",
  "sha2 0.11.0",
+ "specta",
  "sqlx",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
+ "tracing",
  "url",
  "uuid",
 ]
@@ -2967,6 +2975,22 @@ dependencies = [
  "chrono",
  "serde",
  "specta",
+]
+
+[[package]]
+name = "camera-watermark-core"
+version = "0.1.0"
+dependencies = [
+ "audio",
+ "detect",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -4814,9 +4838,12 @@ name = "detect"
 version = "0.1.0"
 dependencies = [
  "atspi",
+ "audio",
  "block2",
  "bundle",
  "cidre",
+ "db-app",
+ "db-core",
  "image",
  "language",
  "libpulse-binding",
@@ -4830,12 +4857,16 @@ dependencies = [
  "plist",
  "serde",
  "specta",
+ "sqlx",
  "sys-locale",
  "sysinfo",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-util",
  "tracing",
  "url",
+ "uuid",
  "wasapi",
  "windows 0.62.2",
  "winreg 0.55.0",
@@ -14112,6 +14143,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "490dcfcbfef26be6800d11870ff2df8774fa6e86d047e3e8c8a76b25655e41ca"
 
 [[package]]
+name = "search-core"
+version = "0.1.0"
+dependencies = [
+ "language",
+ "serde",
+ "specta",
+ "tantivy",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "sec1"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16730,20 +16775,15 @@ dependencies = [
 name = "tauri-plugin-camera-watermark"
 version = "0.1.0"
 dependencies = [
- "audio",
- "detect",
+ "camera-watermark-core",
  "serde",
- "serde_json",
  "specta",
  "specta-typescript",
  "tauri",
  "tauri-plugin",
  "tauri-specta",
  "tempfile",
- "thiserror 2.0.18",
- "tokio",
  "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -17644,7 +17684,7 @@ dependencies = [
 name = "tauri-plugin-tantivy"
 version = "0.1.0"
 dependencies = [
- "language",
+ "search-core",
  "serde",
  "specta",
  "specta-typescript",
@@ -19001,6 +19041,7 @@ name = "transcription-core"
 version = "0.1.0"
 dependencies = [
  "audio",
+ "dirs 6.0.0",
  "futures-util",
  "listener-core",
  "listener2-core",
