@@ -123,8 +123,13 @@ impl Zoom {
     /// The native application with every window scaled by this zoom. Install `self` as a global
     /// once it runs.
     pub fn application(&self) -> Application {
+        self.application_with_platform(gpui_platform::current_platform(false))
+    }
+
+    /// Wraps a custom GPUI platform (used by accessibility tests) with this zoom adapter.
+    pub fn application_with_platform(&self, native: Rc<dyn gpui::Platform>) -> Application {
         Application::with_platform(Rc::new(platform::ZoomPlatform::new(
-            gpui_platform::current_platform(false),
+            native,
             self.factor.clone(),
             self.min_sizes.clone(),
         )))

@@ -373,7 +373,7 @@ impl NativeTray {
             .with_id(TRAY_ID)
             .with_icon(native_icon(TrayIcon::Default)?)
             .with_tooltip("Anarlog")
-            .with_menu_on_left_click(true);
+            .with_menu_on_left_click(!cfg!(target_os = "windows"));
         #[cfg(target_os = "macos")]
         let builder = builder.with_icon_as_template(true);
         #[cfg(target_os = "linux")]

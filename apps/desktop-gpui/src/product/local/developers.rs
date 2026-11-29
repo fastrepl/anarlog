@@ -70,12 +70,20 @@ impl DeveloperTools {
         }
         #[cfg(target_os = "windows")]
         {
-            return match classify_windows(&install_path) {
-                Ok(state) => status(
+            return match classify_windows(&install_path, &self.bundled_cli) {
+                Ok(WindowsCliCheck::Installed) => status(
                     true,
-                    state,
-                    windows_details(state, &install_path).as_deref(),
+                    CliState::Installed,
+                    windows_details(CliState::Installed, &install_path).as_deref(),
                 ),
+                Ok(WindowsCliCheck::Missing) => status(
+                    true,
+                    CliState::Missing,
+                    windows_details(CliState::Missing, &install_path).as_deref(),
+                ),
+                Ok(WindowsCliCheck::Conflict(detail)) => {
+                    status(true, CliState::Conflict, Some(&detail))
+                }
                 Err(error) => status(true, CliState::Conflict, Some(&error)),
             };
         }
@@ -91,10 +99,12 @@ impl DeveloperTools {
         match status.state {
             CliState::Unsupported | CliState::ResourceMissing => return Ok(status),
             CliState::Conflict => {
-                return Err(format!(
-                    "Another file already exists at {}. Move it before installing the Anarlog CLI.",
-                    status.install_path
-                ));
+                return Err(status.details.unwrap_or_else(|| {
+                    format!(
+                        "Another file already exists at {}. Move it before installing the Anarlog CLI.",
+                        status.install_path
+                    )
+                }));
             }
             CliState::Installed | CliState::Missing => {}
         }
@@ -120,30 +130,11 @@ impl DeveloperTools {
         let install_path = self.install_path();
         #[cfg(target_os = "windows")]
         {
-            match std::fs::symlink_metadata(&install_path) {
-                Ok(metadata) if metadata.is_file() => {
-                    std::fs::remove_file(&install_path).map_err(|error| {
-                        format!(
-                            "Could not remove the CLI at {}: {error}",
-                            install_path.display()
-                        )
-                    })?;
-                }
-                Ok(_) => {
-                    return Err(format!(
-                        "Refusing to remove non-file entry at {}.",
-                        install_path.display()
-                    ));
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(format!(
-                        "Failed to inspect {}: {error}",
-                        install_path.display()
-                    ));
-                }
-            }
-            windows_cli::remove_from_user_path(&install_path)?;
+            windows_uninstall_with(
+                &install_path,
+                &self.bundled_cli,
+                windows_cli::remove_from_user_path,
+            )?;
             return Ok(self.cli_status());
         }
         #[cfg(unix)]
@@ -273,11 +264,103 @@ fn details(state: CliState, install_path: &Path) -> Option<String> {
 }
 
 #[cfg(any(target_os = "windows", test))]
+const WINDOWS_MANAGED_BY: &str = "anarlog";
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct WindowsCliManifest {
+    managed_by: String,
+    sha256: String,
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WindowsPathValue {
+    raw: String,
+    expandable: bool,
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WindowsPathLookup {
+    Ready,
+    NotOnPath,
+    ShadowedBy(PathBuf),
+}
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WindowsCliCheck {
+    Installed,
+    Missing,
+    Conflict(String),
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn windows_install_path(data_local_dir: &Path, command_name: &str) -> PathBuf {
     data_local_dir
         .join("Anarlog")
         .join("bin")
         .join(format!("{command_name}.exe"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_manifest_path(install_path: &Path) -> PathBuf {
+    let stem = install_path
+        .file_stem()
+        .or_else(|| install_path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "anarlog".to_owned());
+    install_path.with_file_name(format!(".{stem}.managed.json"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn file_sha256(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+
+    use sha2::{Digest, Sha256};
+
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buf)
+            .map_err(|error| format!("Failed to read {}: {error}", path.display()))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Ok(hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect())
+}
+
+/// Returns true only when `install_path` is proven to be Anarlog-managed: either its SHA-256
+/// matches the sidecar ownership manifest written on install, or (for legacy pre-manifest
+/// installs) its bytes match the bundled CLI verbatim.
+#[cfg(any(target_os = "windows", test))]
+fn is_windows_managed(install_path: &Path, bundled_cli: &Path) -> Result<bool, String> {
+    let installed_hash = file_sha256(install_path)?;
+    let manifest_path = windows_manifest_path(install_path);
+    if let Ok(bytes) = std::fs::read(&manifest_path)
+        && let Ok(manifest) = serde_json::from_slice::<WindowsCliManifest>(&bytes)
+        && manifest.managed_by == WINDOWS_MANAGED_BY
+        && manifest.sha256.eq_ignore_ascii_case(&installed_hash)
+    {
+        return Ok(true);
+    }
+    if bundled_cli.is_file()
+        && let Ok(bundled_hash) = file_sha256(bundled_cli)
+        && bundled_hash == installed_hash
+    {
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -298,28 +381,43 @@ fn windows_details(state: CliState, install_path: &Path) -> Option<String> {
 #[cfg(any(target_os = "windows", test))]
 fn classify_windows_with(
     install_path: &Path,
-    path_contains: impl FnOnce(&Path) -> Result<bool, String>,
-) -> Result<CliState, String> {
+    bundled_cli: &Path,
+    inspect_path: impl FnOnce(&Path) -> Result<WindowsPathLookup, String>,
+) -> Result<WindowsCliCheck, String> {
     match std::fs::symlink_metadata(install_path) {
         Ok(metadata) if metadata.is_file() => {
-            // Reporting Conflict here would disable Install/Reinstall in settings, even though
-            // re-running the install is what repairs a missing or unreadable PATH entry.
-            let on_path = install_path
-                .parent()
-                .ok_or_else(|| "The CLI install directory is invalid.".to_string())
-                .and_then(path_contains)
-                .unwrap_or_else(|error| {
+            if !is_windows_managed(install_path, bundled_cli)? {
+                return Ok(WindowsCliCheck::Conflict(format!(
+                    "Another file already exists at {}.",
+                    install_path.display()
+                )));
+            }
+            match inspect_path(install_path) {
+                Ok(WindowsPathLookup::Ready) => Ok(WindowsCliCheck::Installed),
+                Ok(WindowsPathLookup::NotOnPath) => Ok(WindowsCliCheck::Missing),
+                Ok(WindowsPathLookup::ShadowedBy(shadow)) => {
+                    let exe_name = install_path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| "anarlog.exe".to_owned());
+                    Ok(WindowsCliCheck::Conflict(format!(
+                        "Another {exe_name} at {} appears earlier on PATH than {}. Remove or reorder it, or run {} directly.",
+                        shadow.display(),
+                        install_path.display(),
+                        install_path.display()
+                    )))
+                }
+                Err(error) => {
                     tracing::warn!(%error, "failed to check Windows CLI user PATH");
-                    false
-                });
-            Ok(if on_path {
-                CliState::Installed
-            } else {
-                CliState::Missing
-            })
+                    Ok(WindowsCliCheck::Missing)
+                }
+            }
         }
-        Ok(_) => Ok(CliState::Conflict),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(CliState::Missing),
+        Ok(_) => Ok(WindowsCliCheck::Conflict(format!(
+            "Another file already exists at {}.",
+            install_path.display()
+        ))),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(WindowsCliCheck::Missing),
         Err(error) => Err(format!(
             "Failed to inspect {}: {error}",
             install_path.display()
@@ -328,12 +426,37 @@ fn classify_windows_with(
 }
 
 #[cfg(target_os = "windows")]
-fn classify_windows(install_path: &Path) -> Result<CliState, String> {
-    classify_windows_with(install_path, windows_cli::path_contains)
+fn classify_windows(install_path: &Path, bundled_cli: &Path) -> Result<WindowsCliCheck, String> {
+    classify_windows_with(install_path, bundled_cli, windows_cli::inspect_path)
 }
 
 #[cfg(any(target_os = "windows", test))]
 fn windows_copy_replace(resource_path: &Path, install_path: &Path) -> Result<(), String> {
+    let replaced = match std::fs::symlink_metadata(install_path) {
+        Ok(metadata) if metadata.is_file() => {
+            if !is_windows_managed(install_path, resource_path)? {
+                return Err(format!(
+                    "Another file already exists at {}. Move it before installing the Anarlog CLI.",
+                    install_path.display()
+                ));
+            }
+            true
+        }
+        Ok(_) => {
+            return Err(format!(
+                "Another file already exists at {}. Move it before installing the Anarlog CLI.",
+                install_path.display()
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => {
+            return Err(format!(
+                "Failed to inspect {}: {error}",
+                install_path.display()
+            ));
+        }
+    };
+
     let install_dir = install_path
         .parent()
         .ok_or_else(|| "The CLI install directory is invalid.".to_string())?;
@@ -363,15 +486,41 @@ fn windows_copy_replace(resource_path: &Path, install_path: &Path) -> Result<(),
             temp_path.display()
         )
     })?;
+    let sha256 = match file_sha256(&temp_path) {
+        Ok(hash) => hash,
+        Err(error) => {
+            let _ = std::fs::remove_file(&temp_path);
+            return Err(error);
+        }
+    };
+    let manifest_path = windows_manifest_path(install_path);
+    let temp_manifest = install_path.with_file_name(format!(
+        ".{}.managed.tmp-{}",
+        file_name.to_string_lossy(),
+        std::process::id()
+    ));
+    let manifest_bytes = serde_json::to_vec(&WindowsCliManifest {
+        managed_by: WINDOWS_MANAGED_BY.to_owned(),
+        sha256,
+    })
+    .map_err(|error| format!("Could not serialize the CLI manifest: {error}"))?;
+    if let Err(error) = std::fs::write(&temp_manifest, manifest_bytes) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(format!(
+            "Could not write the CLI manifest at {}: {error}",
+            temp_manifest.display()
+        ));
+    }
+
     // Windows refuses to delete a running executable but still allows renaming it, so the old
     // binary is moved aside rather than removed.
     let backup_path = install_path.with_file_name(format!(".{}.old", file_name.to_string_lossy()));
     let _ = std::fs::remove_file(&backup_path);
 
-    let replaced = install_path.exists();
     if replaced {
         std::fs::rename(install_path, &backup_path).map_err(|error| {
             let _ = std::fs::remove_file(&temp_path);
+            let _ = std::fs::remove_file(&temp_manifest);
             format!(
                 "Could not replace the CLI at {}: {error}",
                 install_path.display()
@@ -381,6 +530,7 @@ fn windows_copy_replace(resource_path: &Path, install_path: &Path) -> Result<(),
 
     if let Err(error) = std::fs::rename(&temp_path, install_path) {
         let _ = std::fs::remove_file(&temp_path);
+        let _ = std::fs::remove_file(&temp_manifest);
         if replaced {
             let _ = std::fs::rename(&backup_path, install_path);
         }
@@ -390,8 +540,64 @@ fn windows_copy_replace(resource_path: &Path, install_path: &Path) -> Result<(),
         ));
     }
 
+    if let Err(error) = std::fs::rename(&temp_manifest, &manifest_path) {
+        let _ = std::fs::remove_file(&temp_manifest);
+        if replaced {
+            let _ = std::fs::remove_file(install_path);
+            let _ = std::fs::rename(&backup_path, install_path);
+        } else {
+            let _ = std::fs::remove_file(install_path);
+        }
+        return Err(format!(
+            "Could not record CLI ownership at {}: {error}",
+            manifest_path.display()
+        ));
+    }
+
     let _ = std::fs::remove_file(&backup_path);
     Ok(())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_uninstall_with(
+    install_path: &Path,
+    bundled_cli: &Path,
+    remove_from_path: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let manifest_path = windows_manifest_path(install_path);
+    match std::fs::symlink_metadata(install_path) {
+        Ok(metadata) if metadata.is_file() => {
+            if !is_windows_managed(install_path, bundled_cli)? {
+                return Err(format!(
+                    "Refusing to remove unmanaged file at {}.",
+                    install_path.display()
+                ));
+            }
+            std::fs::remove_file(install_path).map_err(|error| {
+                format!(
+                    "Could not remove the CLI at {}: {error}",
+                    install_path.display()
+                )
+            })?;
+            let _ = std::fs::remove_file(&manifest_path);
+        }
+        Ok(_) => {
+            return Err(format!(
+                "Refusing to remove non-file entry at {}.",
+                install_path.display()
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let _ = std::fs::remove_file(&manifest_path);
+        }
+        Err(error) => {
+            return Err(format!(
+                "Failed to inspect {}: {error}",
+                install_path.display()
+            ));
+        }
+    }
+    remove_from_path(install_path)
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -404,64 +610,193 @@ fn normalize_windows_path_entry(entry: &str) -> String {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn path_list_contains(path_list: &str, expected: &Path) -> bool {
-    let expected = normalize_windows_path_entry(&expected.to_string_lossy());
-    path_list
-        .split(';')
-        .any(|entry| normalize_windows_path_entry(entry).eq_ignore_ascii_case(&expected))
+fn expand_windows_env_with(input: &str, mut lookup: impl FnMut(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(input.len());
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let Some(rel_end) = bytes[i + 1..].iter().position(|&b| b == b'%')
+        {
+            let end = i + 1 + rel_end;
+            let name = &input[i + 1..end];
+            if !name.is_empty()
+                && let Some(value) = lookup(name)
+            {
+                out.push_str(&value);
+                i = end + 1;
+                continue;
+            }
+        }
+        let ch = input[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn append_to_path_list(path_list: &str, install_dir: &Path) -> Option<String> {
-    if path_list_contains(path_list, install_dir) {
+fn expand_windows_entry(
+    entry: &str,
+    expandable: bool,
+    lookup: &mut impl FnMut(&str) -> Option<String>,
+) -> String {
+    if expandable {
+        expand_windows_env_with(entry, lookup)
+    } else {
+        entry.to_owned()
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn path_list_contains_with(
+    path: &WindowsPathValue,
+    expected: &Path,
+    mut lookup: impl FnMut(&str) -> Option<String>,
+) -> bool {
+    let expected = normalize_windows_path_entry(&expected.to_string_lossy());
+    path.raw.split(';').any(|entry| {
+        let expanded = expand_windows_entry(entry, path.expandable, &mut lookup);
+        normalize_windows_path_entry(&expanded).eq_ignore_ascii_case(&expected)
+    })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn append_to_path_list_with(
+    path: &WindowsPathValue,
+    install_dir: &Path,
+    lookup: impl FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    if path_list_contains_with(path, install_dir, lookup) {
         return None;
     }
-    Some(if path_list.trim().is_empty() {
+    Some(if path.raw.trim().is_empty() {
         install_dir.display().to_string()
     } else {
         format!(
             "{};{}",
-            path_list.trim_end_matches(';'),
+            path.raw.trim_end_matches(';'),
             install_dir.display()
         )
     })
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn remove_from_path_list(path_list: &str, install_dir: &Path) -> Option<String> {
-    if !path_list_contains(path_list, install_dir) {
+fn remove_from_path_list_with(
+    path: &WindowsPathValue,
+    install_dir: &Path,
+    mut lookup: impl FnMut(&str) -> Option<String>,
+) -> Option<String> {
+    if !path_list_contains_with(path, install_dir, &mut lookup) {
         return None;
     }
     let expected = normalize_windows_path_entry(&install_dir.to_string_lossy());
-    let remaining: Vec<&str> = path_list
+    let remaining: Vec<&str> = path
+        .raw
         .split(';')
         .filter(|entry| {
             let trimmed = entry.trim();
-            !trimmed.is_empty()
-                && !normalize_windows_path_entry(trimmed).eq_ignore_ascii_case(&expected)
+            if trimmed.is_empty() {
+                return false;
+            }
+            let expanded = expand_windows_entry(trimmed, path.expandable, &mut lookup);
+            !normalize_windows_path_entry(&expanded).eq_ignore_ascii_case(&expected)
         })
         .collect();
     Some(remaining.join(";"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn inspect_windows_path_with(
+    system_path: Option<&WindowsPathValue>,
+    user_path: &WindowsPathValue,
+    install_path: &Path,
+    mut lookup: impl FnMut(&str) -> Option<String>,
+    mut has_executable: impl FnMut(&Path) -> bool,
+) -> Result<WindowsPathLookup, String> {
+    let install_dir = install_path
+        .parent()
+        .ok_or_else(|| "The CLI install directory is invalid.".to_string())?;
+    let exe_name = install_path
+        .file_name()
+        .ok_or_else(|| "The CLI install path is invalid.".to_string())?;
+    let on_path = path_list_contains_with(user_path, install_dir, &mut lookup)
+        || system_path.is_some_and(|sys| path_list_contains_with(sys, install_dir, &mut lookup));
+    if !on_path {
+        return Ok(WindowsPathLookup::NotOnPath);
+    }
+
+    let expected_dir = normalize_windows_path_entry(&install_dir.to_string_lossy());
+    for source in system_path.into_iter().chain(std::iter::once(user_path)) {
+        for entry in source.raw.split(';') {
+            let expanded = expand_windows_entry(entry, source.expandable, &mut lookup);
+            let normalized = normalize_windows_path_entry(&expanded);
+            if normalized.is_empty() {
+                continue;
+            }
+            if normalized.eq_ignore_ascii_case(&expected_dir) {
+                return Ok(WindowsPathLookup::Ready);
+            }
+            let candidate = Path::new(&normalized).join(exe_name);
+            if has_executable(&candidate) {
+                return Ok(WindowsPathLookup::ShadowedBy(candidate));
+            }
+        }
+    }
+    Ok(WindowsPathLookup::Ready)
 }
 
 #[cfg(target_os = "windows")]
 mod windows_cli {
     use std::path::Path;
 
-    use super::{append_to_path_list, path_list_contains, remove_from_path_list};
+    use super::{
+        WindowsPathLookup, WindowsPathValue, append_to_path_list_with, inspect_windows_path_with,
+        remove_from_path_list_with,
+    };
+
+    const SYSTEM_ENVIRONMENT_KEY: &str =
+        r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment";
+
+    fn is_not_found(hresult: i32) -> bool {
+        use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND};
+        use windows::core::HRESULT;
+
+        hresult == HRESULT::from_win32(ERROR_FILE_NOT_FOUND.0).0
+            || hresult == HRESULT::from_win32(ERROR_PATH_NOT_FOUND.0).0
+    }
+
+    fn lookup_env(name: &str) -> Option<String> {
+        std::env::vars()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value)
+    }
 
     // Treating an unreadable Path as empty would let the caller overwrite the user PATH
     // with only the install directory, so only a genuinely absent value reads as empty.
-    fn read_user_path(environment: &windows_registry::Key) -> Result<String, String> {
-        match environment.get_string("Path") {
-            Ok(path) => Ok(path),
-            Err(_) if environment.get_type("Path").is_err() => Ok(String::new()),
-            Err(error) => Err(format!("Could not read the user PATH: {error}")),
-        }
+    fn read_path_value(environment: &windows_registry::Key) -> Result<WindowsPathValue, String> {
+        let value = match environment.get_value("Path") {
+            Ok(value) => value,
+            Err(error) if is_not_found(error.code().0) => {
+                return Ok(WindowsPathValue {
+                    raw: String::new(),
+                    expandable: false,
+                });
+            }
+            Err(error) => return Err(format!("Could not read PATH: {error}")),
+        };
+        let expandable = value.ty() == windows_registry::Type::ExpandString;
+        let raw =
+            String::try_from(value).map_err(|error| format!("Could not read PATH: {error}"))?;
+        Ok(WindowsPathValue { raw, expandable })
     }
 
-    fn write_user_path(environment: &windows_registry::Key, updated: &str) -> Result<(), String> {
-        if environment.get_type("Path") == Ok(windows_registry::Type::ExpandString) {
+    fn write_user_path(
+        environment: &windows_registry::Key,
+        updated: &str,
+        expandable: bool,
+    ) -> Result<(), String> {
+        if expandable {
             environment
                 .set_expand_string("Path", updated)
                 .map_err(|error| format!("Could not update the user PATH: {error}"))
@@ -472,12 +807,26 @@ mod windows_cli {
         }
     }
 
-    pub(super) fn path_contains(install_dir: &Path) -> Result<bool, String> {
-        let environment = windows_registry::CURRENT_USER
-            .open("Environment")
-            .map_err(|error| format!("Could not read the user environment: {error}"))?;
-        let path = read_user_path(&environment)?;
-        Ok(path_list_contains(&path, install_dir))
+    pub(super) fn inspect_path(install_path: &Path) -> Result<WindowsPathLookup, String> {
+        let system_path = windows_registry::LOCAL_MACHINE
+            .open(SYSTEM_ENVIRONMENT_KEY)
+            .ok()
+            .and_then(|key| read_path_value(&key).ok());
+        let user_path = match windows_registry::CURRENT_USER.open("Environment") {
+            Ok(environment) => read_path_value(&environment)?,
+            Err(error) if is_not_found(error.code().0) => WindowsPathValue {
+                raw: String::new(),
+                expandable: false,
+            },
+            Err(error) => return Err(format!("Could not read the user environment: {error}")),
+        };
+        inspect_windows_path_with(
+            system_path.as_ref(),
+            &user_path,
+            install_path,
+            lookup_env,
+            |candidate| candidate.is_file(),
+        )
     }
 
     pub(super) fn add_to_user_path(install_path: &Path) -> Result<(), String> {
@@ -487,11 +836,11 @@ mod windows_cli {
         let environment = windows_registry::CURRENT_USER
             .create("Environment")
             .map_err(|error| format!("Could not open the user environment: {error}"))?;
-        let path = read_user_path(&environment)?;
-        let Some(updated) = append_to_path_list(&path, install_dir) else {
+        let path = read_path_value(&environment)?;
+        let Some(updated) = append_to_path_list_with(&path, install_dir, lookup_env) else {
             return Ok(());
         };
-        write_user_path(&environment, &updated)?;
+        write_user_path(&environment, &updated, path.expandable)?;
         notify_environment_changed();
         Ok(())
     }
@@ -500,19 +849,25 @@ mod windows_cli {
         let install_dir = install_path
             .parent()
             .ok_or_else(|| "The CLI install directory is invalid.".to_string())?;
-        let Ok(environment) = windows_registry::CURRENT_USER
+        let environment = match windows_registry::CURRENT_USER
             .options()
             .read()
             .write()
             .open("Environment")
-        else {
+        {
+            Ok(environment) => environment,
+            Err(error) if is_not_found(error.code().0) => return Ok(()),
+            Err(error) => {
+                return Err(format!(
+                    "Could not open the user environment for writing: {error}"
+                ));
+            }
+        };
+        let path = read_path_value(&environment)?;
+        let Some(updated) = remove_from_path_list_with(&path, install_dir, lookup_env) else {
             return Ok(());
         };
-        let path = read_user_path(&environment)?;
-        let Some(updated) = remove_from_path_list(&path, install_dir) else {
-            return Ok(());
-        };
-        write_user_path(&environment, &updated)?;
+        write_user_path(&environment, &updated, path.expandable)?;
         notify_environment_changed();
         Ok(())
     }
@@ -877,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn windows_cli_replaces_binary_and_manages_user_path_idempotently() {
+    fn windows_cli_verifies_ownership_expands_path_and_detects_shadowing() {
         let dir = tempfile::tempdir().unwrap();
         let bundled = dir.path().join("anarlog-cli.exe");
         std::fs::write(&bundled, b"cli-v1").unwrap();
@@ -885,19 +1240,21 @@ mod tests {
         assert!(install.ends_with(Path::new("Anarlog").join("bin").join("anarlog.exe")));
 
         assert_eq!(
-            classify_windows_with(&install, |_| Ok(false)).unwrap(),
-            CliState::Missing
+            classify_windows_with(&install, &bundled, |_| Ok(WindowsPathLookup::NotOnPath))
+                .unwrap(),
+            WindowsCliCheck::Missing
         );
         windows_copy_replace(&bundled, &install).unwrap();
         assert_eq!(std::fs::read(&install).unwrap(), b"cli-v1");
-        // Present binary without PATH entry stays Missing so Install repairs PATH.
+        // Present managed binary without PATH entry stays Missing so Install repairs PATH.
         assert_eq!(
-            classify_windows_with(&install, |_| Ok(false)).unwrap(),
-            CliState::Missing
+            classify_windows_with(&install, &bundled, |_| Ok(WindowsPathLookup::NotOnPath))
+                .unwrap(),
+            WindowsCliCheck::Missing
         );
         assert_eq!(
-            classify_windows_with(&install, |_| Ok(true)).unwrap(),
-            CliState::Installed
+            classify_windows_with(&install, &bundled, |_| Ok(WindowsPathLookup::Ready)).unwrap(),
+            WindowsCliCheck::Installed
         );
         assert!(
             windows_details(CliState::Installed, &install)
@@ -905,25 +1262,100 @@ mod tests {
                 .contains("new terminals")
         );
 
+        // Managed copy upgrades cleanly when bundled binary changes.
         std::fs::write(&bundled, b"cli-v2").unwrap();
         windows_copy_replace(&bundled, &install).unwrap();
         assert_eq!(std::fs::read(&install).unwrap(), b"cli-v2");
 
-        let bin_dir = Path::new(r"C:\Users\Jane\AppData\Local\Anarlog\bin");
-        assert!(path_list_contains(
-            r#"C:\Windows\System32;"c:\users\jane\appdata\local\anarlog\bin\""#,
-            bin_dir,
+        // Unrecognized user file at the install path is Conflict and never overwritten or removed.
+        std::fs::write(&install, b"user-self-built-cli").unwrap();
+        assert!(matches!(
+            classify_windows_with(&install, &bundled, |_| Ok(WindowsPathLookup::Ready)).unwrap(),
+            WindowsCliCheck::Conflict(_)
         ));
-        let added = append_to_path_list(r"C:\Windows\System32;", bin_dir).unwrap();
+        assert!(windows_copy_replace(&bundled, &install).is_err());
+        assert!(windows_uninstall_with(&install, &bundled, |_| Ok(())).is_err());
+        assert_eq!(std::fs::read(&install).unwrap(), b"user-self-built-cli");
+
+        // Legacy Anarlog install (no manifest, identical bytes to bundled CLI) is recognized.
+        let _ = std::fs::remove_file(windows_manifest_path(&install));
+        std::fs::write(&install, b"cli-v2").unwrap();
+        assert_eq!(
+            classify_windows_with(&install, &bundled, |_| Ok(WindowsPathLookup::Ready)).unwrap(),
+            WindowsCliCheck::Installed
+        );
+        windows_uninstall_with(&install, &bundled, |_| Ok(())).unwrap();
+        assert!(!install.exists());
+        // Missing binary still runs PATH cleanup (allowing retries after registry errors).
+        let mut cleaned_path = false;
+        windows_uninstall_with(&install, &bundled, |_| {
+            cleaned_path = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(cleaned_path);
+
+        // REG_EXPAND_SZ entries expand for comparison while preserving original unexpanded text.
+        let env_lookup = |name: &str| {
+            name.eq_ignore_ascii_case("LOCALAPPDATA")
+                .then(|| r"C:\Users\Jane\AppData\Local".to_owned())
+        };
+        let bin_dir = Path::new(r"C:\Users\Jane\AppData\Local\Anarlog\bin");
+        let expandable = WindowsPathValue {
+            raw: r"%SystemRoot%\System32;%LOCALAPPDATA%\Anarlog\bin".into(),
+            expandable: true,
+        };
+        assert!(path_list_contains_with(&expandable, bin_dir, env_lookup));
+        assert_eq!(
+            append_to_path_list_with(&expandable, bin_dir, env_lookup),
+            None
+        );
+        assert_eq!(
+            remove_from_path_list_with(&expandable, bin_dir, env_lookup).as_deref(),
+            Some(r"%SystemRoot%\System32")
+        );
+        // Plain REG_SZ does not expand %LOCALAPPDATA%.
+        let literal = WindowsPathValue {
+            raw: r"C:\Windows\System32;%LOCALAPPDATA%\Anarlog\bin".into(),
+            expandable: false,
+        };
+        assert!(!path_list_contains_with(&literal, bin_dir, env_lookup));
+        let added = append_to_path_list_with(
+            &WindowsPathValue {
+                raw: r"C:\Windows\System32;".into(),
+                expandable: false,
+            },
+            bin_dir,
+            env_lookup,
+        )
+        .unwrap();
         assert_eq!(
             added,
             r"C:\Windows\System32;C:\Users\Jane\AppData\Local\Anarlog\bin"
         );
-        assert_eq!(append_to_path_list(&added, bin_dir), None);
+
+        // An earlier PATH directory containing anarlog.exe shadows Anarlog's copy -> Conflict.
+        let install_exe = bin_dir.join("anarlog.exe");
+        let shadowed = WindowsPathValue {
+            raw: r"C:\CustomTools;%LOCALAPPDATA%\Anarlog\bin".into(),
+            expandable: true,
+        };
+        let lookup =
+            inspect_windows_path_with(None, &shadowed, &install_exe, env_lookup, |candidate| {
+                candidate == Path::new(r"C:\CustomTools").join("anarlog.exe")
+            })
+            .unwrap();
         assert_eq!(
-            remove_from_path_list(&added, bin_dir).as_deref(),
-            Some(r"C:\Windows\System32")
+            lookup,
+            WindowsPathLookup::ShadowedBy(Path::new(r"C:\CustomTools").join("anarlog.exe"))
         );
-        assert_eq!(remove_from_path_list(r"C:\Windows\System32", bin_dir), None);
+
+        windows_copy_replace(&bundled, &install).unwrap();
+        let conflict = classify_windows_with(&install, &bundled, |_| Ok(lookup.clone())).unwrap();
+        let WindowsCliCheck::Conflict(detail) = conflict else {
+            panic!("expected shadowing conflict, got {conflict:?}");
+        };
+        assert!(detail.contains("CustomTools"));
+        assert!(detail.contains(&install.display().to_string()));
     }
 }

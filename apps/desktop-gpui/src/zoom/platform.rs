@@ -318,14 +318,6 @@ fn wheel_pixels(event: PlatformInput, engine: Engine, content_size: Size<Pixels>
     PlatformInput::Scroll(event)
 }
 
-/// GPUI already multiplies every AccessKit node's bounds by `window.scale_factor()`, which
-/// `ZoomWindow` reports as `native_scale * zoom_factor`, so element bounds are already in
-/// physical window pixels and must not be scaled a second time at the root.
-#[cfg_attr(not(test), allow(dead_code))]
-fn zoom_tree(update: accesskit::TreeUpdate, _factor: f32) -> accesskit::TreeUpdate {
-    update
-}
-
 impl Platform for ZoomPlatform {
     fn open_window(
         &self,
@@ -357,6 +349,9 @@ impl Platform for ZoomPlatform {
             .ok()
             .map(|window| window.as_raw());
         let dialog_parent = Rc::new(crate::platform::os::register_dialog_parent(raw_handle));
+        if native.is_active() {
+            dialog_parent.focus();
+        }
         #[cfg(target_os = "windows")]
         let hwnd = native.get_raw_handle();
         #[cfg(target_os = "windows")]
@@ -581,11 +576,11 @@ impl Platform for ZoomPlatform {
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
         let resolved = crate::platform::os::resolve_dialog_directory(directory);
         let target_dir = resolved.as_deref().unwrap_or(directory);
+        let native = self.native.prompt_for_new_path(target_dir, suggested_name);
         #[cfg(target_os = "linux")]
         {
             let fallback_dir = resolved;
             let fallback_name = suggested_name.map(str::to_owned);
-            let native = self.native.prompt_for_new_path(target_dir, suggested_name);
             let (tx, rx) = oneshot::channel();
             self.native
                 .foreground_executor()
@@ -613,7 +608,7 @@ impl Platform for ZoomPlatform {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            self.native.prompt_for_new_path(target_dir, suggested_name)
+            native
         }
     }
 
@@ -1452,37 +1447,6 @@ mod tests {
             scroll(Engine::WebKit, trackpad, false),
             point(px(0.), px(-7.5))
         );
-    }
-
-    #[test]
-    fn zoomed_accesskit_bounds_are_scaled_once_not_double_scaled() {
-        let root = accesskit::NodeId(0);
-        let mut button = accesskit::Node::new(accesskit::Role::Button);
-        // GPUI computes bounds using `window.scale_factor()` = `native_scale * zoom_factor`,
-        // which already yields physical window pixels: e.g. zoomed (50, 25, 100, 50) at
-        // native_scale=2, zoom=2 -> (200, 100, 400, 200).
-        let expected = accesskit::Rect {
-            x0: 200.,
-            y0: 100.,
-            x1: 400.,
-            y1: 200.,
-        };
-        button.set_bounds(expected);
-        let update = zoom_tree(
-            accesskit::TreeUpdate {
-                nodes: vec![
-                    (root, accesskit::Node::new(accesskit::Role::Window)),
-                    (accesskit::NodeId(1), button),
-                ],
-                tree: Some(accesskit::Tree::new(root)),
-                tree_id: accesskit::TreeId::ROOT,
-                focus: root,
-            },
-            2.,
-        );
-        assert_eq!(update.nodes[0].1.transform(), None);
-        assert_eq!(update.nodes[1].1.bounds(), Some(expected));
-        assert_eq!(update.nodes[1].1.transform(), None);
     }
 
     #[test]

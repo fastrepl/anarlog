@@ -358,9 +358,13 @@ impl NativeEvents {
         };
         let sender = self.sender.clone();
         let (dictation, dictation_events) = crate::dictation::shortcut::channel();
-        let cancel_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let dictation_route = crate::dictation::shortcut::router_with_cancel_gate(
+        let portal_mode = crate::platform::shortcuts::uses_portal();
+        let armed_gate = portal_mode.then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let cancel_active =
+            portal_mode.then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let dictation_route = crate::dictation::shortcut::router_with_gates(
             dictation.clone(),
+            armed_gate.clone(),
             cancel_active.clone(),
         );
         let base = vec![Shortcut {
@@ -385,7 +389,8 @@ impl NativeEvents {
             Ok(shortcuts)
         });
         let shortcuts = match shortcuts {
-            Ok(shortcuts) => {
+            Ok(mut shortcuts) => {
+                let portal_outcomes = shortcuts.take_portal_outcomes();
                 // Dictation adds its own keys to the same registration and event handler.
                 let shortcuts = Rc::new(RefCell::new(shortcuts));
                 cx.set_global(crate::dictation::shortcut::NativeHotkeys {
@@ -393,6 +398,8 @@ impl NativeEvents {
                     base,
                     sender: dictation,
                     events: dictation_events,
+                    portal_outcomes,
+                    armed_gate,
                     cancel_active,
                 });
                 Some(shortcuts)

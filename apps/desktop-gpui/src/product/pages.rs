@@ -1748,7 +1748,14 @@ impl PreferencesView {
     pub(super) fn dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
-        let keys = super::dictation_shortcut::labels(&self.text("dictation_shortcut"));
+        let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
+            .and_then(|status| status.read(cx).assigned_shortcut.clone());
+        let keys = match assigned_shortcut.as_deref() {
+            Some(assigned) if !assigned.is_empty() => {
+                super::dictation_shortcut::portal_labels(assigned)
+            }
+            _ => super::dictation_shortcut::labels(&self.text("dictation_shortcut")),
+        };
         let chip = |label: String| {
             div()
                 .px(px(6.))
@@ -1949,6 +1956,7 @@ impl PreferencesView {
             Phase::Transcribing => "Transcribing…",
             Phase::Starting => "Starting microphone…",
             Phase::Idle if current.ready => "Ready to dictate",
+            Phase::Idle if current.error.is_some() => "Dictation shortcut unavailable",
             Phase::Idle => "Setting up dictation…",
         };
         let error = current.error.clone();

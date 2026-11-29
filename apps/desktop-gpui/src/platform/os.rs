@@ -153,7 +153,6 @@ mod dialog_parents {
     impl Registry {
         pub(super) fn push(&mut self, id: u64, token: Token) {
             self.windows.push((id, token));
-            self.active = Some(id);
         }
 
         pub(super) fn focus(&mut self, id: u64) {
@@ -165,7 +164,7 @@ mod dialog_parents {
         pub(super) fn remove(&mut self, id: u64) {
             self.windows.retain(|(existing, _)| *existing != id);
             if self.active == Some(id) {
-                self.active = self.windows.last().map(|(last, _)| *last);
+                self.active = None;
             }
         }
 
@@ -300,17 +299,32 @@ mod dialog_parents {
         use super::*;
 
         #[test]
-        fn dialog_parent_registry_tracks_active_window_and_falls_back_on_close() {
+        fn dialog_parent_registry_preserves_active_window_when_auxiliary_windows_register() {
             let mut registry = Registry::default();
-            let first = Token::Win32(NonZeroIsize::new(101).unwrap());
-            let second = Token::X11(NonZeroU32::new(202).unwrap());
-            registry.push(1, first);
-            registry.push(2, second);
-            assert_eq!(registry.active_token(), Some(second));
+            let main = Token::Win32(NonZeroIsize::new(101).unwrap());
+            let auxiliary = Token::X11(NonZeroU32::new(202).unwrap());
+            let note = Token::Win32(NonZeroIsize::new(303).unwrap());
+
+            // Fallback works before any activation event arrives.
+            registry.push(1, main);
+            assert_eq!(registry.active_token(), Some(main));
+
+            // Registering an unfocused auxiliary window must not replace the active parent.
             registry.focus(1);
-            assert_eq!(registry.active_token(), Some(first));
+            registry.push(2, auxiliary);
+            assert_eq!(registry.active_token(), Some(main));
+
+            // Focusing another window switches the parent, and closing it falls back.
+            registry.push(3, note);
+            assert_eq!(registry.active_token(), Some(main));
+            registry.focus(3);
+            assert_eq!(registry.active_token(), Some(note));
+            registry.remove(3);
+            assert_eq!(registry.active_token(), Some(auxiliary));
+            registry.focus(1);
+            assert_eq!(registry.active_token(), Some(main));
             registry.remove(1);
-            assert_eq!(registry.active_token(), Some(second));
+            assert_eq!(registry.active_token(), Some(auxiliary));
             registry.remove(2);
             assert_eq!(registry.active_token(), None);
         }

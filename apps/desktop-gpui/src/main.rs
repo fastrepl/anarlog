@@ -136,7 +136,7 @@ fn main() -> anyhow::Result<()> {
         cx.set_global(zoom);
         UiFonts::init(cx);
         use desktop_gpui::platform::system_settings::{Installed, NativeSettings};
-        match NativeSettings::current() {
+        match NativeSettings::for_profile(storage.channel, &storage.root) {
             Ok(native) => cx.set_global(Installed(std::sync::Arc::new(native))),
             Err(error) => tracing::warn!(%error, "native setting side effects are unavailable"),
         }

@@ -3,10 +3,15 @@
 //! The host installs [`NativeSettings`]; without it (tests, headless captures) nothing
 //! touches the system.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
+use anlg_desktop_identity::Channel;
 use desktop_runtime::{Result, ServiceError};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
@@ -102,6 +107,12 @@ impl NativeSettings {
             login_item: LoginItem::current()?,
         })
     }
+
+    pub fn for_profile(channel: Option<Channel>, profile: &Path) -> Result<Self> {
+        Ok(Self {
+            login_item: LoginItem::for_profile(channel, profile)?,
+        })
+    }
 }
 
 impl SystemSettings for NativeSettings {
@@ -128,9 +139,40 @@ pub struct LoginItem {
     pub directory: PathBuf,
 }
 
+const LOGIN_ITEM_PREFIX: &str = "Anarlog Native Preview";
+
+fn scoped_login_item_name(channel: Option<Channel>, profile: Option<&Path>) -> String {
+    if let Some(channel) = channel {
+        return format!("{LOGIN_ITEM_PREFIX} ({})", channel.name());
+    }
+    let Some(profile) = profile else {
+        return LOGIN_ITEM_PREFIX.into();
+    };
+    let canonical = std::fs::canonicalize(profile).unwrap_or_else(|_| profile.to_path_buf());
+    #[cfg(target_os = "windows")]
+    let canonical = strip_windows_verbatim_prefix(&canonical);
+    let digest = Sha256::digest(canonical.as_os_str().as_encoded_bytes());
+    let suffix: String = digest
+        .iter()
+        .take(6)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{LOGIN_ITEM_PREFIX} ({suffix})")
+}
+
 impl LoginItem {
     /// Relaunches this executable with the arguments it was started with (its profile).
     pub fn current() -> Result<Self> {
+        Self::build(crate::platform::package::channel(), None)
+    }
+
+    /// Relaunches this executable with an entry scoped to the resolved channel or profile path so
+    /// opening another profile never removes this profile's autostart registration.
+    pub fn for_profile(channel: Option<Channel>, profile: &Path) -> Result<Self> {
+        Self::build(channel, Some(profile))
+    }
+
+    fn build(channel: Option<Channel>, profile: Option<&Path>) -> Result<Self> {
         let program = std::env::current_exe()
             .and_then(|path| path.canonicalize())
             .map_err(failure)?;
@@ -151,7 +193,7 @@ impl LoginItem {
             }
         };
         Ok(Self {
-            name: "Anarlog Native Preview".into(),
+            name: scoped_login_item_name(channel, profile),
             program,
             args: std::env::args().skip(1).collect(),
             directory,
@@ -474,8 +516,6 @@ mod tests {
 
     #[test]
     fn windows_login_item_command_quotes_paths_and_strips_verbatim_prefix() {
-        use std::path::Path;
-
         assert_eq!(
             windows_command(
                 Path::new(r"\\?\C:\Program Files\Anarlog\Anarlog.exe"),
@@ -487,5 +527,25 @@ mod tests {
             strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\Anarlog.exe")),
             PathBuf::from(r"\\server\share\Anarlog.exe")
         );
+    }
+
+    #[test]
+    fn login_item_name_scopes_distinct_profiles_and_channels() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile_a = dir.path().join("profile-a");
+        let profile_b = dir.path().join("profile-b");
+        std::fs::create_dir_all(&profile_a).unwrap();
+        std::fs::create_dir_all(&profile_b).unwrap();
+
+        let name_a = scoped_login_item_name(None, Some(&profile_a));
+        let name_a_alias = scoped_login_item_name(None, Some(&profile_a.join(".")));
+        let name_b = scoped_login_item_name(None, Some(&profile_b));
+        let name_stable = scoped_login_item_name(Some(Channel::Stable), Some(&profile_a));
+        let name_staging = scoped_login_item_name(Some(Channel::Staging), Some(&profile_a));
+
+        assert_eq!(name_a, name_a_alias);
+        assert_ne!(name_a, name_b);
+        assert_ne!(name_a, name_stable);
+        assert_ne!(name_stable, name_staging);
     }
 }

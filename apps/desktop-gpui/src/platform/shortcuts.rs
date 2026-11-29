@@ -8,6 +8,7 @@ use std::{
 };
 
 use desktop_runtime::{Result, ServiceError};
+use futures::channel::mpsc::UnboundedReceiver;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState, hotkey::HotKey};
 
 static NATIVE_HANDLER_INSTALLED: AtomicBool = AtomicBool::new(false);
@@ -17,9 +18,47 @@ pub fn uses_portal() -> bool {
     cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
+/// A shortcut binding as reported by the Wayland GlobalShortcuts portal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BoundShortcut {
+    pub id: Arc<str>,
+    pub trigger_description: String,
+}
+
+/// Asynchronous lifecycle outcome from the Wayland GlobalShortcuts portal worker.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PortalBindingOutcome {
+    /// The portal approved request `request_id` and returned the active bound shortcuts.
+    Bound {
+        request_id: u64,
+        shortcuts: Vec<BoundShortcut>,
+    },
+    /// The user explicitly declined/cancelled the portal approval dialog.
+    Declined { request_id: u64, message: String },
+    /// Session creation, subscription, or binding failed or timed out; live state was invalidated.
+    Failed { request_id: u64, message: String },
+    /// The compositor updated the active session's shortcut triggers (`ShortcutsChanged`).
+    Changed { shortcuts: Vec<BoundShortcut> },
+    /// The compositor closed the active portal session; live state was invalidated.
+    SessionClosed,
+}
+
+/// Immediate outcome of submitting a shortcut replacement request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReplaceOutcome {
+    /// Bindings are already active (native backend, cleared portal bindings, or portal session
+    /// already confirmed with this exact set).
+    Applied {
+        confirmed: Option<Vec<BoundShortcut>>,
+    },
+    /// Request was queued on the Wayland portal; wait for [`PortalBindingOutcome`] for `request_id`.
+    Pending { request_id: u64 },
+    /// The user already declined this exact binding set; caller must not auto-reprompt.
+    Declined { message: String },
+}
+
 /// Translates a `global_hotkey::hotkey::HotKey` into XDG GlobalShortcuts portal trigger syntax
 /// (matching `plugins/shortcut/src/global/trigger.rs`).
-#[cfg(any(target_os = "linux", test))]
 pub fn portal_trigger(key: HotKey) -> Result<String> {
     use global_hotkey::hotkey::Modifiers;
 
@@ -162,6 +201,33 @@ impl NativeShortcuts {
             }),
         })
     }
+
+    /// Replaces the active shortcut bindings. On Wayland, `force` retries even if the same
+    /// binding set was previously declined or already bound.
+    pub fn replace_with_outcome(
+        &mut self,
+        bindings: &[Shortcut],
+        force: bool,
+    ) -> Result<ReplaceOutcome> {
+        match &mut self.backend {
+            Backend::HotKey(backend) => {
+                let _ = force;
+                backend.replace(bindings)?;
+                Ok(ReplaceOutcome::Applied { confirmed: None })
+            }
+            #[cfg(target_os = "linux")]
+            Backend::Portal(backend) => backend.replace(bindings, force),
+        }
+    }
+
+    /// Takes the asynchronous portal outcome stream when backed by the Wayland portal.
+    pub fn take_portal_outcomes(&mut self) -> Option<UnboundedReceiver<PortalBindingOutcome>> {
+        match &mut self.backend {
+            Backend::HotKey(_) => None,
+            #[cfg(target_os = "linux")]
+            Backend::Portal(backend) => backend.take_outcomes(),
+        }
+    }
 }
 
 fn native_error(error: impl std::fmt::Display) -> ServiceError {
@@ -238,54 +304,141 @@ impl Drop for HotKeyBackend {
 
 impl ShortcutAdapter for NativeShortcuts {
     fn replace(&mut self, bindings: &[Shortcut]) -> Result<()> {
-        match &mut self.backend {
-            Backend::HotKey(backend) => backend.replace(bindings),
-            #[cfg(target_os = "linux")]
-            Backend::Portal(backend) => backend.replace(bindings),
-        }
+        self.replace_with_outcome(bindings, false).map(|_| ())
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
 mod portal {
     use std::{
         collections::HashSet,
         future::Future,
+        pin::Pin,
         str::FromStr,
         sync::{Arc, Condvar, Mutex},
         thread::JoinHandle,
         time::Duration,
     };
 
-    use ashpd::desktop::global_shortcuts::{GlobalShortcuts, NewShortcut};
     use desktop_runtime::{Result, ServiceError};
     use futures::{
-        FutureExt, StreamExt,
+        FutureExt, Stream, StreamExt,
         channel::{mpsc, oneshot},
         pin_mut, select_biased,
     };
     use global_hotkey::hotkey::HotKey;
 
-    use super::{Shortcut, native_error, portal_trigger};
+    use super::{
+        BoundShortcut, PortalBindingOutcome, ReplaceOutcome, Shortcut, native_error, portal_trigger,
+    };
 
-    const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(3);
-    const BIND_TIMEOUT: Duration = Duration::from_secs(45);
+    pub(super) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+    pub(super) type BoxStream<'a, T> = Pin<Box<dyn Stream<Item = T> + 'a>>;
+
+    #[derive(Clone, Copy)]
+    pub(super) struct PortalTimeouts {
+        pub(super) handshake: Duration,
+        pub(super) bind: Duration,
+        pub(super) close: Duration,
+    }
+
+    impl PortalTimeouts {
+        #[cfg(target_os = "linux")]
+        pub(super) const DEFAULT: Self = Self {
+            handshake: Duration::from_secs(3),
+            bind: Duration::from_secs(45),
+            close: Duration::from_secs(2),
+        };
+    }
 
     #[derive(Clone, Debug, PartialEq, Eq)]
-    struct PortalBinding {
-        id: Arc<str>,
-        description: &'static str,
-        trigger: String,
+    pub(super) struct PortalBinding {
+        pub(super) id: Arc<str>,
+        pub(super) description: &'static str,
+        pub(super) trigger: String,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(super) enum PortalSignal {
+        Activated {
+            session_path: String,
+            shortcut_id: Arc<str>,
+        },
+        Deactivated {
+            session_path: String,
+            shortcut_id: Arc<str>,
+        },
+        ShortcutsChanged {
+            session_path: String,
+            shortcuts: Vec<BoundShortcut>,
+        },
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(super) enum BindError {
+        Declined(String),
+        Failed(String),
+    }
+
+    pub(super) trait PortalSession {
+        fn path(&self) -> &str;
+        fn receive_closed(
+            &self,
+        ) -> BoxFuture<'_, std::result::Result<BoxStream<'static, ()>, String>>;
+        fn close(self) -> BoxFuture<'static, ()>;
+    }
+
+    pub(super) trait PortalClient: Sized {
+        type Session: PortalSession;
+
+        fn receive_signals(
+            &self,
+        ) -> BoxFuture<'_, std::result::Result<BoxStream<'static, PortalSignal>, String>>;
+        fn create_session(&self) -> BoxFuture<'_, std::result::Result<Self::Session, String>>;
+        fn bind_shortcuts<'a>(
+            &'a self,
+            session: &'a Self::Session,
+            bindings: &'a [PortalBinding],
+        ) -> BoxFuture<'a, std::result::Result<Vec<BoundShortcut>, BindError>>;
+    }
+
+    struct ReplaceRequest {
+        request_id: u64,
+        desired: Vec<PortalBinding>,
     }
 
     enum Command {
-        Replace(Vec<PortalBinding>),
+        Replace(ReplaceRequest),
         Shutdown,
+    }
+
+    struct LiveBindings {
+        bindings: Vec<PortalBinding>,
+        confirmed: Vec<BoundShortcut>,
+    }
+
+    struct PendingRequest {
+        request_id: u64,
+        bindings: Vec<PortalBinding>,
+    }
+
+    struct DeclinedRequest {
+        bindings: Vec<PortalBinding>,
+        message: String,
+    }
+
+    #[derive(Default)]
+    struct PortalState {
+        next_request_id: u64,
+        live: Option<LiveBindings>,
+        pending: Option<PendingRequest>,
+        declined: Option<DeclinedRequest>,
     }
 
     pub(super) struct PortalBackend {
         sender: mpsc::UnboundedSender<Command>,
-        bound: Vec<PortalBinding>,
+        state: Arc<Mutex<PortalState>>,
+        outcomes: Option<mpsc::UnboundedReceiver<PortalBindingOutcome>>,
         worker: Option<JoinHandle<()>>,
     }
 
@@ -293,6 +446,7 @@ mod portal {
         match id {
             "record" => "Start or stop Anarlog recording",
             "dictation" => "Dictate with Anarlog",
+            id if id.starts_with("dictation-trigger-") => "Dictate with Anarlog",
             "dictation-cancel" | "dictation-cancel-modified" => "Cancel Anarlog dictation",
             _ => "Anarlog global shortcut",
         }
@@ -335,19 +489,48 @@ mod portal {
     }
 
     impl PortalBackend {
+        #[cfg(target_os = "linux")]
         pub(super) fn new(notify: impl Fn(Arc<str>, bool) + Send + Sync + 'static) -> Result<Self> {
+            Self::with_client(
+                || Box::pin(ashpd_client::connect()),
+                PortalTimeouts::DEFAULT,
+                notify,
+            )
+        }
+
+        pub(super) fn with_client<C, F>(
+            connect: F,
+            timeouts: PortalTimeouts,
+            notify: impl Fn(Arc<str>, bool) + Send + Sync + 'static,
+        ) -> Result<Self>
+        where
+            C: PortalClient + 'static,
+            F: FnOnce() -> BoxFuture<'static, Result<C>> + Send + 'static,
+        {
             let (sender, receiver) = mpsc::unbounded();
+            let (outcome_tx, outcome_rx) = mpsc::unbounded();
             let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<()>>(1);
+            let state = Arc::new(Mutex::new(PortalState::default()));
+            let worker_state = state.clone();
             let worker = std::thread::Builder::new()
                 .name("wayland-global-shortcuts".into())
                 .spawn(move || {
-                    futures::executor::block_on(run_worker(receiver, ready_tx, Arc::new(notify)));
+                    futures::executor::block_on(run_worker(
+                        connect,
+                        timeouts,
+                        receiver,
+                        ready_tx,
+                        worker_state,
+                        outcome_tx,
+                        Arc::new(notify),
+                    ));
                 })
                 .map_err(native_error)?;
             match ready_rx.recv() {
                 Ok(Ok(())) => Ok(Self {
                     sender,
-                    bound: Vec::new(),
+                    state,
+                    outcomes: Some(outcome_rx),
                     worker: Some(worker),
                 }),
                 Ok(Err(error)) => {
@@ -363,7 +546,17 @@ mod portal {
             }
         }
 
-        pub(super) fn replace(&mut self, bindings: &[Shortcut]) -> Result<()> {
+        pub(super) fn take_outcomes(
+            &mut self,
+        ) -> Option<mpsc::UnboundedReceiver<PortalBindingOutcome>> {
+            self.outcomes.take()
+        }
+
+        pub(super) fn replace(
+            &mut self,
+            bindings: &[Shortcut],
+            force: bool,
+        ) -> Result<ReplaceOutcome> {
             let mut seen_hotkeys = HashSet::new();
             let mut desired = Vec::with_capacity(bindings.len());
             for binding in bindings {
@@ -380,16 +573,71 @@ mod portal {
                     trigger,
                 });
             }
-            if desired == self.bound {
-                return Ok(());
+
+            let request_id = {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if !force {
+                    if let Some(pending) = &state.pending
+                        && pending.bindings == desired
+                    {
+                        return Ok(ReplaceOutcome::Pending {
+                            request_id: pending.request_id,
+                        });
+                    }
+                    if state.pending.is_none() {
+                        if desired.is_empty() && state.live.is_none() {
+                            state.declined = None;
+                            return Ok(ReplaceOutcome::Applied {
+                                confirmed: Some(Vec::new()),
+                            });
+                        }
+                        if let Some(live) = &state.live
+                            && live.bindings == desired
+                        {
+                            return Ok(ReplaceOutcome::Applied {
+                                confirmed: Some(live.confirmed.clone()),
+                            });
+                        }
+                        if let Some(declined) = &state.declined
+                            && declined.bindings == desired
+                        {
+                            return Ok(ReplaceOutcome::Declined {
+                                message: declined.message.clone(),
+                            });
+                        }
+                    }
+                }
+                state.next_request_id += 1;
+                let request_id = state.next_request_id;
+                state.pending = Some(PendingRequest {
+                    request_id,
+                    bindings: desired.clone(),
+                });
+                state.declined = None;
+                request_id
+            };
+
+            if self
+                .sender
+                .unbounded_send(Command::Replace(ReplaceRequest {
+                    request_id,
+                    desired,
+                }))
+                .is_err()
+            {
+                let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                if state
+                    .pending
+                    .as_ref()
+                    .is_some_and(|pending| pending.request_id == request_id)
+                {
+                    state.pending = None;
+                }
+                return Err(ServiceError::Failed(
+                    "Wayland Global Shortcuts portal worker stopped".into(),
+                ));
             }
-            self.sender
-                .unbounded_send(Command::Replace(desired.clone()))
-                .map_err(|_| {
-                    ServiceError::Failed("Wayland Global Shortcuts portal worker stopped".into())
-                })?;
-            self.bound = desired;
-            Ok(())
+            Ok(ReplaceOutcome::Pending { request_id })
         }
     }
 
@@ -411,20 +659,235 @@ mod portal {
         }
     }
 
-    async fn run_worker(
+    async fn close_bounded<S: PortalSession>(session: S, timeout: Duration) {
+        if with_timeout(timeout, session.close()).await.is_none() {
+            tracing::warn!("Wayland global shortcuts session close timed out");
+        }
+    }
+
+    async fn next_signal(
+        signals: &mut Option<BoxStream<'static, PortalSignal>>,
+    ) -> Option<PortalSignal> {
+        match signals {
+            Some(stream) => stream.next().await,
+            None => futures::future::pending().await,
+        }
+    }
+
+    async fn next_closed(closed: &mut Option<BoxStream<'static, ()>>) {
+        match closed {
+            Some(stream) => {
+                let _ = stream.next().await;
+            }
+            None => futures::future::pending::<()>().await,
+        }
+    }
+
+    fn handle_signal(
+        signal: PortalSignal,
+        active_path: Option<&str>,
+        down: &mut HashSet<Arc<str>>,
+        notify: &Arc<dyn Fn(Arc<str>, bool) + Send + Sync>,
+        state: &Arc<Mutex<PortalState>>,
+        outcomes: &mpsc::UnboundedSender<PortalBindingOutcome>,
+    ) {
+        match signal {
+            PortalSignal::Activated {
+                session_path,
+                shortcut_id,
+            } => {
+                if active_path != Some(session_path.as_str()) {
+                    return;
+                }
+                down.insert(shortcut_id.clone());
+                notify(shortcut_id, true);
+            }
+            PortalSignal::Deactivated {
+                session_path,
+                shortcut_id,
+            } => {
+                if active_path != Some(session_path.as_str()) {
+                    return;
+                }
+                down.remove(&shortcut_id);
+                notify(shortcut_id, false);
+            }
+            PortalSignal::ShortcutsChanged {
+                session_path,
+                shortcuts,
+            } => {
+                if active_path != Some(session_path.as_str()) {
+                    return;
+                }
+                if let Ok(mut guard) = state.lock()
+                    && let Some(live) = &mut guard.live
+                {
+                    live.confirmed = shortcuts.clone();
+                }
+                let _ = outcomes.unbounded_send(PortalBindingOutcome::Changed { shortcuts });
+            }
+        }
+    }
+
+    async fn handle_active_loss<S: PortalSession>(
+        active_session: &mut Option<S>,
+        active_closed: &mut Option<BoxStream<'static, ()>>,
+        down: &mut HashSet<Arc<str>>,
+        notify: &Arc<dyn Fn(Arc<str>, bool) + Send + Sync>,
+        state: &Arc<Mutex<PortalState>>,
+        outcomes: &mpsc::UnboundedSender<PortalBindingOutcome>,
+        close_timeout: Duration,
+    ) {
+        *active_closed = None;
+        let old = active_session.take();
+        release_all(down, notify);
+        if let Some(session) = old {
+            close_bounded(session, close_timeout).await;
+        }
+        let had_live = state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live
+            .take()
+            .is_some();
+        if had_live {
+            let _ = outcomes.unbounded_send(PortalBindingOutcome::SessionClosed);
+        }
+    }
+
+    enum WaitResult<T> {
+        Ready(T),
+        TimedOut,
+        Superseded(ReplaceRequest),
+        Shutdown,
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn await_while_serving<S, T>(
+        future: impl Future<Output = T>,
+        timeout: Duration,
+        close_timeout: Duration,
+        commands: &mut futures::stream::Fuse<mpsc::UnboundedReceiver<Command>>,
+        signals: &mut Option<BoxStream<'static, PortalSignal>>,
+        active_session: &mut Option<S>,
+        active_closed: &mut Option<BoxStream<'static, ()>>,
+        down: &mut HashSet<Arc<str>>,
+        notify: &Arc<dyn Fn(Arc<str>, bool) + Send + Sync>,
+        state: &Arc<Mutex<PortalState>>,
+        outcomes: &mpsc::UnboundedSender<PortalBindingOutcome>,
+    ) -> WaitResult<T>
+    where
+        S: PortalSession,
+    {
+        enum PollEvent<T> {
+            Command(Option<Command>),
+            Work(Option<T>),
+            Signal(Option<PortalSignal>),
+            ActiveClosed,
+        }
+
+        let work = with_timeout(timeout, future).fuse();
+        pin_mut!(work);
+        loop {
+            let event = {
+                let signal = next_signal(signals).fuse();
+                let closed = next_closed(active_closed).fuse();
+                pin_mut!(signal, closed);
+                select_biased! {
+                    cmd = commands.next() => PollEvent::Command(cmd),
+                    result = work => PollEvent::Work(result),
+                    sig = signal => PollEvent::Signal(sig),
+                    _ = closed => PollEvent::ActiveClosed,
+                }
+            };
+            match event {
+                PollEvent::Command(Some(Command::Replace(next))) => {
+                    return WaitResult::Superseded(next);
+                }
+                PollEvent::Command(Some(Command::Shutdown) | None) => {
+                    return WaitResult::Shutdown;
+                }
+                PollEvent::Work(Some(value)) => return WaitResult::Ready(value),
+                PollEvent::Work(None) => return WaitResult::TimedOut,
+                PollEvent::Signal(Some(sig)) => {
+                    handle_signal(
+                        sig,
+                        active_session.as_ref().map(PortalSession::path),
+                        down,
+                        notify,
+                        state,
+                        outcomes,
+                    );
+                }
+                PollEvent::Signal(None) => {
+                    *signals = None;
+                    handle_active_loss(
+                        active_session,
+                        active_closed,
+                        down,
+                        notify,
+                        state,
+                        outcomes,
+                        close_timeout,
+                    )
+                    .await;
+                }
+                PollEvent::ActiveClosed => {
+                    tracing::info!("Wayland global shortcuts portal session closed");
+                    handle_active_loss(
+                        active_session,
+                        active_closed,
+                        down,
+                        notify,
+                        state,
+                        outcomes,
+                        close_timeout,
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+
+    fn finish_failed(
+        state: &Arc<Mutex<PortalState>>,
+        outcomes: &mpsc::UnboundedSender<PortalBindingOutcome>,
+        request_id: u64,
+        message: String,
+    ) {
+        {
+            let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+            if guard
+                .pending
+                .as_ref()
+                .is_some_and(|pending| pending.request_id == request_id)
+            {
+                guard.pending = None;
+            }
+            guard.declined = None;
+        }
+        let _ = outcomes.unbounded_send(PortalBindingOutcome::Failed {
+            request_id,
+            message,
+        });
+    }
+
+    async fn run_worker<C, F>(
+        connect: F,
+        timeouts: PortalTimeouts,
         commands: mpsc::UnboundedReceiver<Command>,
         ready: std::sync::mpsc::SyncSender<Result<()>>,
+        state: Arc<Mutex<PortalState>>,
+        outcomes: mpsc::UnboundedSender<PortalBindingOutcome>,
         notify: Arc<dyn Fn(Arc<str>, bool) + Send + Sync>,
-    ) {
-        let portal = match with_timeout(HANDSHAKE_TIMEOUT, GlobalShortcuts::new()).await {
+    ) where
+        C: PortalClient,
+        F: FnOnce() -> BoxFuture<'static, Result<C>>,
+    {
+        let portal = match with_timeout(timeouts.handshake, connect()).await {
             Some(Ok(portal)) => portal,
             Some(Err(error)) => {
-                let _ = ready.send(Err(ServiceError::Unsupported(
-                    format!(
-                        "This Wayland desktop does not provide the Global Shortcuts portal: {error}"
-                    )
-                    .into(),
-                )));
+                let _ = ready.send(Err(error));
                 return;
             }
             None => {
@@ -434,162 +897,549 @@ mod portal {
                 return;
             }
         };
+        let initial_signals = match with_timeout(timeouts.handshake, portal.receive_signals()).await
+        {
+            Some(Ok(stream)) => stream,
+            Some(Err(error)) => {
+                let _ = ready.send(Err(ServiceError::Unsupported(
+                    format!("Could not subscribe to Wayland Global Shortcuts signals: {error}")
+                        .into(),
+                )));
+                return;
+            }
+            None => {
+                let _ = ready.send(Err(ServiceError::Unsupported(
+                    "Timed out subscribing to Wayland Global Shortcuts signals".into(),
+                )));
+                return;
+            }
+        };
         let _ = ready.send(Ok(()));
 
         let mut commands = commands.fuse();
-        let mut pending: Option<Vec<PortalBinding>> = None;
+        let mut signals: Option<BoxStream<'static, PortalSignal>> = Some(initial_signals);
+        let mut active_session: Option<C::Session> = None;
+        let mut active_closed: Option<BoxStream<'static, ()>> = None;
         let mut down = HashSet::<Arc<str>>::new();
+        let mut pending_cmd: Option<ReplaceRequest> = None;
+
+        enum IdleEvent {
+            Command(Option<Command>),
+            Signal(Option<PortalSignal>),
+            ActiveClosed,
+        }
 
         loop {
-            let desired = match pending.take() {
-                Some(desired) => desired,
-                None => match commands.next().await {
-                    Some(Command::Replace(desired)) => desired,
-                    Some(Command::Shutdown) | None => break,
-                },
+            let req = match pending_cmd.take() {
+                Some(req) => req,
+                None => {
+                    let event = {
+                        let signal = next_signal(&mut signals).fuse();
+                        let closed = next_closed(&mut active_closed).fuse();
+                        pin_mut!(signal, closed);
+                        select_biased! {
+                            cmd = commands.next() => IdleEvent::Command(cmd),
+                            sig = signal => IdleEvent::Signal(sig),
+                            _ = closed => IdleEvent::ActiveClosed,
+                        }
+                    };
+                    match event {
+                        IdleEvent::Command(Some(Command::Replace(req))) => req,
+                        IdleEvent::Command(Some(Command::Shutdown) | None) => break,
+                        IdleEvent::Signal(Some(sig)) => {
+                            handle_signal(
+                                sig,
+                                active_session.as_ref().map(PortalSession::path),
+                                &mut down,
+                                &notify,
+                                &state,
+                                &outcomes,
+                            );
+                            continue;
+                        }
+                        IdleEvent::Signal(None) => {
+                            signals = None;
+                            handle_active_loss(
+                                &mut active_session,
+                                &mut active_closed,
+                                &mut down,
+                                &notify,
+                                &state,
+                                &outcomes,
+                                timeouts.close,
+                            )
+                            .await;
+                            continue;
+                        }
+                        IdleEvent::ActiveClosed => {
+                            tracing::info!("Wayland global shortcuts portal session closed");
+                            handle_active_loss(
+                                &mut active_session,
+                                &mut active_closed,
+                                &mut down,
+                                &notify,
+                                &state,
+                                &outcomes,
+                                timeouts.close,
+                            )
+                            .await;
+                            continue;
+                        }
+                    }
+                }
             };
-            release_all(&mut down, &notify);
-            if desired.is_empty() {
+
+            if req.desired.is_empty() {
+                active_closed = None;
+                let old = active_session.take();
+                release_all(&mut down, &notify);
+                if let Some(session) = old {
+                    close_bounded(session, timeouts.close).await;
+                }
+                {
+                    let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.live = None;
+                    if guard
+                        .pending
+                        .as_ref()
+                        .is_some_and(|pending| pending.request_id == req.request_id)
+                    {
+                        guard.pending = None;
+                    }
+                    guard.declined = None;
+                }
+                let _ = outcomes.unbounded_send(PortalBindingOutcome::Bound {
+                    request_id: req.request_id,
+                    shortcuts: Vec::new(),
+                });
                 continue;
             }
 
-            let session = match with_timeout(HANDSHAKE_TIMEOUT, portal.create_session()).await {
-                Some(Ok(session)) => session,
-                Some(Err(error)) => {
-                    tracing::warn!(%error, "Wayland global shortcuts session creation failed");
-                    continue;
+            if signals.is_none() {
+                match await_while_serving(
+                    portal.receive_signals(),
+                    timeouts.handshake,
+                    timeouts.close,
+                    &mut commands,
+                    &mut signals,
+                    &mut active_session,
+                    &mut active_closed,
+                    &mut down,
+                    &notify,
+                    &state,
+                    &outcomes,
+                )
+                .await
+                {
+                    WaitResult::Ready(Ok(stream)) => signals = Some(stream),
+                    WaitResult::Ready(Err(error)) => {
+                        tracing::warn!(%error, "Wayland global shortcuts signal subscription failed");
+                        finish_failed(
+                            &state,
+                            &outcomes,
+                            req.request_id,
+                            format!("Could not listen for global shortcuts: {error}"),
+                        );
+                        continue;
+                    }
+                    WaitResult::TimedOut => {
+                        tracing::warn!("Wayland global shortcuts signal subscription timed out");
+                        finish_failed(
+                            &state,
+                            &outcomes,
+                            req.request_id,
+                            "Timed out subscribing to desktop global shortcut events.".into(),
+                        );
+                        continue;
+                    }
+                    WaitResult::Superseded(next) => {
+                        pending_cmd = Some(next);
+                        continue;
+                    }
+                    WaitResult::Shutdown => break,
                 }
-                None => {
-                    tracing::warn!("Wayland global shortcuts session creation timed out");
-                    continue;
-                }
-            };
-            let session_path: String = match serde_json::to_value(&session)
-                .and_then(serde_json::from_value::<String>)
-            {
-                Ok(path) => path,
-                Err(error) => {
-                    tracing::warn!(%error, "Could not inspect Wayland global shortcuts session path");
-                    let _ = session.close().await;
-                    continue;
-                }
-            };
-
-            let (activated, deactivated, closed) = match (
-                portal.receive_activated().await,
-                portal.receive_deactivated().await,
-                session.receive_closed().await,
-            ) {
-                (Ok(activated), Ok(deactivated), Ok(closed)) => (activated, deactivated, closed),
-                (a, d, c) => {
-                    tracing::warn!(
-                        activated_ok = a.is_ok(),
-                        deactivated_ok = d.is_ok(),
-                        closed_ok = c.is_ok(),
-                        "Could not subscribe to Wayland global shortcuts portal signals"
-                    );
-                    let _ = session.close().await;
-                    continue;
-                }
-            };
-
-            let shortcuts: Vec<NewShortcut> = desired
-                .iter()
-                .map(|binding| {
-                    NewShortcut::new(binding.id.as_ref(), binding.description)
-                        .preferred_trigger(binding.trigger.as_str())
-                })
-                .collect();
-
-            // Wait for bind_shortcuts while still accepting a newer Replace or Shutdown command so
-            // startup/settings updates supersede an in-flight portal prompt immediately.
-            enum BindOutcome {
-                Bound(Option<std::result::Result<(), ashpd::Error>>),
-                Command(Option<Command>),
             }
-            let outcome = {
-                let bind = with_timeout(BIND_TIMEOUT, async {
-                    portal
-                        .bind_shortcuts(&session, &shortcuts, None)
-                        .await?
-                        .response()
-                        .map(|_| ())
-                })
-                .fuse();
-                pin_mut!(bind);
-                select_biased! {
-                    cmd = commands.next() => BindOutcome::Command(cmd),
-                    result = bind => BindOutcome::Bound(result),
-                }
-            };
-            match outcome {
-                BindOutcome::Command(Some(Command::Replace(next))) => {
-                    let _ = session.close().await;
-                    pending = Some(next);
+
+            let new_session = match await_while_serving(
+                portal.create_session(),
+                timeouts.handshake,
+                timeouts.close,
+                &mut commands,
+                &mut signals,
+                &mut active_session,
+                &mut active_closed,
+                &mut down,
+                &notify,
+                &state,
+                &outcomes,
+            )
+            .await
+            {
+                WaitResult::Ready(Ok(session)) => session,
+                WaitResult::Ready(Err(error)) => {
+                    tracing::warn!(%error, "Wayland global shortcuts session creation failed");
+                    finish_failed(
+                        &state,
+                        &outcomes,
+                        req.request_id,
+                        format!("Could not create desktop shortcut session: {error}"),
+                    );
                     continue;
                 }
-                BindOutcome::Command(Some(Command::Shutdown) | None) => {
-                    let _ = session.close().await;
+                WaitResult::TimedOut => {
+                    tracing::warn!("Wayland global shortcuts session creation timed out");
+                    finish_failed(
+                        &state,
+                        &outcomes,
+                        req.request_id,
+                        "Timed out creating a desktop global shortcut session.".into(),
+                    );
+                    continue;
+                }
+                WaitResult::Superseded(next) => {
+                    pending_cmd = Some(next);
+                    continue;
+                }
+                WaitResult::Shutdown => break,
+            };
+
+            let new_closed = match await_while_serving(
+                new_session.receive_closed(),
+                timeouts.handshake,
+                timeouts.close,
+                &mut commands,
+                &mut signals,
+                &mut active_session,
+                &mut active_closed,
+                &mut down,
+                &notify,
+                &state,
+                &outcomes,
+            )
+            .await
+            {
+                WaitResult::Ready(Ok(closed)) => closed,
+                WaitResult::Ready(Err(error)) => {
+                    tracing::warn!(%error, "Could not watch Wayland global shortcuts session close");
+                    close_bounded(new_session, timeouts.close).await;
+                    finish_failed(
+                        &state,
+                        &outcomes,
+                        req.request_id,
+                        format!("Could not watch desktop shortcut session: {error}"),
+                    );
+                    continue;
+                }
+                WaitResult::TimedOut => {
+                    tracing::warn!("Timed out watching Wayland global shortcuts session close");
+                    close_bounded(new_session, timeouts.close).await;
+                    finish_failed(
+                        &state,
+                        &outcomes,
+                        req.request_id,
+                        "Timed out subscribing to desktop shortcut session closure.".into(),
+                    );
+                    continue;
+                }
+                WaitResult::Superseded(next) => {
+                    close_bounded(new_session, timeouts.close).await;
+                    pending_cmd = Some(next);
+                    continue;
+                }
+                WaitResult::Shutdown => {
+                    close_bounded(new_session, timeouts.close).await;
                     break;
                 }
-                BindOutcome::Bound(Some(Ok(()))) => {}
-                BindOutcome::Bound(Some(Err(error))) => {
-                    tracing::warn!(%error, "Wayland global shortcuts bind failed");
-                    let _ = session.close().await;
-                    continue;
+            };
+
+            // Keep any previously bound session live while waiting for desktop approval so
+            // existing shortcuts (such as `record`) stay usable during the prompt.
+            let bind_outcome = await_while_serving(
+                portal.bind_shortcuts(&new_session, &req.desired),
+                timeouts.bind,
+                timeouts.close,
+                &mut commands,
+                &mut signals,
+                &mut active_session,
+                &mut active_closed,
+                &mut down,
+                &notify,
+                &state,
+                &outcomes,
+            )
+            .await;
+
+            match bind_outcome {
+                WaitResult::Ready(Ok(confirmed)) => {
+                    release_all(&mut down, &notify);
+                    let old_session = active_session.replace(new_session);
+                    active_closed = Some(new_closed);
+                    {
+                        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.live = Some(LiveBindings {
+                            bindings: req.desired,
+                            confirmed: confirmed.clone(),
+                        });
+                        if guard
+                            .pending
+                            .as_ref()
+                            .is_some_and(|pending| pending.request_id == req.request_id)
+                        {
+                            guard.pending = None;
+                        }
+                        guard.declined = None;
+                    }
+                    let _ = outcomes.unbounded_send(PortalBindingOutcome::Bound {
+                        request_id: req.request_id,
+                        shortcuts: confirmed,
+                    });
+                    if let Some(old_session) = old_session {
+                        close_bounded(old_session, timeouts.close).await;
+                    }
                 }
-                BindOutcome::Bound(None) => {
+                WaitResult::Ready(Err(BindError::Declined(message))) => {
+                    tracing::info!("Wayland global shortcuts prompt was declined");
+                    close_bounded(new_session, timeouts.close).await;
+                    {
+                        let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
+                        if guard
+                            .pending
+                            .as_ref()
+                            .is_some_and(|pending| pending.request_id == req.request_id)
+                        {
+                            guard.pending = None;
+                            guard.declined = Some(DeclinedRequest {
+                                bindings: req.desired,
+                                message: message.clone(),
+                            });
+                        }
+                    }
+                    let _ = outcomes.unbounded_send(PortalBindingOutcome::Declined {
+                        request_id: req.request_id,
+                        message,
+                    });
+                }
+                WaitResult::Ready(Err(BindError::Failed(message))) => {
+                    tracing::warn!(%message, "Wayland global shortcuts bind failed");
+                    close_bounded(new_session, timeouts.close).await;
+                    finish_failed(&state, &outcomes, req.request_id, message);
+                }
+                WaitResult::TimedOut => {
                     tracing::warn!(
                         "Wayland global shortcuts bind timed out waiting for desktop approval"
                     );
-                    let _ = session.close().await;
-                    continue;
+                    close_bounded(new_session, timeouts.close).await;
+                    finish_failed(
+                        &state,
+                        &outcomes,
+                        req.request_id,
+                        "Shortcut setup timed out. Retry setup and approve your desktop's shortcut prompt.".into(),
+                    );
+                }
+                WaitResult::Superseded(next) => {
+                    close_bounded(new_session, timeouts.close).await;
+                    pending_cmd = Some(next);
+                }
+                WaitResult::Shutdown => {
+                    close_bounded(new_session, timeouts.close).await;
+                    break;
                 }
             }
+        }
 
-            let activated = activated.fuse();
-            let deactivated = deactivated.fuse();
-            let closed = closed.fuse();
-            pin_mut!(activated, deactivated, closed);
+        release_all(&mut down, &notify);
+        if let Some(session) = active_session.take() {
+            close_bounded(session, timeouts.close).await;
+        }
+    }
 
-            let mut shutdown = false;
-            loop {
-                select_biased! {
-                    cmd = commands.next() => {
-                        match cmd {
-                            Some(Command::Replace(next)) => pending = Some(next),
-                            Some(Command::Shutdown) | None => shutdown = true,
-                        }
-                        break;
-                    }
-                    _ = closed.next() => {
-                        tracing::info!("Wayland global shortcuts portal session closed");
-                        break;
-                    }
-                    event = activated.next() => {
-                        let Some(event) = event else { break; };
-                        if event.session_handle().as_str() != session_path {
-                            continue;
-                        }
-                        let id: Arc<str> = event.shortcut_id().into();
-                        down.insert(id.clone());
-                        notify(id, true);
-                    }
-                    event = deactivated.next() => {
-                        let Some(event) = event else { break; };
-                        if event.session_handle().as_str() != session_path {
-                            continue;
-                        }
-                        let id: Arc<str> = event.shortcut_id().into();
-                        down.remove(&id);
-                        notify(id, false);
-                    }
+    #[cfg(target_os = "linux")]
+    mod ashpd_client {
+        use ashpd::desktop::{
+            ResponseError, Session,
+            global_shortcuts::{
+                Activated, Deactivated, GlobalShortcuts, NewShortcut, ShortcutsChanged,
+            },
+        };
+        use desktop_runtime::{Result, ServiceError};
+        use futures::StreamExt;
+
+        use super::{
+            BindError, BoundShortcut, BoxFuture, BoxStream, PortalBinding, PortalClient,
+            PortalSession, PortalSignal,
+        };
+
+        pub(super) struct AshpdClient(GlobalShortcuts<'static>);
+
+        pub(super) struct AshpdSession {
+            session: Session<'static, GlobalShortcuts<'static>>,
+            connection: ashpd::zbus::Connection,
+            path: String,
+        }
+
+        pub(super) async fn connect() -> Result<AshpdClient> {
+            let portal = GlobalShortcuts::new().await.map_err(|error| {
+                ServiceError::Unsupported(
+                    format!(
+                        "This Wayland desktop does not provide the Global Shortcuts portal: {error}"
+                    )
+                    .into(),
+                )
+            })?;
+            Ok(AshpdClient(portal))
+        }
+
+        fn parse_portal_signal(msg: ashpd::zbus::Message) -> Option<PortalSignal> {
+            let header = msg.header();
+            match header.member().map(|member| member.as_str()) {
+                Some("Activated") => {
+                    let event = msg.body().deserialize::<Activated>().ok()?;
+                    Some(PortalSignal::Activated {
+                        session_path: event.session_handle().as_str().to_owned(),
+                        shortcut_id: event.shortcut_id().into(),
+                    })
                 }
+                Some("Deactivated") => {
+                    let event = msg.body().deserialize::<Deactivated>().ok()?;
+                    Some(PortalSignal::Deactivated {
+                        session_path: event.session_handle().as_str().to_owned(),
+                        shortcut_id: event.shortcut_id().into(),
+                    })
+                }
+                Some("ShortcutsChanged") => {
+                    let event = msg.body().deserialize::<ShortcutsChanged>().ok()?;
+                    Some(PortalSignal::ShortcutsChanged {
+                        session_path: event.session_handle().as_str().to_owned(),
+                        shortcuts: event
+                            .shortcuts()
+                            .iter()
+                            .map(|shortcut| BoundShortcut {
+                                id: shortcut.id().into(),
+                                trigger_description: shortcut.trigger_description().to_owned(),
+                            })
+                            .collect(),
+                    })
+                }
+                _ => None,
             }
-            release_all(&mut down, &notify);
-            let _ = session.close().await;
-            if shutdown {
-                break;
+        }
+
+        fn classify_bind_error(error: ashpd::Error) -> BindError {
+            if matches!(
+                error,
+                ashpd::Error::Response(ResponseError::Cancelled)
+                    | ashpd::Error::Portal(ashpd::PortalError::Cancelled(_))
+            ) {
+                BindError::Declined(
+                    "Shortcut approval was declined. Retry setup and approve your desktop's shortcut prompt.".into(),
+                )
+            } else {
+                BindError::Failed(format!("Wayland global shortcut setup failed: {error}"))
+            }
+        }
+
+        impl PortalSession for AshpdSession {
+            fn path(&self) -> &str {
+                &self.path
+            }
+
+            fn receive_closed(
+                &self,
+            ) -> BoxFuture<'_, std::result::Result<BoxStream<'static, ()>, String>> {
+                Box::pin(async move {
+                    let proxy = ashpd::zbus::proxy::Builder::<ashpd::zbus::Proxy<'_>>::new(
+                        &self.connection,
+                    )
+                    .destination("org.freedesktop.portal.Desktop")
+                    .map_err(|error| error.to_string())?
+                    .path(self.path.as_str())
+                    .map_err(|error| error.to_string())?
+                    .interface("org.freedesktop.portal.Session")
+                    .map_err(|error| error.to_string())?
+                    .cache_properties(ashpd::zbus::proxy::CacheProperties::No)
+                    .build()
+                    .await
+                    .map_err(|error| error.to_string())?;
+                    let stream = proxy
+                        .receive_signal("Closed")
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    Ok(Box::pin(stream.map(|_| ())) as BoxStream<'static, ()>)
+                })
+            }
+
+            fn close(self) -> BoxFuture<'static, ()> {
+                Box::pin(async move {
+                    let _ = self.session.close().await;
+                })
+            }
+        }
+
+        impl PortalClient for AshpdClient {
+            type Session = AshpdSession;
+
+            fn receive_signals(
+                &self,
+            ) -> BoxFuture<'_, std::result::Result<BoxStream<'static, PortalSignal>, String>>
+            {
+                Box::pin(async move {
+                    let stream = self
+                        .0
+                        .receive_all_signals()
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    let mapped =
+                        stream.filter_map(|msg| futures::future::ready(parse_portal_signal(msg)));
+                    Ok(Box::pin(mapped) as BoxStream<'static, PortalSignal>)
+                })
+            }
+
+            fn create_session(&self) -> BoxFuture<'_, std::result::Result<Self::Session, String>> {
+                Box::pin(async move {
+                    let session = self
+                        .0
+                        .create_session()
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    let path: String = serde_json::to_value(&session)
+                        .and_then(serde_json::from_value)
+                        .map_err(|error| error.to_string())?;
+                    Ok(AshpdSession {
+                        session,
+                        connection: self.0.connection().clone(),
+                        path,
+                    })
+                })
+            }
+
+            fn bind_shortcuts<'a>(
+                &'a self,
+                session: &'a Self::Session,
+                bindings: &'a [PortalBinding],
+            ) -> BoxFuture<'a, std::result::Result<Vec<BoundShortcut>, BindError>> {
+                Box::pin(async move {
+                    let shortcuts: Vec<NewShortcut> = bindings
+                        .iter()
+                        .map(|binding| {
+                            NewShortcut::new(binding.id.as_ref(), binding.description)
+                                .preferred_trigger(binding.trigger.as_str())
+                        })
+                        .collect();
+                    let request = self
+                        .0
+                        .bind_shortcuts(&session.session, &shortcuts, None)
+                        .await
+                        .map_err(classify_bind_error)?;
+                    let response = request.response().map_err(classify_bind_error)?;
+                    Ok(response
+                        .shortcuts()
+                        .iter()
+                        .map(|shortcut| BoundShortcut {
+                            id: shortcut.id().into(),
+                            trigger_description: shortcut.trigger_description().to_owned(),
+                        })
+                        .collect())
+                })
             }
         }
     }
@@ -659,7 +1509,19 @@ impl ShortcutAdapter for UnavailableShortcuts {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        collections::VecDeque,
+        sync::atomic::{AtomicUsize, Ordering as AtomicOrdering},
+        time::{Duration, Instant},
+    };
+
+    use futures::channel::{mpsc, oneshot};
+
     use super::*;
+    use portal::{
+        BindError, BoxFuture, BoxStream, PortalBackend, PortalBinding, PortalClient, PortalSession,
+        PortalSignal, PortalTimeouts,
+    };
 
     #[derive(Default)]
     struct Host(Vec<Shortcut>);
@@ -740,5 +1602,504 @@ mod tests {
             "SHIFT+LOGO+R"
         );
         assert!(portal_trigger(HotKey::new(Some(Modifiers::CONTROL), Code::Unidentified)).is_err());
+    }
+
+    type BindAction = Box<
+        dyn FnOnce(
+                String,
+                Vec<PortalBinding>,
+            )
+                -> BoxFuture<'static, std::result::Result<Vec<BoundShortcut>, BindError>>
+            + Send,
+    >;
+
+    struct FakeSession {
+        path: String,
+        closed_rx: Mutex<Option<mpsc::UnboundedReceiver<()>>>,
+        hang_close: bool,
+    }
+
+    impl PortalSession for FakeSession {
+        fn path(&self) -> &str {
+            &self.path
+        }
+
+        fn receive_closed(
+            &self,
+        ) -> BoxFuture<'_, std::result::Result<BoxStream<'static, ()>, String>> {
+            let rx = self.closed_rx.lock().unwrap().take();
+            Box::pin(async move {
+                Ok(Box::pin(rx.expect("receive_closed called once")) as BoxStream<'static, ()>)
+            })
+        }
+
+        fn close(self) -> BoxFuture<'static, ()> {
+            if self.hang_close {
+                Box::pin(futures::future::pending())
+            } else {
+                Box::pin(async {})
+            }
+        }
+    }
+
+    type SessionQueue =
+        Arc<Mutex<VecDeque<std::result::Result<(mpsc::UnboundedReceiver<()>, bool), String>>>>;
+
+    struct TestPortalHarness {
+        signal_tx: mpsc::UnboundedSender<PortalSignal>,
+        sessions: SessionQueue,
+        bind_actions: Arc<Mutex<VecDeque<BindAction>>>,
+        bind_calls: Arc<AtomicUsize>,
+    }
+
+    struct TestPortalClient {
+        signal_rx: Mutex<Option<mpsc::UnboundedReceiver<PortalSignal>>>,
+        next_session: AtomicUsize,
+        sessions: SessionQueue,
+        bind_actions: Arc<Mutex<VecDeque<BindAction>>>,
+        bind_calls: Arc<AtomicUsize>,
+    }
+
+    impl PortalClient for TestPortalClient {
+        type Session = FakeSession;
+
+        fn receive_signals(
+            &self,
+        ) -> BoxFuture<'_, std::result::Result<BoxStream<'static, PortalSignal>, String>> {
+            let rx = self.signal_rx.lock().unwrap().take();
+            Box::pin(async move {
+                Ok(Box::pin(rx.expect("receive_signals")) as BoxStream<'static, PortalSignal>)
+            })
+        }
+
+        fn create_session(&self) -> BoxFuture<'_, std::result::Result<Self::Session, String>> {
+            let spec = self.sessions.lock().unwrap().pop_front();
+            let index = self.next_session.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+            Box::pin(async move {
+                let (closed_rx, hang_close) = match spec {
+                    Some(Ok(pair)) => pair,
+                    Some(Err(err)) => return Err(err),
+                    None => {
+                        let (_tx, rx) = mpsc::unbounded();
+                        // Hold sender open by leaking? Instead keep a channel that never closes.
+                        std::mem::forget(_tx);
+                        (rx, false)
+                    }
+                };
+                Ok(FakeSession {
+                    path: format!("/org/freedesktop/portal/desktop/session/test/{index}"),
+                    closed_rx: Mutex::new(Some(closed_rx)),
+                    hang_close,
+                })
+            })
+        }
+
+        fn bind_shortcuts<'a>(
+            &'a self,
+            session: &'a Self::Session,
+            bindings: &'a [PortalBinding],
+        ) -> BoxFuture<'a, std::result::Result<Vec<BoundShortcut>, BindError>> {
+            self.bind_calls.fetch_add(1, AtomicOrdering::SeqCst);
+            let path = session.path.clone();
+            let desired = bindings.to_vec();
+            let action = self.bind_actions.lock().unwrap().pop_front();
+            Box::pin(async move {
+                match action {
+                    Some(action) => action(path, desired).await,
+                    None => Ok(desired
+                        .into_iter()
+                        .map(|binding| BoundShortcut {
+                            id: binding.id,
+                            trigger_description: binding.trigger,
+                        })
+                        .collect()),
+                }
+            })
+        }
+    }
+
+    fn test_portal(
+        timeouts: PortalTimeouts,
+        notify: impl Fn(Arc<str>, bool) + Send + Sync + 'static,
+    ) -> (
+        PortalBackend,
+        mpsc::UnboundedReceiver<PortalBindingOutcome>,
+        TestPortalHarness,
+    ) {
+        let (signal_tx, signal_rx) = mpsc::unbounded();
+        let sessions = Arc::new(Mutex::new(VecDeque::new()));
+        let bind_actions = Arc::new(Mutex::new(VecDeque::new()));
+        let bind_calls = Arc::new(AtomicUsize::new(0));
+        let client = TestPortalClient {
+            signal_rx: Mutex::new(Some(signal_rx)),
+            next_session: AtomicUsize::new(0),
+            sessions: sessions.clone(),
+            bind_actions: bind_actions.clone(),
+            bind_calls: bind_calls.clone(),
+        };
+        let mut backend = PortalBackend::with_client(
+            move || Box::pin(async move { Ok(client) }),
+            timeouts,
+            notify,
+        )
+        .unwrap();
+        let outcomes = backend.take_outcomes().unwrap();
+        (
+            backend,
+            outcomes,
+            TestPortalHarness {
+                signal_tx,
+                sessions,
+                bind_actions,
+                bind_calls,
+            },
+        )
+    }
+
+    fn recv_outcome(
+        outcomes: &mut mpsc::UnboundedReceiver<PortalBindingOutcome>,
+    ) -> PortalBindingOutcome {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            if let Ok(outcome) = outcomes.try_recv() {
+                return outcome;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for portal outcome"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn fast_timeouts() -> PortalTimeouts {
+        PortalTimeouts {
+            handshake: Duration::from_millis(200),
+            bind: Duration::from_millis(200),
+            close: Duration::from_millis(60),
+        }
+    }
+
+    #[test]
+    fn wayland_portal_delivers_buffered_activate_deactivate_activate_in_bus_order_for_hands_free() {
+        let (dictation_tx, mut dictation_rx) = crate::dictation::shortcut::channel();
+        let route = crate::dictation::shortcut::router(dictation_tx);
+        let (mut backend, mut outcomes, harness) =
+            test_portal(fast_timeouts(), move |id, pressed| {
+                let _ = route(&id, pressed);
+            });
+
+        let dictation = vec![Shortcut {
+            id: "dictation-trigger-CTRL-ALT-space".into(),
+            accelerator: "Control+Alt+Space".into(),
+            active_during_capture_only: false,
+        }];
+        let ReplaceOutcome::Pending { request_id } = backend.replace(&dictation, false).unwrap()
+        else {
+            panic!("expected pending portal request");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id: id, .. } if id == request_id
+        ));
+
+        // Buffer Activated -> Deactivated -> Activated before polling, plus a wrong-session signal.
+        let session = "/org/freedesktop/portal/desktop/session/test/1".to_owned();
+        let shortcut_id: Arc<str> = "dictation-trigger-CTRL-ALT-space".into();
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Activated {
+                session_path: "/wrong/session".into(),
+                shortcut_id: shortcut_id.clone(),
+            })
+            .unwrap();
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Activated {
+                session_path: session.clone(),
+                shortcut_id: shortcut_id.clone(),
+            })
+            .unwrap();
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Deactivated {
+                session_path: session.clone(),
+                shortcut_id: shortcut_id.clone(),
+            })
+            .unwrap();
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Activated {
+                session_path: session,
+                shortcut_id,
+            })
+            .unwrap();
+
+        let mut events = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while events.len() < 3 {
+            if let Ok(event) = dictation_rx.try_recv() {
+                events.push(event);
+            } else {
+                assert!(Instant::now() < deadline, "only received {events:?}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        assert_eq!(
+            events,
+            vec![
+                crate::dictation::shortcut::ShortcutEvent::Pressed,
+                crate::dictation::shortcut::ShortcutEvent::Released,
+                crate::dictation::shortcut::ShortcutEvent::Pressed,
+            ]
+        );
+
+        // Verify the delivered order starts and then stops hands-free dictation.
+        let mut controller = crate::dictation::controller::Controller::new(true);
+        assert_eq!(
+            controller.press(),
+            Some(crate::dictation::controller::Effect::Start)
+        );
+        assert_eq!(controller.started(true), None);
+        assert_eq!(controller.release(false), None);
+        assert_eq!(
+            controller.press(),
+            Some(crate::dictation::controller::Effect::Finish)
+        );
+    }
+
+    #[test]
+    fn wayland_portal_keeps_record_live_during_pending_approval_and_recovers_after_loss() {
+        let delivered = Arc::new(Mutex::new(Vec::<(Arc<str>, bool)>::new()));
+        let sink = delivered.clone();
+        let (mut backend, mut outcomes, harness) =
+            test_portal(fast_timeouts(), move |id, pressed| {
+                sink.lock().unwrap().push((id, pressed));
+            });
+
+        let record = vec![Shortcut {
+            id: "record".into(),
+            accelerator: "CommandOrControl+Shift+KeyR".into(),
+            active_during_capture_only: false,
+        }];
+        let with_dictation = vec![
+            record[0].clone(),
+            Shortcut {
+                id: "dictation-trigger-CTRL-ALT-space".into(),
+                accelerator: "Control+Alt+Space".into(),
+                active_during_capture_only: false,
+            },
+        ];
+
+        // Session 1 binds `record` and stays controllable via `closed_1_tx`.
+        let (closed_1_tx, closed_1_rx) = mpsc::unbounded();
+        harness
+            .sessions
+            .lock()
+            .unwrap()
+            .push_back(Ok((closed_1_rx, false)));
+        let ReplaceOutcome::Pending { request_id: r1 } = backend.replace(&record, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r1
+        ));
+
+        // Session 2 holds approval pending via a oneshot gate; `record` on session 1 stays usable.
+        let (closed_2_tx, closed_2_rx) = mpsc::unbounded();
+        let (gate_tx, gate_rx) =
+            oneshot::channel::<std::result::Result<Vec<BoundShortcut>, BindError>>();
+        harness
+            .sessions
+            .lock()
+            .unwrap()
+            .push_back(Ok((closed_2_rx, false)));
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(move |_, _| {
+                Box::pin(async move { gate_rx.await.unwrap() })
+            }));
+        let ReplaceOutcome::Pending { request_id: r2 } =
+            backend.replace(&with_dictation, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+
+        // Press `record` on session 1 while dictation approval is still pending.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while harness.bind_calls.load(AtomicOrdering::SeqCst) < 2 {
+            assert!(Instant::now() < deadline, "bind 2 did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Activated {
+                session_path: "/org/freedesktop/portal/desktop/session/test/1".into(),
+                shortcut_id: "record".into(),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while delivered.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "record press was not delivered during pending bind"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(delivered.lock().unwrap()[0], ("record".into(), true));
+
+        // User declines session 2 -> Declined outcome, no auto-reprompt on same set, force retries.
+        gate_tx
+            .send(Err(BindError::Declined("declined by user".into())))
+            .unwrap();
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Declined { request_id, .. } if request_id == r2
+        ));
+        assert!(matches!(
+            backend.replace(&with_dictation, false).unwrap(),
+            ReplaceOutcome::Declined { .. }
+        ));
+        assert_eq!(harness.bind_calls.load(AtomicOrdering::SeqCst), 2);
+        drop(closed_2_tx);
+
+        // Session creation failure does NOT lock out resubmitting the same bindings.
+        harness
+            .sessions
+            .lock()
+            .unwrap()
+            .push_back(Err("portal busy".into()));
+        let ReplaceOutcome::Pending { request_id: r3 } =
+            backend.replace(&with_dictation, true).unwrap()
+        else {
+            panic!("force retry must submit");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Failed { request_id, .. } if request_id == r3
+        ));
+        // Bind error (non-decline) also invalidates pending so resubmitting recovers.
+        let (_closed_fail_tx, closed_fail_rx) = mpsc::unbounded();
+        harness
+            .sessions
+            .lock()
+            .unwrap()
+            .push_back(Ok((closed_fail_rx, false)));
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(|_, _| {
+                Box::pin(async { Err(BindError::Failed("portal error".into())) })
+            }));
+        let ReplaceOutcome::Pending { request_id: r3b } =
+            backend.replace(&with_dictation, false).unwrap()
+        else {
+            panic!("resubmit after create_session failure must not no-op");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Failed { request_id, .. } if request_id == r3b
+        ));
+        // Resubmitting without force recovers after bind failure.
+        let (closed_3_tx, closed_3_rx) = mpsc::unbounded();
+        harness
+            .sessions
+            .lock()
+            .unwrap()
+            .push_back(Ok((closed_3_rx, false)));
+        let ReplaceOutcome::Pending { request_id: r4 } =
+            backend.replace(&with_dictation, false).unwrap()
+        else {
+            panic!("resubmit after failure must not no-op");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r4
+        ));
+        drop(closed_1_tx);
+
+        // ShortcutsChanged on the live session updates confirmed bindings and notifies listeners.
+        let updated = vec![BoundShortcut {
+            id: "dictation-trigger-CTRL-ALT-space".into(),
+            trigger_description: "Meta+F9".into(),
+        }];
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::ShortcutsChanged {
+                session_path: "/org/freedesktop/portal/desktop/session/test/5".into(),
+                shortcuts: updated.clone(),
+            })
+            .unwrap();
+        assert_eq!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Changed {
+                shortcuts: updated.clone()
+            }
+        );
+        assert_eq!(
+            backend.replace(&with_dictation, false).unwrap(),
+            ReplaceOutcome::Applied {
+                confirmed: Some(updated)
+            }
+        );
+
+        // Portal closing the live session invalidates live state so resubmitting recovers.
+        closed_3_tx.unbounded_send(()).unwrap();
+        assert_eq!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::SessionClosed
+        );
+        let (_closed_4_tx, closed_4_rx) = mpsc::unbounded();
+        harness
+            .sessions
+            .lock()
+            .unwrap()
+            .push_back(Ok((closed_4_rx, false)));
+        let ReplaceOutcome::Pending { request_id: r5 } =
+            backend.replace(&with_dictation, false).unwrap()
+        else {
+            panic!("resubmit after session close must not no-op");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r5
+        ));
+    }
+
+    #[test]
+    fn wayland_portal_shutdown_bounds_unresponsive_session_close() {
+        let (mut backend, mut outcomes, harness) = test_portal(fast_timeouts(), |_, _| {});
+        let (_closed_tx, closed_rx) = mpsc::unbounded();
+        // `hang_close = true` simulates a portal that never replies to Session.Close.
+        harness
+            .sessions
+            .lock()
+            .unwrap()
+            .push_back(Ok((closed_rx, true)));
+        let record = vec![Shortcut {
+            id: "record".into(),
+            accelerator: "CommandOrControl+Shift+KeyR".into(),
+            active_during_capture_only: false,
+        }];
+        let ReplaceOutcome::Pending { request_id } = backend.replace(&record, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id: id, .. } if id == request_id
+        ));
+
+        let started = Instant::now();
+        drop(backend);
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "Drop hung on unresponsive portal session close"
+        );
     }
 }
