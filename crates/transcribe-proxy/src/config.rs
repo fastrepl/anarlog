@@ -30,6 +30,7 @@ pub struct SttProxyConfig {
     pub connect_timeout: Duration,
     pub analytics: Option<Arc<dyn SttAnalyticsReporter>>,
     pub upstream_urls: HashMap<Provider, String>,
+    pub session_init_urls: HashMap<Provider, String>,
     pub anarlog_routing: Option<AnarlogRoutingConfig>,
     pub supabase: SupabaseConfig,
     pub callback: CallbackConfig,
@@ -43,6 +44,7 @@ impl SttProxyConfig {
             connect_timeout: Duration::from_millis(DEFAULT_CONNECT_TIMEOUT_MS),
             analytics: None,
             upstream_urls: HashMap::new(),
+            session_init_urls: HashMap::new(),
             anarlog_routing: None,
             supabase: SupabaseConfig {
                 url: Some(supabase.supabase_url.clone()),
@@ -72,6 +74,11 @@ impl SttProxyConfig {
 
     pub fn with_upstream_url(mut self, provider: Provider, url: impl Into<String>) -> Self {
         self.upstream_urls.insert(provider, url.into());
+        self
+    }
+
+    pub fn with_session_init_url(mut self, provider: Provider, url: impl Into<String>) -> Self {
+        self.session_init_urls.insert(provider, url.into());
         self
     }
 

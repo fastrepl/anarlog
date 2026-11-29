@@ -26,7 +26,7 @@ export function supportsLiveTranscription(provider: string, model: string) {
     case "elevenlabs":
       return model !== "scribe_v2";
     case "soniox":
-      return !["stt-async-v5", "stt-async-v4"].includes(model);
+      return !["stt-async-v6", "stt-async-v5", "stt-async-v4"].includes(model);
     case "mistral":
       return !["voxtral-mini-2602", "voxtral-mini-latest"].includes(model);
     case "gladia":
@@ -63,7 +63,7 @@ export function batchTranscriptionModel(provider: string, model: string) {
     model === "voxtral-mini-transcribe-realtime-2602"
   )
     return "voxtral-mini-2602";
-  if (provider === "soniox" && /^stt-(?:rt-)?v[45]$/.test(model))
+  if (provider === "soniox" && /^stt-(?:rt-)?v[4-6]$/.test(model))
     return model.replace(/^stt-(?:rt-)?/, "stt-async-");
   return model;
 }

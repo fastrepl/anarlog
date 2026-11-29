@@ -161,7 +161,16 @@ mod tests {
                     sample_rate: 16000,
                     ..Default::default()
                 },
-                "nova-2",
+                "nova-3",
+            ),
+            (
+                ListenParams {
+                    model: Some("cloud".to_string()),
+                    languages: vec![anlg_language::ISO639::Th.into()],
+                    sample_rate: 16000,
+                    ..Default::default()
+                },
+                "nova-3",
             ),
         ] {
             let mut builder = QueryParamBuilder::new();

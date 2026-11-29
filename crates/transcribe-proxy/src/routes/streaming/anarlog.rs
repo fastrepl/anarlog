@@ -19,7 +19,7 @@ use crate::relay::{
 use crate::routes::AppState;
 use crate::routes::model_resolution::resolve_model_live;
 
-use super::session::init_session;
+use super::session::{init_session, session_init_url};
 use super::{AnalyticsContext, ProxyBuildError, build_on_close_callback, parse_param};
 
 fn build_listen_params(params: &QueryParams) -> ListenParams {
@@ -446,49 +446,39 @@ pub async fn build_proxy(
         .unwrap_or(provider.default_api_base());
 
     match provider.auth() {
-        Auth::SessionInit { header_name } => {
-            if selected.upstream_url().is_some() {
-                Ok(build_proxy_with_adapter(
-                    &listen_params,
-                    channels,
-                    api_base,
-                    plan,
-                    provider,
-                    selected.api_key(),
-                    dashscope_streaming.as_ref(),
-                )?)
-            } else {
-                let mut session_params = params.clone();
-                session_params.insert(
-                    "channels".to_string(),
-                    QueryValue::Single(plan.upstream_request_channels(channels).to_string()),
-                );
+        Auth::SessionInit { header_name }
+            if session_init_url(&state.config, selected).is_some() =>
+        {
+            let mut session_params = params.clone();
+            session_params.insert(
+                "channels".to_string(),
+                QueryValue::Single(plan.upstream_request_channels(channels).to_string()),
+            );
 
-                let upstream_urls = match plan.upstream_count() {
-                    1 => vec![
-                        init_session(state, selected, header_name, &session_params)
-                            .await
-                            .map_err(ProxyBuildError::SessionInitFailed)?,
-                    ],
-                    2 => {
-                        let (url_mic, url_spk) = tokio::try_join!(
-                            init_session(state, selected, header_name, &session_params),
-                            init_session(state, selected, header_name, &session_params),
-                        )
-                        .map_err(ProxyBuildError::SessionInitFailed)?;
-                        vec![url_mic, url_spk]
-                    }
-                    count => {
-                        return Err(ProxyBuildError::ProxyError(
-                            crate::ProxyError::InvalidRequest(format!(
-                                "unsupported upstream count: {count}"
-                            )),
-                        ));
-                    }
-                };
+            let upstream_urls = match plan.upstream_count() {
+                1 => vec![
+                    init_session(state, selected, header_name, &session_params)
+                        .await
+                        .map_err(ProxyBuildError::SessionInitFailed)?,
+                ],
+                2 => {
+                    let (url_mic, url_spk) = tokio::try_join!(
+                        init_session(state, selected, header_name, &session_params),
+                        init_session(state, selected, header_name, &session_params),
+                    )
+                    .map_err(ProxyBuildError::SessionInitFailed)?;
+                    vec![url_mic, url_spk]
+                }
+                count => {
+                    return Err(ProxyBuildError::ProxyError(
+                        crate::ProxyError::InvalidRequest(format!(
+                            "unsupported upstream count: {count}"
+                        )),
+                    ));
+                }
+            };
 
-                Ok(plan.build_from_upstream_urls(upstream_urls)?)
-            }
+            Ok(plan.build_from_upstream_urls(upstream_urls)?)
         }
         _ => Ok(build_proxy_with_adapter(
             &listen_params,
@@ -659,7 +649,7 @@ mod tests {
     #[test]
     fn initial_message_only_for_providers_that_need_it() {
         let params = ListenParams {
-            model: Some("stt-v5".to_string()),
+            model: Some("stt-v6".to_string()),
             languages: vec![ISO639::En.into()],
             sample_rate: 16000,
             channels: 1,
@@ -678,7 +668,7 @@ mod tests {
         let msg = initial_msg.unwrap();
         assert!(msg.contains("api_key"));
         assert!(msg.contains("test-key"));
-        assert!(msg.contains("stt-rt-v5"));
+        assert!(msg.contains("stt-rt-v6"));
 
         let params = ListenParams {
             model: Some("nova-3".to_string()),

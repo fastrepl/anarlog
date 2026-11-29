@@ -265,10 +265,18 @@ export function getSttModelTranscriptionMode(
   }
 
   if (provider === "soniox") {
-    if (model === "stt-async-v5" || model === "stt-async-v4") return "batch";
     if (
+      model === "stt-async-v6" ||
+      model === "stt-async-v5" ||
+      model === "stt-async-v4"
+    ) {
+      return "batch";
+    }
+    if (
+      model === "stt-rt-v6" ||
       model === "stt-rt-v5" ||
       model === "stt-rt-v4" ||
+      model === "stt-v6" ||
       model === "stt-v5" ||
       model === "stt-v4"
     ) {

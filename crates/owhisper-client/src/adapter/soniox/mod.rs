@@ -7,13 +7,16 @@ mod words;
 
 use super::LanguageSupport;
 
-// v4 was removed on 2026-06-30 and only survives as a server-side alias for
-// v5; v3 and the preview ids were removed earlier and no longer resolve, so
-// every legacy id is sent as v5.
+// Soniox deprecated v5 and scheduled removal on 2026-12-15; v4 was removed on
+// 2026-06-30, and v3 and the preview ids were removed earlier. Every legacy id
+// is sent as v6.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, strum::EnumString, strum::AsRefStr)]
 pub enum SonioxModel {
     #[default]
     #[strum(
+        serialize = "stt-v6",
+        serialize = "stt-rt-v6",
+        serialize = "stt-async-v6",
         serialize = "stt-v5",
         serialize = "stt-rt-v5",
         serialize = "stt-async-v5",
@@ -28,16 +31,16 @@ pub enum SonioxModel {
         serialize = "stt-async-preview-v1",
         serialize = "stt-async-preview"
     )]
-    V5,
+    V6,
 }
 
 impl SonioxModel {
     pub fn live_model(&self) -> &'static str {
-        "stt-rt-v5"
+        "stt-rt-v6"
     }
 
     pub fn batch_model(&self) -> &'static str {
-        "stt-async-v5"
+        "stt-async-v6"
     }
 }
 
@@ -118,34 +121,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn v5_uses_async_v5_for_batch_and_rt_v5_for_live() {
-        let model = SonioxAdapter::resolve_model(Some("stt-v5"));
+    fn v6_uses_async_v6_for_batch_and_rt_v6_for_live() {
+        let model = SonioxAdapter::resolve_model(Some("stt-v6"));
 
-        assert_eq!(model.batch_model(), "stt-async-v5");
-        assert_eq!(model.live_model(), "stt-rt-v5");
+        assert_eq!(model.batch_model(), "stt-async-v6");
+        assert_eq!(model.live_model(), "stt-rt-v6");
     }
 
     #[test]
-    fn explicit_v5_models_resolve_to_v5() {
-        let async_model = SonioxAdapter::resolve_model(Some("stt-async-v5"));
-        let live_model = SonioxAdapter::resolve_model(Some("stt-rt-v5"));
+    fn explicit_v6_models_resolve_to_v6() {
+        let async_model = SonioxAdapter::resolve_model(Some("stt-async-v6"));
+        let live_model = SonioxAdapter::resolve_model(Some("stt-rt-v6"));
 
-        assert_eq!(async_model, SonioxModel::V5);
-        assert_eq!(async_model.batch_model(), "stt-async-v5");
-        assert_eq!(live_model, SonioxModel::V5);
-        assert_eq!(live_model.live_model(), "stt-rt-v5");
+        assert_eq!(async_model, SonioxModel::V6);
+        assert_eq!(async_model.batch_model(), "stt-async-v6");
+        assert_eq!(live_model, SonioxModel::V6);
+        assert_eq!(live_model.live_model(), "stt-rt-v6");
     }
 
     #[test]
     fn meta_models_resolve_to_latest_soniox_model() {
-        assert_eq!(SonioxAdapter::resolve_model(Some("cloud")), SonioxModel::V5);
-        assert_eq!(SonioxAdapter::resolve_model(Some("auto")), SonioxModel::V5);
-        assert_eq!(SonioxAdapter::resolve_model(None), SonioxModel::V5);
+        assert_eq!(SonioxAdapter::resolve_model(Some("cloud")), SonioxModel::V6);
+        assert_eq!(SonioxAdapter::resolve_model(Some("auto")), SonioxModel::V6);
+        assert_eq!(SonioxAdapter::resolve_model(None), SonioxModel::V6);
     }
 
     #[test]
-    fn removed_versions_are_sent_as_v5() {
+    fn legacy_versions_are_sent_as_v6() {
         for legacy in [
+            "stt-v5",
+            "stt-rt-v5",
+            "stt-async-v5",
             "stt-v3",
             "stt-rt-v3",
             "stt-async-v4",
@@ -153,8 +159,9 @@ mod tests {
             "stt-async-preview",
         ] {
             let model = SonioxAdapter::resolve_model(Some(legacy));
-            assert_eq!(model.live_model(), "stt-rt-v5", "{legacy}");
-            assert_eq!(model.batch_model(), "stt-async-v5", "{legacy}");
+            assert_eq!(model, SonioxModel::V6, "{legacy}");
+            assert_eq!(model.live_model(), "stt-rt-v6", "{legacy}");
+            assert_eq!(model.batch_model(), "stt-async-v6", "{legacy}");
         }
     }
 

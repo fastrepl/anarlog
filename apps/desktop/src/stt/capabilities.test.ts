@@ -103,6 +103,10 @@ describe("getSttModelTranscriptionMode", () => {
     expect(getSttModelTranscriptionMode("mistral", "voxtral-mini-2602")).toBe(
       "batch",
     );
+    expect(getSttModelTranscriptionMode("soniox", "stt-rt-v6")).toBe("live");
+    expect(getSttModelTranscriptionMode("soniox", "stt-async-v6")).toBe(
+      "batch",
+    );
     expect(getSttModelTranscriptionMode("deepgram", "flux-general-multi")).toBe(
       "live",
     );
