@@ -3180,12 +3180,15 @@ impl EditorModel {
                 };
                 let sibling_units = sibling.units();
                 let sibling_id = sibling.id;
-                self.remove_block_atom(position, sibling_id)?;
-                self.selection = Selection::caret(if forward {
-                    head
-                } else {
-                    head.saturating_sub(sibling_units)
-                });
+                self.transaction(|model| {
+                    model.remove_block_atom(position, sibling_id)?;
+                    model.selection = Selection::caret(if forward {
+                        head
+                    } else {
+                        head.saturating_sub(sibling_units)
+                    });
+                    Ok(())
+                })?;
                 return Ok(true);
             }
             if matches!(

@@ -593,12 +593,7 @@ impl EditorPane {
             "h" if mac_ctrl => model.backspace_smart(false),
             "d" if mac_ctrl => model.delete(true),
             "d" if cfg!(target_os = "macos") && modifiers.alt && !modifiers.platform => {
-                if model.selection.is_empty() {
-                    model.move_word(true, true)
-                } else {
-                    Ok(())
-                }
-                .and_then(|()| model.replace(model.selection.range(), ""))
+                model.delete_word(true)
             }
             "backspace" | "delete" if cfg!(target_os = "macos") && modifiers.platform => {
                 if !model.selection.is_empty() {
