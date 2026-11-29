@@ -378,6 +378,9 @@ fn prompt_if_due(cx: &mut App) {
 
 /// Closing or hiding the main window locks the app without prompting.
 pub fn main_hidden(cx: &mut App) {
+    if read(cx, |lock| lock.hidden) {
+        return;
+    }
     let should_lock = update(cx, |lock| {
         lock.hidden = true;
         if lock.should_lock() {
@@ -392,6 +395,9 @@ pub fn main_hidden(cx: &mut App) {
 
 /// Showing the main window again prompts at once.
 pub fn main_shown(cx: &mut App) {
+    if !read(cx, |lock| lock.hidden) {
+        return;
+    }
     let prompt = update(cx, |lock| {
         lock.hidden = false;
         if !lock.should_lock() || lock.unlocked {
@@ -571,9 +577,17 @@ mod presence {
         }
     }
 
-    /// Elsewhere the main window cannot be taken off screen (`hide_main` is unsupported), and
-    /// GPUI does not tell a minimized window from a covered one, so a hidden window never locks.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    pub fn ordered_out(window: &Window) -> bool {
+        crate::platform::windows::is_hidden(window)
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn ordered_out(window: &Window) -> bool {
+        crate::platform::windows::is_withdrawn(window)
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     pub fn ordered_out(_window: &Window) -> bool {
         false
     }

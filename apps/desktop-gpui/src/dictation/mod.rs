@@ -23,12 +23,17 @@ use gpui::{
     WindowHandle,
 };
 
-use crate::{meeting::config::ProviderServices, meeting::live::LiveState, product::settings};
+use crate::{
+    meeting::config::ProviderServices, meeting::live::LiveState,
+    platform::shortcuts::PortalBindingOutcome, product::settings,
+};
 use controller::{Controller, Effect, MAX_RECORDING, Phase};
 use insertion::Insertion;
 use overlay::{BarEvent, DictationBar, Panel};
 use recorder::{Recorder, Update};
-use shortcut::{ShortcutEvent, Shortcuts};
+use shortcut::{ConfigureOutcome, ShortcutEvent, Shortcuts};
+
+const MISSING_PORTAL_TRIGGER_ERROR: &str = "Your desktop did not assign a key for the dictation shortcut. Retry setup and approve it in the system prompt.";
 
 /// What the Dictation settings page reads, and its requests (shipping's `useDictationStatus`).
 #[derive(Default)]
@@ -36,6 +41,11 @@ pub struct DictationStatus {
     pub phase: Phase,
     /// The shortcut is registered and waiting for a press.
     pub ready: bool,
+    /// The trigger actually assigned by the Wayland portal, when confirmed asynchronously.
+    pub assigned_shortcut: Option<SharedString>,
+    /// True on Wayland when the primary dictation trigger is bound but `dictation-cancel` was not
+    /// assigned by the desktop portal (the visible Cancel button remains available).
+    pub cancel_shortcut_unavailable: bool,
     pub error: Option<SharedString>,
     /// Kept in memory only until dictation is disabled or the app quits.
     pub last_transcript: SharedString,
@@ -98,11 +108,26 @@ struct Services {
     insertion: Arc<dyn Insertion>,
 }
 
-#[derive(Clone, PartialEq)]
-struct Armed {
+#[derive(Clone, PartialEq, Eq)]
+struct Configured {
     shortcut: String,
-    hands_free: bool,
     retry: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BindingState {
+    None,
+    Pending {
+        request_id: u64,
+        binding_id: Arc<str>,
+    },
+    Confirmed {
+        binding_id: Option<Arc<str>>,
+    },
+    Unbound {
+        binding_id: Arc<str>,
+    },
+    Failed,
 }
 
 struct Started {
@@ -123,7 +148,9 @@ pub struct Dictation {
     services: Arc<Services>,
     shortcuts: Box<dyn Shortcuts>,
     controller: Controller,
-    armed: Option<Armed>,
+    configured: Option<Configured>,
+    binding: BindingState,
+    suspended: bool,
     retry: u64,
     preferences: Option<Arc<settings::Snapshot>>,
     status: Entity<DictationStatus>,
@@ -154,14 +181,14 @@ impl Dictation {
     /// Installs dictation with the platform's microphone, insertion and the shortcut handle
     /// `native_events` registered; without one, the shortcut reports itself unavailable.
     pub fn install(runtime: RuntimeHandle, cx: &mut App) -> Result<Entity<Self>> {
-        let (shortcuts, events): (Box<dyn Shortcuts>, _) =
+        let (shortcuts, events, portal_outcomes): (Box<dyn Shortcuts>, _, _) =
             match cx.has_global::<shortcut::NativeHotkeys>() {
                 true => {
-                    let (port, events) =
+                    let (port, events, portal_outcomes) =
                         shortcut::NativePort::new(cx.remove_global::<shortcut::NativeHotkeys>());
-                    (Box::new(port), Some(events))
+                    (Box::new(port), Some(events), portal_outcomes)
                 }
-                false => (Box::new(shortcut::UnavailableShortcuts), None),
+                false => (Box::new(shortcut::UnavailableShortcuts), None, None),
             };
         let tokio = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -176,7 +203,17 @@ impl Dictation {
             insertion: Arc::new(insertion::NativeInsertion),
         });
         let status = DictationStatus::install(cx);
-        Ok(cx.new(|cx| Self::new(runtime, services, shortcuts, events, status, cx)))
+        Ok(cx.new(|cx| {
+            Self::new(
+                runtime,
+                services,
+                shortcuts,
+                events,
+                portal_outcomes,
+                status,
+                cx,
+            )
+        }))
     }
 
     fn new(
@@ -184,6 +221,7 @@ impl Dictation {
         services: Arc<Services>,
         shortcuts: Box<dyn Shortcuts>,
         events: Option<UnboundedReceiver<ShortcutEvent>>,
+        portal_outcomes: Option<UnboundedReceiver<PortalBindingOutcome>>,
         status: Entity<DictationStatus>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -214,11 +252,25 @@ impl Dictation {
                 }
             }));
         }
+        if let Some(mut outcomes) = portal_outcomes {
+            tasks.push(cx.spawn(async move |this, cx| {
+                while let Some(outcome) = outcomes.next().await {
+                    if this
+                        .update(cx, |this, cx| this.portal_outcome(outcome, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
         Self {
             services,
             shortcuts,
             controller: Controller::default(),
-            armed: None,
+            configured: None,
+            binding: BindingState::None,
+            suspended: false,
             retry: 0,
             preferences: None,
             status,
@@ -295,6 +347,12 @@ impl Dictation {
         cx.emit(DictationFailed(message));
     }
 
+    fn is_armed(&self) -> bool {
+        self.configured.is_some()
+            && !self.suspended
+            && matches!(self.binding, BindingState::Confirmed { .. })
+    }
+
     /// Arms or disarms the shortcut when the account, settings or meeting state change.
     fn sync(&mut self, cx: &mut Context<Self>) {
         if self.preferences.is_none() {
@@ -309,53 +367,321 @@ impl Dictation {
                 status.last_transcript = SharedString::default()
             });
         }
-        let desired = armed(pro, enabled, meeting, capturing).then(|| Armed {
-            shortcut: self.text("dictation_shortcut"),
-            hands_free: self.flag("dictation_hands_free"),
-            retry: self.retry,
-        });
-        if desired == self.armed {
-            return;
-        }
-        self.disarm(cx);
-        let Some(armed) = desired else {
-            return;
-        };
-        self.controller.set_hands_free(armed.hands_free);
-        match self.shortcuts.configure(Some(&armed.shortcut)) {
-            Ok(()) => {
-                self.update_status(cx, |status| {
-                    status.ready = true;
-                    status.error = None;
-                });
-            }
-            Err(error) => self.fail(&error, cx),
-        }
-        self.armed = Some(armed);
-    }
+        self.controller
+            .set_hands_free(self.flag("dictation_hands_free"));
 
-    fn disarm(&mut self, cx: &mut Context<Self>) {
-        if self.armed.take().is_none() {
+        if !(pro && enabled) {
+            self.disarm(cx);
             return;
         }
+
+        let desired = Configured {
+            shortcut: self.text("dictation_shortcut"),
+            retry: self.retry,
+        };
+        let suspended = !armed(pro, enabled, meeting, capturing);
+        if self.configured.is_none() && suspended {
+            return;
+        }
+        if suspended {
+            self.set_suspended(true, cx);
+            return;
+        }
+        let retry_failed_native_on_resume = self.suspended
+            && !self.shortcuts.uses_portal()
+            && !matches!(self.binding, BindingState::Confirmed { .. });
+        if self.configured.as_ref() == Some(&desired) && !retry_failed_native_on_resume {
+            if self.suspended {
+                self.set_suspended(false, cx);
+            }
+            return;
+        }
+
+        let force = self
+            .configured
+            .as_ref()
+            .is_some_and(|prev| prev.retry != desired.retry);
         self.cancel(cx);
         self.panel = None;
         self.present(cx);
+        self.suspended = false;
+        let _ = self.shortcuts.set_suspended(false);
+        self.shortcuts.set_portal_confirmed(false);
+        self.shortcuts.set_portal_cancel_confirmed(false);
+        self.configured = Some(desired.clone());
+        self.binding = BindingState::None;
+
+        match self.shortcuts.configure(Some(&desired.shortcut), force) {
+            Ok(ConfigureOutcome::Ready {
+                assigned,
+                cancel_assigned,
+            }) => {
+                let uses_portal = self.shortcuts.uses_portal();
+                let binding_id = uses_portal
+                    .then(|| shortcut::portal_dictation_id(&desired.shortcut).ok())
+                    .flatten()
+                    .map(Into::into);
+                let cancel_unavailable = uses_portal && cancel_assigned.is_none();
+                self.binding = BindingState::Confirmed { binding_id };
+                self.shortcuts.set_portal_confirmed(true);
+                self.shortcuts
+                    .set_portal_cancel_confirmed(uses_portal && cancel_assigned.is_some());
+                self.update_status(cx, |status| {
+                    status.ready = true;
+                    status.assigned_shortcut = assigned.map(Into::into);
+                    status.cancel_shortcut_unavailable = cancel_unavailable;
+                    status.error = None;
+                });
+            }
+            Ok(ConfigureOutcome::Pending {
+                request_id,
+                binding_id,
+            }) => {
+                self.binding = BindingState::Pending {
+                    request_id,
+                    binding_id,
+                };
+                self.update_status(cx, |status| {
+                    status.ready = false;
+                    status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
+                    status.error = None;
+                });
+            }
+            Ok(ConfigureOutcome::Unbound { binding_id }) => {
+                self.binding = BindingState::Unbound { binding_id };
+                self.update_status(cx, |status| {
+                    status.ready = false;
+                    status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
+                });
+                self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
+            }
+            Ok(ConfigureOutcome::Declined { message }) => {
+                self.binding = BindingState::Failed;
+                self.update_status(cx, |status| {
+                    status.ready = false;
+                    status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
+                });
+                self.fail(&failed(message), cx);
+            }
+            Err(error) => {
+                self.binding = BindingState::Failed;
+                self.update_status(cx, |status| {
+                    status.ready = false;
+                    status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
+                });
+                self.fail(&error, cx);
+            }
+        }
+    }
+
+    fn set_suspended(&mut self, suspended: bool, cx: &mut Context<Self>) {
+        if self.suspended == suspended {
+            return;
+        }
+        self.suspended = suspended;
+        if suspended {
+            self.cancel(cx);
+            self.panel = None;
+            self.present(cx);
+            self.update_status(cx, |status| {
+                status.ready = false;
+                status.phase = Phase::Idle;
+            });
+            if let Err(error) = self
+                .shortcuts
+                .set_active(false)
+                .and_then(|()| self.shortcuts.set_suspended(true))
+            {
+                tracing::warn!(%error, "dictation shortcut pause failed");
+            }
+        } else {
+            match self.shortcuts.set_suspended(false) {
+                Ok(()) => {
+                    let confirmed = matches!(self.binding, BindingState::Confirmed { .. });
+                    self.update_status(cx, |status| {
+                        status.ready = confirmed;
+                        if confirmed {
+                            status.error = None;
+                        }
+                    });
+                }
+                Err(error) => {
+                    self.binding = BindingState::Failed;
+                    self.update_status(cx, |status| status.ready = false);
+                    self.fail(&error, cx);
+                }
+            }
+        }
+    }
+
+    fn portal_outcome(&mut self, outcome: PortalBindingOutcome, cx: &mut Context<Self>) {
+        if self.configured.is_none() {
+            return;
+        }
+        match outcome {
+            PortalBindingOutcome::Bound {
+                request_id,
+                shortcuts,
+            } => {
+                let BindingState::Pending {
+                    request_id: expected_id,
+                    binding_id,
+                } = &self.binding
+                else {
+                    return;
+                };
+                if *expected_id != request_id {
+                    return;
+                }
+                let binding_id = binding_id.clone();
+                if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
+                    let cancel_bound =
+                        shortcut::assigned_trigger(&shortcuts, shortcut::CANCEL_ID).is_some();
+                    self.binding = BindingState::Confirmed {
+                        binding_id: Some(binding_id),
+                    };
+                    self.shortcuts.set_portal_confirmed(true);
+                    self.shortcuts.set_portal_cancel_confirmed(cancel_bound);
+                    let ready = !self.suspended;
+                    self.update_status(cx, |status| {
+                        status.ready = ready;
+                        status.assigned_shortcut = Some(trigger.into());
+                        status.cancel_shortcut_unavailable = !cancel_bound;
+                        status.error = None;
+                    });
+                } else {
+                    self.binding = BindingState::Unbound { binding_id };
+                    self.shortcuts.set_portal_confirmed(false);
+                    self.shortcuts.set_portal_cancel_confirmed(false);
+                    self.update_status(cx, |status| {
+                        status.ready = false;
+                        status.assigned_shortcut = None;
+                        status.cancel_shortcut_unavailable = false;
+                    });
+                    self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
+                }
+            }
+            PortalBindingOutcome::Declined {
+                request_id,
+                message,
+            }
+            | PortalBindingOutcome::Failed {
+                request_id,
+                message,
+            } => {
+                let BindingState::Pending {
+                    request_id: expected_id,
+                    ..
+                } = &self.binding
+                else {
+                    return;
+                };
+                if *expected_id != request_id {
+                    return;
+                }
+                self.binding = BindingState::Failed;
+                self.shortcuts.set_portal_confirmed(false);
+                self.shortcuts.set_portal_cancel_confirmed(false);
+                self.update_status(cx, |status| {
+                    status.ready = false;
+                    status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
+                });
+                self.fail(&failed(message), cx);
+            }
+            PortalBindingOutcome::Changed { shortcuts } => {
+                let binding_id = match &self.binding {
+                    BindingState::Confirmed {
+                        binding_id: Some(id),
+                    }
+                    | BindingState::Unbound { binding_id: id } => id.clone(),
+                    _ => return,
+                };
+                if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
+                    let cancel_bound =
+                        shortcut::assigned_trigger(&shortcuts, shortcut::CANCEL_ID).is_some();
+                    self.binding = BindingState::Confirmed {
+                        binding_id: Some(binding_id),
+                    };
+                    self.shortcuts.set_portal_confirmed(true);
+                    self.shortcuts.set_portal_cancel_confirmed(cancel_bound);
+                    let ready = !self.suspended;
+                    self.update_status(cx, |status| {
+                        status.ready = ready;
+                        status.assigned_shortcut = Some(trigger.into());
+                        status.cancel_shortcut_unavailable = !cancel_bound;
+                        status.error = None;
+                    });
+                } else {
+                    self.cancel(cx);
+                    self.binding = BindingState::Unbound { binding_id };
+                    self.shortcuts.set_portal_confirmed(false);
+                    self.shortcuts.set_portal_cancel_confirmed(false);
+                    self.update_status(cx, |status| {
+                        status.ready = false;
+                        status.assigned_shortcut = None;
+                        status.cancel_shortcut_unavailable = false;
+                    });
+                    self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
+                }
+            }
+            PortalBindingOutcome::SessionClosed => {
+                if matches!(self.binding, BindingState::Pending { .. }) {
+                    return;
+                }
+                self.cancel(cx);
+                self.binding = BindingState::Failed;
+                self.shortcuts.set_portal_confirmed(false);
+                self.shortcuts.set_portal_cancel_confirmed(false);
+                self.update_status(cx, |status| {
+                    status.ready = false;
+                    status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
+                });
+                self.fail(
+                    &failed(
+                        "Your desktop closed the global shortcut session. Retry setup to reconnect.",
+                    ),
+                    cx,
+                );
+            }
+        }
+    }
+
+    fn disarm(&mut self, cx: &mut Context<Self>) {
+        if self.configured.take().is_none() {
+            return;
+        }
+        self.binding = BindingState::None;
+        self.suspended = false;
+        self.cancel(cx);
+        self.panel = None;
+        self.present(cx);
+        self.shortcuts.set_portal_confirmed(false);
+        self.shortcuts.set_portal_cancel_confirmed(false);
         self.update_status(cx, |status| {
             status.ready = false;
+            status.assigned_shortcut = None;
+            status.cancel_shortcut_unavailable = false;
+            status.error = None;
             status.phase = Phase::Idle;
         });
         if let Err(error) = self
             .shortcuts
             .set_active(false)
-            .and_then(|()| self.shortcuts.configure(None))
+            .and_then(|()| self.shortcuts.set_suspended(false))
+            .and_then(|()| self.shortcuts.configure(None, false).map(|_| ()))
         {
             tracing::warn!(%error, "dictation shortcut release failed");
         }
     }
 
     fn shortcut(&mut self, event: ShortcutEvent, cx: &mut Context<Self>) {
-        if self.armed.is_none() || self.status.read(cx).capturing_shortcut {
+        if !self.is_armed() || self.status.read(cx).capturing_shortcut {
             return;
         }
         let effect = match event {
@@ -395,7 +721,7 @@ impl Dictation {
         let phase = self.controller.phase();
         if self.status.read(cx).phase != phase {
             self.update_status(cx, |status| status.phase = phase);
-            if self.armed.is_some()
+            if self.is_armed()
                 && let Err(error) = self.shortcuts.set_active(phase != Phase::Idle)
             {
                 self.fail(&error, cx);
@@ -701,7 +1027,7 @@ impl Dictation {
                         // Escape can land after the text is ready; only the live run inserts it.
                         let live = this.run.as_ref().is_some_and(|run| run.owner == run_owner)
                             && !this.controller.cancelled();
-                        (this.armed.is_some() && live).then(|| {
+                        (this.is_armed() && live).then(|| {
                             let insertion = this.services.insertion.clone();
                             this.services
                                 .runtime
@@ -1054,5 +1380,445 @@ mod tests {
         assert!(!armed(true, false, false, false));
         assert!(!armed(true, true, true, false));
         assert!(!armed(true, true, false, true));
+    }
+
+    #[gpui::test]
+    fn wayland_portal_dictation_waits_for_confirmation_and_keeps_bindings_across_temporary_disarm(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use crate::platform::shortcuts::BoundShortcut;
+        use crate::product::account::{self, Account, Claims, User};
+
+        type ConfigureCalls = Arc<Mutex<Vec<(Option<String>, bool)>>>;
+
+        #[derive(Clone, Default)]
+        struct PortalSpy {
+            configure_calls: ConfigureCalls,
+            suspended: Arc<Mutex<Vec<bool>>>,
+            confirmed: Arc<Mutex<Vec<bool>>>,
+            cancel_confirmed: Arc<Mutex<Vec<bool>>>,
+            next_req: Arc<std::sync::atomic::AtomicU64>,
+        }
+
+        impl Shortcuts for PortalSpy {
+            fn configure(
+                &mut self,
+                shortcut: Option<&str>,
+                force: bool,
+            ) -> Result<ConfigureOutcome> {
+                self.configure_calls
+                    .lock()
+                    .unwrap()
+                    .push((shortcut.map(str::to_owned), force));
+                match shortcut {
+                    None => Ok(ConfigureOutcome::Ready {
+                        assigned: None,
+                        cancel_assigned: None,
+                    }),
+                    Some(shortcut) => {
+                        let req = self
+                            .next_req
+                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                            + 1;
+                        Ok(ConfigureOutcome::Pending {
+                            request_id: req,
+                            binding_id: shortcut::portal_dictation_id(shortcut)?.into(),
+                        })
+                    }
+                }
+            }
+
+            fn set_active(&mut self, _: bool) -> Result<()> {
+                Ok(())
+            }
+
+            fn set_suspended(&mut self, suspended: bool) -> Result<()> {
+                self.suspended.lock().unwrap().push(suspended);
+                Ok(())
+            }
+
+            fn set_portal_confirmed(&mut self, confirmed: bool) {
+                self.confirmed.lock().unwrap().push(confirmed);
+            }
+
+            fn set_portal_cancel_confirmed(&mut self, confirmed: bool) {
+                self.cancel_confirmed.lock().unwrap().push(confirmed);
+            }
+
+            fn uses_portal(&self) -> bool {
+                true
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion: Arc::new(NoInsertion),
+        });
+
+        let spy = PortalSpy::default();
+        let (outcome_tx, outcome_rx) = futures::channel::mpsc::unbounded();
+        let status = cx.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-1".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        subscription_status: Some("active".into()),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            );
+            DictationStatus::install(cx)
+        });
+        // Persist dictation_enabled + Control+Alt+Space so `watch_preferences` arms dictation
+        // through the real runtime pipeline, staying pending until the portal confirms.
+        let initial = futures::executor::block_on(async {
+            let watch = settings::watch(&runtime).unwrap().receive().await.unwrap();
+            let snapshot = settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let _ = watch.unsubscribe().await;
+            snapshot
+        });
+        futures::executor::block_on(
+            settings::save(
+                &runtime,
+                "dictation_enabled".into(),
+                initial["dictation_enabled"].clone(),
+                serde_json::json!(true),
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+        futures::executor::block_on(
+            settings::save(
+                &runtime,
+                "dictation_shortcut".into(),
+                initial["dictation_shortcut"].clone(),
+                serde_json::json!("Control+Alt+Space"),
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+
+        let dictation = cx.new(|cx| {
+            Dictation::new(
+                runtime.clone(),
+                services,
+                Box::new(spy.clone()),
+                None,
+                Some(outcome_rx),
+                status.clone(),
+                cx,
+            )
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while spy.configure_calls.lock().unwrap().is_empty() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "dictation did not submit initial shortcut configuration"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        status.read_with(cx, |status, _| {
+            assert!(
+                !status.ready,
+                "pending portal request must not report ready"
+            );
+            assert_eq!(status.error, None);
+        });
+
+        // Portal responds with only `record` bound -> dictation surfaces error, still not ready.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 1,
+                shortcuts: vec![BoundShortcut {
+                    id: "record".into(),
+                    trigger_description: "Ctrl+Shift+R".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert!(status.error.is_some());
+            assert_eq!(status.assigned_shortcut, None);
+        });
+
+        // User clicks Retry -> portal confirms primary trigger WITHOUT `dictation-cancel`:
+        // dictation becomes usable while surfacing cancel shortcut unavailability and keeping
+        // keyboard cancellation disabled.
+        status.update(cx, |status, cx| status.retry(cx));
+        cx.run_until_parked();
+        let binding_id = shortcut::portal_dictation_id("Control+Alt+Space").unwrap();
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 2,
+                shortcuts: vec![BoundShortcut {
+                    id: binding_id.clone().into(),
+                    trigger_description: "Meta+Shift+D".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.error, None);
+            assert_eq!(status.assigned_shortcut.as_deref(), Some("Meta+Shift+D"));
+            assert!(
+                status.cancel_shortcut_unavailable,
+                "missing dictation-cancel must surface unavailability"
+            );
+        });
+        assert_eq!(spy.cancel_confirmed.lock().unwrap().last(), Some(&false));
+
+        // Portal later binds `dictation-cancel` via ShortcutsChanged -> cancel becomes available.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Changed {
+                shortcuts: vec![
+                    BoundShortcut {
+                        id: binding_id.clone().into(),
+                        trigger_description: "Meta+Shift+D".into(),
+                    },
+                    BoundShortcut {
+                        id: shortcut::CANCEL_ID.into(),
+                        trigger_description: "Ctrl+Alt+Escape".into(),
+                    },
+                ],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert!(!status.cancel_shortcut_unavailable);
+        });
+        assert_eq!(spy.cancel_confirmed.lock().unwrap().last(), Some(&true));
+
+        // Portal removes `dictation-cancel` while keeping dictation trigger -> stays usable without
+        // keyboard cancel.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Changed {
+                shortcuts: vec![BoundShortcut {
+                    id: binding_id.into(),
+                    trigger_description: "Meta+Shift+D".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert!(status.cancel_shortcut_unavailable);
+        });
+        assert_eq!(spy.cancel_confirmed.lock().unwrap().last(), Some(&false));
+
+        // Temporary disarm (capturing shortcut / meeting) must NOT call configure(None).
+        let calls_before = spy.configure_calls.lock().unwrap().len();
+        status.update(cx, |status, cx| status.set_capturing_shortcut(true, cx));
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| assert!(!status.ready));
+        status.update(cx, |status, cx| status.set_capturing_shortcut(false, cx));
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| assert!(status.ready));
+        assert_eq!(
+            spy.configure_calls.lock().unwrap().len(),
+            calls_before,
+            "temporary disarm must keep approved Wayland portal bindings"
+        );
+
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn failed_native_registration_settles_without_looping_and_retries_once_on_resume(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        use crate::product::account::{self, Account, Claims, User};
+
+        #[derive(Clone)]
+        struct FailingNativeSpy {
+            should_fail: Arc<AtomicBool>,
+            configure_calls: Arc<AtomicUsize>,
+        }
+
+        impl Shortcuts for FailingNativeSpy {
+            fn configure(
+                &mut self,
+                shortcut: Option<&str>,
+                _force: bool,
+            ) -> Result<ConfigureOutcome> {
+                if shortcut.is_some() {
+                    let calls = self.configure_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                    assert!(
+                        calls <= 10,
+                        "native shortcut registration retried unexpectedly ({calls} attempts)"
+                    );
+                    if self.should_fail.load(Ordering::SeqCst) {
+                        return Err(failed("Shortcut is already registered by another app."));
+                    }
+                }
+                Ok(ConfigureOutcome::Ready {
+                    assigned: None,
+                    cancel_assigned: None,
+                })
+            }
+
+            fn set_active(&mut self, _active: bool) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion: Arc::new(NoInsertion),
+        });
+
+        let spy = FailingNativeSpy {
+            should_fail: Arc::new(AtomicBool::new(true)),
+            configure_calls: Arc::new(AtomicUsize::new(0)),
+        };
+        let status = cx.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-1".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        subscription_status: Some("active".into()),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            );
+            DictationStatus::install(cx)
+        });
+        let initial = futures::executor::block_on(async {
+            let watch = settings::watch(&runtime).unwrap().receive().await.unwrap();
+            let snapshot = settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let _ = watch.unsubscribe().await;
+            snapshot
+        });
+        futures::executor::block_on(
+            settings::save(
+                &runtime,
+                "dictation_enabled".into(),
+                initial["dictation_enabled"].clone(),
+                serde_json::json!(true),
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+        futures::executor::block_on(
+            settings::save(
+                &runtime,
+                "dictation_shortcut".into(),
+                initial["dictation_shortcut"].clone(),
+                serde_json::json!("Control+Alt+Space"),
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+
+        let dictation = cx.new(|cx| {
+            Dictation::new(
+                runtime.clone(),
+                services,
+                Box::new(spy.clone()),
+                None,
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while spy.configure_calls.load(Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "dictation did not attempt initial native shortcut registration"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            spy.configure_calls.load(Ordering::SeqCst),
+            1,
+            "failed native registration must settle without retrying on status notifications"
+        );
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert!(status.error.is_some());
+        });
+
+        // Suspending and resuming retries registration once and still settles if it fails again.
+        status.update(cx, |status, cx| status.set_capturing_shortcut(true, cx));
+        cx.run_until_parked();
+        status.update(cx, |status, cx| status.set_capturing_shortcut(false, cx));
+        cx.run_until_parked();
+        assert_eq!(spy.configure_calls.load(Ordering::SeqCst), 2);
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert!(status.error.is_some());
+        });
+
+        // Once the other app releases the key, resuming succeeds on the next attempt.
+        spy.should_fail.store(false, Ordering::SeqCst);
+        status.update(cx, |status, cx| status.set_capturing_shortcut(true, cx));
+        cx.run_until_parked();
+        status.update(cx, |status, cx| status.set_capturing_shortcut(false, cx));
+        cx.run_until_parked();
+        assert_eq!(spy.configure_calls.load(Ordering::SeqCst), 3);
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.error, None);
+        });
+
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

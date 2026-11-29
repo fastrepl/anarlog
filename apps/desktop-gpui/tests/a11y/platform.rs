@@ -39,10 +39,15 @@ pub struct A11yPlatform {
     pub opened_urls: RefCell<Vec<String>>,
     /// The app asked to quit.
     pub quit: std::cell::Cell<bool>,
+    scale_factor: f32,
 }
 
 impl A11yPlatform {
     pub fn new() -> Rc<Self> {
+        Self::with_scale_factor(1.)
+    }
+
+    pub fn with_scale_factor(scale_factor: f32) -> Rc<Self> {
         let dispatcher = TestDispatcher::new(0);
         let shared = Arc::new(dispatcher.clone());
         Rc::new(Self {
@@ -54,6 +59,7 @@ impl A11yPlatform {
             clipboard: RefCell::default(),
             opened_urls: RefCell::default(),
             quit: Default::default(),
+            scale_factor,
         })
     }
 
@@ -167,6 +173,7 @@ impl Platform for A11yPlatform {
         self.windows.borrow_mut().push((handle, state.clone()));
         Ok(Box::new(Window {
             bounds: options.bounds,
+            scale_factor: self.scale_factor,
             state,
             input_handler: None,
             atlas: Arc::new(gpui::HeadlessAtlas::default()),
@@ -311,6 +318,7 @@ impl Platform for A11yPlatform {
 
 struct Window {
     bounds: Bounds<Pixels>,
+    scale_factor: f32,
     state: Rc<RefCell<WindowState>>,
     input_handler: Option<PlatformInputHandler>,
     atlas: Arc<dyn PlatformAtlas>,
@@ -354,7 +362,7 @@ impl PlatformWindow for Window {
     }
 
     fn scale_factor(&self) -> f32 {
-        1.
+        self.scale_factor
     }
 
     fn appearance(&self) -> WindowAppearance {

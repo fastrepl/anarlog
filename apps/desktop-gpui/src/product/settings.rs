@@ -57,10 +57,6 @@ pub fn definition(key: &str) -> Result<&'static Definition> {
 pub fn write_gate(key: &str) -> Option<&'static str> {
     match key {
         "app_icon" if !cfg!(target_os = "macos") => Some("Requires the application icon service."),
-        // Only macOS lets the app override its window appearance.
-        "theme" if !cfg!(target_os = "macos") => {
-            Some("Requires the application appearance service.")
-        }
         "cloud_sync_enabled" => Some("Requires the CloudSync lifecycle service."),
         "current_stt_provider" | "current_stt_model" | "local_stt_model_path" => {
             Some("Requires model inspection and successful engine startup before persistence.")

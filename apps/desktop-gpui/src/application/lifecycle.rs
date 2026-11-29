@@ -61,7 +61,7 @@ async fn alert(title: &str, message: &str, buttons: Option<(&str, &str)>) -> boo
         rfd::MessageButtons::OkCancelCustom(ok, _) => Some(ok.clone()),
         _ => None,
     };
-    let result = rfd::AsyncMessageDialog::new()
+    let result = crate::platform::os::message_dialog()
         .set_level(rfd::MessageLevel::Info)
         .set_title(title)
         .set_description(message)
@@ -436,6 +436,7 @@ impl ApplicationView {
             Ok(()) => {
                 self.main_window_active = false;
                 self.sync_floating_bar(cx);
+                super::lock::main_hidden(cx);
             }
             Err(ServiceError::Unsupported(_)) => self.request_quit(cx),
             Err(error) => self.status(&error.to_string(), cx),
@@ -444,11 +445,12 @@ impl ApplicationView {
 
     pub(super) fn show_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::telemetry::track("show_main_window", &[]);
-        if let Err(error) = crate::platform::windows::show_main(window) {
+        if let Err(error) = crate::platform::windows::show_main(window, cx) {
             tracing::warn!(%error, "Could not show the main window");
         }
         cx.activate(true);
         window.activate_window();
+        super::lock::main_shown(cx);
     }
 
     /// A real quit. When a draft or pending save holds it back, the main window shows why.
@@ -498,6 +500,7 @@ impl ApplicationView {
                     Ok(()) => {
                         self.main_window_active = false;
                         self.sync_floating_bar(cx);
+                        super::lock::main_hidden(cx);
                     }
                     Err(error) => self.status(&error.to_string(), cx),
                 }

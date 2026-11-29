@@ -246,5 +246,7 @@ swift-rs = { workspace = true, features = ["build"] }
 anlg-notification-windows = { path = "../../crates/notification-windows", package = "notification-windows" }
 # The platform adapter forwards GPUI windows' HWND; keep GPUI's version. Single-instance
 # launches check the running app's user. Dictation validates the focused field with UI
-# Automation, types with SendInput, and keeps its panel from taking focus.
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Automation, types with SendInput, and keeps its panel from taking focus. DWM controls
+# titlebar dark mode and HiDPI scales dynamic minimum window sizes.
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-registry = "0.6.1"

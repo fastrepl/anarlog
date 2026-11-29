@@ -546,7 +546,7 @@ impl LocalServices {
             }
             (Surface::Imports, Action::ImportFiles | Action::RetryImport) => {
                 let files = crate::platform::os::dialog(|| {
-                    rfd::AsyncFileDialog::new()
+                    crate::platform::os::file_dialog()
                         .set_title("Import meetings")
                         .add_filter(
                             "Meeting exports",
@@ -588,7 +588,7 @@ impl LocalServices {
                 };
                 let meeting = data::snapshot(&self.runtime, id).await?;
                 let file = crate::platform::os::dialog(|| {
-                    rfd::AsyncFileDialog::new()
+                    crate::platform::os::file_dialog()
                         .set_title("Export meeting")
                         .set_file_name(format!(
                             "{}.{}",
@@ -678,7 +678,7 @@ impl LocalServices {
             (Surface::Storage, Action::MoveStorage) => {
                 let pointer = self.storage_pointer.clone().ok_or(ServiceError::Conflict)?;
                 let target = crate::platform::os::dialog(|| {
-                    rfd::AsyncFileDialog::new()
+                    crate::platform::os::file_dialog()
                         .set_title("Choose empty storage location")
                         .pick_folder()
                 })

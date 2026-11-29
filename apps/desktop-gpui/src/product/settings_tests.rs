@@ -324,6 +324,7 @@ fn side_effect_preferences_never_claim_persistence_without_platform_services() {
                 Err(ServiceError::Unsupported(_))
             ));
         }
+        assert_eq!(write_gate("theme"), None);
         assert_eq!(fixture.snapshot().await, snapshot);
     });
 }

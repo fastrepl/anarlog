@@ -40,9 +40,9 @@ fn main() -> anyhow::Result<()> {
         package::launch_executable().ok(),
         launch::relaunch_args(std::env::args_os().skip(1)),
     );
-    let (storage, database) = match mode {
-        Mode::Sandbox(profile) => {
-            let pointer = profile.with_extension("storage.json");
+    let (storage, database, login_profile) = match mode {
+        Mode::Sandbox(launch_profile) => {
+            let pointer = launch_profile.with_extension("storage.json");
             let profile = if pointer.exists() {
                 let path: PathBuf = serde_json::from_slice(&std::fs::read(&pointer)?)?;
                 anyhow::ensure!(
@@ -51,7 +51,7 @@ fn main() -> anyhow::Result<()> {
                 );
                 path
             } else {
-                profile
+                launch_profile.clone()
             };
             let database = profile.join("library.sqlite");
             let storage = Storage {
@@ -60,12 +60,14 @@ fn main() -> anyhow::Result<()> {
                 database_dir: profile,
                 pointer: Some(pointer),
             };
-            (storage, database)
+            (storage, database, launch_profile)
         }
         Mode::Channel(channel) => {
             let locations = Locations::resolve(channel.identifier())
                 .ok_or_else(|| anyhow::anyhow!("The application data directory is unavailable"))?;
-            (Storage::channel(channel, &locations), locations.database())
+            let storage = Storage::channel(channel, &locations);
+            let root = storage.root.clone();
+            (storage, locations.database(), root)
         }
     };
     if storage.channel.is_some() {
@@ -136,7 +138,7 @@ fn main() -> anyhow::Result<()> {
         cx.set_global(zoom);
         UiFonts::init(cx);
         use desktop_gpui::platform::system_settings::{Installed, NativeSettings};
-        match NativeSettings::current() {
+        match NativeSettings::for_profile(storage.channel, &login_profile) {
             Ok(native) => cx.set_global(Installed(std::sync::Arc::new(native))),
             Err(error) => tracing::warn!(%error, "native setting side effects are unavailable"),
         }

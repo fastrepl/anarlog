@@ -1748,7 +1748,14 @@ impl PreferencesView {
     pub(super) fn dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
-        let keys = super::dictation_shortcut::labels(&self.text("dictation_shortcut"));
+        let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
+            .and_then(|status| status.read(cx).assigned_shortcut.clone());
+        let keys = match assigned_shortcut.as_deref() {
+            Some(assigned) if !assigned.is_empty() => {
+                super::dictation_shortcut::portal_labels(assigned)
+            }
+            _ => super::dictation_shortcut::labels(&self.text("dictation_shortcut")),
+        };
         let chip = |label: String| {
             div()
                 .px(px(6.))
@@ -1949,9 +1956,12 @@ impl PreferencesView {
             Phase::Transcribing => "Transcribing…",
             Phase::Starting => "Starting microphone…",
             Phase::Idle if current.ready => "Ready to dictate",
+            Phase::Idle if current.error.is_some() => "Dictation shortcut unavailable",
             Phase::Idle => "Setting up dictation…",
         };
         let error = current.error.clone();
+        let cancel_unavailable =
+            current.ready && current.cancel_shortcut_unavailable && error.is_none();
         let active = current.phase != Phase::Idle;
         let retry = status.clone();
         let cancel = status.clone();
@@ -1961,6 +1971,11 @@ impl PreferencesView {
             .border_color(colors.border)
             .text_sm()
             .child(label)
+            .when(cancel_unavailable, |view| {
+                view.child(div().mt_2().text_color(colors.muted_foreground).child(
+                    "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
+                ))
+            })
             .when_some(error, |view, error| {
                 view.child(div().mt_2().text_color(colors.destructive).child(error))
                     .child(

@@ -264,6 +264,49 @@ impl DevelopersView {
         );
     }
 
+    fn replace_cli_keeping_backup(&mut self, cx: &mut Context<Self>) {
+        let Some(developers) = cx.try_global::<Developers>().cloned() else {
+            return;
+        };
+        self.installing = true;
+        self.run(
+            developers.blocking(|tools| tools.replace_cli_keeping_backup()),
+            |this, result, cx| {
+                this.installing = false;
+                match result {
+                    Ok(outcome) => {
+                        let status = outcome.status;
+                        if status.state == CliState::Installed {
+                            let message = match outcome.backup_path {
+                                Some(backup) => format!(
+                                    "{} replaced; previous file kept at {}",
+                                    status.command_name,
+                                    backup.display()
+                                ),
+                                None => format!("{} is ready to use", status.command_name),
+                            };
+                            this.toast(Tone::Success, message, cx);
+                        } else {
+                            let base = status.details.clone().unwrap_or_else(|| {
+                                format!("{} could not be installed", status.command_name)
+                            });
+                            let message = match outcome.backup_path {
+                                Some(backup) => {
+                                    format!("{base} Previous file kept at {}.", backup.display())
+                                }
+                                None => base,
+                            };
+                            this.toast(Tone::Error, message, cx);
+                        }
+                        this.cli = Load::Ready(status);
+                    }
+                    Err(error) => this.toast(Tone::Error, error.to_string(), cx),
+                }
+            },
+            cx,
+        );
+    }
+
     fn add_skill(&mut self, agents: Vec<SkillAgent>, cx: &mut Context<Self>) {
         let Some(developers) = cx.try_global::<Developers>().cloned() else {
             return;
@@ -669,9 +712,14 @@ impl DevelopersView {
         let installed = status
             .as_ref()
             .is_some_and(|status| status.state == CliState::Installed);
+        let mcp_ready = status.as_ref().is_some_and(CliStatus::managed_binary_ready);
+        let replace_with_backup = status.as_ref().is_some_and(|status| {
+            status.state == CliState::Conflict && status.can_replace_with_backup
+        });
         let can_install = status.as_ref().is_some_and(|status| {
             status.supported
-                && !matches!(status.state, CliState::ResourceMissing | CliState::Conflict)
+                && status.state != CliState::ResourceMissing
+                && (status.state != CliState::Conflict || status.can_replace_with_backup)
         });
         let detail = match &self.cli {
             Load::Pending => Some(
@@ -698,7 +746,10 @@ impl DevelopersView {
             Load::Ready(status) => {
                 let text = if matches!(
                     status.state,
-                    CliState::Conflict | CliState::Unsupported | CliState::ResourceMissing
+                    CliState::Shadowed
+                        | CliState::Conflict
+                        | CliState::Unsupported
+                        | CliState::ResourceMissing
                 ) {
                     status
                         .details
@@ -707,7 +758,7 @@ impl DevelopersView {
                 } else {
                     "Not installed".into()
                 };
-                let dot = if status.state == CliState::Conflict {
+                let dot = if matches!(status.state, CliState::Conflict | CliState::Shadowed) {
                     rgb(0xf59e0b).into()
                 } else {
                     colors.muted_foreground.opacity(0.5)
@@ -756,19 +807,29 @@ impl DevelopersView {
             .map(|button| {
                 if self.installing {
                     button.child(spinner("cli-installing", 14., colors.primary_foreground))
+                } else if replace_with_backup {
+                    button.child("Replace (keep backup)")
+                } else if mcp_ready {
+                    button.child("Reinstall")
                 } else {
-                    button.child(if installed { "Reinstall" } else { "Install" })
+                    button.child("Install")
                 }
             })
             .when(can_install && !self.installing, |button| {
-                button.on_click(cx.listener(|this, _, _, cx| this.install_cli(cx)))
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    if replace_with_backup {
+                        this.replace_cli_keeping_backup(cx);
+                    } else {
+                        this.install_cli(cx);
+                    }
+                }))
             }),
         );
         let configuration = super::developers::mcp_configuration(
             status
                 .as_ref()
                 .map(|status| {
-                    if installed {
+                    if mcp_ready {
                         status.install_path.as_str()
                     } else {
                         status.command_name.as_str()
@@ -778,7 +839,7 @@ impl DevelopersView {
         );
         let mcp = row(
             label("MCP server"),
-            button("copy-mcp", Variant::Outline, installed, colors)
+            button("copy-mcp", Variant::Outline, mcp_ready, colors)
                 .a11y_button("Copy config")
                 .child(controls::icon(
                     "product/CopyIcon.svg",
@@ -786,7 +847,7 @@ impl DevelopersView {
                     colors.foreground,
                 ))
                 .child("Copy config")
-                .when(installed, |button| {
+                .when(mcp_ready, |button| {
                     button.on_click(cx.listener(move |this, _, _, cx| {
                         this.copy(configuration.clone(), "MCP configuration copied", cx)
                     }))

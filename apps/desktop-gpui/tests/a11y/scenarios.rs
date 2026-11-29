@@ -776,3 +776,107 @@ fn refused_startup_exposes_support_links_copy_details_and_quit() {
     app.key_press("enter");
     assert!(app.platform.quit.get());
 }
+
+#[test]
+fn zoomed_accesskit_bounds_are_scaled_once_not_double_scaled() {
+    use desktop_gpui::{ui::a11y::Accessible, zoom};
+    use gpui::{
+        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, Window, WindowBounds, WindowOptions, accesskit, div, point, px, size,
+    };
+
+    struct ZoomProbe;
+
+    impl Render for ZoomProbe {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().relative().size_full().child(
+                div()
+                    .id("zoom-target")
+                    .a11y_button("Zoom target")
+                    .absolute()
+                    .left(px(50.))
+                    .top(px(25.))
+                    .w(px(100.))
+                    .h(px(50.)),
+            )
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let zoom_path = dir.path().join("zoom.json");
+    std::fs::write(&zoom_path, "2").unwrap();
+    let zoom_state = zoom::Zoom::load(zoom_path);
+
+    let platform = crate::platform::A11yPlatform::with_scale_factor(2.);
+    platform.dispatcher.allow_parking();
+    let app = zoom_state
+        .application_with_platform(platform.clone())
+        .run_embedded(|_| {});
+    app.update(|cx| cx.set_global(zoom_state));
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(800.), px(600.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| ZoomProbe),
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    let draw = || {
+        for _ in 0..2 {
+            app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap()
+            });
+            platform.dispatcher.run_until_parked();
+        }
+    };
+
+    draw();
+    let tree = {
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+    assert_eq!(tree.root().raw().transform(), None);
+    let button = tree.find(Role::Button, "Zoom target");
+    assert_eq!(button.raw().transform(), None);
+    // Zoomed layout (50, 25, 100x50) at native_scale=2, zoom=2 => physical (200, 100, 600, 300).
+    assert_eq!(
+        button.raw().bounds(),
+        Some(accesskit::Rect {
+            x0: 200.,
+            y0: 100.,
+            x1: 600.,
+            y1: 300.,
+        })
+    );
+
+    app.update(|cx| zoom::set(1.5, cx));
+    platform.dispatcher.run_until_parked();
+    draw();
+    let tree = {
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+    assert_eq!(tree.root().raw().transform(), None);
+    let button = tree.find(Role::Button, "Zoom target");
+    // Zoomed layout (50, 25, 100x50) at native_scale=2, zoom=1.5 => physical (150, 75, 450, 225).
+    assert_eq!(
+        button.raw().bounds(),
+        Some(accesskit::Rect {
+            x0: 150.,
+            y0: 75.,
+            x1: 450.,
+            y1: 225.,
+        })
+    );
+}
