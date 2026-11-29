@@ -1673,7 +1673,11 @@ mod tests {
                 _force: bool,
             ) -> Result<ConfigureOutcome> {
                 if shortcut.is_some() {
-                    self.configure_calls.fetch_add(1, Ordering::SeqCst);
+                    let calls = self.configure_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                    assert!(
+                        calls <= 10,
+                        "native shortcut registration retried unexpectedly ({calls} attempts)"
+                    );
                     if self.should_fail.load(Ordering::SeqCst) {
                         return Err(failed("Shortcut is already registered by another app."));
                     }

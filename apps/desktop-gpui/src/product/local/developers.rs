@@ -593,20 +593,103 @@ fn move_aside_to_unique_backup(install_path: &Path) -> Result<PathBuf, String> {
 }
 
 #[cfg(any(target_os = "windows", test))]
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TrackedStaleBackup {
+    file_name: String,
+    sha256: String,
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_stale_backups_path(install_path: &Path) -> Option<PathBuf> {
+    let file_name = install_path.file_name()?.to_string_lossy();
+    Some(install_path.with_file_name(format!(".{file_name}.stale-backups.json")))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn read_tracked_stale_backups(tracker_path: &Path) -> Vec<TrackedStaleBackup> {
+    std::fs::read(tracker_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn write_tracked_stale_backups(tracker_path: &Path, entries: &[TrackedStaleBackup]) {
+    if entries.is_empty() {
+        let _ = std::fs::remove_file(tracker_path);
+        return;
+    }
+    if let Ok(bytes) = serde_json::to_vec(entries) {
+        let _ = std::fs::write(tracker_path, bytes);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn record_stale_managed_backup(install_path: &Path, backup_path: &Path, sha256: String) {
+    let (Some(tracker_path), Some(backup_name)) = (
+        windows_stale_backups_path(install_path),
+        backup_path.file_name(),
+    ) else {
+        return;
+    };
+    let backup_name = backup_name.to_string_lossy().into_owned();
+    let mut entries = read_tracked_stale_backups(&tracker_path);
+    if !entries.iter().any(|entry| entry.file_name == backup_name) {
+        entries.push(TrackedStaleBackup {
+            file_name: backup_name,
+            sha256,
+        });
+        write_tracked_stale_backups(&tracker_path, &entries);
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_single_normal_filename(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(std::path::Component::Normal(_)), None)
+    )
+}
+
+#[cfg(any(target_os = "windows", test))]
 fn cleanup_stale_managed_backups(install_path: &Path) {
-    let (Some(dir), Some(file_name)) = (install_path.parent(), install_path.file_name()) else {
+    let (Some(dir), Some(tracker_path)) = (
+        install_path.parent(),
+        windows_stale_backups_path(install_path),
+    ) else {
         return;
     };
-    let prefix = format!(".{}.old-", file_name.to_string_lossy());
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    let entries = read_tracked_stale_backups(&tracker_path);
+    if entries.is_empty() {
         return;
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name();
-        if name.to_string_lossy().starts_with(&prefix) {
-            let _ = std::fs::remove_file(entry.path());
+    }
+    let mut remaining = Vec::new();
+    for entry in entries {
+        if !is_single_normal_filename(&entry.file_name) {
+            continue;
+        }
+        let candidate = dir.join(&entry.file_name);
+        let Ok(meta) = std::fs::symlink_metadata(&candidate) else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let Ok(actual_hash) = file_sha256(&candidate) else {
+            remaining.push(entry);
+            continue;
+        };
+        if !actual_hash.eq_ignore_ascii_case(&entry.sha256) {
+            continue;
+        }
+        match std::fs::remove_file(&candidate) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => remaining.push(entry),
         }
     }
+    write_tracked_stale_backups(&tracker_path, &remaining);
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -800,9 +883,15 @@ fn windows_copy_replace_impl(
             && std::fs::remove_file(&backup_path).is_err()
         {
             // Only verified-managed files that could not be removed (e.g. locked by a running MCP
-            // process on Windows) are tagged `.old-*` so later reinstalls can sweep them.
-            let old_prefix = format!(".{}.old", file_name.to_string_lossy());
-            let _ = allocate_unique_sibling_path(install_path, &old_prefix, &backup_path);
+            // process on Windows) are tagged `.old-*` and recorded with their verified hash so
+            // later reinstalls sweep only those exact files.
+            if let Ok(backup_hash) = file_sha256(&backup_path) {
+                let old_prefix = format!(".{}.old", file_name.to_string_lossy());
+                let tracked_path =
+                    allocate_unique_sibling_path(install_path, &old_prefix, &backup_path)
+                        .unwrap_or(backup_path);
+                record_stale_managed_backup(install_path, &tracked_path, backup_hash);
+            }
         }
         cleanup_stale_managed_backups(install_path);
         Ok(None)
@@ -1854,11 +1943,33 @@ mod tests {
         assert!(swapped_err.contains("Another file replaced"));
         assert_eq!(std::fs::read(&install).unwrap(), replaced_during_stage);
 
+        // Reinstall sweeps only tracked stale backups whose verified hash still matches, leaving
+        // untracked prefix-matching files and user-modified files untouched.
+        let tracked_old = install.parent().unwrap().join(".anarlog.exe.old-tracked");
+        std::fs::write(&tracked_old, b"old managed cli").unwrap();
+        let tracked_hash = file_sha256(&tracked_old).unwrap();
+        record_stale_managed_backup(&install, &tracked_old, tracked_hash);
+        let modified_old = install.parent().unwrap().join(".anarlog.exe.old-modified");
+        std::fs::write(&modified_old, b"user replaced contents").unwrap();
+        record_stale_managed_backup(&install, &modified_old, "0".repeat(64));
+        let manual_old = install.parent().unwrap().join(".anarlog.exe.old-manual");
+        std::fs::write(&manual_old, b"manual user backup").unwrap();
+
+        windows_copy_replace_keeping_backup(&bundled, &install).unwrap();
+        assert!(
+            !tracked_old.exists(),
+            "tracked stale managed backup should be swept"
+        );
+        assert_eq!(
+            std::fs::read(&modified_old).unwrap(),
+            b"user replaced contents"
+        );
+        assert_eq!(std::fs::read(&manual_old).unwrap(), b"manual user backup");
+
         // Uninstalling one channel preserves the shared PATH entry while another channel's CLI
         // remains installed in the same bin directory.
         let staging_install = install.parent().unwrap().join("anarlog-staging.exe");
         std::fs::write(&staging_install, b"staging cli").unwrap();
-        windows_copy_replace_keeping_backup(&bundled, &install).unwrap();
         let mut path_removed = false;
         windows_uninstall_with(&install, &bundled, |_| {
             path_removed = true;
