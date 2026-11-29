@@ -2082,30 +2082,41 @@ impl TranscriptView {
                 if self.deleting || capture_active {
                     return;
                 }
-                match TranscriptStore(runtime).clear(session) {
+                match TranscriptStore(runtime).clear(session.clone()) {
                     Ok(reply) => {
                         self.deleting = true;
                         self.picker = None;
                         self.find = None;
                         self.error = None;
+                        let uploads = self.uploads.clone();
                         cx.spawn(async move |this, cx| {
                             let result = reply.receive().await;
-                            let _ = this.update(cx, |this, cx| {
-                                this.deleting = false;
-                                match result {
-                                    Ok(()) => {
-                                        this.editors.clear();
-                                        this.clear_selection();
-                                        crate::application::toasts::success(
-                                            "Transcript cleared",
-                                            cx,
-                                        );
-                                    }
-                                    Err(error) => {
-                                        crate::application::toasts::error(error.to_string(), cx);
-                                    }
+                            cx.update(|cx| {
+                                if result.is_ok() {
+                                    uploads.update(cx, |uploads, cx| {
+                                        uploads.clear_failed(&session, cx)
+                                    });
                                 }
-                                cx.notify();
+                                let _ = this.update(cx, |this, cx| {
+                                    this.deleting = false;
+                                    match result {
+                                        Ok(()) => {
+                                            this.editors.clear();
+                                            this.clear_selection();
+                                            crate::application::toasts::success(
+                                                "Transcript cleared",
+                                                cx,
+                                            );
+                                        }
+                                        Err(error) => {
+                                            crate::application::toasts::error(
+                                                error.to_string(),
+                                                cx,
+                                            );
+                                        }
+                                    }
+                                    cx.notify();
+                                });
                             });
                         })
                         .detach();
@@ -2819,6 +2830,47 @@ mod tests {
             assert!(!view.segments.is_empty());
         });
         assert!(stored_words(&runtime).contains("Hello"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn clearing_transcript_dismisses_failed_upload_only_on_success(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, view, cx, _) = editing(cx);
+        let session = SessionId("s".into());
+        view.update(cx, |view, cx| {
+            view.uploads.update(cx, |uploads, cx| {
+                uploads.drop_audio(&runtime, session.clone(), PathBuf::from("call.wav"), cx);
+            });
+        });
+        view.read_with(cx, |view, cx| {
+            assert!(matches!(
+                view.uploads.read(cx).job(&session),
+                Some(Job::Failed(_))
+            ));
+        });
+
+        sql(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's'");
+        view.update(cx, |view, cx| {
+            view.tab_action(TabAction::ClearTranscript, cx);
+        });
+        settle(cx, &|cx| view.read_with(cx, |view, _| !view.deleting));
+        view.read_with(cx, |view, cx| {
+            assert!(
+                matches!(view.uploads.read(cx).job(&session), Some(Job::Failed(_))),
+                "failed clear should preserve the prior upload failure"
+            );
+        });
+
+        sql(&runtime, "UPDATE sessions SET locked = 0 WHERE id = 's'");
+        view.update(cx, |view, cx| {
+            view.tab_action(TabAction::ClearTranscript, cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.segments.is_empty() && !view.deleting)
+        });
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.uploads.read(cx).job(&session), None);
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
