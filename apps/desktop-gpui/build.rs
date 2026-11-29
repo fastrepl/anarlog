@@ -8,12 +8,12 @@ use std::{
 
 mod i18n_native_overlay;
 
-const LOCALES_DIR: &str = "../../apps/desktop/src/i18n/locales";
+const LOCALES_DIR: &str = "locales";
 
 fn main() {
     #[cfg(target_os = "macos")]
     swift_rs::SwiftLinker::new("14.2")
-        .with_package("local-llm-swift", "../../plugins/local-llm/swift-lib")
+        .with_package("local-llm-swift", "swift/local-llm-swift")
         .link();
     let source = "../../packages/design-system/src/tokens.css";
     println!("cargo:rerun-if-changed={source}");

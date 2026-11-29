@@ -36,11 +36,7 @@ pub struct Badge {
 
 macro_rules! art {
     ($id:literal) => {
-        include_bytes!(concat!(
-            "../../../../desktop/public/assets/badges/",
-            $id,
-            ".webp"
-        ))
+        include_bytes!(concat!("../../../assets/product/badges/", $id, ".webp"))
     };
 }
 

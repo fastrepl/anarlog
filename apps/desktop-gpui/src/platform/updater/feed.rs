@@ -1,20 +1,18 @@
-//! The update feed a packaged build reads: shipping's `plugins.updater` for the build's channel,
-//! taken from the same `tauri.conf` files `desktop_cd.yaml` and `packaging/bundle.py` merge, with
-//! the URL tokens filled in as `tauri-plugin-updater` fills them.
+//! The update feed a packaged build reads: the channel's updater config, taken from the same
+//! `packaging/config/desktop.conf` files `packaging/bundle.py` merges, with URL tokens filled in.
 
 use anlg_desktop_identity::Channel;
 use serde_json::Value;
 
 use crate::platform::package::{BundleType, Os};
 
-const BASE: &str = include_str!("../../../../desktop/src-tauri/tauri.conf.json");
-const STAGING: &str = include_str!("../../../../desktop/src-tauri/tauri.conf.staging.json");
-const NIGHTLY: &str = include_str!("../../../../desktop/src-tauri/tauri.conf.nightly.json");
+const BASE: &str = include_str!("../../../packaging/config/desktop.conf.json");
+const STAGING: &str = include_str!("../../../packaging/config/desktop.conf.staging.json");
+const NIGHTLY: &str = include_str!("../../../packaging/config/desktop.conf.nightly.json");
 const NIGHTLY_MACOS: &str =
-    include_str!("../../../../desktop/src-tauri/tauri.conf.nightly-macos.json");
-const STABLE: &str = include_str!("../../../../desktop/src-tauri/tauri.conf.stable.json");
-const STABLE_MACOS: &str =
-    include_str!("../../../../desktop/src-tauri/tauri.conf.stable-macos.json");
+    include_str!("../../../packaging/config/desktop.conf.nightly-macos.json");
+const STABLE: &str = include_str!("../../../packaging/config/desktop.conf.stable.json");
+const STABLE_MACOS: &str = include_str!("../../../packaging/config/desktop.conf.stable-macos.json");
 
 /// Rehearsals only: another feed for this build's signed updates. The signing key stays the
 /// compiled one, so only artifacts signed for shipping install.
@@ -49,7 +47,7 @@ fn os_name(os: Os) -> &'static str {
     }
 }
 
-/// The `--config` files CD merges over `tauri.conf.json` for the channel and OS.
+/// The config overlays merged over `desktop.conf.json` for the channel and OS.
 fn configs(channel: Channel, os: Os) -> &'static [&'static str] {
     match (channel, os) {
         (Channel::Dev, _) => &[],
@@ -61,9 +59,9 @@ fn configs(channel: Channel, os: Os) -> &'static [&'static str] {
     }
 }
 
-/// Shipping's feed for this channel and package, or `None` where shipping's updater is off
-/// (dev and staging) and in a `--profile` run (not `channel_run`), which shares the package
-/// with the channel's own runs. An override endpoint replaces the feed even there.
+/// Feed for this channel and package, or `None` where updates are off (dev and staging) and in a
+/// `--profile` run (not `channel_run`), which shares the package with the channel's own runs. An
+/// override endpoint replaces the feed even there.
 pub fn feed(
     channel: Channel,
     channel_run: bool,
@@ -76,8 +74,10 @@ pub fn feed(
     let mut endpoints = Vec::new();
     let mut pubkey = String::new();
     for source in std::iter::once(&BASE).chain(configs(channel, os)) {
-        let config: Value = serde_json::from_str(source).expect("shipping's tauri.conf is JSON");
-        let updater = &config["plugins"]["updater"];
+        let config: Value = serde_json::from_str(source).expect("desktop.conf is valid JSON");
+        let updater = config
+            .get("updater")
+            .unwrap_or_else(|| &config["plugins"]["updater"]);
         if let Some(value) = updater["active"].as_bool() {
             active = value;
         }

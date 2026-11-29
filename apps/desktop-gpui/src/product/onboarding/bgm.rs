@@ -4,7 +4,7 @@
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 
 const VOLUME: f32 = 0.2;
-const SOUND: &[u8] = include_bytes!("../../../../../plugins/sfx/sounds/bgm.mp3");
+const SOUND: &[u8] = include_bytes!("../../../assets/sounds/bgm.mp3");
 
 enum Control {
     Volume(f32),

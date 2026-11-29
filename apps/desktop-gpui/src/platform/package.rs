@@ -183,7 +183,7 @@ impl Resources {
         let exe = std::env::current_exe().ok()?;
         if cfg!(debug_assertions) {
             return Some(Self {
-                dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("../desktop/src-tauri/resources"),
+                dir: Path::new(env!("CARGO_MANIFEST_DIR")).join("packaging/resources"),
                 executables: exe.parent()?.to_owned(),
                 os: Os::CURRENT,
                 sources: true,

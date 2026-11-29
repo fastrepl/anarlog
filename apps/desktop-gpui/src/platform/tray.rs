@@ -237,18 +237,16 @@ pub fn action_for(model: &TrayModel, id: &str) -> Option<TrayAction> {
 }
 
 const RECORDING_FRAMES: [&[u8]; 3] = [
-    include_bytes!("../../../../plugins/tray/icons/tray_recording_0.png"),
-    include_bytes!("../../../../plugins/tray/icons/tray_recording_1.png"),
-    include_bytes!("../../../../plugins/tray/icons/tray_recording_2.png"),
+    include_bytes!("../../assets/tray/tray_recording_0.png"),
+    include_bytes!("../../assets/tray/tray_recording_1.png"),
+    include_bytes!("../../assets/tray/tray_recording_2.png"),
 ];
 
 fn icon_bytes(icon: TrayIcon) -> &'static [u8] {
     match icon {
-        TrayIcon::Default => include_bytes!("../../../../plugins/tray/icons/tray_default.png"),
-        TrayIcon::Degraded => include_bytes!("../../../../plugins/tray/icons/tray_degraded.png"),
-        TrayIcon::UpdateAvailable => {
-            include_bytes!("../../../../plugins/tray/icons/tray_update.png")
-        }
+        TrayIcon::Default => include_bytes!("../../assets/tray/tray_default.png"),
+        TrayIcon::Degraded => include_bytes!("../../assets/tray/tray_degraded.png"),
+        TrayIcon::UpdateAvailable => include_bytes!("../../assets/tray/tray_update.png"),
         TrayIcon::Recording(frame) => RECORDING_FRAMES[frame % RECORDING_FRAMES.len()],
     }
 }
