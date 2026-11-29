@@ -267,9 +267,11 @@ impl MeetingRuntime {
 
     /// The signed-in account changed (`None`: signed out). Any change drops a pending extension
     /// reservation, so a start asked for under one account never records under another. Signing
-    /// in from signed out keeps the active capture, so a local-library recording continues.
-    /// Signing out or switching accounts ends it before returning, with `AccountChanged`.
-    /// Returns that capture so the caller stops its recorder.
+    /// in from signed out keeps an already-started local-library recording, while ending any
+    /// unconfirmed start (still preparing before audio opens) and any unlinked extension capture
+    /// bound to the signed-out state. Signing out or switching accounts ends the active capture
+    /// before returning, with `AccountChanged`. Returns that capture so the caller stops its
+    /// recorder.
     pub fn set_account(&self, account_id: Option<String>) -> Option<CaptureIdentity> {
         let ended = {
             let mut state = self.state();
@@ -278,9 +280,16 @@ impl MeetingRuntime {
                 return None;
             }
             state.extension_reservation = None;
-            // Signing in from signed out keeps a local-library recording.
-            previous.as_ref()?;
-            let capture = state.active.as_ref()?.capture.identity.clone();
+            let active = state.active.as_ref()?;
+            // Signing in from signed out keeps an already-started local-library recording,
+            // while ending unconfirmed preparations and unlinked extension captures.
+            if previous.is_none()
+                && active.capture.scope.is_some()
+                && (active.capture.owner == LifecycleOwner::App || active.capture.linked)
+            {
+                return None;
+            }
+            let capture = active.capture.identity.clone();
             state.end(&capture);
             self.queue(MeetingLifecycleEvent::Ended {
                 capture: capture.clone(),

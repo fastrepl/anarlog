@@ -964,3 +964,64 @@ fn reserve_extension_start_for_account_binds_reservation_to_active_account() {
     );
     assert!(runtime.active().is_none());
 }
+
+#[test]
+fn signing_in_ends_unconfirmed_local_and_extension_starts_before_audio_opens() {
+    let (_dir, runtime) = runtime();
+    let recorded = Arc::new(Recorded::default());
+    runtime.register_observer(recorded.clone());
+
+    // Signed-out extension start still preparing (not yet confirmed) must end on sign-in.
+    runtime
+        .reserve_extension_start_for_account("req-local", "s1", "local", "local")
+        .unwrap();
+    let pending_ext = runtime
+        .begin_recording_for_account("local", "local", "s1", Some("req-local"))
+        .unwrap();
+    assert_eq!(
+        runtime.set_account(Some("acct-1".into())),
+        Some(pending_ext.clone())
+    );
+    assert!(!runtime.is_current(&pending_ext));
+    assert!(runtime.active().is_none());
+    assert!(matches!(
+        recorded.0.lock().unwrap().last(),
+        Some((
+            MeetingLifecycleEvent::Ended {
+                capture,
+                reason: CaptureEndReason::AccountChanged,
+            },
+            false
+        )) if capture == &pending_ext
+    ));
+
+    // Signed-out unconfirmed app capture also ends on sign-in before audio opens.
+    runtime.set_account(None);
+    let pending_app = runtime
+        .begin_recording_for_account("local", "local", "s2", None)
+        .unwrap();
+    assert_eq!(
+        runtime.set_account(Some("acct-2".into())),
+        Some(pending_app.clone())
+    );
+    assert!(!runtime.is_current(&pending_app));
+    assert!(runtime.active().is_none());
+
+    // Signed-out extension capture confirmed but not yet linked also ends on sign-in.
+    runtime.set_account(None);
+    runtime
+        .reserve_extension_start_for_account("req-unlinked", "s3", "local", "local")
+        .unwrap();
+    let unlinked_ext = runtime
+        .begin_recording_for_account("local", "local", "s3", Some("req-unlinked"))
+        .unwrap();
+    runtime
+        .confirm(&unlinked_ext, meet_call(), native())
+        .unwrap();
+    assert_eq!(
+        runtime.set_account(Some("acct-3".into())),
+        Some(unlinked_ext.clone())
+    );
+    assert!(!runtime.is_current(&unlinked_ext));
+    assert!(runtime.active().is_none());
+}

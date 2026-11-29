@@ -94,21 +94,99 @@ fn now_ms() -> i64 {
 
 struct NativeClaim {
     capture_id: String,
-    handoff_requested: bool,
+    handoff_waiters: usize,
     yielding: bool,
     handoff_waiter: Arc<tokio::sync::Notify>,
     released: Arc<tokio::sync::Notify>,
 }
 
-/// Active native disclosure claim guard. Coordinates cooperative handoff if the Meet extension
-/// attaches between native retries, and unblocks any waiting handoff on drop.
-pub struct NativeNoticeClaim {
+/// Keeps `handoff_waiters` balanced across normal returns, timeouts, and cancelled/dropped
+/// extension waiter futures so native never yields after a waiter is gone.
+struct HandoffRequestGuard {
     coordinator: NoticeCoordinator,
     capture_id: String,
     active: bool,
 }
 
+impl HandoffRequestGuard {
+    fn clear(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let mut state = self.coordinator.native_claim();
+        if let Some(claim) = state
+            .as_mut()
+            .filter(|claim| claim.capture_id == self.capture_id)
+        {
+            claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
+        }
+    }
+}
+
+impl Drop for HandoffRequestGuard {
+    fn drop(&mut self) {
+        self.clear();
+    }
+}
+
+/// Result of attempting to acquire a native disclosure claim.
+pub enum NativeClaimOutcome {
+    Claimed(Box<NativeNoticeClaim>),
+    /// Another sender already holds the durable claim, or the capture is no longer eligible
+    /// (not current, missing account, or an attached extension already handles actions).
+    Skipped,
+    /// The database queue is temporarily full; the caller should retry while the capture is current.
+    Busy,
+    /// Storage failed or closed while attempting to claim.
+    Failed(ServiceError),
+}
+
+enum ClaimAttempt {
+    Claimed(ClaimAttemptGuard),
+    AlreadyHeld,
+    Busy,
+    Failed(ServiceError),
+}
+
+/// Active native disclosure claim guard. Coordinates cooperative handoff if the Meet extension
+/// attaches between native retries, releases the durable claim if dropped before dispatch, and
+/// unblocks any waiting handoff on drop.
+pub struct NativeNoticeClaim {
+    coordinator: NoticeCoordinator,
+    capture_id: String,
+    active: bool,
+    attempt: Option<ClaimAttemptGuard>,
+}
+
 impl NativeNoticeClaim {
+    /// Marks that a chat dispatch is starting so cancelling/dropping the task retains the durable
+    /// claim instead of risking a duplicate notice.
+    pub fn begin_dispatch(&mut self) {
+        self.disarm_release();
+    }
+
+    /// Re-arms cancellation-safe durable release once a dispatch attempt definitively returned
+    /// without pressing send.
+    pub fn mark_undispatched(&mut self) {
+        if let Some(attempt) = self.attempt.as_mut() {
+            attempt.rearm();
+        }
+    }
+
+    /// True once dispatch may have started and was not confirmed undispatched.
+    pub fn may_have_dispatched(&self) -> bool {
+        self.attempt
+            .as_ref()
+            .is_none_or(|attempt| attempt.handed_off)
+    }
+
+    fn disarm_release(&mut self) {
+        if let Some(attempt) = self.attempt.as_mut() {
+            attempt.disarm();
+        }
+    }
+
     /// Resolves as soon as an attached browser extension asks to take over this claim.
     pub async fn handoff_requested(&self) {
         let waiter = {
@@ -117,7 +195,7 @@ impl NativeNoticeClaim {
                 .as_ref()
                 .filter(|claim| claim.capture_id == self.capture_id)
             {
-                Some(claim) if claim.handoff_requested => return,
+                Some(claim) if claim.handoff_waiters > 0 => return,
                 Some(claim) => claim.handoff_waiter.clone(),
                 None => return,
             }
@@ -131,7 +209,7 @@ impl NativeNoticeClaim {
                 .as_ref()
                 .filter(|claim| claim.capture_id == self.capture_id)
             {
-                Some(claim) if !claim.handoff_requested => {}
+                Some(claim) if claim.handoff_waiters == 0 => {}
                 _ => return,
             }
         }
@@ -139,20 +217,24 @@ impl NativeNoticeClaim {
     }
 
     /// Releases the durable claim for an actively waiting extension handoff. Returns `Some(self)`
-    /// when no extension is waiting or when the durable claim could not be released, so the native
-    /// path keeps ownership instead of abandoning both senders.
+    /// when no live extension waiter holds a request, when dispatch may already have occurred, or
+    /// when the durable claim could not be released, so the native path keeps ownership instead of
+    /// abandoning both senders.
     pub async fn yield_if_requested(
         mut self,
         capture: &CaptureIdentity,
         platform: &str,
     ) -> Option<Self> {
+        if self.may_have_dispatched() {
+            return Some(self);
+        }
         let should_yield = {
             let mut state = self.coordinator.native_claim();
             match state
                 .as_mut()
                 .filter(|claim| claim.capture_id == self.capture_id)
             {
-                Some(claim) if claim.handoff_requested => {
+                Some(claim) if claim.handoff_waiters > 0 => {
                     claim.yielding = true;
                     true
                 }
@@ -171,11 +253,41 @@ impl NativeNoticeClaim {
                     .filter(|claim| claim.capture_id == self.capture_id)
                 {
                     claim.yielding = false;
-                    claim.handoff_requested = false;
                     claim.released.notify_waiters();
                 }
             }
             return Some(self);
+        }
+        self.disarm_release();
+        let still_waiting = {
+            let state = self.coordinator.native_claim();
+            state
+                .as_ref()
+                .filter(|claim| claim.capture_id == self.capture_id)
+                .is_some_and(|claim| claim.handoff_waiters > 0)
+        };
+        if !still_waiting {
+            // The extension waiter ended while the durable release was running; reclaim so native
+            // keeps ownership instead of dropping the disclosure with no waiter left.
+            match self.coordinator.try_claim_guard(capture).await {
+                ClaimAttempt::Claimed(attempt) => {
+                    self.attempt = Some(attempt);
+                    {
+                        let mut state = self.coordinator.native_claim();
+                        if let Some(claim) = state
+                            .as_mut()
+                            .filter(|claim| claim.capture_id == self.capture_id)
+                        {
+                            claim.yielding = false;
+                        }
+                    }
+                    return Some(self);
+                }
+                _ => {
+                    self.finish();
+                    return None;
+                }
+            }
         }
         self.finish();
         self.coordinator
@@ -191,9 +303,29 @@ impl NativeNoticeClaim {
         platform: &str,
         reason: &str,
     ) {
-        self.coordinator
-            .settle(capture, outcome, platform, reason)
-            .await;
+        match outcome {
+            NoticeOutcome::Sent | NoticeOutcome::Unconfirmed => {
+                self.disarm_release();
+                self.coordinator
+                    .settle(capture, outcome, platform, reason)
+                    .await;
+            }
+            NoticeOutcome::NotSent | NoticeOutcome::CancelledBeforeDispatch => {
+                // Keep `self.attempt` armed until the durable release succeeds so cancelling
+                // mid-settle still cleans up the durable row in the background.
+                if self.coordinator.release(capture).await.is_ok() {
+                    self.disarm_release();
+                }
+                let delivery = match outcome {
+                    NoticeOutcome::NotSent => "not_sent",
+                    NoticeOutcome::CancelledBeforeDispatch => "cancelled",
+                    _ => unreachable!(),
+                };
+                self.coordinator
+                    .record_delivery(capture, platform, delivery, reason)
+                    .await;
+            }
+        }
         self.finish();
     }
 
@@ -215,6 +347,9 @@ impl NativeNoticeClaim {
 
 impl Drop for NativeNoticeClaim {
     fn drop(&mut self) {
+        // Queue durable release for an undispatched claim before waking handoff waiters that may
+        // immediately try to claim the same note.
+        drop(self.attempt.take());
         self.finish();
     }
 }
@@ -239,6 +374,10 @@ struct ClaimAttemptGuard {
 impl ClaimAttemptGuard {
     fn disarm(&mut self) {
         self.handed_off = true;
+    }
+
+    fn rearm(&mut self) {
+        self.handed_off = false;
     }
 }
 
@@ -317,25 +456,25 @@ impl NoticeCoordinator {
         self.enabled.load(Ordering::Acquire)
     }
 
-    /// Durable claim for GPUI's native auto-disclosure path. Returns `None` when the capture is
-    /// no longer current, an attached browser extension owns actions for this capture, another
-    /// attempt already claimed the session, or storage failed.
+    /// Durable claim for GPUI's native auto-disclosure path. Distinguishes an already-held or
+    /// ineligible capture (`Skipped`) from transient queue saturation (`Busy`) and other storage
+    /// failures (`Failed`) so callers can retry `Busy` and warn on persistent storage failure.
     pub async fn claim_native(
         &self,
         capture: &CaptureIdentity,
         authority: &dyn CaptureAuthority,
-    ) -> Option<NativeNoticeClaim> {
+    ) -> NativeClaimOutcome {
         if capture.account_id.trim().is_empty()
             || !authority.is_current(capture)
             || authority.extension_handles_actions(capture)
         {
-            return None;
+            return NativeClaimOutcome::Skipped;
         }
         {
             let mut state = self.native_claim();
             if let Some(previous) = state.replace(NativeClaim {
                 capture_id: capture.capture_id.clone(),
-                handoff_requested: false,
+                handoff_waiters: 0,
                 yielding: false,
                 handoff_waiter: Arc::new(tokio::sync::Notify::new()),
                 released: Arc::new(tokio::sync::Notify::new()),
@@ -347,22 +486,32 @@ impl NoticeCoordinator {
             coordinator: self.clone(),
             capture_id: capture.capture_id.clone(),
             active: true,
+            attempt: None,
         };
         let mut attempt = match self.try_claim_guard(capture).await {
-            Some(attempt) => attempt,
-            None => {
+            ClaimAttempt::Claimed(attempt) => attempt,
+            ClaimAttempt::AlreadyHeld => {
                 guard.finish();
-                return None;
+                return NativeClaimOutcome::Skipped;
+            }
+            ClaimAttempt::Busy => {
+                guard.finish();
+                return NativeClaimOutcome::Busy;
+            }
+            ClaimAttempt::Failed(error) => {
+                guard.finish();
+                return NativeClaimOutcome::Failed(error);
             }
         };
         if !authority.is_current(capture) {
-            let _ = self.release(capture).await;
-            attempt.disarm();
+            if self.release(capture).await.is_ok() {
+                attempt.disarm();
+            }
             guard.finish();
-            return None;
+            return NativeClaimOutcome::Skipped;
         }
-        attempt.disarm();
-        Some(guard)
+        guard.attempt = Some(attempt);
+        NativeClaimOutcome::Claimed(Box::new(guard))
     }
 
     /// Durable claim for the browser extension attached to `capture`. Shares the exact same
@@ -380,20 +529,25 @@ impl NoticeCoordinator {
             return None;
         }
         let mut attempt = match self.try_claim_guard(capture).await {
-            Some(attempt) => attempt,
-            None => {
+            ClaimAttempt::Claimed(attempt) => attempt,
+            ClaimAttempt::AlreadyHeld => {
                 if !self.wait_for_native_handoff(capture).await {
                     return None;
                 }
                 if !self.is_enabled() || !authority.is_current(capture) {
                     return None;
                 }
-                self.try_claim_guard(capture).await?
+                match self.try_claim_guard(capture).await {
+                    ClaimAttempt::Claimed(attempt) => attempt,
+                    _ => return None,
+                }
             }
+            ClaimAttempt::Busy | ClaimAttempt::Failed(_) => return None,
         };
         if !self.is_enabled() || !authority.is_current(capture) {
-            let _ = self.release(capture).await;
-            attempt.disarm();
+            if self.release(capture).await.is_ok() {
+                attempt.disarm();
+            }
             return None;
         }
         attempt.disarm();
@@ -415,13 +569,19 @@ impl NoticeCoordinator {
             else {
                 return false;
             };
-            claim.handoff_requested = true;
+            claim.handoff_waiters += 1;
             (claim.released.clone(), claim.handoff_waiter.clone())
+        };
+        let mut request = HandoffRequestGuard {
+            coordinator: self.clone(),
+            capture_id: capture.capture_id.clone(),
+            active: true,
         };
         let notified = released.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
         if self.native_claim_released(capture) {
+            request.clear();
             return true;
         }
         handoff_waiter.notify_one();
@@ -430,6 +590,7 @@ impl NoticeCoordinator {
             .await
             .is_ok()
         {
+            request.clear();
             return self.native_claim_released(capture);
         }
 
@@ -441,16 +602,22 @@ impl NoticeCoordinator {
             {
                 Some(claim) if claim.yielding => true,
                 Some(claim) => {
-                    claim.handoff_requested = false;
+                    claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
+                    request.active = false;
                     false
                 }
-                None => return true,
+                None => {
+                    request.active = false;
+                    return true;
+                }
             }
         };
         if yielding {
             notified.await;
+            request.clear();
             return self.native_claim_released(capture);
         }
+        request.clear();
         false
     }
 
@@ -485,7 +652,7 @@ impl NoticeCoordinator {
             .await;
     }
 
-    async fn try_claim_guard(&self, capture: &CaptureIdentity) -> Option<ClaimAttemptGuard> {
+    async fn try_claim_guard(&self, capture: &CaptureIdentity) -> ClaimAttempt {
         let account_id = capture.account_id.clone();
         let session_id = capture.session_id.clone();
         let capture_id = capture.capture_id.clone();
@@ -554,9 +721,13 @@ impl NoticeCoordinator {
         });
         let reply = match submitted {
             Ok(reply) => reply,
+            Err(ServiceError::Busy) => {
+                tracing::warn!("meeting_notice_claim_submit_busy");
+                return ClaimAttempt::Busy;
+            }
             Err(error) => {
                 tracing::warn!(%error, "meeting_notice_claim_submit_failed");
-                return None;
+                return ClaimAttempt::Failed(error);
             }
         };
         let mut guard = ClaimAttemptGuard {
@@ -566,14 +737,18 @@ impl NoticeCoordinator {
             handed_off: false,
         };
         match reply.receive().await {
-            Ok(true) => Some(guard),
+            Ok(true) => ClaimAttempt::Claimed(guard),
             Ok(false) => {
                 guard.disarm();
-                None
+                ClaimAttempt::AlreadyHeld
+            }
+            Err(ServiceError::Busy) => {
+                tracing::warn!("meeting_notice_claim_busy");
+                ClaimAttempt::Busy
             }
             Err(error) => {
                 tracing::warn!(%error, "meeting_notice_claim_failed");
-                None
+                ClaimAttempt::Failed(error)
             }
         }
     }
@@ -1364,6 +1539,15 @@ mod tests {
         CameraWatermark::new(None, None, dir.join("camera-agent"), Arc::new(|_| {}))
     }
 
+    fn expect_native_claim(outcome: NativeClaimOutcome) -> NativeNoticeClaim {
+        match outcome {
+            NativeClaimOutcome::Claimed(claim) => *claim,
+            NativeClaimOutcome::Skipped => panic!("expected Claimed, got Skipped"),
+            NativeClaimOutcome::Busy => panic!("expected Claimed, got Busy"),
+            NativeClaimOutcome::Failed(error) => panic!("expected Claimed, got Failed({error})"),
+        }
+    }
+
     fn confirm_meet_call(meeting: &MeetingRuntime, capture: &CaptureIdentity) {
         meeting
             .confirm(
@@ -1484,12 +1668,10 @@ mod tests {
             .claim_extension(&capture, meeting.as_ref())
             .await;
         assert_eq!(message.as_deref(), Some(MEETING_DISCLOSURE_MESSAGE));
-        assert!(
-            coordinator
-                .claim_native(&capture, meeting.as_ref())
-                .await
-                .is_none()
-        );
+        assert!(matches!(
+            coordinator.claim_native(&capture, meeting.as_ref()).await,
+            NativeClaimOutcome::Skipped
+        ));
 
         // Settling as NotSent releases the claim so native can claim and send.
         coordinator
@@ -1500,10 +1682,8 @@ mod tests {
                 "chat_unavailable",
             )
             .await;
-        let native_claim = coordinator
-            .claim_native(&capture, meeting.as_ref())
-            .await
-            .expect("native should claim after NotSent release");
+        let native_claim =
+            expect_native_claim(coordinator.claim_native(&capture, meeting.as_ref()).await);
 
         // Settling as Sent keeps the claim durably so a second attempt is refused.
         native_claim
@@ -1515,12 +1695,10 @@ mod tests {
                 .await,
             None
         );
-        assert!(
-            coordinator
-                .claim_native(&capture, meeting.as_ref())
-                .await
-                .is_none()
-        );
+        assert!(matches!(
+            coordinator.claim_native(&capture, meeting.as_ref()).await,
+            NativeClaimOutcome::Skipped
+        ));
 
         // Both outcomes were recorded in `session_disclosure_deliveries`.
         let deliveries: i64 = runtime
@@ -1574,10 +1752,8 @@ mod tests {
         coordinator.set_enabled(true);
 
         // Native claims first (simulating sleeping between retries when extension links).
-        let native_claim = coordinator
-            .claim_native(&capture, meeting.as_ref())
-            .await
-            .expect("native claim should succeed");
+        let native_claim =
+            expect_native_claim(coordinator.claim_native(&capture, meeting.as_ref()).await);
         meeting
             .link(&capture, "https://meet.google.com/abc-defg-hij")
             .unwrap();
@@ -1603,22 +1779,18 @@ mod tests {
         let handed_notice = ext_task.await.unwrap();
         assert_eq!(handed_notice.as_deref(), Some(MEETING_DISCLOSURE_MESSAGE));
         // Single-claim deduplication still prevents a duplicate claim while extension holds it.
-        assert!(
-            coordinator
-                .claim_native(&capture, meeting.as_ref())
-                .await
-                .is_none()
-        );
+        assert!(matches!(
+            coordinator.claim_native(&capture, meeting.as_ref()).await,
+            NativeClaimOutcome::Skipped
+        ));
         meeting.finish(&capture, anlg_audio::meeting::CaptureEndReason::UserStopped);
 
         // If native does not yield before handoff timeout, extension returns None and native
         // retains ownership instead of dropping the disclosure.
         let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
         confirm_meet_call(&meeting, &capture2);
-        let native_claim2 = coordinator
-            .claim_native(&capture2, meeting.as_ref())
-            .await
-            .unwrap();
+        let native_claim2 =
+            expect_native_claim(coordinator.claim_native(&capture2, meeting.as_ref()).await);
         meeting
             .link(&capture2, "https://meet.google.com/abc-defg-hij")
             .unwrap();
@@ -1714,6 +1886,7 @@ mod tests {
 
     #[tokio::test]
     async fn extension_start_capability_uses_effective_microphone_selection() {
+        let _lock = super::super::capture::CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: dir.path().join("mic.sqlite"),
@@ -1773,6 +1946,7 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_bridge_and_capture_breaks_observer_cycle_and_releases_runtime() {
+        let _lock = super::super::capture::CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: dir.path().join("cycle.sqlite"),
@@ -1821,6 +1995,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn disable_removes_only_manifests_written_by_this_bridge() {
+        let _lock = super::super::capture::CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: dir.path().join("manifests.sqlite"),
@@ -1992,6 +2167,31 @@ mod tests {
             &capture1,
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
+
+        // Also cover `ClaimAttemptGuard::drop` scheduling release AFTER `try_claim_guard` has
+        // finished transitioning ownership from `Pending` to `Committed`.
+        let capture_drop_after_commit = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture_drop_after_commit);
+        let guard = match coordinator
+            .try_claim_guard(&capture_drop_after_commit)
+            .await
+        {
+            ClaimAttempt::Claimed(guard) => guard,
+            _ => panic!("expected post-commit ClaimAttemptGuard"),
+        };
+        assert!(matches!(
+            coordinator
+                .try_claim_guard(&capture_drop_after_commit)
+                .await,
+            ClaimAttempt::AlreadyHeld
+        ));
+        drop(guard);
+        runtime.flush().unwrap().receive().await.unwrap();
+        meeting.finish(
+            &capture_drop_after_commit,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
         let capture2 = meeting.begin_recording("acct-1", "s1", None).unwrap();
         confirm_meet_call(&meeting, &capture2);
 
@@ -2007,6 +2207,158 @@ mod tests {
                 .await,
             None
         );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropped_extension_waiter_clears_handoff_request_and_keeps_native_claim() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("dropped-waiter.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Waiter drop timeout'), ('s2', 'Waiter drop yielding')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let coordinator = NoticeCoordinator::new(runtime.clone());
+        coordinator.set_enabled(true);
+
+        // 1. Extension waiter is cancelled while awaiting `timeout(...).await`.
+        let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture1);
+        let native1 =
+            expect_native_claim(coordinator.claim_native(&capture1, meeting.as_ref()).await);
+        meeting
+            .link(&capture1, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture1.clone();
+        let ext_task = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+        native1.handoff_requested().await;
+        ext_task.abort();
+        let _ = ext_task.await;
+
+        let kept1 = native1
+            .yield_if_requested(&capture1, "google_meet")
+            .await
+            .expect("native must not yield after dropped extension waiter");
+        assert!(matches!(
+            coordinator.try_claim_guard(&capture1).await,
+            ClaimAttempt::AlreadyHeld
+        ));
+        let takeovers: i64 = runtime
+            .submit(|services| async move {
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM session_disclosure_deliveries WHERE session_id = 's1' AND reason = 'extension_takeover'",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(takeovers, 0);
+        kept1
+            .settle(&capture1, NoticeOutcome::Sent, "google_meet", "")
+            .await;
+        meeting.finish(
+            &capture1,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        // 2. Extension waiter is cancelled at `notified.await` after handoff timeout while native
+        // is releasing the durable claim; native sees no live waiter left and reclaims ownership.
+        let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
+        confirm_meet_call(&meeting, &capture2);
+        let native2 =
+            expect_native_claim(coordinator.claim_native(&capture2, meeting.as_ref()).await);
+        meeting
+            .link(&capture2, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture2.clone();
+        let ext_task2 = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+        native2.handoff_requested().await;
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = entered_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        entered_rx.await.unwrap();
+
+        let yield_capture = capture2.clone();
+        let yield_task = tokio::spawn(async move {
+            native2
+                .yield_if_requested(&yield_capture, "google_meet")
+                .await
+        });
+        // Wait past `NATIVE_HANDOFF_TIMEOUT` so `ext_task2` transitions into `notified.await`
+        // while `native2` is blocked on the DB release.
+        tokio::time::sleep(NATIVE_HANDOFF_TIMEOUT + Duration::from_millis(60)).await;
+        ext_task2.abort();
+        let _ = ext_task2.await;
+
+        let _ = release_tx.send(());
+        blocker.receive().await.unwrap();
+
+        let kept2 = yield_task
+            .await
+            .unwrap()
+            .expect("native must reclaim when the extension waiter drops mid-release");
+        let takeovers2: i64 = runtime
+            .submit(|services| async move {
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM session_disclosure_deliveries WHERE session_id = 's2' AND reason = 'extension_takeover'",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(takeovers2, 0);
+        kept2
+            .settle(&capture2, NoticeOutcome::Sent, "google_meet", "")
+            .await;
 
         runtime.shutdown().await.unwrap();
     }
@@ -2057,10 +2409,8 @@ mod tests {
         // 1. Transient Busy: release retries until queue capacity returns and handoff succeeds.
         let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
         confirm_meet_call(&meeting, &capture1);
-        let native1 = coordinator
-            .claim_native(&capture1, meeting.as_ref())
-            .await
-            .unwrap();
+        let native1 =
+            expect_native_claim(coordinator.claim_native(&capture1, meeting.as_ref()).await);
         meeting
             .link(&capture1, "https://meet.google.com/abc-defg-hij")
             .unwrap();
@@ -2115,10 +2465,8 @@ mod tests {
         // stops waiting instead of abandoning both senders.
         let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
         confirm_meet_call(&meeting, &capture2);
-        let native2 = coordinator
-            .claim_native(&capture2, meeting.as_ref())
-            .await
-            .unwrap();
+        let native2 =
+            expect_native_claim(coordinator.claim_native(&capture2, meeting.as_ref()).await);
         meeting
             .link(&capture2, "https://meet.google.com/abc-defg-hij")
             .unwrap();
@@ -2166,6 +2514,9 @@ mod tests {
     #[tokio::test]
     async fn automatic_extension_stops_deliver_when_command_queue_is_saturated_and_ignore_replacement()
      {
+        let _lock = super::super::capture::CAPTURE_TEST_LOCK.lock().await;
+        let s1 = format!("s-stop-1-{}", uuid::Uuid::new_v4());
+        let s2 = format!("s-stop-2-{}", uuid::Uuid::new_v4());
         struct BlockingDevicesAudio {
             inner: anlg_audio_mock::MockAudio,
             devices_gate:
@@ -2222,14 +2573,15 @@ mod tests {
         })
         .unwrap();
         ready.receive().await.unwrap();
+        let (insert_s1, insert_s2) = (s1.clone(), s2.clone());
         runtime
-            .submit(|services| async move {
+            .submit(move |services| async move {
                 services
                     .executor
                     .execute(
-                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Stop test'), ('s2', 'Replacement')"
+                        "INSERT INTO sessions (id, title) VALUES (?, 'Stop test'), (?, 'Replacement')"
                             .into(),
-                        vec![],
+                        vec![serde_json::json!(insert_s1), serde_json::json!(insert_s2)],
                     )
                     .await
                     .map(|_| ())
@@ -2291,7 +2643,7 @@ mod tests {
 
         // Start capture 1 and saturate the bounded command queue while `devices()` holds the worker.
         capture
-            .start(desktop_runtime::SessionId("s1".into()))
+            .start(desktop_runtime::SessionId(s1.as_str().into()))
             .unwrap()
             .await
             .unwrap()
@@ -2350,7 +2702,7 @@ mod tests {
         }
         assert!(idle, "capture1 should finish before starting replacement");
         capture
-            .start(desktop_runtime::SessionId("s2".into()))
+            .start(desktop_runtime::SessionId(s2.as_str().into()))
             .unwrap()
             .await
             .unwrap()
@@ -2374,20 +2726,24 @@ mod tests {
     async fn browser_start_carries_request_account_through_reservation_and_start_extension() {
         use futures::StreamExt;
 
+        let _lock = super::super::capture::CAPTURE_TEST_LOCK.lock().await;
+        let s1 = format!("s-acct-a-{}", uuid::Uuid::new_v4());
+        let s2 = format!("s-acct-b-{}", uuid::Uuid::new_v4());
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: dir.path().join("browser-account.sqlite"),
         })
         .unwrap();
         ready.receive().await.unwrap();
+        let (insert_s1, insert_s2) = (s1.clone(), s2.clone());
         runtime
-            .submit(|services| async move {
+            .submit(move |services| async move {
                 services
                     .executor
                     .execute(
-                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Acct A'), ('s2', 'Acct B')"
+                        "INSERT INTO sessions (id, title) VALUES (?, 'Acct A'), (?, 'Acct B')"
                             .into(),
-                        vec![],
+                        vec![serde_json::json!(insert_s1), serde_json::json!(insert_s2)],
                     )
                     .await
                     .map(|_| ())
@@ -2464,7 +2820,7 @@ mod tests {
         bridge.starts().reply(
             anlg_transcription_core::browser_meeting::StartReply::Session {
                 request_id: req.request_id.clone(),
-                session_id: "s1".into(),
+                session_id: s1.clone(),
             },
         );
         let ExtensionStartCommand::Go(go) = start_rx.next().await.unwrap() else {
@@ -2487,7 +2843,7 @@ mod tests {
         bridge.starts().reply(
             anlg_transcription_core::browser_meeting::StartReply::Session {
                 request_id: req.request_id.clone(),
-                session_id: "s1".into(),
+                session_id: s1.clone(),
             },
         );
         let ExtensionStartCommand::Go(go) = start_rx.next().await.unwrap() else {
@@ -2527,7 +2883,7 @@ mod tests {
         bridge.starts().reply(
             anlg_transcription_core::browser_meeting::StartReply::Session {
                 request_id: req.request_id.clone(),
-                session_id: "s2".into(),
+                session_id: s2.clone(),
             },
         );
         let ExtensionStartCommand::Go(go) = start_rx.next().await.unwrap() else {

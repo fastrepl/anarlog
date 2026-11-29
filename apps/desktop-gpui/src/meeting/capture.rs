@@ -90,6 +90,11 @@ struct RepairContext {
 /// Recordings started without a signed-in library still need one consistent owner.
 const LOCAL_ACCOUNT: &str = "local";
 
+/// Serializes tests that spawn `CaptureService` so `listener-core`'s process-global
+/// `ractor::registry` actor names never collide under parallel `cargo test`.
+#[cfg(test)]
+pub(crate) static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct State {
     session: Option<SessionId>,
     capture: Option<CaptureIdentity>,
@@ -122,6 +127,8 @@ struct State {
     provider: Arc<str>,
     #[cfg(test)]
     post_prepare_hook: Option<Box<dyn FnOnce() + Send>>,
+    #[cfg(test)]
+    before_root_start_hook: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Default for State {
@@ -158,6 +165,8 @@ impl Default for State {
             provider: "".into(),
             #[cfg(test)]
             post_prepare_hook: None,
+            #[cfg(test)]
+            before_root_start_hook: None,
         }
     }
 }
@@ -647,6 +656,7 @@ mod callback_tests {
 
     #[tokio::test]
     async fn dropping_capture_service_closes_worker_and_releases_meeting_runtime() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: dir.path().join("teardown.sqlite"),
@@ -748,42 +758,68 @@ mod callback_tests {
         assert!(meeting_runtime.active().is_none());
     }
 
-    #[tokio::test]
-    async fn account_change_after_prepare_cleans_up_pending_marker_and_allows_retry() {
-        struct DirStorage(PathBuf);
-        impl StorageRuntime for DirStorage {
-            fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
-                Ok(self.0.clone())
-            }
-            fn vault_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
-                Ok(self.0.join("vault"))
-            }
+    struct DirStorage(PathBuf);
+    impl StorageRuntime for DirStorage {
+        fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+            Ok(self.0.clone())
         }
+        fn vault_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+            Ok(self.0.join("vault"))
+        }
+    }
 
-        let dir = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: dir.path().join("retry.sqlite"),
-        })
-        .unwrap();
-        ready.receive().await.unwrap();
-        runtime
-            .submit(|services| async move {
-                services
-                    .executor
-                    .execute(
-                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Retry Note')".into(),
-                        vec![],
-                    )
-                    .await
-                    .map(|_| ())
-                    .map_err(failure)
-            })
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+    struct CountingAudio {
+        inner: anlg_audio_mock::MockAudio,
+        opens: Arc<std::sync::atomic::AtomicUsize>,
+    }
 
-        let resolver: StartResolver = Arc::new(|session| {
+    impl AudioProvider for CountingAudio {
+        fn open_capture(
+            &self,
+            config: anlg_audio::CaptureConfig,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.open_capture(config)
+        }
+        fn open_speaker_capture(
+            &self,
+            sample_rate: u32,
+            chunk_size: usize,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.open_speaker_capture(sample_rate, chunk_size)
+        }
+        fn open_mic_capture(
+            &self,
+            device: Option<String>,
+            sample_rate: u32,
+            chunk_size: usize,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            self.opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.inner.open_mic_capture(device, sample_rate, chunk_size)
+        }
+        fn default_device_name(&self) -> String {
+            self.inner.default_device_name()
+        }
+        fn list_mic_devices(&self) -> Vec<String> {
+            self.inner.list_mic_devices()
+        }
+        fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+            self.inner.play_silence()
+        }
+        fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+            self.inner.play_bytes(bytes)
+        }
+        fn probe_mic(&self, device: Option<String>) -> std::result::Result<(), anlg_audio::Error> {
+            self.inner.probe_mic(device)
+        }
+        fn probe_speaker(&self) -> std::result::Result<(), anlg_audio::Error> {
+            self.inner.probe_speaker()
+        }
+    }
+
+    fn batch_fixture_resolver() -> StartResolver {
+        Arc::new(|session| {
             Box::pin(async move {
                 Ok(CaptureConfig {
                     params: SessionParams {
@@ -807,16 +843,69 @@ mod callback_tests {
                     recovery: None,
                 })
             })
-        });
+        })
+    }
+
+    async fn count_prepared_rows(runtime: &RuntimeHandle, session_id: &str) -> (i64, i64) {
+        let marker_key = format!("capture_lifecycle_pending:{session_id}");
+        let sid = session_id.to_string();
+        runtime
+            .submit(move |services| async move {
+                let markers = sqlx::query_scalar("SELECT COUNT(*) FROM app_settings WHERE id = ?")
+                    .bind(&marker_key)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(failure)?;
+                let transcripts =
+                    sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE session_id = ?")
+                        .bind(&sid)
+                        .fetch_one(services.db.pool())
+                        .await
+                        .map_err(failure)?;
+                Ok((markers, transcripts))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn account_change_after_prepare_cleans_up_pending_marker_and_allows_retry() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let session_id = format!("s-prepare-{}", uuid::Uuid::new_v4());
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("retry.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let insert_id = session_id.clone();
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES (?, 'Retry Note')".into(),
+                        vec![json!(insert_id)],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
 
         let capture = CaptureService::spawn(
             runtime.clone(),
             Arc::new(anlg_audio_mock::MockAudio::new(1)),
             Arc::new(DirStorage(dir.path().to_path_buf())),
-            resolver,
+            batch_fixture_resolver(),
         )
         .unwrap();
-        let session = SessionId("s1".into());
+        let session = SessionId(session_id.as_str().into());
         capture.set_account(Some("acct-1".into()));
 
         // Switch accounts right after `prepare` commits the transcript & pending marker, before
@@ -837,25 +926,7 @@ mod callback_tests {
             "unexpected error: {err}"
         );
 
-        let (markers, transcripts): (i64, i64) = runtime
-            .submit(|services| async move {
-                let markers = sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM app_settings WHERE id = 'capture_lifecycle_pending:s1'",
-                )
-                .fetch_one(services.db.pool())
-                .await
-                .map_err(failure)?;
-                let transcripts =
-                    sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE session_id = 's1'")
-                        .fetch_one(services.db.pool())
-                        .await
-                        .map_err(failure)?;
-                Ok((markers, transcripts))
-            })
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let (markers, transcripts) = count_prepared_rows(&runtime, &session_id).await;
         assert_eq!(markers, 0, "aborted pre-dispatch start must clear marker");
         assert_eq!(
             transcripts, 0,
@@ -871,9 +942,207 @@ mod callback_tests {
             .unwrap();
         let active = capture.active_capture().expect("retry should be active");
         assert_eq!(active.account_id, "acct-2");
-        assert_eq!(active.session_id, "s1");
+        assert_eq!(active.session_id, session_id);
 
         // Stop and shut down cleanly.
+        let _ = capture.stop().unwrap().await;
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn sign_in_during_extension_prepare_cleans_up_without_opening_audio() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let session_id = format!("s-signin-{}", uuid::Uuid::new_v4());
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("signin.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let insert_id = session_id.clone();
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES (?, 'Meet Local')".into(),
+                        vec![json!(insert_id)],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(CountingAudio {
+                inner: anlg_audio_mock::MockAudio::new(1),
+                opens: opens.clone(),
+            }),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            batch_fixture_resolver(),
+        )
+        .unwrap();
+        let session = SessionId(session_id.as_str().into());
+
+        // Signed out (`None`) reserves the Meet start under `LOCAL_ACCOUNT`.
+        assert_eq!(capture.meeting_runtime().account(), None);
+        capture
+            .meeting_runtime()
+            .reserve_extension_start_for_account(
+                "req-local-signin",
+                &session_id,
+                LOCAL_ACCOUNT,
+                LOCAL_ACCOUNT,
+            )
+            .unwrap();
+
+        // Sign-in completes during `prepare` before audio opens.
+        let sign_in_capture = capture.clone();
+        capture.state.lock().unwrap().post_prepare_hook = Some(Box::new(move || {
+            sign_in_capture.set_account(Some("acct-signed-in".into()));
+        }));
+
+        let err = capture
+            .start_extension(
+                session.clone(),
+                "req-local-signin".into(),
+                LOCAL_ACCOUNT.into(),
+            )
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("another account"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            opens.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "signed-out Meet start invalidated by sign-in must not open audio"
+        );
+        assert!(capture.active_capture().is_none());
+
+        let (markers, transcripts) = count_prepared_rows(&runtime, &session_id).await;
+        assert_eq!(
+            markers, 0,
+            "aborted local extension start must clear marker"
+        );
+        assert_eq!(
+            transcripts, 0,
+            "aborted local extension start must delete unused transcript"
+        );
+
+        // Retrying under the newly signed-in account succeeds cleanly.
+        capture
+            .start(session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let active = capture.active_capture().expect("retry should be active");
+        assert_eq!(active.account_id, "acct-signed-in");
+        assert_eq!(active.session_id, session_id);
+
+        let _ = capture.stop().unwrap().await;
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn account_change_before_root_start_cleans_up_prepared_records_and_allows_retry() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let session_id = format!("s-root-ended-{}", uuid::Uuid::new_v4());
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("root-ended.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let insert_id = session_id.clone();
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES (?, 'Root Race')".into(),
+                        vec![json!(insert_id)],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(CountingAudio {
+                inner: anlg_audio_mock::MockAudio::new(1),
+                opens: opens.clone(),
+            }),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            batch_fixture_resolver(),
+        )
+        .unwrap();
+        let session = SessionId(session_id.as_str().into());
+        capture.set_account(Some("acct-1".into()));
+
+        // Switch accounts AFTER the worker's last `is_current` check so `RootActor` refuses
+        // `StartCapture` with `StartSessionError::CaptureEnded` before spawning the recorder.
+        let switch_capture = capture.clone();
+        capture.state.lock().unwrap().before_root_start_hook = Some(Box::new(move || {
+            switch_capture.set_account(Some("acct-2".into()));
+        }));
+
+        let err = capture
+            .start(session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("another account"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            opens.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "RootActor refusing CaptureEnded must not open audio"
+        );
+        assert!(capture.active_capture().is_none());
+
+        let (markers, transcripts) = count_prepared_rows(&runtime, &session_id).await;
+        assert_eq!(
+            markers, 0,
+            "RootActor CaptureEnded refusal must clear prepared pending marker"
+        );
+        assert_eq!(
+            transcripts, 0,
+            "RootActor CaptureEnded refusal must delete unused transcript"
+        );
+
+        // Retrying the same note under acct-2 must succeed without a duplicate-marker failure.
+        capture
+            .start(session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let active = capture.active_capture().expect("retry should be active");
+        assert_eq!(active.account_id, "acct-2");
+        assert_eq!(active.session_id, session_id);
+
         let _ = capture.stop().unwrap().await;
         drop(capture);
         runtime.shutdown().await.unwrap();
@@ -1625,6 +1894,7 @@ async fn start(
         }
     };
     if !meeting_runtime.is_current(&capture_identity) {
+        let _ = persistence.retire().await;
         meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
         cleanup_prepared_start(runtime, &session, &transcript).await;
         let error = failure(MeetingError::AccountMismatch);
@@ -1689,6 +1959,15 @@ async fn start(
         state.capture = None;
         state.activity = None;
     };
+    #[cfg(test)]
+    if let Some(hook) = shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .before_root_start_hook
+        .take()
+    {
+        hook();
+    }
     let capture_id = capture_identity.capture_id.clone();
     let response = match root
         .call(
@@ -1715,11 +1994,7 @@ async fn start(
             return Err(error);
         }
     };
-    match result.map_err(|error| {
-        failure(format!(
-            "Capture failed: {error:?}; recovery marker retained."
-        ))
-    }) {
+    match result {
         Ok(()) => {
             crate::telemetry::track(
                 "session_started",
@@ -1731,7 +2006,34 @@ async fn start(
             );
             Ok(())
         }
+        Err(anlg_listener_core::StartSessionError::CaptureEnded) => {
+            let persistence = {
+                let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                state.transcript = None;
+                state.repair = None;
+                state.persistence.take()
+            };
+            abort_start(shared);
+            if let Some(persistence) = persistence {
+                let _ = persistence.retire().await;
+            }
+            cleanup_prepared_start(runtime, &session, &transcript).await;
+            let current_account = meeting_runtime
+                .account()
+                .filter(|id| !id.is_empty())
+                .unwrap_or_else(|| LOCAL_ACCOUNT.to_string());
+            let error = if current_account != account_id {
+                failure(MeetingError::AccountMismatch)
+            } else {
+                failure("Capture ended before starting.")
+            };
+            report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
+            Err(error)
+        }
         Err(error) => {
+            let error = failure(format!(
+                "Capture failed: {error:?}; recovery marker retained."
+            ));
             abort_start(shared);
             report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
             Err(error)
