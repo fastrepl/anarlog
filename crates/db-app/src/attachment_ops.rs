@@ -638,6 +638,96 @@ pub async fn enqueue_attachment_delete_job_disabled(
     Ok(result.rows_affected())
 }
 
+pub async fn set_attachment_cloud_sync_enabled(
+    pool: &sqlx::SqlitePool,
+    session_id: &str,
+    attachment_id: &str,
+    enabled: bool,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+        .fetch_one(&mut *transaction)
+        .await?;
+    let updated = set_attachment_cloud_sync_enabled_in_tx(
+        &mut transaction,
+        session_id,
+        attachment_id,
+        enabled,
+        &now,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(updated)
+}
+
+pub async fn set_attachment_cloud_sync_enabled_at(
+    pool: &sqlx::SqlitePool,
+    session_id: &str,
+    attachment_id: &str,
+    enabled: bool,
+    now: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let updated = set_attachment_cloud_sync_enabled_in_tx(
+        &mut transaction,
+        session_id,
+        attachment_id,
+        enabled,
+        now,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(updated)
+}
+
+async fn set_attachment_cloud_sync_enabled_in_tx(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    attachment_id: &str,
+    enabled: bool,
+    now: &str,
+) -> Result<bool, sqlx::Error> {
+    let updated =
+        set_attachment_cloud_sync_flag(conn, i64::from(enabled), now, attachment_id, session_id)
+            .await?;
+
+    if enabled {
+        complete_attachment_delete_jobs(conn, now, attachment_id).await?;
+        enqueue_attachment_upload_by_id(
+            conn,
+            &uuid::Uuid::new_v4().to_string(),
+            session_id,
+            attachment_id,
+        )
+        .await?;
+        enqueue_attachment_download_job_enabled(
+            conn,
+            &uuid::Uuid::new_v4().to_string(),
+            attachment_id,
+            session_id,
+        )
+        .await?;
+    } else {
+        complete_attachment_upload_download_jobs(conn, now, attachment_id).await?;
+        enqueue_attachment_download_job_disabled(
+            conn,
+            &uuid::Uuid::new_v4().to_string(),
+            attachment_id,
+            session_id,
+        )
+        .await?;
+        enqueue_attachment_delete_job_disabled(
+            conn,
+            &uuid::Uuid::new_v4().to_string(),
+            attachment_id,
+            session_id,
+        )
+        .await?;
+    }
+
+    Ok(updated == 1)
+}
+
 pub async fn tombstone_session_audio_attachment(
     conn: &mut SqliteConnection,
     attachment_id: &str,

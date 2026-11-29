@@ -13,8 +13,15 @@ use super::{
     model::Selection,
     sequence::Measured,
 };
-use crate::ui::a11y::Accessible;
-use crate::ui::theme::theme;
+use crate::ui::{
+    a11y::Accessible,
+    input::{
+        glyph_index_in_wrapped_line, hit_test_visual_row, hit_test_wrapped_line,
+        position_in_wrapped_line, range_rects_in_wrapped_line, visual_row_for_index, visual_row_x,
+        wrapped_visual_rows,
+    },
+    theme::theme,
+};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BlockStyle {
@@ -33,7 +40,7 @@ pub struct BlockStyle {
 }
 
 impl BlockStyle {
-    fn indent(&self) -> usize {
+    pub(super) fn indent(&self) -> usize {
         self.depth * 20 + self.lists * 4
     }
 
@@ -409,23 +416,301 @@ pub struct VisibleLayout {
 }
 
 impl VisibleLayout {
+    /// Exact visual-row hit-testing using `closest_index_for_x` clamped per visual row,
+    /// returning `(editor_position, wrap_end_affinity)`.
+    pub fn position_with_affinity(&self, point: Point<Pixels>) -> (usize, bool) {
+        let (byte, wrap_end) = self.byte_with_affinity_at_point(point);
+        (self.block_start + self.row.position(byte), wrap_end)
+    }
+
     pub fn position(&self, point: Point<Pixels>) -> usize {
-        let byte = self
-            .layout
-            .index_for_position(point)
-            .unwrap_or_else(|byte| byte);
-        self.block_start + self.row.position(byte)
+        self.position_with_affinity(point).0
+    }
+
+    pub fn glyph_position_at(&self, point: Point<Pixels>) -> Option<usize> {
+        let lines = self.layout.line_layouts();
+        let bounds = self.layout.bounds();
+        if lines.is_empty() || !bounds.contains(&point) {
+            return None;
+        }
+        let line_height = self.layout.line_height();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for line in &lines {
+            let line_h = line.size(line_height).height.max(line_height);
+            let line_bottom = line_top + line_h;
+            if point.y < line_bottom {
+                let local = gpui::point(point.x - bounds.left(), point.y - line_top);
+                let local_byte = glyph_index_in_wrapped_line(line, local, line_height)?;
+                let byte = (line_start_byte + local_byte).min(self.row.text.len());
+                return Some(self.block_start + self.row.position(byte));
+            }
+            line_top = line_bottom;
+            line_start_byte += line.len() + 1;
+        }
+        None
+    }
+
+    pub fn byte_at_point(&self, point: Point<Pixels>) -> Option<usize> {
+        if self.row.text.is_empty() {
+            return None;
+        }
+        Some(self.byte_with_affinity_at_point(point).0)
+    }
+
+    fn byte_with_affinity_at_point(&self, point: Point<Pixels>) -> (usize, bool) {
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return (0, false);
+        }
+        let bounds = self.layout.bounds();
+        let line_height = self.layout.line_height();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_h = line.size(line_height).height.max(line_height);
+            let line_bottom = line_top + line_h;
+            let is_last = idx + 1 == lines.len();
+            if point.y < line_bottom || is_last {
+                let local = gpui::point(point.x - bounds.left(), point.y - line_top);
+                let (local_byte, wrap_end) = hit_test_wrapped_line(line, local, line_height);
+                return (
+                    (line_start_byte + local_byte).min(self.row.text.len()),
+                    wrap_end,
+                );
+            }
+            line_top = line_bottom;
+            line_start_byte += line.len() + 1;
+        }
+        (self.row.text.len(), false)
+    }
+
+    pub fn caret_bounds(&self, position: usize, wrap_end: bool) -> Option<Bounds<Pixels>> {
+        let byte = self.row.byte(position.checked_sub(self.block_start)?)?;
+        let point = self.point_for_byte(byte, wrap_end)?;
+        Some(Bounds::new(point, size(px(1.), self.layout.line_height())))
+    }
+
+    pub fn point_for_byte(&self, byte: usize, wrap_end: bool) -> Option<Point<Pixels>> {
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return None;
+        }
+        let bounds = self.layout.bounds();
+        let line_height = self.layout.line_height();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_end_byte = line_start_byte + line.len();
+            let is_last = idx + 1 == lines.len();
+            if byte <= line_end_byte || is_last {
+                let local_byte = byte.saturating_sub(line_start_byte).min(line.len());
+                let local = position_in_wrapped_line(line, local_byte, line_height, wrap_end);
+                return Some(point(bounds.left() + local.x, line_top + local.y));
+            }
+            line_top += line.size(line_height).height.max(line_height);
+            line_start_byte = line_end_byte + 1;
+        }
+        None
     }
 
     pub fn bounds_for(&self, range: Range<usize>) -> Option<Bounds<Pixels>> {
-        let start = self.row.byte(range.start.checked_sub(self.block_start)?)?;
-        let end = self.row.byte(range.end.checked_sub(self.block_start)?)?;
-        let first = self.layout.position_for_index(start)?;
-        let last = self.layout.position_for_index(end)?;
-        Some(Bounds::new(
-            first,
-            size((last.x - first.x).max(px(1.)), self.layout.line_height()),
+        if range.start == range.end {
+            return self.caret_bounds(range.start, false);
+        }
+        let rects = self.line_rects(range.start, range.end);
+        rects
+            .into_iter()
+            .next()
+            .or_else(|| self.caret_bounds(range.start, false))
+    }
+
+    pub fn byte_rects(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return Vec::new();
+        }
+        let bounds = self.layout.bounds();
+        let line_height = self.layout.line_height();
+        let mut rects = Vec::new();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_end_byte = line_start_byte + line.len();
+            if range.end >= line_start_byte && range.start <= line_end_byte {
+                let local_start = range.start.saturating_sub(line_start_byte).min(line.len());
+                let local_end = range.end.saturating_sub(line_start_byte).min(line.len());
+                let covers_hard_break = idx + 1 < lines.len()
+                    && range.start <= line_end_byte
+                    && range.end > line_end_byte;
+                if local_start < local_end || covers_hard_break {
+                    rects.extend(range_rects_in_wrapped_line(
+                        line,
+                        point(bounds.left(), line_top),
+                        line_height,
+                        local_start..local_end,
+                        covers_hard_break,
+                    ));
+                }
+            }
+            line_top += line.size(line_height).height.max(line_height);
+            line_start_byte = line_end_byte + 1;
+        }
+        rects
+    }
+
+    pub fn line_rects(&self, start: usize, end: usize) -> Vec<Bounds<Pixels>> {
+        let Some(start_byte) = start
+            .checked_sub(self.block_start)
+            .and_then(|pos| self.row.byte(pos))
+        else {
+            return Vec::new();
+        };
+        let Some(end_byte) = end
+            .checked_sub(self.block_start)
+            .and_then(|pos| self.row.byte(pos))
+        else {
+            return Vec::new();
+        };
+        if start_byte == end_byte {
+            return self
+                .point_for_byte(start_byte, false)
+                .map(|origin| vec![Bounds::new(origin, size(px(1.), self.layout.line_height()))])
+                .unwrap_or_default();
+        }
+        self.byte_rects(start_byte..end_byte)
+    }
+
+    /// Moves one visual row up or down within this laid-out row, returning `None` when
+    /// stepping past its top or bottom edge so the caller can step into the adjacent block.
+    pub fn step_visual_row(
+        &self,
+        position: usize,
+        wrap_end: bool,
+        forward: bool,
+        target_x: Pixels,
+    ) -> Option<(usize, bool)> {
+        let byte = self.row.byte(position.checked_sub(self.block_start)?)?;
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return None;
+        }
+        let bounds = self.layout.bounds();
+        let local_x = target_x - bounds.left();
+        let mut flat = Vec::new();
+        let mut line_start_byte = 0usize;
+        for (line_idx, line) in lines.iter().enumerate() {
+            let vrows = wrapped_visual_rows(line);
+            let count = vrows.len();
+            for vrow in vrows {
+                flat.push((line_idx, line_start_byte, count, vrow));
+            }
+            line_start_byte += line.len() + 1;
+        }
+        // Locate current visual row.
+        let mut cur_line_idx = lines.len() - 1;
+        let mut cur_line_start = 0usize;
+        let mut scan = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let end = scan + line.len();
+            if byte <= end {
+                cur_line_idx = idx;
+                cur_line_start = scan;
+                break;
+            }
+            scan = end + 1;
+        }
+        let cur_vrows = wrapped_visual_rows(&lines[cur_line_idx]);
+        let cur_local = byte
+            .saturating_sub(cur_line_start)
+            .min(lines[cur_line_idx].len());
+        let cur_vrow_ix = visual_row_for_index(&cur_vrows, cur_local, wrap_end);
+        let cur_flat_ix = flat
+            .iter()
+            .position(|(li, _, _, v)| *li == cur_line_idx && v.row_ix == cur_vrow_ix)?;
+        let next_flat_ix = if forward {
+            cur_flat_ix + 1
+        } else {
+            cur_flat_ix.checked_sub(1)?
+        };
+        let (target_li, target_start, row_count, ref target_vrow) = *flat.get(next_flat_ix)?;
+        let (local_byte, next_wrap_end) =
+            hit_test_visual_row(&lines[target_li], target_vrow, row_count, local_x);
+        let global_byte = (target_start + local_byte).min(self.row.text.len());
+        Some((
+            self.block_start + self.row.position(global_byte),
+            next_wrap_end,
         ))
+    }
+
+    pub fn visual_line_boundary(
+        &self,
+        position: usize,
+        wrap_end: bool,
+        end: bool,
+    ) -> Option<(usize, bool)> {
+        let byte = self.row.byte(position.checked_sub(self.block_start)?)?;
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return None;
+        }
+        let mut scan = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_end = scan + line.len();
+            if byte <= line_end || idx + 1 == lines.len() {
+                let local = byte.saturating_sub(scan).min(line.len());
+                let vrows = wrapped_visual_rows(line);
+                let row_ix = visual_row_for_index(&vrows, local, wrap_end);
+                let vrow = &vrows[row_ix];
+                let (target_local, next_wrap_end) = if end {
+                    (vrow.bytes.end, row_ix + 1 < vrows.len())
+                } else {
+                    (vrow.bytes.start, false)
+                };
+                let global_byte = (scan + target_local).min(self.row.text.len());
+                return Some((
+                    self.block_start + self.row.position(global_byte),
+                    next_wrap_end,
+                ));
+            }
+            scan = line_end + 1;
+        }
+        None
+    }
+
+    pub fn is_on_first_visual_row(&self, position: usize, wrap_end: bool) -> bool {
+        let Some(byte) = position
+            .checked_sub(self.block_start)
+            .and_then(|pos| self.row.byte(pos))
+        else {
+            return true;
+        };
+        let lines = self.layout.line_layouts();
+        let Some(first) = lines.first() else {
+            return true;
+        };
+        if byte > first.len() {
+            return false;
+        }
+        let vrows = wrapped_visual_rows(first);
+        visual_row_for_index(&vrows, byte, wrap_end) == 0
+    }
+
+    pub fn visual_x_at(&self, position: usize, wrap_end: bool) -> Option<Pixels> {
+        let byte = self.row.byte(position.checked_sub(self.block_start)?)?;
+        let lines = self.layout.line_layouts();
+        let mut scan = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_end = scan + line.len();
+            if byte <= line_end || idx + 1 == lines.len() {
+                let local = byte.saturating_sub(scan).min(line.len());
+                let vrows = wrapped_visual_rows(line);
+                let row_ix = visual_row_for_index(&vrows, local, wrap_end);
+                return Some(visual_row_x(line, &vrows[row_ix], local));
+            }
+            scan = line_end + 1;
+        }
+        None
     }
 }
 
@@ -437,12 +722,14 @@ pub enum RowPlace {
     Title,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_row(
     row: Arc<Row>,
     block_start: usize,
     current: bool,
     place: RowPlace,
     placeholder: Option<SharedString>,
+    marked: Option<Range<usize>>,
     window: &mut Window,
     cx: &mut Context<EditorPane>,
 ) -> gpui::AnyElement {
@@ -561,6 +848,21 @@ pub fn render_row(
             ..base
         });
     }
+    if let Some(marked) = marked
+        && !row.text.is_empty()
+    {
+        let row_start = block_start + row.start;
+        let row_end = block_start + row.position(row.text.len());
+        if marked.end > row_start && marked.start < row_end {
+            let start_pos = marked.start.max(row_start) - block_start;
+            let end_pos = marked.end.min(row_end) - block_start;
+            if let (Some(start_byte), Some(end_byte)) = (row.byte(start_pos), row.byte(end_pos))
+                && start_byte < end_byte
+            {
+                runs = apply_marked_underline(runs, start_byte..end_byte, colors.foreground);
+            }
+        }
+    }
     let text = StyledText::new(text).with_runs(runs);
     let layout = text.layout().clone();
     let visible = VisibleLayout {
@@ -569,6 +871,8 @@ pub fn render_row(
         block_start,
     };
     let entity = cx.entity();
+    let prepaint_entity = entity.clone();
+    let prepaint_layout = visible.clone();
     let find_entity = entity.clone();
     let find_layout = visible.clone();
     let chip_layout = visible.clone();
@@ -591,24 +895,136 @@ pub fn render_row(
     let indent = row.style.indent() as f32;
     let marker_left = inset + indent - 24.;
     let marker_color = colors.foreground.opacity(0.65);
-    div()
+
+    let text_stack = div()
         .relative()
         .w_full()
+        .min_w_0()
+        // Comment anchors and find matches paint before text so they sit underneath it.
+        .child(
+            canvas(
+                move |_, _, _| (),
+                move |_, (), window, app| {
+                    if current {
+                        let editor = find_entity.read(app);
+                        if !editor.comment_anchors.is_empty() {
+                            paint_comment_anchors(
+                                &find_layout,
+                                &editor.comment_anchors,
+                                editor.active_comment_id.as_deref(),
+                                window,
+                            );
+                        }
+                        if let Some(find) = &editor.find {
+                            paint_found(&find_layout, &find.matches, window);
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0(),
+        )
+        .child(text)
+        .when(!chips.is_empty(), |view| {
+            view.child(super::app_link::paint(chip_layout, chips, colors))
+        })
+        .child(
+            canvas(
+                move |_, window, app| {
+                    if current {
+                        prepaint_entity.update(app, |this, _| {
+                            this.record_row_layout(prepaint_layout.clone(), window.scale_factor());
+                        });
+                    }
+                },
+                move |_, (), window, app| {
+                    entity.update(app, |this, cx| {
+                        if !current {
+                            return;
+                        }
+                        let misspellings = this.row_misspellings(visible.row.id);
+                        if !misspellings.is_empty() {
+                            paint_misspellings(&visible, &misspellings, window, colors.destructive);
+                        }
+                        if let Some(model) = &this.model {
+                            paint_selection(
+                                &visible,
+                                model.selection,
+                                this.wrap_end,
+                                this.focus.is_focused(window),
+                                this.caret.read(cx).visible(window),
+                                window,
+                                colors.foreground,
+                                colors.sidebar_accent,
+                            );
+                        }
+                        this.record_row_layout(visible, window.scale_factor());
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0(),
+        );
+
+    let semantic_label = |fallback: &'static str| -> SharedString {
+        if row.text.trim().is_empty() {
+            SharedString::from(fallback)
+        } else {
+            row.text.clone()
+        }
+    };
+
+    let content = match row.kind.as_str() {
+        // Shipping's `pre` keeps its background at the text column without overflowing `.w_full()`.
+        "codeBlock" => div()
+            .id(("editor-code", row.id))
+            .role(gpui::Role::Code)
+            .aria_label(semantic_label("Code block"))
+            .relative()
+            .w_full()
+            .min_w_0()
+            .py(px(14.))
+            .px(px(10.5))
+            .bg(colors.muted)
+            .child(text_stack)
+            .into_any_element(),
+        "heading" => div()
+            .id(("editor-heading", row.id))
+            .a11y_heading(
+                semantic_label("Heading"),
+                usize::from(row.level.clamp(1, 6)),
+            )
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(text_stack)
+            .into_any_element(),
+        _ if !row.style.quotes.is_empty() => div()
+            .id(("editor-quote", row.id))
+            .role(gpui::Role::Blockquote)
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(text_stack)
+            .into_any_element(),
+        _ => text_stack.into_any_element(),
+    };
+
+    let outer = div()
+        .relative()
+        .w_full()
+        .min_w_0()
         .min_h(px(line_height))
         .text_size(px(font_size))
         .line_height(px(line_height))
-        .map(|div| match row.kind.as_str() {
-            // Shipping's `pre` keeps its background at the text column, not the row inset.
-            "codeBlock" => div
-                .my_2()
-                .ml(px(inset + indent))
-                .mr(px(inset))
-                .py(px(14.))
-                .px(px(10.5))
-                .bg(colors.muted)
-                ,
+        .map(|view| match row.kind.as_str() {
+            "codeBlock" => view.my_2().pl(px(inset + indent)).pr(px(inset)),
             // A 1px rule; the transparent glyph only keeps the atom selectable.
-            "horizontalRule" => div.py(px(2.)).pl(px(inset + indent)).pr(px(inset)).child(
+            "horizontalRule" => view.py(px(2.)).pl(px(inset + indent)).pr(px(inset)).child(
                 gpui::div()
                     .absolute()
                     .top(px(2.))
@@ -619,12 +1035,12 @@ pub fn render_row(
             ),
             // Padding, not margin: a list item's margin collapses out of its measured height.
             // Measured against shipping: 1rem below plus the next heading's leading.
-            _ if title => div
+            _ if title => view
                 .pt(px(4.))
                 .pb(px(19.))
                 .pl(px(inset + indent))
                 .pr(px(inset)),
-            _ => div
+            _ => view
                 .py(px(font_size * 0.125))
                 .pl(px(inset + indent))
                 .pr(px(inset)),
@@ -749,81 +1165,107 @@ pub fn render_row(
                     .child(placeholder),
             )
         })
-        // Find matches paint before the text so they sit under it like shipping's highlights.
-        .child(
-            canvas(
-                move |_, _, _| (),
-                move |_, (), window, app| {
-                    if current && let Some(find) = &find_entity.read(app).find {
-                        paint_found(&find_layout, &find.matches, window);
-                    }
-                },
-            )
-            .absolute()
-            .size_full()
-            .top_0()
-            .left_0(),
-        )
-        .child(text)
-        .when(!chips.is_empty(), |view| {
-            view.child(super::app_link::paint(chip_layout, chips, colors))
-        })
-        .child(
-            canvas(
-                move |_, _, _| (),
-                move |_, (), window, app| {
-                    entity.update(app, |this, cx| {
-                        if !current {
-                            return;
-                        }
-                        if let Some(model) = &this.model {
-                            paint_selection(
-                                &visible,
-                                model.selection,
-                                this.focus.is_focused(window),
-                                this.caret.read(cx).visible(window),
-                                window,
-                                colors.foreground,
-                                colors.sidebar_accent,
-                            );
-                        }
-                        this.layouts.insert(visible.row.id, visible);
-                    });
-                },
-            )
-            .absolute()
-            .size_full()
-            .top_0()
-            .left_0(),
-        )
-        .into_any_element()
+        .child(content);
+
+    outer.into_any_element()
 }
 
-/// The rectangles covering `start..end` (editor positions) on each wrapped line of `layout`.
-fn line_rects(layout: &VisibleLayout, start: usize, end: usize) -> Vec<Bounds<Pixels>> {
-    let point_at = |position: usize| {
-        layout
-            .row
-            .byte(position - layout.block_start)
-            .and_then(|byte| layout.layout.position_for_index(byte))
-    };
-    let (Some(a), Some(b)) = (point_at(start), point_at(end)) else {
-        return Vec::new();
-    };
-    let height = layout.layout.line_height();
-    let bounds = layout.layout.bounds();
-    let mut rects = Vec::new();
-    let mut y = a.y;
-    while y <= b.y {
-        let left = if y == a.y { a.x } else { bounds.left() };
-        let right = if y == b.y { b.x } else { bounds.right() };
-        rects.push(Bounds::new(
-            point(left, y),
-            size((right - left).max(px(1.)), height),
-        ));
-        y += height;
+/// Splits `TextRun`s overlapping `marked` so IME marked composition text renders with a
+/// solid underline while keeping all existing inline formatting intact.
+pub(crate) fn apply_marked_underline(
+    runs: Vec<TextRun>,
+    marked: Range<usize>,
+    color: gpui::Hsla,
+) -> Vec<TextRun> {
+    if marked.start >= marked.end {
+        return runs;
     }
-    rects
+    let underline = Some(UnderlineStyle {
+        thickness: px(1.),
+        color: Some(color),
+        wavy: false,
+    });
+    let mut out = Vec::with_capacity(runs.len() + 2);
+    let mut offset = 0usize;
+    for run in runs {
+        let start = offset;
+        let end = offset + run.len;
+        offset = end;
+        if end <= marked.start || start >= marked.end {
+            if run.len > 0 {
+                out.push(run);
+            }
+            continue;
+        }
+        let overlap_start = start.max(marked.start);
+        let overlap_end = end.min(marked.end);
+        if overlap_start > start {
+            out.push(TextRun {
+                len: overlap_start - start,
+                ..run.clone()
+            });
+        }
+        if overlap_end > overlap_start {
+            out.push(TextRun {
+                len: overlap_end - overlap_start,
+                underline,
+                ..run.clone()
+            });
+        }
+        if end > overlap_end {
+            out.push(TextRun {
+                len: end - overlap_end,
+                ..run
+            });
+        }
+    }
+    out
+}
+
+/// Shipping's anchored comment highlights (translucent amber fill, stronger when active).
+fn paint_comment_anchors(
+    layout: &VisibleLayout,
+    anchors: &[super::comment_anchors::ResolvedCommentAnchor],
+    active_comment_id: Option<&str>,
+    window: &mut Window,
+) {
+    let row_start = layout.block_start + layout.row.start;
+    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+    let dark = crate::ui::theme::is_dark(window);
+    let inactive_fill = gpui::hsla(43. / 360., 0.96, 0.56, if dark { 0.20 } else { 0.22 });
+    let active_fill = gpui::hsla(43. / 360., 0.96, 0.56, if dark { 0.38 } else { 0.42 });
+    let inactive_bar = gpui::hsla(
+        38. / 360.,
+        0.92,
+        if dark { 0.62 } else { 0.45 },
+        if dark { 0.50 } else { 0.55 },
+    );
+    let active_bar = gpui::hsla(38. / 360., 0.92, if dark { 0.68 } else { 0.42 }, 0.90);
+
+    for anchor in anchors {
+        if anchor.to <= row_start || anchor.from >= row_end {
+            continue;
+        }
+        let is_active = active_comment_id.is_some_and(|id| id == anchor.comment_id.as_ref());
+        let bg = if is_active {
+            active_fill
+        } else {
+            inactive_fill
+        };
+        let bar = if is_active { active_bar } else { inactive_bar };
+        for rect in layout.line_rects(anchor.from.max(row_start), anchor.to.min(row_end)) {
+            if rect.size.width > px(0.) {
+                window.paint_quad(fill(rect, bg));
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(rect.left(), (rect.bottom() - px(1.5)).max(rect.top())),
+                        size(rect.size.width, px(1.5)),
+                    ),
+                    bar,
+                ));
+            }
+        }
+    }
 }
 
 /// Shipping's search match highlights for the matches on this row.
@@ -836,15 +1278,41 @@ fn paint_found(layout: &VisibleLayout, matches: &[Range<usize>], window: &mut Wi
         if range.start >= row_end {
             break;
         }
-        for rect in line_rects(layout, range.start.max(row_start), range.end.min(row_end)) {
+        for rect in layout.line_rects(range.start.max(row_start), range.end.min(row_end)) {
             window.paint_quad(fill(rect, color));
         }
     }
 }
 
+fn paint_misspellings(
+    layout: &VisibleLayout,
+    misspellings: &[Range<usize>],
+    window: &mut Window,
+    color: gpui::Hsla,
+) {
+    let style = UnderlineStyle {
+        thickness: px(1.5),
+        color: Some(color),
+        wavy: true,
+    };
+    for range in misspellings {
+        for rect in layout.byte_rects(range.clone()) {
+            if rect.size.width > px(0.) {
+                window.paint_underline(
+                    point(rect.left(), rect.bottom() - px(2.)),
+                    rect.size.width,
+                    &style,
+                );
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn paint_selection(
     layout: &VisibleLayout,
     selection: Selection,
+    wrap_end: bool,
     focused: bool,
     caret_visible: bool,
     window: &mut Window,
@@ -856,21 +1324,20 @@ fn paint_selection(
     }
     let row_start = layout.block_start + layout.row.start;
     let row_end = layout.block_start + layout.row.position(layout.row.text.len());
-    let selection = selection.range();
-    if selection.end < row_start || selection.start > row_end {
+    let range = selection.range();
+    if range.end < row_start || range.start > row_end {
         return;
     }
-    let start = selection.start.max(row_start);
-    let end = selection.end.min(row_end);
-    for rect in line_rects(layout, start, end) {
-        if selection.is_empty() {
-            window.paint_quad(fill(
-                Bounds::new(rect.origin, size(px(1.), rect.size.height)),
-                caret_color,
-            ));
-        } else {
-            window.paint_quad(fill(rect, selection_color.opacity(0.4)));
+    if range.is_empty() {
+        if let Some(caret) = layout.caret_bounds(range.start, wrap_end) {
+            window.paint_quad(fill(caret, caret_color));
         }
+        return;
+    }
+    let start = range.start.max(row_start);
+    let end = range.end.min(row_end);
+    for rect in layout.line_rects(start, end) {
+        window.paint_quad(fill(rect, selection_color.opacity(0.4)));
     }
 }
 

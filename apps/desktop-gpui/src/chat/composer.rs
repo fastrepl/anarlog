@@ -15,7 +15,7 @@ use gpui::{
 };
 use serde_json::{Map, Value, json};
 
-use super::search::{MentionItem, MentionKind, SearchIndex};
+use super::search::{MentionItem, MentionKind};
 use crate::ui::a11y::Accessible;
 use crate::{
     editor::{
@@ -69,7 +69,6 @@ struct Mention {
 
 pub struct Composer {
     runtime: RuntimeHandle,
-    index: SearchIndex,
     model: EditorModel,
     rows: Vec<Arc<Row>>,
     layouts: Vec<VisibleLayout>,
@@ -114,12 +113,11 @@ fn model(doc: &Value) -> EditorModel {
 }
 
 impl Composer {
-    pub fn new(runtime: RuntimeHandle, index: SearchIndex, cx: &mut Context<Self>) -> Self {
+    pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let model = model(&empty_doc());
         let rows = project(&model);
         Self {
             runtime,
-            index,
             model,
             rows,
             layouts: Vec::new(),
@@ -351,8 +349,7 @@ impl Composer {
             items,
             generation,
         });
-        let search =
-            super::search::mentions(&self.index, &self.runtime, query, self.search.clone());
+        let search = super::search::mentions(&self.runtime, query, self.search.clone());
         cx.spawn(async move |this, cx| {
             let items = search.await;
             let _ = this.update(cx, |this, cx| {
@@ -1746,8 +1743,7 @@ mod tests {
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
         cx.update(crate::ui::theme::UiFonts::init);
-        let (composer, cx) =
-            cx.add_window_view(|_, cx| Composer::new(runtime.clone(), SearchIndex::default(), cx));
+        let (composer, cx) = cx.add_window_view(|_, cx| Composer::new(runtime.clone(), cx));
         let photo = directory.path().join("whiteboard.png");
         let notes = directory.path().join("notes.txt");
         std::fs::write(&photo, b"\x89PNG\r\n\x1a\n").unwrap();
@@ -1816,8 +1812,7 @@ mod tests {
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
         cx.update(crate::ui::theme::UiFonts::init);
-        let (composer, cx) =
-            cx.add_window_view(|_, cx| Composer::new(runtime.clone(), SearchIndex::default(), cx));
+        let (composer, cx) = cx.add_window_view(|_, cx| Composer::new(runtime.clone(), cx));
         composer.update(cx, |composer, cx| {
             composer.set_doc(
                 &doc(json!([{"type": "paragraph", "content": [

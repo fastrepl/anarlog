@@ -63,6 +63,7 @@ anlg-buffer = { path = "crates/buffer", package = "buffer" }
 anlg-bundle = { path = "crates/bundle", package = "bundle" }
 anlg-calendar = { path = "crates/calendar", package = "calendar" }
 anlg-calendar-interface = { path = "crates/calendar-interface", package = "calendar-interface" }
+anlg-camera-watermark-core = { path = "crates/camera-watermark-core", package = "camera-watermark-core" }
 anlg-claude = { path = "crates/claude", package = "claude" }
 anlg-cli-process = { path = "crates/cli-process", package = "cli-process" }
 anlg-cloudsync = { path = "crates/cloudsync", package = "cloudsync" }
@@ -128,6 +129,7 @@ anlg-pyannote-cloud = { path = "crates/pyannote-cloud", package = "pyannote-clou
 anlg-pyannote-local = { path = "crates/pyannote-local", package = "pyannote-local" }
 anlg-resampler = { path = "crates/resampler", package = "resampler" }
 anlg-s3 = { path = "crates/s3", package = "s3" }
+anlg-search-core = { path = "crates/search-core", package = "search-core" }
 anlg-session-ingest = { path = "crates/session-ingest", package = "session-ingest" }
 anlg-shortcut-macos = { path = "crates/shortcut-macos", package = "shortcut-macos" }
 anlg-slack-web = { path = "crates/slack-web", package = "slack-web" }

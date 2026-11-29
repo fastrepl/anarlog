@@ -281,8 +281,7 @@ pub fn hide_main(window: &Window, cx: &App) -> Result<()> {
     }
     #[cfg(target_os = "windows")]
     {
-        let _ = cx;
-        win32::show(window, windows::Win32::UI::WindowsAndMessaging::SW_HIDE)
+        win32::hide_main(window, cx)
     }
     #[cfg(target_os = "linux")]
     {
@@ -301,18 +300,19 @@ pub fn hide_main(window: &Window, cx: &App) -> Result<()> {
 /// Shows a main window `hide_main` hid, before GPUI activates it: GPUI's Windows activation
 /// restores minimized windows but does not show hidden ones, and its X11 activation only asks
 /// the window manager for focus.
-pub fn show_main(window: &Window) -> Result<()> {
+pub fn show_main(window: &Window, cx: &App) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
-        win32::show(window, windows::Win32::UI::WindowsAndMessaging::SW_SHOW)
+        win32::show_main(window, cx)
     }
     #[cfg(target_os = "linux")]
     {
+        let _ = cx;
         linux::set_visible(window, true)
     }
     #[cfg(not(any(target_os = "windows", target_os = "linux")))]
     {
-        let _ = window;
+        let _ = (window, cx);
         Ok(())
     }
 }
@@ -328,10 +328,41 @@ pub fn toggle_maximize(window: &Window) {
 }
 
 #[cfg(target_os = "linux")]
+pub(crate) fn is_withdrawn(window: &Window) -> bool {
+    linux::is_withdrawn(window)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn apply_x11_theme_variant(x_window: u32, variant: Option<&str>) {
+    linux::apply_theme_variant(x_window, variant);
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn is_hidden(window: &Window) -> bool {
+    win32::is_hidden(window)
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn apply_dark_mode(hwnd: windows::Win32::Foundation::HWND, dark: bool) {
+    win32::apply_dark_mode(hwnd, dark);
+}
+
+#[cfg(target_os = "linux")]
 mod linux {
     use desktop_runtime::{Result, ServiceError};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use x11rb::{connection::Connection, protocol::xproto::ConnectionExt};
+    use x11rb::{
+        connection::Connection,
+        properties::WmSizeHints,
+        protocol::xproto::{
+            AtomEnum, ConnectionExt, EventMask, MapState, PropMode, UNMAP_NOTIFY_EVENT,
+            UnmapNotifyEvent,
+        },
+        wrapper::ConnectionExt as _,
+    };
+
+    /// ICCCM §4.1.3.1 `WM_STATE` value for a minimized/iconified window.
+    const ICONIC_STATE: u32 = 3;
 
     /// What GPUI still has to do after the native visibility change.
     #[derive(Debug, PartialEq)]
@@ -364,17 +395,181 @@ mod linux {
             }
         };
         let failed = |error: &dyn std::fmt::Display| ServiceError::Failed(error.to_string().into());
-        let (connection, _) = x11rb::connect(None).map_err(|error| failed(&error))?;
+        let (connection, screen_num) = x11rb::connect(None).map_err(|error| failed(&error))?;
+        let x_window = handle.window.get();
         // GPUI's X11 activate() only asks the WM for focus; it does not map a hidden window.
-        let request = if visible {
-            connection.map_window(handle.window.get())
+        if visible {
+            connection
+                .map_window(x_window)
+                .map_err(|error| failed(&error))?
+                .check()
+                .map_err(|error| failed(&error))?;
         } else {
-            connection.unmap_window(handle.window.get())
+            // ICCCM §4.1.4: withdrawing a top-level window requires UnmapWindow followed by a
+            // synthetic UnmapNotify sent to the root window so reparenting WMs transition the
+            // window cleanly to WithdrawnState instead of keeping an empty frame.
+            connection
+                .unmap_window(x_window)
+                .map_err(|error| failed(&error))?
+                .check()
+                .map_err(|error| failed(&error))?;
+            if let Some(screen) = connection.setup().roots.get(screen_num) {
+                let root = screen.root;
+                let event = UnmapNotifyEvent {
+                    response_type: UNMAP_NOTIFY_EVENT,
+                    sequence: 0,
+                    event: root,
+                    window: x_window,
+                    from_configure: false,
+                };
+                connection
+                    .send_event(
+                        false,
+                        root,
+                        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                        event,
+                    )
+                    .map_err(|error| failed(&error))?
+                    .check()
+                    .map_err(|error| failed(&error))?;
+            }
         }
-        .map_err(|error| failed(&error))?;
-        request.check().map_err(|error| failed(&error))?;
         connection.flush().map_err(|error| failed(&error))?;
         Ok(Followup::None)
+    }
+
+    pub(super) fn set_min_size(
+        window: &gpui::Window,
+        minimum: gpui::Size<gpui::Pixels>,
+        native_scale: f32,
+    ) -> Result<()> {
+        let handle = HasWindowHandle::window_handle(window)
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return Err(ServiceError::Unsupported(
+                "Changing minimum size after open is unsupported on this Linux display backend"
+                    .into(),
+            ));
+        };
+        let failed = |error: &dyn std::fmt::Display| ServiceError::Failed(error.to_string().into());
+        let (connection, _) = x11rb::connect(None).map_err(|error| failed(&error))?;
+        let x_window = handle.window.get();
+        let reply = connection
+            .get_property(
+                false,
+                x_window,
+                AtomEnum::WM_NORMAL_HINTS,
+                AtomEnum::WM_SIZE_HINTS,
+                0,
+                18,
+            )
+            .map_err(|error| failed(&error))?
+            .reply()
+            .map_err(|error| failed(&error))?;
+        let mut hints = WmSizeHints::from_reply(&reply)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let scale = if native_scale.is_finite() && native_scale > 0.0 {
+            native_scale
+        } else {
+            1.0
+        };
+        let mut width = (f32::from(minimum.width) * scale).round().max(1.0) as i32;
+        let mut height = (f32::from(minimum.height) * scale).round().max(1.0) as i32;
+        if let Some((max_w, max_h)) = hints.max_size {
+            if max_w > 0 {
+                width = width.min(max_w);
+            }
+            if max_h > 0 {
+                height = height.min(max_h);
+            }
+        }
+        hints.min_size = Some((width, height));
+        hints
+            .set_normal_hints(&connection, x_window)
+            .map_err(|error| failed(&error))?
+            .check()
+            .map_err(|error| failed(&error))?;
+        connection.flush().map_err(|error| failed(&error))?;
+        Ok(())
+    }
+
+    pub(super) fn is_withdrawn(window: &gpui::Window) -> bool {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return false;
+        };
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            return false;
+        };
+        let Ok((connection, _)) = x11rb::connect(None) else {
+            return false;
+        };
+        let x_window = handle.window.get();
+        let Ok(attrs) = connection
+            .get_window_attributes(x_window)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .ok_or(())
+        else {
+            return false;
+        };
+        if attrs.map_state != MapState::UNMAPPED {
+            return false;
+        }
+        // Distinguish withdrawn (hidden to tray) from minimized (`WM_STATE == IconicState`).
+        let wm_state_atom = connection
+            .intern_atom(true, b"WM_STATE")
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .map(|reply| reply.atom)
+            .filter(|atom| *atom != 0);
+        if let Some(atom) = wm_state_atom
+            && let Some(reply) = connection
+                .get_property(false, x_window, atom, atom, 0, 2)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+            && let Some(mut values) = reply.value32()
+            && values.next() == Some(ICONIC_STATE)
+        {
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn apply_theme_variant(x_window: u32, variant: Option<&str>) {
+        let Ok((connection, _)) = x11rb::connect(None) else {
+            return;
+        };
+        let Some(property) = connection
+            .intern_atom(false, b"_GTK_THEME_VARIANT")
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+        else {
+            return;
+        };
+        match variant {
+            Some(variant) => {
+                let Some(utf8) = connection
+                    .intern_atom(false, b"UTF8_STRING")
+                    .ok()
+                    .and_then(|cookie| cookie.reply().ok())
+                else {
+                    return;
+                };
+                let _ = connection.change_property8(
+                    PropMode::REPLACE,
+                    x_window,
+                    property.atom,
+                    utf8.atom,
+                    variant.as_bytes(),
+                );
+            }
+            None => {
+                let _ = connection.delete_property(x_window, property.atom);
+            }
+        }
+        let _ = connection.flush();
     }
 
     #[cfg(test)]
@@ -454,15 +649,25 @@ pub fn perform_close(window: &Window, cx: &App) {
 
 /// Changes a window's minimum content size after it opened, as shipping's zoom does
 /// (`setMinSize`); GPUI only sets it when the window opens.
-pub fn set_min_size(window: &Window, minimum: gpui::Size<Pixels>) -> Result<()> {
+pub fn set_min_size(window: &Window, minimum: gpui::Size<Pixels>, native_scale: f32) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
+        let _ = native_scale;
         appkit::set_content_min_size(&*macos::ns_window(window)?, minimum);
         Ok(())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
-        let _ = (window, minimum);
+        let _ = native_scale;
+        win32::set_min_size(window, minimum)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::set_min_size(window, minimum, native_scale)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (window, minimum, native_scale);
         Err(ServiceError::Unsupported(
             "This platform cannot change a window's minimum size".into(),
         ))
@@ -471,16 +676,38 @@ pub fn set_min_size(window: &Window, minimum: gpui::Size<Pixels>) -> Result<()> 
 
 #[cfg(target_os = "windows")]
 mod win32 {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    use windows::Win32::{
-        Foundation::HWND,
-        UI::WindowsAndMessaging::{
-            IsZoomed, SHOW_WINDOW_CMD, SW_MAXIMIZE, SW_RESTORE, SetWindowDisplayAffinity,
-            ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE,
-        },
+    use std::{
+        collections::HashMap,
+        sync::{Mutex, OnceLock},
     };
 
-    use super::{Result, ServiceError, Window};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::{
+        Win32::{
+            Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+            Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+            UI::{
+                HiDpi::GetDpiForWindow,
+                Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+                WindowsAndMessaging::{
+                    GetClientRect, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
+                    MINMAXINFO, SHOW_WINDOW_CMD, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW,
+                    SetWindowDisplayAffinity, ShowWindow, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE,
+                    WM_GETMINMAXINFO, WM_NCDESTROY,
+                },
+            },
+        },
+        core::BOOL,
+    };
+
+    use super::{App, Pixels, Result, ServiceError, Window};
+
+    const MIN_SIZE_SUBCLASS_ID: usize = 0x414E_4C47;
+
+    fn min_sizes() -> &'static Mutex<HashMap<isize, (f32, f32)>> {
+        static MIN_SIZES: OnceLock<Mutex<HashMap<isize, (f32, f32)>>> = OnceLock::new();
+        MIN_SIZES.get_or_init(|| Mutex::new(HashMap::new()))
+    }
 
     fn hwnd(window: &Window) -> Result<HWND> {
         let unavailable = || ServiceError::Unsupported("The native window is unavailable".into());
@@ -499,6 +726,154 @@ mod win32 {
         if let Err(error) = unsafe { SetWindowDisplayAffinity(native, WDA_EXCLUDEFROMCAPTURE) } {
             tracing::warn!(%error, "Could not exclude floating panel from screen capture");
         }
+    }
+
+    pub fn hide_main(window: &Window, cx: &App) -> Result<()> {
+        let native = hwnd(window)?;
+        cx.foreground_executor()
+            .spawn(async move {
+                // SAFETY: Deferring `ShowWindow` avoids reentering GPUI's wndproc while the view
+                // is borrowed, and FIFO ordering keeps hide/show/activate strictly serialized.
+                if unsafe { IsWindow(Some(native)) }.as_bool() {
+                    unsafe {
+                        let _ = ShowWindow(native, SW_HIDE);
+                    }
+                }
+            })
+            .detach();
+        Ok(())
+    }
+
+    pub fn show_main(window: &Window, cx: &App) -> Result<()> {
+        let native = hwnd(window)?;
+        cx.foreground_executor()
+            .spawn(async move {
+                // SAFETY: Runs synchronously on the UI thread ahead of GPUI's deferred
+                // `activate()` task, preventing `SetForegroundWindow` from racing `ShowWindowAsync`.
+                if unsafe { IsWindow(Some(native)) }.as_bool() {
+                    let command = if unsafe { IsIconic(native) }.as_bool() {
+                        SW_RESTORE
+                    } else {
+                        SW_SHOW
+                    };
+                    unsafe {
+                        let _ = ShowWindow(native, command);
+                    }
+                }
+            })
+            .detach();
+        Ok(())
+    }
+
+    pub fn is_hidden(window: &Window) -> bool {
+        let Ok(native) = hwnd(window) else {
+            return false;
+        };
+        // SAFETY: Read-only Win32 visibility queries on a live HWND.
+        unsafe { !IsWindowVisible(native).as_bool() && !IsIconic(native).as_bool() }
+    }
+
+    pub fn apply_dark_mode(hwnd: HWND, dark: bool) {
+        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+            return;
+        }
+        let enabled: BOOL = dark.into();
+        // SAFETY: `DWMWA_USE_IMMERSIVE_DARK_MODE` takes a `BOOL` on a live top-level HWND.
+        if let Err(error) = unsafe {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                &enabled as *const BOOL as *const _,
+                std::mem::size_of::<BOOL>() as u32,
+            )
+        } {
+            tracing::debug!(%error, "Could not update DWM dark mode attribute");
+        }
+    }
+
+    pub fn set_min_size(window: &Window, minimum: gpui::Size<Pixels>) -> Result<()> {
+        let native = hwnd(window)?;
+        min_sizes()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(
+                native.0 as isize,
+                (f32::from(minimum.width), f32::from(minimum.height)),
+            );
+        // SAFETY: `SetWindowSubclass` is idempotent for `(proc, MIN_SIZE_SUBCLASS_ID)` and does
+        // not disturb GPUI's `GWLP_USERDATA` slot.
+        if !unsafe {
+            SetWindowSubclass(
+                native,
+                Some(min_size_subclass_proc),
+                MIN_SIZE_SUBCLASS_ID,
+                0,
+            )
+        }
+        .as_bool()
+        {
+            return Err(ServiceError::Failed(
+                "Could not install minimum-size window subclass".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    unsafe extern "system" fn min_size_subclass_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        uid_subclass: usize,
+        _dw_ref_data: usize,
+    ) -> LRESULT {
+        if msg == WM_NCDESTROY {
+            min_sizes()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&(hwnd.0 as isize));
+            // SAFETY: Removes our own subclass before the HWND finishes tearing down.
+            unsafe {
+                let _ = RemoveWindowSubclass(hwnd, Some(min_size_subclass_proc), uid_subclass);
+            }
+            return unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+        }
+        if msg == WM_GETMINMAXINFO {
+            let result = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+            let target = min_sizes()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .get(&(hwnd.0 as isize))
+                .copied();
+            if let Some((min_w, min_h)) = target
+                && lparam.0 != 0
+                && !unsafe { IsIconic(hwnd) }.as_bool()
+            {
+                let dpi = unsafe { GetDpiForWindow(hwnd) };
+                let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+                let (mut border_w, mut border_h) = (0, 0);
+                let mut window_rect = RECT::default();
+                let mut client_rect = RECT::default();
+                if unsafe { GetWindowRect(hwnd, &mut window_rect) }.is_ok()
+                    && unsafe { GetClientRect(hwnd, &mut client_rect) }.is_ok()
+                {
+                    border_w = ((window_rect.right - window_rect.left)
+                        - (client_rect.right - client_rect.left))
+                        .max(0);
+                    border_h = ((window_rect.bottom - window_rect.top)
+                        - (client_rect.bottom - client_rect.top))
+                        .max(0);
+                }
+                // SAFETY: Windows passes a valid `*mut MINMAXINFO` in `lparam` for WM_GETMINMAXINFO.
+                unsafe {
+                    let info = &mut *(lparam.0 as *mut MINMAXINFO);
+                    info.ptMinTrackSize.x = (min_w * scale).round() as i32 + border_w;
+                    info.ptMinTrackSize.y = (min_h * scale).round() as i32 + border_h;
+                }
+            }
+            return result;
+        }
+        unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
     }
 
     pub fn show(window: &Window, command: SHOW_WINDOW_CMD) -> Result<()> {

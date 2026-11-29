@@ -5,6 +5,9 @@ pub trait Measured: Clone {
     fn render_blocks(&self) -> usize {
         1
     }
+    fn is_image(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -20,6 +23,7 @@ enum Tree<T> {
         units: usize,
         render_blocks: usize,
         height: u32,
+        has_image: bool,
     },
 }
 
@@ -107,6 +111,36 @@ impl<T: Measured> Sequence<T> {
         }
     }
 
+    pub fn has_image(&self) -> bool {
+        match self.0.as_deref() {
+            None => false,
+            Some(Tree::Leaf(value)) => value.is_image(),
+            Some(Tree::Branch { has_image, .. }) => *has_image,
+        }
+    }
+
+    pub fn visit_images(&self, base: usize, f: &mut impl FnMut(usize, &T)) {
+        if !self.has_image() {
+            return;
+        }
+        match self.0.as_deref() {
+            None => {}
+            Some(Tree::Leaf(value)) => {
+                if value.is_image() {
+                    f(base, value);
+                }
+            }
+            Some(Tree::Branch { left, right, .. }) => {
+                if left.has_image() {
+                    left.visit_images(base, f);
+                }
+                if right.has_image() {
+                    right.visit_images(base + left.len(), f);
+                }
+            }
+        }
+    }
+
     fn branch(left: Self, right: Self) -> Self {
         if left.len() == 0 {
             return right;
@@ -119,6 +153,7 @@ impl<T: Measured> Sequence<T> {
             units: left.units() + right.units(),
             render_blocks: left.render_blocks() + right.render_blocks(),
             height: 1 + left.height().max(right.height()),
+            has_image: left.has_image() || right.has_image(),
             left,
             right,
         })))

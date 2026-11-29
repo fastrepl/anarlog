@@ -29,6 +29,9 @@ pub const MAX_RECORDING: std::time::Duration = std::time::Duration::from_secs(30
 pub struct Controller {
     phase: Phase,
     hands_free: bool,
+    /// Latched from `hands_free` when a run starts so toggling the setting mid-recording never
+    /// changes how the active run stops.
+    run_hands_free: bool,
     cancelled: bool,
     released: bool,
     /// Identifies the current recording so a stale five-minute timer cannot finish a newer one.
@@ -39,11 +42,13 @@ impl Controller {
     pub fn new(hands_free: bool) -> Self {
         Self {
             hands_free,
+            run_hands_free: hands_free,
             ..Self::default()
         }
     }
 
-    /// Applies the hands-free setting when dictation is armed again.
+    /// Applies the hands-free setting to the next run; an active recording keeps the stop rule it
+    /// started with.
     pub fn set_hands_free(&mut self, hands_free: bool) {
         self.hands_free = hands_free;
     }
@@ -63,11 +68,12 @@ impl Controller {
 
     pub fn press(&mut self) -> Option<Effect> {
         if self.phase == Phase::Idle {
+            self.run_hands_free = self.hands_free;
             self.cancelled = false;
             self.released = false;
             self.phase = Phase::Starting;
             Some(Effect::Start)
-        } else if self.hands_free && self.phase != Phase::Transcribing {
+        } else if self.run_hands_free && self.phase != Phase::Transcribing {
             self.release(true)
         } else {
             None
@@ -77,7 +83,7 @@ impl Controller {
     /// The shortcut's release. Hands-free dictation ignores it; `force` is the second press,
     /// the panel's Done button or the time limit.
     pub fn release(&mut self, force: bool) -> Option<Effect> {
-        if self.hands_free && !force {
+        if self.run_hands_free && !force {
             return None;
         }
         match self.phase {
@@ -231,5 +237,25 @@ mod tests {
             controller.timeout(controller.recording()),
             Some(Effect::Finish)
         );
+    }
+
+    #[test]
+    fn toggling_hands_free_during_recording_keeps_active_stop_rule_until_next_run() {
+        // Push-to-talk started, then Hands-free toggled on mid-recording: release still stops it.
+        let mut controller = Controller::new(false);
+        assert_eq!(controller.press(), Some(Effect::Start));
+        assert_eq!(controller.started(true), None);
+        controller.set_hands_free(true);
+        assert_eq!(controller.release(false), Some(Effect::Finish));
+        assert_eq!(controller.phase(), Phase::Transcribing);
+        controller.finished();
+
+        // Next run uses the new hands-free mode; toggling it off mid-recording still waits for press.
+        assert_eq!(controller.press(), Some(Effect::Start));
+        assert_eq!(controller.started(true), None);
+        controller.set_hands_free(false);
+        assert_eq!(controller.release(false), None);
+        assert_eq!(controller.press(), Some(Effect::Finish));
+        controller.finished();
     }
 }

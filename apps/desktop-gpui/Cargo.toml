@@ -15,12 +15,15 @@ anlg-am = { path = "../../crates/am", package = "am" }
 anlg-analytics = { path = "../../crates/analytics", package = "analytics" }
 anlg-api-client = { path = "../../crates/api-client", package = "api-client" }
 anlg-apple-calendar = { path = "../../crates/apple-calendar", package = "apple-calendar" }
+anlg-attachment-sync-core = { path = "../../crates/attachment-sync-core", package = "attachment-sync-core" }
 anlg-audio = { path = "../../crates/audio", package = "audio" }
 anlg-audio-actual = { path = "../../crates/audio-actual", package = "audio-actual" }
 anlg-audio-mock = { path = "../../crates/audio-mock", package = "audio-mock" }
 anlg-audio-utils = { path = "../../crates/audio-utils", package = "audio-utils" }
+anlg-bundle = { path = "../../crates/bundle", package = "bundle" }
 anlg-calendar = { path = "../../crates/calendar", package = "calendar" }
 anlg-calendar-interface = { path = "../../crates/calendar-interface", package = "calendar-interface" }
+anlg-camera-watermark-core = { path = "../../crates/camera-watermark-core", package = "camera-watermark-core" }
 anlg-db-app = { path = "../../crates/db-app", package = "db-app" }
 anlg-db-core = { path = "../../crates/db-core", package = "db-core" }
 anlg-db-execute = { path = "../../crates/db-execute", package = "db-execute" }
@@ -32,6 +35,7 @@ anlg-dictation-ui-macos = { path = "../../crates/dictation-ui-macos", package = 
 anlg-e2ee = { path = "../../crates/e2ee", package = "e2ee" }
 anlg-export-core = { path = "../../crates/export-core", package = "export-core" }
 anlg-fs-sync-core = { path = "../../crates/fs-sync-core", package = "fs-sync-core" }
+anlg-hooks = { path = "../../crates/hooks", package = "hooks" }
 anlg-host = { path = "../../crates/host", package = "host" }
 anlg-language = { path = "../../crates/language", package = "language" }
 anlg-listener-core = { path = "../../crates/listener-core", package = "listener-core" }
@@ -42,6 +46,7 @@ anlg-local-stt-core = { path = "../../crates/local-stt-core", package = "local-s
 anlg-meeting-import = { path = "../../crates/meeting-import", package = "meeting-import" }
 anlg-model-downloader = { path = "../../crates/model-downloader", package = "model-downloader" }
 anlg-notification-interface = { path = "../../crates/notification-interface", package = "notification-interface" }
+anlg-search-core = { path = "../../crates/search-core", package = "search-core" }
 anlg-session-ingest = { path = "../../crates/session-ingest", package = "session-ingest" }
 anlg-shortcut-macos = { path = "../../crates/shortcut-macos", package = "shortcut-macos" }
 anlg-storage = { path = "../../crates/storage", package = "storage" }
@@ -51,6 +56,7 @@ anlg-tiptap = { path = "../../crates/tiptap", package = "tiptap" }
 anlg-transcribe-soniqo = { path = "../../crates/transcribe-soniqo", package = "transcribe-soniqo" }
 anlg-transcribe-speechanalyzer = { path = "../../crates/transcribe-speechanalyzer", package = "transcribe-speechanalyzer" }
 anlg-transcript = { path = "../../crates/transcript", package = "transcript" }
+anlg-transcription-core = { path = "../../crates/transcription-core", package = "transcription-core" }
 anlg-user-error = { path = "../../crates/user-error", package = "user-error" }
 anyhow = "1"
 base64 = "0.22.1"
@@ -58,6 +64,7 @@ block2 = "0.6"
 chrono = "0.4"
 chrono-tz = "0.10"
 dirs = "6.0.0"
+futures-util = "0.3.31"
 hound = "3.5.1"
 image = { version = "0.25.10", default-features = false, features = ["webp"] }
 keyring = "4.1.4"
@@ -118,11 +125,13 @@ anlg-agent-access = { workspace = true }
 anlg-am = { workspace = true }
 anlg-analytics = { workspace = true }
 anlg-api-client = { workspace = true }
+anlg-attachment-sync-core = { workspace = true }
 anlg-audio = { workspace = true }
 anlg-audio-actual = { workspace = true }
 anlg-audio-utils = { workspace = true }
 anlg-calendar = { workspace = true }
 anlg-calendar-interface = { workspace = true }
+anlg-camera-watermark-core = { workspace = true }
 anlg-db-app = { workspace = true }
 anlg-db-execute = { workspace = true }
 anlg-db-sync = { workspace = true }
@@ -131,6 +140,7 @@ anlg-detect = { workspace = true, features = ["list", "mic", "screen", "sleep"] 
 anlg-e2ee = { workspace = true }
 anlg-export-core = { workspace = true }
 anlg-fs-sync-core = { workspace = true }
+anlg-hooks = { workspace = true }
 anlg-host = { workspace = true }
 anlg-language = { workspace = true }
 anlg-listener-core = { workspace = true }
@@ -141,6 +151,7 @@ anlg-local-stt-core = { workspace = true }
 anlg-meeting-import = { workspace = true }
 anlg-model-downloader = { workspace = true }
 anlg-notification-interface = { workspace = true }
+anlg-search-core = { workspace = true }
 anlg-session-ingest = { workspace = true }
 anlg-storage = { workspace = true }
 anlg-supabase-auth = { workspace = true, features = ["refresh"] }
@@ -149,6 +160,7 @@ anlg-tiptap = { workspace = true }
 anlg-transcribe-soniqo = { workspace = true }
 anlg-transcribe-speechanalyzer = { workspace = true }
 anlg-transcript = { workspace = true }
+anlg-transcription-core = { workspace = true }
 anlg-user-error = { workspace = true }
 anyhow = { workspace = true }
 arboard = { version = "=3.6.1", features = ["wayland-data-control"] }
@@ -160,6 +172,7 @@ desktop-runtime = { path = "runtime" }
 dirs = { workspace = true }
 flate2 = "=1.1.9"
 futures = "0.3"
+futures-util = { workspace = true }
 global-hotkey = "=0.8.0"
 # crates.io 0.2.2 predates upstream's AccessKit integration and platform split; pin the
 # official source instead. Bump every revision together with rust-toolchain.toml.
@@ -205,6 +218,9 @@ zeroize = "=1.8.2"
 name = "screens"
 harness = false
 
+[build-dependencies]
+flate2 = "=1.1.9"
+
 [dev-dependencies]
 anlg-audio-mock = { workspace = true }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["test-support"] }
@@ -232,6 +248,7 @@ objc2 = { workspace = true }
 objc2-av-foundation = { workspace = true }
 anlg-apple-calendar = { workspace = true }
 anlg-apple-todo = { path = "../../crates/apple-todo", package = "apple-todo" }
+anlg-bundle = { workspace = true }
 anlg-dictation-ui-macos = { workspace = true }
 anlg-shortcut-macos = { workspace = true }
 macos-accessibility-client = "=0.0.1"
@@ -246,5 +263,7 @@ swift-rs = { workspace = true, features = ["build"] }
 anlg-notification-windows = { path = "../../crates/notification-windows", package = "notification-windows" }
 # The platform adapter forwards GPUI windows' HWND; keep GPUI's version. Single-instance
 # launches check the running app's user. Dictation validates the focused field with UI
-# Automation, types with SendInput, and keeps its panel from taking focus.
-windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# Automation, types with SendInput, and keeps its panel from taking focus. DWM controls
+# titlebar dark mode and HiDPI scales dynamic minimum window sizes.
+windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-registry = "0.6.1"

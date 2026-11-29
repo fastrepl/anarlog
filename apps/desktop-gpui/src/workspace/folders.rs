@@ -16,6 +16,56 @@ use super::{
     mutations::{NOW, cas, failure, statement, transaction},
 };
 
+pub const MAX_FOLDER_PATH_LENGTH: usize = 200;
+pub const MAX_FOLDER_SEGMENT_LENGTH: usize = 80;
+
+/// Normalizes a stored folder path without trimming segment whitespace or applying new-path
+/// length limits.
+pub fn normalize_stored_folder_path(path: &str) -> Option<String> {
+    normalize_folder_path(path).ok()
+}
+
+/// Normalizes a folder path and enforces shipping's length bounds while preserving meaningful
+/// segment whitespace (e.g. a nested subfolder starting with a space).
+pub fn validate_folder_path(path: &str) -> Option<String> {
+    let normalized = normalize_folder_path(path).ok()?;
+    if normalized.chars().count() > MAX_FOLDER_PATH_LENGTH
+        || normalized
+            .split('/')
+            .any(|segment| segment.chars().count() > MAX_FOLDER_SEGMENT_LENGTH)
+    {
+        return None;
+    }
+    Some(normalized)
+}
+
+/// Literal containment without length-validating `folder_path`: a parent rename can make a stored
+/// descendant path longer than new paths may be, and it must still count as inside.
+pub fn is_in_folder(folder_path: &str, folder: &str) -> bool {
+    folder_path == folder
+        || folder_path
+            .strip_prefix(folder)
+            .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
+}
+
+/// Validates only the subfolder part below `root` so a note whose full path grew past the length
+/// limit after a parent rename still keeps its relative subfolder when shared.
+pub fn relative_folder_path(root: &str, child: &str) -> Result<String> {
+    if child == root {
+        return Ok(String::new());
+    }
+    let Some(rest) = child
+        .strip_prefix(root)
+        .and_then(|rest| rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\')))
+    else {
+        return Err(failure(
+            "A note in this folder has a path that can't be shared",
+        ));
+    };
+    validate_folder_path(rest)
+        .ok_or_else(|| failure("A note in this folder has a path that can't be shared"))
+}
+
 #[derive(Clone)]
 pub struct Material {
     pub id: Arc<str>,
@@ -83,7 +133,15 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
     if old != Some(&path) {
         let collision = executor
             .execute(
-                "SELECT id FROM folders WHERE path=? AND deleted_at IS NULL".into(),
+                "SELECT 1 FROM (
+                    SELECT path FROM folders WHERE deleted_at IS NULL AND path = ?1
+                    UNION ALL
+                    SELECT folder_path FROM folder_attachments WHERE deleted_at IS NULL AND folder_path = ?1
+                    UNION ALL
+                    SELECT folder_path FROM sessions WHERE deleted_at IS NULL
+                      AND (folder_path = ?1 OR substr(folder_path, 1, length(?1) + 1) IN (?1 || '/', ?1 || '\\'))
+                ) LIMIT 1"
+                    .into(),
                 vec![json!(path)],
             )
             .await
@@ -92,7 +150,7 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
             return Err(failure("A folder with that name already exists"));
         }
         if let Some(old) = old {
-            if path.starts_with(&format!("{old}/")) {
+            if is_in_folder(&path, old) {
                 return Err(failure("Cannot move a folder into itself"));
             }
             match fs.rename_folder(old, &path) {
@@ -122,8 +180,13 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
             ("sessions", "folder_path"),
             ("folder_attachments", "folder_path"),
         ] {
-            statements.push(statement(format!("UPDATE {table} SET {column}=?1 || substr({column},length(?2)+1),updated_at={NOW} WHERE deleted_at IS NULL AND ({column}=?2 OR substr({column},1,length(?2)+1)=?2 || '/')"),
-                vec![json!(path),json!(old)],None));
+            statements.push(statement(
+                format!(
+                    "UPDATE {table} SET {column}=CASE WHEN {column}=?2 THEN ?1 ELSE ?1 || '/' || substr({column},length(?2)+2) END,updated_at={NOW} WHERE deleted_at IS NULL AND ({column}=?2 OR substr({column},1,length(?2)+1) IN (?2 || '/', ?2 || '\\'))"
+                ),
+                vec![json!(path), json!(old)],
+                None,
+            ));
         }
         statements.extend(rules);
     }
@@ -147,7 +210,17 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
 async fn remove(executor: &DbExecutor, vault: &Path, base: Value) -> Result<()> {
     let path = base["path"].as_str().ok_or(ServiceError::Conflict)?;
     let fs = filesystem(vault);
-    let rows = executor.execute("SELECT id,folder_path FROM sessions WHERE deleted_at IS NULL AND (folder_path=?1 OR substr(folder_path,1,length(?1)+1)=?1 || '/')".into(),vec![json!(path)]).await.map_err(failure)?;
+    let rows = executor
+        .execute(
+            "SELECT id,folder_path FROM sessions WHERE deleted_at IS NULL AND (folder_path=?1 OR substr(folder_path,1,length(?1)+1) IN (?1 || '/', ?1 || '\\'))".into(),
+            vec![json!(path)],
+        )
+        .await
+        .map_err(failure)?;
+    let rows: Vec<Value> = rows
+        .into_iter()
+        .filter(|row| is_in_folder(row["folder_path"].as_str().unwrap_or(""), path))
+        .collect();
     let rules = series_rules(executor, path, None).await?;
     let mut moved = Vec::new();
     for row in &rows {
@@ -170,7 +243,13 @@ async fn remove(executor: &DbExecutor, vault: &Path, base: Value) -> Result<()> 
         Some(1),
     )];
     for (table, column) in [("folders", "path"), ("folder_attachments", "folder_path")] {
-        statements.push(statement(format!("UPDATE {table} SET deleted_at={NOW},updated_at={NOW} WHERE deleted_at IS NULL AND ({column}=?1 OR substr({column},1,length(?1)+1)=?1 || '/')"),vec![json!(path)],None));
+        statements.push(statement(
+            format!(
+                "UPDATE {table} SET deleted_at={NOW},updated_at={NOW} WHERE deleted_at IS NULL AND ({column}=?1 OR substr({column},1,length(?1)+1) IN (?1 || '/', ?1 || '\\'))"
+            ),
+            vec![json!(path)],
+            None,
+        ));
     }
     for row in &rows {
         statements.push(statement(format!("UPDATE sessions SET folder_path='',updated_at={NOW} WHERE id=? AND folder_path=? AND deleted_at IS NULL"),vec![row["id"].clone(),row["folder_path"].clone()],Some(1)));
@@ -285,6 +364,15 @@ pub const LIBRARY_SQL: &str = "SELECT path AS folder_path, icon_json FROM folder
         WHERE deleted_at IS NULL AND folder_path != ''
     LIMIT 5000";
 
+/// Uncapped catalog of every known folder path across folders, sessions, and materials for
+/// collision checks.
+pub const ALL_PATHS_SQL: &str = "SELECT path AS folder_path FROM folders
+        WHERE deleted_at IS NULL AND path != ''
+    UNION SELECT folder_path FROM sessions
+        WHERE deleted_at IS NULL AND folder_path != ''
+    UNION SELECT folder_path FROM folder_attachments
+        WHERE deleted_at IS NULL AND folder_path != ''";
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Library {
     /// Normalized paths and all their ancestors, in `localeCompare` order.
@@ -374,6 +462,21 @@ fn named(path: &str) -> Result<String> {
 pub fn create(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let path = named(&path)?;
+        ensure(&services.executor, &path).await?;
+        filesystem(&services.vault)
+            .create_folder(&path)
+            .map_err(failure)?;
+        Ok(path.into())
+    })
+}
+
+/// Creates a folder at an already-validated path without trimming meaningful segment whitespace
+/// (used by shared-folder imports so catalog rows, disk paths, and session references stay exact).
+pub fn create_exact(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>> {
+    runtime.submit(move |services| async move {
+        let path = validate_folder_path(&path)
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| failure("A folder name is required"))?;
         ensure(&services.executor, &path).await?;
         filesystem(&services.vault)
             .create_folder(&path)

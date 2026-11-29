@@ -1,6 +1,4 @@
-use crate::CameraWatermarkPluginExt;
-use crate::camera::CameraWatermarkState;
-use crate::prefs::CameraBackground;
+use crate::{CameraBackground, CameraWatermarkPluginExt, CameraWatermarkState};
 
 #[tauri::command]
 #[specta::specta]

@@ -107,6 +107,7 @@
     }
   ],
   "chatgpt-claude-gemini-data-retention": [],
+  "claude-code-cursor-mcp-meeting-notes": [],
   "enterprise-ai-notetaking-tools": [],
   "fathom-ai-alternatives": [],
   "fathom-ai-complaints": [],
@@ -188,6 +189,7 @@
   "is-otter-ai-safe": [],
   "does-otter-use-recordings-to-train-ai": [],
   "jamie-ai-alternatives": [],
+  "linux-offline-ai-meeting-notetaker": [],
   "local-ai-meeting-notes": [],
   "local-ai-privacy-tools": [],
   "mac-productivity-apps": [],
@@ -261,6 +263,7 @@
   ],
   "obsidian-meeting-notes": [],
   "open-source-meeting-transcription-software": [],
+  "open-source-note-taking-apps": [],
   "openrouter-data-retention-policy": [
     {
       "filename": "openrouter-request-path.png",
@@ -298,6 +301,7 @@
   ],
   "selfhosted-ai-notetakers": [],
   "tactiq-alternatives": [],
+  "ticnote-alternatives": [],
   "tldv-alternatives": [
     {
       "filename": "tldv-alternatives-map.png",
@@ -309,6 +313,7 @@
     }
   ],
   "tldv-review": [],
+  "transcribe-interviews-mac": [],
   "transcription-software-mac": [
     {
       "filename": "mac-transcription-decision.png",

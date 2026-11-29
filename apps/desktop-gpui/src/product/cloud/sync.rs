@@ -5,7 +5,8 @@ use std::{
 
 use anlg_db_app::{CloudsyncWorkspaceProjection, CloudsyncWorkspaceProjectionEntry};
 use anlg_db_sync::{
-    E2eeSyncHook, E2eeWitnessClient, E2eeWitnessConfig, ReplicaSyncTask, WitnessWatchTask,
+    E2eeSyncHook, E2eeWitnessClient, E2eeWitnessConfig, ReplicaSyncEvent, ReplicaSyncTask,
+    WitnessWatchTask,
 };
 use anlg_e2ee::{
     DeviceEnrollmentKey, DeviceEnrollmentPackage, RecoveryKey, WorkspaceKey, WorkspaceKeyGrant,
@@ -14,7 +15,7 @@ use anlg_e2ee::{
 use desktop_runtime::{Result, Services};
 use reqwest::Method;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 
 use super::{
     Core, account,
@@ -48,17 +49,44 @@ struct ActiveSession {
 #[derive(Default)]
 pub(super) struct Sync {
     pub hook: Arc<E2eeSyncHook>,
+    synced_write_barrier: Arc<RwLock<()>>,
     task: Mutex<Option<ReplicaSyncTask>>,
     watch: Mutex<Option<WitnessWatchTask>>,
+    telemetry_task: Mutex<Option<tokio::task::AbortHandle>>,
     active: Mutex<Option<ActiveSession>>,
     /// Why sync last failed to start on this device, for the Sync page.
     block: std::sync::Mutex<Option<SyncBlock>>,
     log: std::sync::Mutex<VecDeque<String>>,
 }
 
+impl Drop for Sync {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.telemetry_task.try_lock()
+            && let Some(handle) = guard.take()
+        {
+            handle.abort();
+        }
+    }
+}
+
 impl Sync {
+    pub fn workspace_key(&self, remote_ws_id: &str) -> Option<WorkspaceKey> {
+        self.hook.workspace_key(remote_ws_id)
+    }
+
+    pub fn is_unlocked(&self) -> bool {
+        !self.hook.snapshot().is_empty()
+    }
+
+    pub fn synced_write_guard(&self) -> Arc<RwLock<()>> {
+        self.synced_write_barrier.clone()
+    }
+
     pub async fn stop(&self) {
         self.hook.clear();
+        if let Some(handle) = self.telemetry_task.lock().await.take() {
+            handle.abort();
+        }
         self.task.lock().await.take();
         self.watch.lock().await.take();
         self.active.lock().await.take();
@@ -311,29 +339,34 @@ impl Sync {
         }
         let projection = projection(&credentials, owner)?;
         let shared = keyrings(&credentials, &recovery, &projection)?;
-        anlg_db_app::claim_cloudsync_workspace_cancellable(services.db.pool(), owner, || {
-            lease.cancelled.is_cancelled()
-        })
-        .await
-        .map_err(|_| {
-            failure("Library belongs to another account. Connect this local library explicitly")
-        })?;
-        lease.check()?;
-        anlg_db_app::stage_cloudsync_workspace_reconciliation_cancellable(
-            services.db.pool(),
-            &projection,
-            || lease.cancelled.is_cancelled(),
-        )
-        .await
-        .map_err(|_| failure("Could not stage workspace changes; local data was retained"))?;
-        anlg_db_app::commit_cloudsync_workspace_projection_cancellable(
-            services.db.pool(),
-            &projection,
-            false,
-            || lease.cancelled.is_cancelled(),
-        )
-        .await
-        .map_err(|_| failure("Could not persist workspace membership"))?;
+        {
+            // Hold exclusive write guard while workspace bootstrap/reconciliation runs so
+            // attachment delete-guard commits cannot interleave with projection writes.
+            let _write_guard = self.synced_write_barrier.write().await;
+            anlg_db_app::claim_cloudsync_workspace_cancellable(services.db.pool(), owner, || {
+                lease.cancelled.is_cancelled()
+            })
+            .await
+            .map_err(|_| {
+                failure("Library belongs to another account. Connect this local library explicitly")
+            })?;
+            lease.check()?;
+            anlg_db_app::stage_cloudsync_workspace_reconciliation_cancellable(
+                services.db.pool(),
+                &projection,
+                || lease.cancelled.is_cancelled(),
+            )
+            .await
+            .map_err(|_| failure("Could not stage workspace changes; local data was retained"))?;
+            anlg_db_app::commit_cloudsync_workspace_projection_cancellable(
+                services.db.pool(),
+                &projection,
+                false,
+                || lease.cancelled.is_cancelled(),
+            )
+            .await
+            .map_err(|_| failure("Could not persist workspace membership"))?;
+        }
         self.hook
             .set_workspaces(owner, &recovery, shared)
             .map_err(|_| failure("Invalid workspace key"))?;
@@ -359,6 +392,34 @@ impl Sync {
         }
         lease.check()?;
         self.hook.set_replica_witnesses(witnesses);
+        let mut events = self.hook.subscribe_replica_events();
+        let telemetry_handle = tokio::spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(ReplicaSyncEvent::Completed { trigger }) => {
+                        crate::telemetry::track(
+                            "cloud_sync_completed",
+                            &[("trigger", json!(trigger.as_str()))],
+                        );
+                    }
+                    Ok(ReplicaSyncEvent::Failed { trigger }) => {
+                        crate::telemetry::track(
+                            "cloud_sync_failed",
+                            &[
+                                ("trigger", json!(trigger.as_str())),
+                                ("failure_stage", json!("sync")),
+                            ],
+                        );
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        })
+        .abort_handle();
+        if let Some(previous) = self.telemetry_task.lock().await.replace(telemetry_handle) {
+            previous.abort();
+        }
         *self.task.lock().await = Some(anlg_db_sync::spawn_replica_sync(
             services.db.clone(),
             self.hook.clone(),
@@ -494,7 +555,7 @@ impl Sync {
                 if !self.hook.replica_transport_configured() {
                     self.start(core, services, lease).await?;
                 }
-                self.hook.request_replica_sync();
+                self.hook.request_manual_replica_sync();
             }
             Action::SetupEncryption => {
                 if core
@@ -564,6 +625,7 @@ impl Sync {
                 self.recovery(&core.auth, owner).await?;
             }
             Action::ConnectLocalLibrary => {
+                let _write_guard = self.synced_write_barrier.write().await;
                 let binding = anlg_db_app::ensure_cloudsync_workspace_binding(services.db.pool())
                     .await
                     .map_err(|_| failure("Could not read library identity"))?;
@@ -783,7 +845,7 @@ impl Sync {
                 if !self.hook.replica_transport_configured() {
                     self.start(core, services, lease).await?;
                 }
-                self.hook.request_replica_sync();
+                self.hook.request_manual_replica_sync();
                 self.record("INFO", "manual sync requested");
             }
             SyncCommand::CreateRecoveryKey => {

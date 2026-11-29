@@ -921,3 +921,65 @@ it("shows a link when reopening an existing YouTube clip", async () => {
   const link = await screen.findByRole("link", { name: src });
   expect(link.getAttribute("href")).toBe(src);
 });
+
+it("opens file attachments via onOpenAttachment or falls back to window.open for https URLs", async () => {
+  const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  const onOpenAttachment = vi.fn();
+  const originalElementFromPoint = document.elementFromPoint;
+  document.elementFromPoint = () => null;
+
+  const fileDoc = (path: string, src = path): JSONContent => ({
+    type: "doc",
+    content: [
+      {
+        type: "fileAttachment",
+        attrs: {
+          name: "report.pdf",
+          mimeType: "application/pdf",
+          src,
+          path,
+        },
+      },
+    ],
+  });
+
+  try {
+    const withOpener = render(
+      createElement(NoteEditor, {
+        initialContent: fileDoc("/tmp/report.pdf", "asset://report.pdf"),
+        onOpenAttachment,
+      }),
+    );
+    const customOpenButton = await withOpener.findByTitle("Open file");
+    fireEvent.mouseDown(customOpenButton);
+    expect(onOpenAttachment).toHaveBeenCalledExactlyOnceWith("/tmp/report.pdf");
+    expect(openSpy).not.toHaveBeenCalled();
+    withOpener.unmount();
+
+    const httpsFallback = render(
+      createElement(NoteEditor, {
+        initialContent: fileDoc("https://example.com/report.pdf"),
+      }),
+    );
+    const httpsOpenButton = await httpsFallback.findByTitle("Open file");
+    fireEvent.mouseDown(httpsOpenButton);
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(
+      "https://example.com/report.pdf",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    httpsFallback.unmount();
+
+    openSpy.mockClear();
+    const localWithoutOpener = render(
+      createElement(NoteEditor, {
+        initialContent: fileDoc("/tmp/report.pdf", "asset://report.pdf"),
+      }),
+    );
+    const localOpenButton = await localWithoutOpener.findByTitle("Open file");
+    fireEvent.mouseDown(localOpenButton);
+    expect(openSpy).not.toHaveBeenCalled();
+  } finally {
+    document.elementFromPoint = originalElementFromPoint;
+  }
+});

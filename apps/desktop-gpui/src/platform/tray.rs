@@ -4,6 +4,7 @@
 mod schedule;
 
 use std::{
+    borrow::Cow,
     cell::Cell,
     sync::{
         Arc,
@@ -56,12 +57,17 @@ pub enum UpdateMenu {
 }
 
 impl UpdateMenu {
-    pub fn label(&self) -> &'static str {
-        match self {
+    pub fn label(&self) -> Cow<'static, str> {
+        self.label_for(crate::i18n::active_locale())
+    }
+
+    pub fn label_for(&self, locale: &str) -> Cow<'static, str> {
+        let msgid = match self {
             Self::CheckForUpdate | Self::Available(_) | Self::Failed(..) => "Check for Updates",
             Self::Downloading(..) => "Downloading...",
             Self::RestartToApply(_) => "Restart to Apply Update",
-        }
+        };
+        crate::i18n::t_for(locale, msgid)
     }
 
     pub fn enabled(&self) -> bool {
@@ -140,9 +146,14 @@ fn item(id: &str, label: impl Into<String>, enabled: bool) -> TrayItem {
 
 impl TrayModel {
     pub fn new(state: &TrayState, now_ms: f64) -> Self {
+        Self::new_for_locale(state, now_ms, crate::i18n::active_locale())
+    }
+
+    pub fn new_for_locale(state: &TrayState, now_ms: f64, locale: &str) -> Self {
+        let tr = |msgid: &str| crate::i18n::t_for(locale, msgid);
         let mut items = Vec::new();
         for section in agenda_sections(&state.schedule, now_ms, state.show_events) {
-            items.push(TrayItem::Heading(section.label.into()));
+            items.push(TrayItem::Heading(tr(section.label).into_owned()));
             items.extend(
                 section
                     .events
@@ -153,23 +164,27 @@ impl TrayModel {
         items.extend([
             TrayItem::Check {
                 id: "anlg_tray_show_events".into(),
-                label: "Show events in menu bar".into(),
+                label: tr("Show events in menu bar").into_owned(),
                 checked: state.show_events,
             },
             TrayItem::Separator,
-            item("anlg_tray_open", "Open Anarlog", true),
-            item("anlg_tray_start", "Start a new meeting", !state.recording),
-            item("anlg_tray_settings", "Settings", true),
+            item("anlg_tray_open", tr("Open Anarlog"), true),
+            item(
+                "anlg_tray_start",
+                tr("Start a new meeting"),
+                !state.recording,
+            ),
+            item("anlg_tray_settings", tr("Settings"), true),
             TrayItem::Separator,
             item("anlg_tray_version", version_label(), false),
             item(
                 "anlg_tray_check_update",
-                state.update.label(),
+                state.update.label_for(locale),
                 state.update.enabled(),
             ),
             TrayItem::Separator,
-            item("anlg_tray_hide", "Hide", true),
-            item("anlg_tray_quit_completely", "Quit Completely…", true),
+            item("anlg_tray_hide", tr("Hide"), true),
+            item("anlg_tray_quit_completely", tr("Quit Completely…"), true),
         ]);
         let icon = if state.recording && !state.degraded {
             TrayIcon::Recording((now_ms / RECORDING_FRAME_MS) as usize % RECORDING_FRAMES.len())
@@ -222,18 +237,16 @@ pub fn action_for(model: &TrayModel, id: &str) -> Option<TrayAction> {
 }
 
 const RECORDING_FRAMES: [&[u8]; 3] = [
-    include_bytes!("../../../../plugins/tray/icons/tray_recording_0.png"),
-    include_bytes!("../../../../plugins/tray/icons/tray_recording_1.png"),
-    include_bytes!("../../../../plugins/tray/icons/tray_recording_2.png"),
+    include_bytes!("../../assets/tray/tray_recording_0.png"),
+    include_bytes!("../../assets/tray/tray_recording_1.png"),
+    include_bytes!("../../assets/tray/tray_recording_2.png"),
 ];
 
 fn icon_bytes(icon: TrayIcon) -> &'static [u8] {
     match icon {
-        TrayIcon::Default => include_bytes!("../../../../plugins/tray/icons/tray_default.png"),
-        TrayIcon::Degraded => include_bytes!("../../../../plugins/tray/icons/tray_degraded.png"),
-        TrayIcon::UpdateAvailable => {
-            include_bytes!("../../../../plugins/tray/icons/tray_update.png")
-        }
+        TrayIcon::Default => include_bytes!("../../assets/tray/tray_default.png"),
+        TrayIcon::Degraded => include_bytes!("../../assets/tray/tray_degraded.png"),
+        TrayIcon::UpdateAvailable => include_bytes!("../../assets/tray/tray_update.png"),
         TrayIcon::Recording(frame) => RECORDING_FRAMES[frame % RECORDING_FRAMES.len()],
     }
 }
@@ -369,13 +382,17 @@ impl NativeTray {
     fn build_native() -> Result<Self> {
         #[cfg(target_os = "linux")]
         gtk::init().map_err(failure)?;
-        let icon = tray_icon::TrayIconBuilder::new()
+        let builder = tray_icon::TrayIconBuilder::new()
             .with_id(TRAY_ID)
             .with_icon(native_icon(TrayIcon::Default)?)
-            .with_icon_as_template(true)
-            .with_menu_on_left_click(true)
-            .build()
-            .map_err(failure)?;
+            .with_tooltip("Anarlog")
+            .with_menu_on_left_click(!cfg!(target_os = "windows"));
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_icon_as_template(true);
+        #[cfg(target_os = "linux")]
+        // AppIndicator may not render an icon until a menu is attached.
+        let builder = builder.with_menu(Box::new(tray_icon::menu::Menu::new()));
+        let icon = builder.build().map_err(failure)?;
         #[cfg(target_os = "macos")]
         restore_position(&icon);
         #[cfg(target_os = "macos")]
@@ -401,14 +418,30 @@ impl NativeTray {
         if self.visible.get() != visible && self.icon.set_visible(visible).is_ok() {
             self.visible.set(visible);
         }
+        #[allow(unused_mut)]
+        let mut actions = Vec::new();
+        #[cfg(target_os = "windows")]
+        for event in tray_icon::TrayIconEvent::receiver().try_iter().take(64) {
+            if matches!(
+                event,
+                tray_icon::TrayIconEvent::DoubleClick {
+                    button: tray_icon::MouseButton::Left,
+                    ..
+                }
+            ) {
+                actions.push(TrayAction::Open);
+            }
+        }
         let Some(model) = &self.model else {
-            return Vec::new();
+            return actions;
         };
-        tray_icon::menu::MenuEvent::receiver()
-            .try_iter()
-            .take(64)
-            .filter_map(|event| action_for(model, &event.id.0))
-            .collect()
+        actions.extend(
+            tray_icon::menu::MenuEvent::receiver()
+                .try_iter()
+                .take(64)
+                .filter_map(|event| action_for(model, &event.id.0)),
+        );
+        actions
     }
 }
 
@@ -428,9 +461,20 @@ impl TrayAdapter for NativeTray {
             self.icon.set_menu(Some(Box::new(menu)));
         }
         if previous.map(|previous| &previous.title) != Some(&model.title) {
-            // tray-icon treats None as a no-op on macOS.
-            self.icon
-                .set_title(Some(model.title.as_deref().unwrap_or("")));
+            #[cfg(target_os = "windows")]
+            {
+                let tooltip = match model.title.as_deref() {
+                    Some(title) if !title.is_empty() => format!("Anarlog — {title}"),
+                    _ => "Anarlog".to_string(),
+                };
+                let _ = self.icon.set_tooltip(Some(tooltip));
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                // tray-icon treats None as a no-op on macOS.
+                self.icon
+                    .set_title(Some(model.title.as_deref().unwrap_or("")));
+            }
         }
         if previous.map(|previous| previous.icon) != Some(model.icon) {
             self.icon
@@ -556,5 +600,64 @@ mod tests {
         assert!(has_linux_tray_backend(|name| {
             name == "libappindicator3.so.1"
         }));
+    }
+
+    #[test]
+    fn tray_and_update_menu_build_localized_labels_for_locale() {
+        let state = TrayState {
+            update: UpdateMenu::RestartToApply("2.0.4".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            UpdateMenu::CheckForUpdate.label_for("en"),
+            "Check for Updates"
+        );
+        assert_eq!(UpdateMenu::CheckForUpdate.label_for("ko"), "업데이트 확인");
+        assert_eq!(
+            UpdateMenu::Downloading("2.0.4".into(), Some(50)).label_for("ko"),
+            "다운로드 중..."
+        );
+        assert_eq!(
+            UpdateMenu::RestartToApply("2.0.4".into()).label_for("ko"),
+            "재시작하여 업데이트 적용"
+        );
+        assert_eq!(
+            UpdateMenu::CheckForUpdate.label_for("ja"),
+            "アップデートを確認"
+        );
+        let en = TrayModel::new_for_locale(&state, 0., "en");
+        let ko = TrayModel::new_for_locale(&state, 0., "ko");
+        fn label<'a>(model: &'a TrayModel, target_id: &str) -> Option<&'a str> {
+            model.items.iter().find_map(|item| match item {
+                TrayItem::Item { id, label, .. } if id == target_id => Some(label.as_str()),
+                TrayItem::Check { id, label, .. } if id == target_id => Some(label.as_str()),
+                _ => None,
+            })
+        }
+        assert_eq!(label(&en, "anlg_tray_settings"), Some("Settings"));
+        assert_eq!(
+            label(&en, "anlg_tray_check_update"),
+            Some("Restart to Apply Update")
+        );
+        assert_eq!(label(&ko, "anlg_tray_settings"), Some("설정"));
+        assert_eq!(
+            label(&ko, "anlg_tray_show_events"),
+            Some("메뉴 막대에 일정 표시")
+        );
+        assert_eq!(label(&ko, "anlg_tray_open"), Some("Anarlog 열기"));
+        assert_eq!(label(&ko, "anlg_tray_start"), Some("새 회의 시작"));
+        assert_eq!(
+            label(&ko, "anlg_tray_check_update"),
+            Some("재시작하여 업데이트 적용")
+        );
+        assert_eq!(label(&ko, "anlg_tray_hide"), Some("가리기"));
+        assert_eq!(
+            label(&ko, "anlg_tray_quit_completely"),
+            Some("완전히 종료…")
+        );
+        assert_ne!(
+            label(&ko, "anlg_tray_settings"),
+            label(&en, "anlg_tray_settings")
+        );
     }
 }

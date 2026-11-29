@@ -1667,6 +1667,7 @@ fn collect_nodes(
 }
 
 #[cfg(target_os = "macos")]
+#[allow(clippy::too_many_arguments)]
 fn collect_nodes_with_scope(
     element: &ax::UiElement,
     depth: usize,

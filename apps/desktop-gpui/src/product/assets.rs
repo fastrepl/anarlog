@@ -87,16 +87,16 @@ const IMAGES: &[(&str, &[u8])] = &[
     ),
     (
         "product/AnarlogIcon.png",
-        include_bytes!("../../../desktop/public/assets/anarlog-icon.png"),
+        include_bytes!("../../assets/product/anarlog-icon.png"),
     ),
 ];
 
 macro_rules! app_icons {
     ($($name:literal),* $(,)?) => {
-        /// Shipping's `public/assets/app-icons` previews for the App icon picker.
+        /// App icon previews for the App icon picker.
         const APP_ICONS: &[(&str, &[u8])] = &[$((
             concat!("product/app-icons/", $name, ".png"),
-            include_bytes!(concat!("../../../desktop/public/assets/app-icons/", $name, ".png")),
+            include_bytes!(concat!("../../assets/product/app-icons/", $name, ".png")),
         )),*];
     };
 }
@@ -170,11 +170,11 @@ provider_logos!(
 
 macro_rules! brand_images {
     ($(($id:literal, $file:literal)),* $(,)?) => {
-        /// Shipping's `ProviderBrandImage` sources from `public/assets`, by provider id.
+        /// Provider brand image sources by provider id.
         pub const BRAND_IMAGES: &[(&str, &str, &[u8])] = &[$((
             $id,
             concat!("product/brands/", $file),
-            include_bytes!(concat!("../../../desktop/public/assets/", $file)),
+            include_bytes!(concat!("../../assets/product/brands/", $file)),
         )),*];
     };
 }

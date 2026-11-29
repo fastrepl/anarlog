@@ -120,6 +120,7 @@ vi.mock("~/editor-bridge/mention-config", () => ({
 }));
 
 vi.mock("~/editor-bridge/open-editor-link", () => ({
+  openEditorAttachment: vi.fn(),
   openEditorLink: vi.fn(),
 }));
 

@@ -57,7 +57,10 @@ fn main() {
     // The runtime answers from its own threads, so the dispatcher must wait for real I/O.
     cx.allow_parking();
     cx.update(UiFonts::init);
-    cx.update(|cx| cx.set_global(Zoom::load(profile.path().join("zoom.json"))));
+    cx.update(|cx| {
+        cx.set_global(Zoom::load(profile.path().join("zoom.json")));
+        desktop_gpui::i18n::set_locale("en", cx);
+    });
     // Imports detection, Reminders access and GitHub answer from fixtures, never this Mac;
     // the upload file picker answers as cancelled and its Finder reveal does nothing.
     cx.update(|cx| {
@@ -1249,6 +1252,7 @@ fn polish(
                 user: Some(User {
                     id: "polish-trial-user".into(),
                     email: Some("sam@example.com".into()),
+                    created_at: None,
                 }),
                 claims: Some(Claims {
                     subscription_status: Some("trialing".into()),
@@ -1396,6 +1400,7 @@ fn imports_crm_ticket(
         user: Some(User {
             id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
             email: Some("alex@example.com".into()),
+            created_at: None,
         }),
         claims: Some(Claims {
             entitlements: vec!["hyprnote_pro".into()],
@@ -1565,6 +1570,7 @@ fn sharing(
         user: Some(User {
             id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
             email: Some("alex@example.com".into()),
+            created_at: None,
         }),
         claims: Some(claims),
         workspaces: Some(Arc::from([])),
@@ -1787,6 +1793,7 @@ fn account_states(
         Some(User {
             id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
             email: Some("alex@example.com".into()),
+            created_at: None,
         })
     };
     let signed_in =
@@ -1932,6 +1939,7 @@ fn developers(
     let user = Some(User {
         id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
         email: Some("alex@example.com".into()),
+        created_at: None,
     });
     let free = Account {
         user: user.clone(),
@@ -2425,6 +2433,12 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
                 .execute(services.db.pool())
                 .await
                 .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            sqlx::query(
+                "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('ai_language', '\"en\"')",
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
             Ok(())
         })
         .unwrap();
@@ -2531,6 +2545,7 @@ fn templates_and_folders(
                 user: Some(User {
                     id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
                     email: Some("alex@example.com".into()),
+                    created_at: None,
                 }),
                 claims: Some(Claims {
                     entitlements: vec!["hyprnote_pro".into()],
@@ -2627,6 +2642,7 @@ fn automations(
                 user: Some(User {
                     id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
                     email: Some("alex@example.com".into()),
+                    created_at: None,
                 }),
                 claims: Some(Claims {
                     entitlements: vec!["hyprnote_pro".into()],
@@ -3456,6 +3472,7 @@ fn teams_and_sync(
         user: Some(User {
             id: viewer.into(),
             email: Some("alex@example.com".into()),
+            created_at: None,
         }),
         claims: Some(claims),
         workspaces: Some(workspaces.into()),

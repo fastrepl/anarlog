@@ -370,17 +370,30 @@ impl LocalServices {
                             .await
                         {
                             Ok(calendars) => {
+                                self.calendar.record_discovery_success(
+                                    provider,
+                                    &connection,
+                                    &calendars,
+                                );
                                 if calendars.is_empty() && id != "apple" {
                                     discovered.push(serde_json::json!({"id":format!("{id}:{connection}"),"name":format!("{id} account"),"connection_only":true,"provider":id,"connection":connection}));
                                 }
                                 discovered.extend(calendars);
                             }
                             Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
-                            Err(error) => rows.push(row(
-                                &format!("{id}:{connection}"),
-                                "Calendar connection",
-                                &error.to_string(),
-                            )),
+                            Err(error) => {
+                                let issue = calendar::CalendarSyncIssue::from_error(&error);
+                                self.calendar.set_discovery_issue(
+                                    provider,
+                                    &connection,
+                                    Some(issue),
+                                );
+                                rows.push(row(
+                                    &format!("{id}:{connection}"),
+                                    "Calendar connection",
+                                    issue.message(),
+                                ));
+                            }
                         }
                     }
                 }
@@ -391,9 +404,41 @@ impl LocalServices {
                     let key = calendar["id"].as_str().ok_or(ServiceError::Conflict)?;
                     let enabled = calendar["enabled"].as_bool().unwrap_or(false);
                     if enabled {
-                        self.calendar
+                        match self
+                            .calendar
                             .refresh(&self.runtime, key.into(), None, request.cancel.clone())
-                            .await?;
+                            .await
+                        {
+                            Ok(()) => {
+                                if let (Ok(provider), Some(connection)) = (
+                                    parse_provider(calendar["provider"].as_str().unwrap_or("")),
+                                    calendar["connection"].as_str(),
+                                ) {
+                                    self.calendar
+                                        .set_calendar_issue(provider, connection, key, None);
+                                }
+                            }
+                            Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                            Err(error) => {
+                                let issue = calendar::CalendarSyncIssue::from_error(&error);
+                                if let (Ok(provider), Some(connection)) = (
+                                    parse_provider(calendar["provider"].as_str().unwrap_or("")),
+                                    calendar["connection"].as_str(),
+                                ) {
+                                    self.calendar.set_calendar_issue(
+                                        provider,
+                                        connection,
+                                        key,
+                                        Some(issue),
+                                    );
+                                }
+                                rows.push(row(
+                                    &format!("calendar-error:{key}"),
+                                    calendar["name"].as_str().unwrap_or("Calendar"),
+                                    issue.message(),
+                                ));
+                            }
+                        }
                     }
                     rows.push(row(
                         key,
@@ -501,7 +546,7 @@ impl LocalServices {
             }
             (Surface::Imports, Action::ImportFiles | Action::RetryImport) => {
                 let files = crate::platform::os::dialog(|| {
-                    rfd::AsyncFileDialog::new()
+                    crate::platform::os::file_dialog()
                         .set_title("Import meetings")
                         .add_filter(
                             "Meeting exports",
@@ -543,7 +588,7 @@ impl LocalServices {
                 };
                 let meeting = data::snapshot(&self.runtime, id).await?;
                 let file = crate::platform::os::dialog(|| {
-                    rfd::AsyncFileDialog::new()
+                    crate::platform::os::file_dialog()
                         .set_title("Export meeting")
                         .set_file_name(format!(
                             "{}.{}",
@@ -604,10 +649,13 @@ impl LocalServices {
                 let (provider, connection) = target
                     .split_once(':')
                     .ok_or_else(|| failure("Missing calendar connection"))?;
+                let provider_type = parse_provider(provider)?;
                 self.calendar
                     .auth
-                    .disconnect(parse_provider(provider)?, connection.into(), request.cancel)
+                    .disconnect(provider_type, connection.into(), request.cancel)
                     .await?;
+                self.calendar
+                    .set_sync_issue(provider_type, connection, None);
                 let provider = provider.to_owned();
                 let connection = connection.to_owned();
                 self.runtime.submit(move |services| async move {
@@ -630,7 +678,7 @@ impl LocalServices {
             (Surface::Storage, Action::MoveStorage) => {
                 let pointer = self.storage_pointer.clone().ok_or(ServiceError::Conflict)?;
                 let target = crate::platform::os::dialog(|| {
-                    rfd::AsyncFileDialog::new()
+                    crate::platform::os::file_dialog()
                         .set_title("Choose empty storage location")
                         .pick_folder()
                 })

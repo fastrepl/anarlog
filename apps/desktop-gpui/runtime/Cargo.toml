@@ -10,6 +10,9 @@ anlg-db-core = { workspace = true }
 anlg-db-execute = { workspace = true }
 anlg-db-reactive = { workspace = true }
 anlg-desktop-identity = { workspace = true }
+anlg-search-core = { workspace = true }
+anlg-tiptap = { workspace = true }
+chrono = { workspace = true }
 futures = "0.3"
 icu_collator = "2.3"
 icu_locale_core = "2.3"

@@ -1,14 +1,19 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
+    io::Write,
     path::{Path, PathBuf},
     process::Command,
 };
 
+mod i18n_native_overlay;
+
+const LOCALES_DIR: &str = "locales";
+
 fn main() {
     #[cfg(target_os = "macos")]
     swift_rs::SwiftLinker::new("14.2")
-        .with_package("local-llm-swift", "../../plugins/local-llm/swift-lib")
+        .with_package("local-llm-swift", "swift/local-llm-swift")
         .link();
     let source = "../../packages/design-system/src/tokens.css";
     println!("cargo:rerun-if-changed={source}");
@@ -71,6 +76,7 @@ fn main() {
     )
     .expect("generated palette");
     bundle_changelog();
+    bundle_i18n_catalogs();
     emit_git_sha();
 }
 
@@ -135,4 +141,328 @@ fn bundle_changelog() {
         content,
     )
     .expect("bundled changelog");
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PoField {
+    None,
+    MsgCtxt,
+    MsgId,
+    MsgIdPlural,
+    MsgStr,
+}
+
+fn unescape_po(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch == '\\' {
+            match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('t') => out.push('\t'),
+                Some('r') => out.push('\r'),
+                Some('"') => out.push('"'),
+                Some('\\') => out.push('\\'),
+                Some(other) => out.push(other),
+                None => out.push('\\'),
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn strip_po_quotes(value: &str) -> &str {
+    let trimmed = value.trim();
+    trimmed
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or_else(|| panic!("expected quoted PO string, got: {trimmed}"))
+}
+
+fn parse_po(contents: &str) -> BTreeMap<String, String> {
+    let mut entries = BTreeMap::new();
+    let mut field = PoField::None;
+    let mut msgid: Option<String> = None;
+    let mut msgstr: Option<String> = None;
+    let mut has_context = false;
+    let mut has_plural = false;
+    let mut fuzzy = false;
+
+    let flush = |entries: &mut BTreeMap<String, String>,
+                 msgid: &mut Option<String>,
+                 msgstr: &mut Option<String>,
+                 has_context: &mut bool,
+                 has_plural: &mut bool,
+                 fuzzy: &mut bool| {
+        if let (Some(id), Some(str_val)) = (msgid.take(), msgstr.take())
+            && !*fuzzy
+            && !*has_context
+            && !*has_plural
+            && !id.is_empty()
+        {
+            entries.insert(id, str_val);
+        }
+        *msgid = None;
+        *msgstr = None;
+        *has_context = false;
+        *has_plural = false;
+        *fuzzy = false;
+    };
+
+    for raw_line in contents.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            flush(
+                &mut entries,
+                &mut msgid,
+                &mut msgstr,
+                &mut has_context,
+                &mut has_plural,
+                &mut fuzzy,
+            );
+            field = PoField::None;
+            continue;
+        }
+        if let Some(flags) = line.strip_prefix("#,") {
+            if field == PoField::MsgStr {
+                flush(
+                    &mut entries,
+                    &mut msgid,
+                    &mut msgstr,
+                    &mut has_context,
+                    &mut has_plural,
+                    &mut fuzzy,
+                );
+                field = PoField::None;
+            }
+            if flags.split(',').any(|flag| flag.trim() == "fuzzy") {
+                fuzzy = true;
+            }
+            continue;
+        }
+        if line.starts_with('#') {
+            if field == PoField::MsgStr {
+                flush(
+                    &mut entries,
+                    &mut msgid,
+                    &mut msgstr,
+                    &mut has_context,
+                    &mut has_plural,
+                    &mut fuzzy,
+                );
+                field = PoField::None;
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("msgctxt ") {
+            flush(
+                &mut entries,
+                &mut msgid,
+                &mut msgstr,
+                &mut has_context,
+                &mut has_plural,
+                &mut fuzzy,
+            );
+            let _ = strip_po_quotes(rest);
+            has_context = true;
+            field = PoField::MsgCtxt;
+        } else if let Some(rest) = line.strip_prefix("msgid_plural ") {
+            let _ = strip_po_quotes(rest);
+            has_plural = true;
+            field = PoField::MsgIdPlural;
+        } else if let Some(rest) = line.strip_prefix("msgid ") {
+            if msgid.is_some() {
+                flush(
+                    &mut entries,
+                    &mut msgid,
+                    &mut msgstr,
+                    &mut has_context,
+                    &mut has_plural,
+                    &mut fuzzy,
+                );
+            }
+            msgid = Some(unescape_po(strip_po_quotes(rest)));
+            field = PoField::MsgId;
+        } else if let Some(rest) = line.strip_prefix("msgstr ") {
+            msgstr = Some(unescape_po(strip_po_quotes(rest)));
+            field = PoField::MsgStr;
+        } else if line.starts_with("msgstr[") {
+            has_plural = true;
+            field = PoField::MsgIdPlural;
+        } else if line.starts_with('"') && line.ends_with('"') {
+            let chunk = unescape_po(&line[1..line.len() - 1]);
+            match field {
+                PoField::MsgId => {
+                    if let Some(id) = &mut msgid {
+                        id.push_str(&chunk);
+                    }
+                }
+                PoField::MsgStr => {
+                    if let Some(val) = &mut msgstr {
+                        val.push_str(&chunk);
+                    }
+                }
+                PoField::MsgCtxt | PoField::MsgIdPlural => {}
+                PoField::None => panic!("unexpected PO continuation string: {line}"),
+            }
+        } else {
+            panic!("unsupported PO line: {line}");
+        }
+    }
+
+    flush(
+        &mut entries,
+        &mut msgid,
+        &mut msgstr,
+        &mut has_context,
+        &mut has_plural,
+        &mut fuzzy,
+    );
+    entries
+}
+
+/// Compiles all `.po` catalogs in `LOCALES_DIR` into a deduplicated, gzip-compressed binary
+/// table (`$OUT_DIR/i18n_catalogs.bin.gz`).
+fn bundle_i18n_catalogs() {
+    println!("cargo:rerun-if-changed={LOCALES_DIR}");
+    let mut po_paths = BTreeMap::new();
+    for entry in fs::read_dir(LOCALES_DIR).expect("i18n locales directory") {
+        let entry = entry.expect("locale entry");
+        if !entry.file_type().expect("locale file type").is_dir() {
+            continue;
+        }
+        let locale = entry
+            .file_name()
+            .into_string()
+            .expect("UTF-8 locale directory name");
+        let po_path = entry.path().join("messages.po");
+        if po_path.is_file() {
+            po_paths.insert(locale, po_path);
+        }
+    }
+    assert!(
+        po_paths.contains_key("en"),
+        "expected English catalog in {LOCALES_DIR}"
+    );
+
+    let mut catalogs: BTreeMap<String, BTreeMap<String, String>> = BTreeMap::new();
+    let mut all_msgids = BTreeSet::new();
+    for (locale, po_path) in &po_paths {
+        println!("cargo:rerun-if-changed={}", po_path.display());
+        let contents = fs::read_to_string(po_path)
+            .unwrap_or_else(|error| panic!("failed to read {}: {error}", po_path.display()));
+        let entries = parse_po(&contents);
+        for msgid in entries.keys() {
+            all_msgids.insert(msgid.clone());
+        }
+        catalogs.insert(locale.clone(), entries);
+    }
+
+    // Merge GPUI-owned native menu/tray translations for entries missing or empty in `.po` files.
+    for &(locale, entries) in i18n_native_overlay::NATIVE_MENU_OVERLAY {
+        let catalog = catalogs
+            .get_mut(locale)
+            .unwrap_or_else(|| panic!("unknown native i18n overlay locale: {locale}"));
+        for &(msgid, msgstr) in entries {
+            all_msgids.insert(msgid.to_owned());
+            if catalog.get(msgid).is_none_or(String::is_empty) && !msgstr.is_empty() {
+                catalog.insert(msgid.to_owned(), msgstr.to_owned());
+            }
+        }
+    }
+
+    let msgids: Vec<String> = all_msgids.into_iter().collect();
+    let msgid_indices: BTreeMap<&str, u32> = msgids
+        .iter()
+        .enumerate()
+        .map(|(index, msgid)| {
+            (
+                msgid.as_str(),
+                u32::try_from(index).expect("msgid count fits in u32"),
+            )
+        })
+        .collect();
+
+    assert!(catalogs.contains_key("en"), "en catalog");
+
+    let mut raw = Vec::new();
+    raw.extend_from_slice(b"ANLG");
+    raw.extend_from_slice(&1u32.to_le_bytes());
+    raw.extend_from_slice(
+        &u32::try_from(msgids.len())
+            .expect("msgid count fits in u32")
+            .to_le_bytes(),
+    );
+    raw.extend_from_slice(
+        &u32::try_from(catalogs.len())
+            .expect("locale count fits in u32")
+            .to_le_bytes(),
+    );
+
+    for msgid in &msgids {
+        let bytes = msgid.as_bytes();
+        raw.extend_from_slice(
+            &u32::try_from(bytes.len())
+                .expect("msgid len fits in u32")
+                .to_le_bytes(),
+        );
+        raw.extend_from_slice(bytes);
+    }
+
+    for (locale, entries) in &catalogs {
+        let mut sparse: Vec<(u32, &str)> = Vec::new();
+        for (msgid, msgstr) in entries {
+            if msgstr.is_empty() {
+                continue;
+            }
+            let keep = if locale == "en" {
+                msgstr != msgid
+            } else {
+                // Keep explicit non-empty translations even when identical to English (e.g. French
+                // "Notifications") so resolved-language metadata reports the catalog locale.
+                true
+            };
+            if keep {
+                sparse.push((msgid_indices[msgid.as_str()], msgstr.as_str()));
+            }
+        }
+        sparse.sort_unstable_by_key(|(index, _)| *index);
+
+        let locale_bytes = locale.as_bytes();
+        raw.extend_from_slice(
+            &u16::try_from(locale_bytes.len())
+                .expect("locale len fits in u16")
+                .to_le_bytes(),
+        );
+        raw.extend_from_slice(
+            &u32::try_from(sparse.len())
+                .expect("sparse entry count fits in u32")
+                .to_le_bytes(),
+        );
+        raw.extend_from_slice(locale_bytes);
+        for (index, msgstr) in sparse {
+            let bytes = msgstr.as_bytes();
+            raw.extend_from_slice(&index.to_le_bytes());
+            raw.extend_from_slice(
+                &u32::try_from(bytes.len())
+                    .expect("msgstr len fits in u32")
+                    .to_le_bytes(),
+            );
+            raw.extend_from_slice(bytes);
+        }
+    }
+
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder
+        .write_all(&raw)
+        .expect("compress i18n catalog table");
+    let compressed = encoder.finish().expect("finish i18n catalog compression");
+
+    fs::write(
+        PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("i18n_catalogs.bin.gz"),
+        compressed,
+    )
+    .expect("write compiled i18n catalogs");
 }

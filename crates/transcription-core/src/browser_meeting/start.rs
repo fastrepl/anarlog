@@ -46,6 +46,8 @@ pub struct StartGo {
     pub request_id: String,
     pub session_id: String,
     pub go: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -79,6 +81,17 @@ pub trait StartHost: Send + Sync + 'static {
     /// `MeetingRuntime::reserve_extension_start`: the capture id the begin carrying this request
     /// id gets.
     fn reserve(&self, request_id: &str, session_id: &str) -> Result<String, String>;
+    /// Like [`Self::reserve`], but verifies and binds `account_id` under the meeting runtime lock
+    /// so a concurrent account switch refuses the reservation instead of recording under the new
+    /// account.
+    fn reserve_for_account(
+        &self,
+        request_id: &str,
+        session_id: &str,
+        _account_id: &str,
+    ) -> Result<String, String> {
+        self.reserve(request_id, session_id)
+    }
     /// `MeetingRuntime::cancel_extension_start`: that request's begin is refused from now on;
     /// returns the capture it already began, while that is still active.
     fn cancel(&self, request_id: &str) -> Option<CaptureIdentity>;
@@ -164,6 +177,16 @@ impl<H: StartHost> ExtensionStarts<H> {
     /// Records a new note as the extension's capture and resolves once the recorder confirmed it.
     /// The caller still checks that it confirmed the tab's own call.
     pub async fn start(&self) -> Result<CaptureIdentity, String> {
+        self.start_inner(None).await
+    }
+
+    /// Like [`Self::start`], but binds reservation and the resulting [`StartGo`] command to the
+    /// requesting browser session's `account_id`.
+    pub async fn start_for_account(&self, account_id: String) -> Result<CaptureIdentity, String> {
+        self.start_inner(Some(account_id)).await
+    }
+
+    async fn start_inner(&self, account_id: Option<String>) -> Result<CaptureIdentity, String> {
         let request_id = uuid::Uuid::new_v4().to_string();
         let (signals, mut incoming) = mpsc::unbounded_channel();
         self.lock().insert(
@@ -189,13 +212,20 @@ impl<H: StartHost> ExtensionStarts<H> {
             Err(_) => return Err(WINDOW_SILENT.into()),
             Ok(_) => return Err(DIDNT_START.into()),
         };
-        let capture_id = match self.host.reserve(&request_id, &session_id) {
+        let reserved = match account_id.as_deref() {
+            Some(account_id) => self
+                .host
+                .reserve_for_account(&request_id, &session_id, account_id),
+            None => self.host.reserve(&request_id, &session_id),
+        };
+        let capture_id = match reserved {
             Ok(capture_id) => capture_id,
             Err(message) => {
                 self.host.answer(StartGo {
                     request_id,
                     session_id,
                     go: false,
+                    account_id,
                 });
                 return Err(message);
             }
@@ -207,6 +237,7 @@ impl<H: StartHost> ExtensionStarts<H> {
             request_id: request_id.clone(),
             session_id,
             go: true,
+            account_id,
         });
 
         let waiting = async {
@@ -283,6 +314,7 @@ impl<H: StartHost> ExtensionStarts<H> {
                             request_id,
                             session_id,
                             go: false,
+                            account_id: None,
                         });
                     }
                 },
@@ -432,6 +464,17 @@ mod tests {
         fn reserve(&self, request_id: &str, session_id: &str) -> Result<String, String> {
             self.runtime
                 .reserve_extension_start(request_id, session_id)
+                .map_err(|error| error.to_string())
+        }
+
+        fn reserve_for_account(
+            &self,
+            request_id: &str,
+            session_id: &str,
+            account_id: &str,
+        ) -> Result<String, String> {
+            self.runtime
+                .reserve_extension_start_for_account(request_id, session_id, account_id, "local")
                 .map_err(|error| error.to_string())
         }
 
@@ -781,5 +824,43 @@ mod tests {
         done(&starts, &go);
         assert_eq!(start.await.unwrap(), Err(DIDNT_START.into()));
         assert!(host.runtime.active().is_none());
+    }
+
+    #[tokio::test]
+    async fn start_for_account_rejects_switch_before_reservation_and_propagates_account_in_go() {
+        let (starts, host) = setup();
+        host.runtime.set_account(Some("account-a".into()));
+
+        // Switch from A -> B before reservation: reserve_for_account must reject and emit go=false.
+        let starts_clone = starts.clone();
+        let failed =
+            tokio::spawn(async move { starts_clone.start_for_account("account-a".into()).await });
+        let request_id = next_request(&host).await;
+        host.runtime.set_account(Some("account-b".into()));
+        starts.reply(StartReply::Session {
+            request_id: request_id.clone(),
+            session_id: "note-a".into(),
+        });
+        assert!(failed.await.unwrap().is_err());
+        let answer = next_answer(&host).await;
+        assert_eq!(answer.request_id, request_id);
+        assert!(!answer.go);
+        assert_eq!(answer.account_id.as_deref(), Some("account-a"));
+        assert!(host.runtime.active().is_none());
+
+        // Staying under B succeeds and carries B in StartGo.
+        let starts_clone = starts.clone();
+        let ok_start =
+            tokio::spawn(async move { starts_clone.start_for_account("account-b".into()).await });
+        let go = asked(&starts, &host, "note-b").await;
+        assert_eq!(go.account_id.as_deref(), Some("account-b"));
+        let capture = host
+            .runtime
+            .begin_recording_for_account("account-b", "local", &go.session_id, Some(&go.request_id))
+            .unwrap();
+        host.runtime
+            .confirm(&capture, meet_call(), native())
+            .unwrap();
+        assert_eq!(ok_start.await.unwrap(), Ok(capture));
     }
 }

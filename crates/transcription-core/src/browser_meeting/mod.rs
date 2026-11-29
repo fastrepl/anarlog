@@ -12,6 +12,7 @@
 
 mod call;
 mod cues;
+pub mod host;
 mod outcome;
 mod port;
 mod protocol;
@@ -29,6 +30,12 @@ pub use call::{
     browser_family_of, is_canonical_meet_call, meet_call_of, meeting_code_of, same_meet_call,
 };
 pub use cues::{MeetCueReader, MeetObservation, MeetParticipant, MeetSpeaker};
+pub use host::{
+    BROWSER_FOLDERS, DEV_EXTENSION_ID_ENV, NATIVE_HOST_BINARY_NAME, PACKAGED_CONFIG,
+    PACKAGED_CONFIG_VERSION, allowed_origin, browsers_base, endpoint_dir, host_name,
+    is_extension_id, packaged_extension_id, register_host, register_host_tracking,
+    resolve_extension_id, unregister_host,
+};
 pub use outcome::{CameraOutcome, ChatOutcome, NoticeKind};
 pub use port::{
     BrowserMeetingPort, DetachOutcome, ExtensionStart, Owner, PortError, RecordedCall,

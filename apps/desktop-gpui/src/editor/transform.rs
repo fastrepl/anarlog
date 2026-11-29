@@ -1,7 +1,11 @@
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
+
+use serde_json::{Map, Value, json};
 
 use super::{
-    document::{Document, EditResult, Node, NodeRef, Resolved, split_inline},
+    document::{
+        Document, EditResult, Node, NodeId, NodeRef, Resolved, concat_inline, split_inline,
+    },
     sequence::{Measured, Sequence},
 };
 
@@ -89,10 +93,11 @@ pub(super) fn adjacent_block(document: &Document, path: &[usize], forward: bool)
     None
 }
 
-pub(super) fn replace_across(
+pub(super) fn replace_across_range(
     document: &Document,
     from: &Resolved,
     to: &Resolved,
+    range: Range<usize>,
     children: Sequence<NodeRef>,
 ) -> EditResult<NodeRef> {
     fn visit(
@@ -116,9 +121,20 @@ pub(super) fn replace_across(
         if !node.known() {
             return Err("This selection contains a future node; original content retained".into());
         }
-        if node.kind() != "doc" && start >= range.start && end <= range.end {
-            removable(node)?;
-            return Ok(None);
+        let is_cell = matches!(node.kind(), "tableCell" | "tableHeader");
+        let contains_from = start < from.start && end > from.start + from.node.children.units();
+        if node.kind() != "doc" && !contains_from && start >= range.start && end <= range.end {
+            if is_cell {
+                removable(node)?;
+                return Ok(Some(node.with_children(Sequence::one(Node::fresh(
+                    "paragraph",
+                    Sequence::default(),
+                )))));
+            }
+            if node.kind() != "tableRow" {
+                removable(node)?;
+                return Ok(None);
+            }
         }
         let content_start = start + usize::from(node.kind() != "doc");
         let Some((first, _, _)) = node
@@ -143,6 +159,12 @@ pub(super) fn replace_across(
             .children
             .splice(first..last, &Sequence::from_items(changed));
         if content.len() == 0 {
+            if is_cell {
+                return Ok(Some(node.with_children(Sequence::one(Node::fresh(
+                    "paragraph",
+                    Sequence::default(),
+                )))));
+            }
             return Ok(None);
         }
         if matches!(node.kind(), "listItem" | "taskItem")
@@ -154,9 +176,165 @@ pub(super) fn replace_across(
         }
         Ok(Some(node.with_children(content)))
     }
-    let range = from.start - 1..to.start + to.node.children.units() + 1;
+    let range =
+        range.start.min(from.start - 1)..range.end.max(to.start + to.node.children.units() + 1);
     visit(&document.root, 0, &range, from, to, &children)?
         .ok_or_else(|| "Replacement would remove the document root".into())
+}
+
+pub(super) fn replace_preserving_table(
+    document: &Document,
+    range: Range<usize>,
+    from: &Resolved,
+    preserve_from: bool,
+    text: &str,
+    from_fields: &Arc<Map<String, Value>>,
+) -> EditResult<(NodeRef, Option<(NodeId, usize)>)> {
+    fn inserted_for(text: &str, fields: &Arc<Map<String, Value>>) -> Sequence<NodeRef> {
+        if text.is_empty() {
+            Sequence::default()
+        } else {
+            Sequence::one(Node::text_node(text, fields.clone()))
+        }
+    }
+
+    fn fresh_cell_paragraph(
+        text: &str,
+        plain_fields: &Arc<Map<String, Value>>,
+        caret_target: &mut Option<(NodeId, usize)>,
+    ) -> NodeRef {
+        if caret_target.is_none() {
+            let para = Node::fresh("paragraph", inserted_for(text, plain_fields));
+            *caret_target = Some((para.id, 0));
+            para
+        } else {
+            Node::fresh("paragraph", Sequence::default())
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn visit(
+        node: &NodeRef,
+        start: usize,
+        range: &Range<usize>,
+        from: &Resolved,
+        preserve_from: bool,
+        text: &str,
+        from_fields: &Arc<Map<String, Value>>,
+        plain_fields: &Arc<Map<String, Value>>,
+        caret_target: &mut Option<(NodeId, usize)>,
+    ) -> EditResult<Option<NodeRef>> {
+        let end = start + node.units();
+        if end <= range.start || start >= range.end {
+            return Ok(Some(node.clone()));
+        }
+        if !node.known() {
+            return Err("This selection contains a future node; original content retained".into());
+        }
+        let is_cell = matches!(node.kind(), "tableCell" | "tableHeader");
+        let contains_from = preserve_from && from.start >= start && from.start < end;
+        if node.kind() != "doc" && start >= range.start && end <= range.end {
+            if is_cell {
+                removable(node)?;
+                let para = fresh_cell_paragraph(text, plain_fields, caret_target);
+                return Ok(Some(node.with_children(Sequence::one(para))));
+            }
+            if node.kind() != "tableRow" && !contains_from {
+                removable(node)?;
+                return Ok(None);
+            }
+        }
+        if node.is_textblock() {
+            let content_start = start + 1;
+            let from_off = range
+                .start
+                .saturating_sub(content_start)
+                .min(node.children.units());
+            let to_off = range
+                .end
+                .saturating_sub(content_start)
+                .min(node.children.units());
+            removable_inline(&node.children, from_off..to_off)?;
+            let (left, _) = split_inline(&node.children, from_off)?;
+            let (_, right) = split_inline(&node.children, to_off)?;
+            let inserted = if caret_target.is_none() {
+                *caret_target = Some((node.id, left.units()));
+                let fields = if node.id == from.node.id && node.kind() != "codeBlock" {
+                    from_fields
+                } else {
+                    plain_fields
+                };
+                inserted_for(text, fields)
+            } else {
+                Sequence::default()
+            };
+            let children = concat_inline(&concat_inline(&left, &inserted), &right);
+            return Ok(Some(node.with_children(children)));
+        }
+        let content_start = start + usize::from(node.kind() != "doc");
+        let Some((first, _, _)) = node
+            .children
+            .locate(range.start.saturating_sub(content_start))
+        else {
+            return Ok(Some(node.clone()));
+        };
+        let mut last = first;
+        let mut changed = Vec::new();
+        while let Some(child) = node.children.get(last) {
+            let child_start = content_start + node.children.prefix(last);
+            if child_start >= range.end {
+                break;
+            }
+            if let Some(child) = visit(
+                child,
+                child_start,
+                range,
+                from,
+                preserve_from,
+                text,
+                from_fields,
+                plain_fields,
+                caret_target,
+            )? {
+                changed.push(child);
+            }
+            last += 1;
+        }
+        let mut content = node
+            .children
+            .splice(first..last, &Sequence::from_items(changed));
+        if content.len() == 0 {
+            if is_cell || node.kind() == "doc" {
+                let para = fresh_cell_paragraph(text, plain_fields, caret_target);
+                return Ok(Some(node.with_children(Sequence::one(para))));
+            }
+            return Ok(None);
+        }
+        if matches!(node.kind(), "listItem" | "taskItem")
+            && content
+                .get(0)
+                .is_some_and(|child| child.kind() != "paragraph")
+        {
+            content = Sequence::one(Node::fresh("paragraph", Sequence::default())).concat(&content);
+        }
+        Ok(Some(node.with_children(content)))
+    }
+
+    let plain_fields = Arc::new(Map::from_iter([("type".into(), json!("text"))]));
+    let mut caret_target = None;
+    let root = visit(
+        &document.root,
+        0,
+        &range,
+        from,
+        preserve_from,
+        text,
+        from_fields,
+        &plain_fields,
+        &mut caret_target,
+    )?
+    .ok_or_else(|| "Replacement would remove the document root".to_owned())?;
+    Ok((root, caret_target))
 }
 
 pub(super) fn selected_blocks(

@@ -1,0 +1,22 @@
+[package]
+name = "search-core"
+version = "0.1.0"
+edition = "2024"
+description = "Full-text search core using Tantivy"
+
+[features]
+default = []
+specta = ["dep:specta"]
+
+[dependencies]
+anlg-language = { workspace = true, features = ["detect"] }
+serde = { workspace = true, features = ["derive"] }
+specta = { workspace = true, features = ["derive"], optional = true }
+tantivy = "0.25"
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

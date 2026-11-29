@@ -1196,6 +1196,194 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
     });
 }
 
+#[test]
+fn folder_rename_and_delete_match_paths_literally() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let long_relative = ["a", "b", "c"]
+            .into_iter()
+            .map(|c| c.repeat(64))
+            .collect::<Vec<_>>()
+            .join("/");
+        let long_path = format!("Q1_2026/{long_relative}");
+
+        // Rename Q1_2026 -> Archive: must rewrite exact, '/' and '\' descendants, and leave
+        // look-alikes (`_`/`%` wildcards, case variants, siblings) untouched.
+        execute(
+            &runtime,
+            "INSERT INTO folders (id, path) VALUES
+               ('own', 'Q1_2026'), ('child', 'Q1_2026/Notes'), ('backslash', 'Q1_2026\\Win'),
+               ('lookalike', 'Q1-2026/Notes'), ('cased', 'q1_2026/Notes'), ('percent', 'Q1%2026/Notes')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO sessions (id, title, folder_path) VALUES
+               ('own', 'Own', 'Q1_2026'), ('child', 'Child', 'Q1_2026/Notes'),
+               ('backslash', 'Win', 'Q1_2026\\Win'), ('long', 'Long', ?),
+               ('lookalike', 'Lookalike', 'Q1-2026/Notes'), ('cased', 'Cased', 'q1_2026/Notes'),
+               ('percent', 'Percent', 'Q1%2026/Notes'), ('sibling', 'Sibling', 'Q1_2026_extra/Notes')",
+            vec![json!(long_path)],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO folder_attachments (id, folder_path) VALUES
+               ('child', 'Q1_2026/Notes'), ('backslash', 'Q1_2026\\Win'),
+               ('lookalike', 'Q1-2026/Notes'), ('cased', 'q1_2026/Notes')",
+            vec![],
+        )
+        .await;
+
+        // Session-only target collision is detected, while look-alike names do not collide.
+        execute(
+            &runtime,
+            "INSERT INTO sessions (id, title, folder_path) VALUES ('taken', 'Taken', 'Busy_Target/Sub')",
+            vec![],
+        )
+        .await;
+        assert!(
+            folders::rename(&runtime, "Q1_2026".into(), "Busy_Target".into())
+                .unwrap()
+                .receive()
+                .await
+                .is_err()
+        );
+        // Clean up the temporary collision fixture before renaming.
+        execute(&runtime, "DELETE FROM sessions WHERE id = 'taken'", vec![]).await;
+
+        folders::rename(&runtime, "Q1_2026".into(), "Archive".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let pairs = |rows: Vec<Value>, col: &str| {
+            rows.into_iter()
+                .map(|row| {
+                    (
+                        row["id"].as_str().unwrap().to_owned(),
+                        row[col].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            pairs(
+                execute(
+                    &runtime,
+                    "SELECT id, folder_path FROM sessions ORDER BY id",
+                    vec![],
+                )
+                .await,
+                "folder_path"
+            ),
+            vec![
+                ("backslash".into(), "Archive/Win".into()),
+                ("cased".into(), "q1_2026/Notes".into()),
+                ("child".into(), "Archive/Notes".into()),
+                ("long".into(), format!("Archive/{long_relative}")),
+                ("lookalike".into(), "Q1-2026/Notes".into()),
+                ("own".into(), "Archive".into()),
+                ("percent".into(), "Q1%2026/Notes".into()),
+                ("sibling".into(), "Q1_2026_extra/Notes".into()),
+            ]
+        );
+        assert_eq!(
+            pairs(
+                execute(
+                    &runtime,
+                    "SELECT id, folder_path FROM folder_attachments WHERE deleted_at IS NULL ORDER BY id",
+                    vec![],
+                )
+                .await,
+                "folder_path"
+            ),
+            vec![
+                ("backslash".into(), "Archive/Win".into()),
+                ("cased".into(), "q1_2026/Notes".into()),
+                ("child".into(), "Archive/Notes".into()),
+                ("lookalike".into(), "Q1-2026/Notes".into()),
+            ]
+        );
+
+        // Delete Archive (including a backslash child and an overlong renamed path).
+        execute(
+            &runtime,
+            "INSERT INTO sessions (id, title, folder_path) VALUES ('win2', 'Win2', 'Archive\\Sub')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO folder_attachments (id, folder_path) VALUES ('win2', 'Archive\\Sub')",
+            vec![],
+        )
+        .await;
+        folders::delete(&runtime, "Archive".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert_eq!(
+            pairs(
+                execute(
+                    &runtime,
+                    "SELECT id, path FROM folders WHERE deleted_at IS NULL ORDER BY id",
+                    vec![],
+                )
+                .await,
+                "path"
+            ),
+            vec![
+                ("cased".into(), "q1_2026/Notes".into()),
+                ("lookalike".into(), "Q1-2026/Notes".into()),
+                ("percent".into(), "Q1%2026/Notes".into()),
+            ]
+        );
+        assert_eq!(
+            pairs(
+                execute(
+                    &runtime,
+                    "SELECT id, folder_path FROM sessions ORDER BY id",
+                    vec![],
+                )
+                .await,
+                "folder_path"
+            ),
+            vec![
+                ("backslash".into(), "".into()),
+                ("cased".into(), "q1_2026/Notes".into()),
+                ("child".into(), "".into()),
+                ("long".into(), "".into()),
+                ("lookalike".into(), "Q1-2026/Notes".into()),
+                ("own".into(), "".into()),
+                ("percent".into(), "Q1%2026/Notes".into()),
+                ("sibling".into(), "Q1_2026_extra/Notes".into()),
+                ("win2".into(), "".into()),
+            ]
+        );
+        assert_eq!(
+            pairs(
+                execute(
+                    &runtime,
+                    "SELECT id, folder_path FROM folder_attachments WHERE deleted_at IS NULL ORDER BY id",
+                    vec![],
+                )
+                .await,
+                "folder_path"
+            ),
+            vec![
+                ("cased".into(), "q1_2026/Notes".into()),
+                ("lookalike".into(), "Q1-2026/Notes".into()),
+            ]
+        );
+        runtime.shutdown().await.unwrap();
+    });
+}
+
 /// A rename whose series-rules read failed returned after the files moved but before the
 /// rollback, so the folder sat at the new path while the catalog kept the old one.
 #[test]
