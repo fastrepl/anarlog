@@ -7,14 +7,17 @@ use std::{
     cell::RefCell,
     rc::Rc,
     str::FromStr,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use desktop_runtime::{Result, ServiceError};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use global_hotkey::hotkey::{Code, HotKey};
 
-use crate::platform::shortcuts::{NativeShortcuts, Shortcut, ShortcutAdapter};
+use crate::platform::shortcuts::{NativeShortcuts, Shortcut, ShortcutAdapter, uses_portal};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShortcutEvent {
@@ -63,7 +66,13 @@ pub fn validate(shortcut: &str) -> Result<()> {
     if native_only(shortcut) {
         return Ok(());
     }
-    parse(shortcut).map(|_| ())
+    let key = parse(shortcut)?;
+    #[cfg(target_os = "linux")]
+    if uses_portal() {
+        crate::platform::shortcuts::portal_trigger(key)?;
+    }
+    let _ = key;
+    Ok(())
 }
 
 /// The global bindings while dictation is armed; cancel keys only while it is active.
@@ -87,9 +96,40 @@ fn bindings(shortcut: Option<&str>, active: bool) -> Vec<Shortcut> {
     bindings
 }
 
+/// Wayland's GlobalShortcuts portal binds cancel up front (`CTRL+ALT+Escape`, matching shipping)
+/// instead of re-prompting the compositor on every dictation press/release.
+#[cfg(any(target_os = "linux", test))]
+fn portal_bindings(shortcut: Option<&str>) -> Vec<Shortcut> {
+    let Some(shortcut) = shortcut.filter(|shortcut| !native_only(shortcut)) else {
+        return Vec::new();
+    };
+    vec![
+        Shortcut {
+            id: SHORTCUT_ID.into(),
+            accelerator: shortcut.into(),
+            active_during_capture_only: false,
+        },
+        Shortcut {
+            id: CANCEL_ID.into(),
+            accelerator: "Control+Alt+Escape".into(),
+            active_during_capture_only: false,
+        },
+    ]
+}
+
 /// Routes the shared global-hotkey handler's dictation events; `false` for other shortcuts.
 /// Repeated presses and releases are dropped, like shipping's `down.swap`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn router(sender: UnboundedSender<ShortcutEvent>) -> impl Fn(&str, bool) -> bool + Send + Sync {
+    router_with_cancel_gate(sender, Arc::new(AtomicBool::new(true)))
+}
+
+/// Like [`router`], ignoring cancel events while `cancel_active` is false (used on Wayland where
+/// the cancel shortcut remains bound across idle periods).
+pub fn router_with_cancel_gate(
+    sender: UnboundedSender<ShortcutEvent>,
+    cancel_active: Arc<AtomicBool>,
+) -> impl Fn(&str, bool) -> bool + Send + Sync {
     let down = AtomicBool::new(false);
     move |id, pressed| {
         let event = match id {
@@ -103,7 +143,12 @@ pub fn router(sender: UnboundedSender<ShortcutEvent>) -> impl Fn(&str, bool) -> 
                     ShortcutEvent::Released
                 }
             }
-            CANCEL_ID | MODIFIED_CANCEL_ID if pressed => ShortcutEvent::Cancelled,
+            CANCEL_ID | MODIFIED_CANCEL_ID if pressed => {
+                if !cancel_active.load(Ordering::SeqCst) {
+                    return true;
+                }
+                ShortcutEvent::Cancelled
+            }
             CANCEL_ID | MODIFIED_CANCEL_ID => return true,
             _ => return false,
         };
@@ -126,6 +171,7 @@ pub struct NativeHotkeys {
     pub base: Vec<Shortcut>,
     pub sender: UnboundedSender<ShortcutEvent>,
     pub events: UnboundedReceiver<ShortcutEvent>,
+    pub cancel_active: Arc<AtomicBool>,
 }
 
 impl gpui::Global for NativeHotkeys {}
@@ -136,6 +182,7 @@ pub struct NativePort {
     // Only the macOS modifier-key listener sends through it; elsewhere it keeps the channel open.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     sender: UnboundedSender<ShortcutEvent>,
+    cancel_active: Arc<AtomicBool>,
     shortcut: Option<String>,
     active: bool,
     #[cfg(target_os = "macos")]
@@ -149,6 +196,7 @@ impl NativePort {
                 shortcuts: hotkeys.shortcuts,
                 base: hotkeys.base,
                 sender: hotkeys.sender,
+                cancel_active: hotkeys.cancel_active,
                 shortcut: None,
                 active: false,
                 #[cfg(target_os = "macos")]
@@ -160,6 +208,11 @@ impl NativePort {
 
     fn apply(&mut self, shortcut: Option<&str>, active: bool) -> Result<()> {
         let mut all = self.base.clone();
+        #[cfg(target_os = "linux")]
+        if uses_portal() {
+            all.extend(portal_bindings(shortcut));
+            return self.shortcuts.borrow_mut().replace(&all);
+        }
         all.extend(bindings(shortcut, active));
         self.shortcuts.borrow_mut().replace(&all)
     }
@@ -199,9 +252,19 @@ impl Shortcuts for NativePort {
             validate(shortcut)?;
         }
         self.active = false;
+        self.cancel_active.store(false, Ordering::SeqCst);
         #[cfg(target_os = "macos")]
         self.listener.take();
         self.shortcut = None;
+        if uses_portal() {
+            self.apply(shortcut, false).map_err(|error| {
+                failed(format!(
+                    "Could not register dictation shortcut. It may be used by another app: {error}"
+                ))
+            })?;
+            self.shortcut = shortcut.map(str::to_owned);
+            return Ok(());
+        }
         self.apply(None, false)?;
         let Some(shortcut) = shortcut else {
             return Ok(());
@@ -223,6 +286,11 @@ impl Shortcuts for NativePort {
 
     fn set_active(&mut self, active: bool) -> Result<()> {
         if self.active == active {
+            return Ok(());
+        }
+        self.cancel_active.store(active, Ordering::SeqCst);
+        if uses_portal() {
+            self.active = active;
             return Ok(());
         }
         let shortcut = self.shortcut.clone();
@@ -315,5 +383,30 @@ mod tests {
                 ShortcutEvent::Cancelled
             ]
         );
+    }
+
+    #[test]
+    fn portal_bindings_register_cancel_up_front_and_gate_it_until_active() {
+        let ids: Vec<_> = portal_bindings(Some("Control+Alt+Space"))
+            .into_iter()
+            .map(|binding| format!("{}={}", binding.id, binding.accelerator))
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "dictation=Control+Alt+Space",
+                "dictation-cancel=Control+Alt+Escape"
+            ]
+        );
+        assert!(portal_bindings(None).is_empty());
+
+        let (sender, mut events) = channel();
+        let active = Arc::new(AtomicBool::new(false));
+        let route = router_with_cancel_gate(sender, active.clone());
+        assert!(route(CANCEL_ID, true));
+        assert!(events.try_recv().is_err());
+        active.store(true, Ordering::SeqCst);
+        assert!(route(CANCEL_ID, true));
+        assert_eq!(events.try_recv().ok(), Some(ShortcutEvent::Cancelled));
     }
 }

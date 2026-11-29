@@ -118,8 +118,9 @@ impl SystemSettings for NativeSettings {
     }
 }
 
-/// A per-user login entry: a LaunchAgent on macOS, an XDG autostart entry on Linux.
-/// Named apart from the shipping app's entry so the preview never replaces it.
+/// A per-user login entry: a LaunchAgent on macOS, an XDG autostart entry on Linux, and an
+/// `HKCU\...\Run` value on Windows. Named apart from the shipping app's entry so the preview
+/// never replaces it.
 pub struct LoginItem {
     pub name: String,
     pub program: PathBuf,
@@ -133,15 +134,21 @@ impl LoginItem {
         let program = std::env::current_exe()
             .and_then(|path| path.canonicalize())
             .map_err(failure)?;
-        let home = std::env::home_dir().ok_or_else(|| failure("No home directory"))?;
-        let directory = if cfg!(target_os = "macos") {
-            home.join("Library/LaunchAgents")
+        #[cfg(target_os = "windows")]
+        let program = strip_windows_verbatim_prefix(&program);
+        let directory = if cfg!(target_os = "windows") {
+            PathBuf::new()
         } else {
-            std::env::var_os("XDG_CONFIG_HOME")
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-                .unwrap_or_else(|| home.join(".config"))
-                .join("autostart")
+            let home = std::env::home_dir().ok_or_else(|| failure("No home directory"))?;
+            if cfg!(target_os = "macos") {
+                home.join("Library/LaunchAgents")
+            } else {
+                std::env::var_os("XDG_CONFIG_HOME")
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .unwrap_or_else(|| home.join(".config"))
+                    .join("autostart")
+            }
         };
         Ok(Self {
             name: "Anarlog Native Preview".into(),
@@ -190,20 +197,130 @@ impl LoginItem {
     }
 
     pub fn set(&self, enabled: bool) -> Result<()> {
-        if cfg!(target_os = "windows") {
-            return Err(ServiceError::Unsupported(
-                "Start at login is not available on Windows yet.".into(),
-            ));
+        #[cfg(target_os = "windows")]
+        {
+            windows_autostart::set(&self.name, &self.program, &self.args, enabled)
         }
-        let path = self.path();
-        if enabled {
-            std::fs::create_dir_all(&self.directory).map_err(failure)?;
-            std::fs::write(&path, self.contents()).map_err(failure)
-        } else {
-            match std::fs::remove_file(&path) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(failure(error)),
-                _ => Ok(()),
+        #[cfg(not(target_os = "windows"))]
+        {
+            let path = self.path();
+            if enabled {
+                std::fs::create_dir_all(&self.directory).map_err(failure)?;
+                std::fs::write(&path, self.contents()).map_err(failure)
+            } else {
+                match std::fs::remove_file(&path) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        Err(failure(error))
+                    }
+                    _ => Ok(()),
+                }
             }
+        }
+    }
+}
+
+/// Removes the `\\?\` verbatim prefix produced by `Path::canonicalize` on Windows so Explorer's
+/// Run key launches the executable reliably.
+#[cfg(any(target_os = "windows", test))]
+fn strip_windows_verbatim_prefix(path: &std::path::Path) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(unc) = raw.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{unc}"))
+    } else if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        path.to_path_buf()
+    }
+}
+
+/// Formats a Windows `HKCU\...\Run` command line with quoted executable and escaped arguments.
+#[cfg(any(target_os = "windows", test))]
+fn windows_command(program: &std::path::Path, args: &[String]) -> String {
+    let program = strip_windows_verbatim_prefix(program);
+    let mut parts = Vec::with_capacity(1 + args.len());
+    parts.push(windows_quote_always(&program.to_string_lossy()));
+    for arg in args {
+        parts.push(windows_quote_arg(arg));
+    }
+    parts.join(" ")
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_quote_always(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in text.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else {
+            if ch == '"' {
+                for _ in 0..=backslashes {
+                    out.push('\\');
+                }
+            }
+            backslashes = 0;
+        }
+        out.push(ch);
+    }
+    for _ in 0..backslashes {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_quote_arg(arg: &str) -> String {
+    if !arg.is_empty() && !arg.chars().any(|c| c == ' ' || c == '\t' || c == '"') {
+        arg.to_owned()
+    } else {
+        windows_quote_always(arg)
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod windows_autostart {
+    use std::path::Path;
+
+    use super::{Result, failure, windows_command};
+
+    const RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    const STARTUP_APPROVED_KEY: &str =
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+    // Matches `auto-launch` (tauri-plugin-autostart): clears a Task Manager disabled override.
+    const STARTUP_ENABLED: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+
+    pub(super) fn set(name: &str, program: &Path, args: &[String], enabled: bool) -> Result<()> {
+        if enabled {
+            let key = windows_registry::CURRENT_USER
+                .create(RUN_KEY)
+                .map_err(failure)?;
+            key.set_string(name, windows_command(program, args))
+                .map_err(failure)?;
+            if let Ok(approved) = windows_registry::CURRENT_USER
+                .options()
+                .read()
+                .write()
+                .open(STARTUP_APPROVED_KEY)
+                && approved.get_type(name).is_ok()
+            {
+                let _ = approved.set_bytes(name, windows_registry::Type::Bytes, &STARTUP_ENABLED);
+            }
+            Ok(())
+        } else {
+            let Ok(key) = windows_registry::CURRENT_USER
+                .options()
+                .read()
+                .write()
+                .open(RUN_KEY)
+            else {
+                return Ok(());
+            };
+            if key.get_type(name).is_ok() {
+                key.remove_value(name).map_err(failure)?;
+            }
+            Ok(())
         }
     }
 }
@@ -353,5 +470,22 @@ mod tests {
         item.set(false).unwrap();
         assert!(!item.path().exists());
         item.set(false).unwrap();
+    }
+
+    #[test]
+    fn windows_login_item_command_quotes_paths_and_strips_verbatim_prefix() {
+        use std::path::Path;
+
+        assert_eq!(
+            windows_command(
+                Path::new(r"\\?\C:\Program Files\Anarlog\Anarlog.exe"),
+                &["--profile".into(), r"C:\Users\Jane Doe\Anarlog\".into()],
+            ),
+            r#""C:\Program Files\Anarlog\Anarlog.exe" --profile "C:\Users\Jane Doe\Anarlog\\""#
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\Anarlog.exe")),
+            PathBuf::from(r"\\server\share\Anarlog.exe")
+        );
     }
 }

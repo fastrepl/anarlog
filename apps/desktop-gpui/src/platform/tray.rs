@@ -369,13 +369,17 @@ impl NativeTray {
     fn build_native() -> Result<Self> {
         #[cfg(target_os = "linux")]
         gtk::init().map_err(failure)?;
-        let icon = tray_icon::TrayIconBuilder::new()
+        let builder = tray_icon::TrayIconBuilder::new()
             .with_id(TRAY_ID)
             .with_icon(native_icon(TrayIcon::Default)?)
-            .with_icon_as_template(true)
-            .with_menu_on_left_click(true)
-            .build()
-            .map_err(failure)?;
+            .with_tooltip("Anarlog")
+            .with_menu_on_left_click(true);
+        #[cfg(target_os = "macos")]
+        let builder = builder.with_icon_as_template(true);
+        #[cfg(target_os = "linux")]
+        // AppIndicator may not render an icon until a menu is attached.
+        let builder = builder.with_menu(Box::new(tray_icon::menu::Menu::new()));
+        let icon = builder.build().map_err(failure)?;
         #[cfg(target_os = "macos")]
         restore_position(&icon);
         #[cfg(target_os = "macos")]
@@ -401,14 +405,30 @@ impl NativeTray {
         if self.visible.get() != visible && self.icon.set_visible(visible).is_ok() {
             self.visible.set(visible);
         }
+        #[allow(unused_mut)]
+        let mut actions = Vec::new();
+        #[cfg(target_os = "windows")]
+        for event in tray_icon::TrayIconEvent::receiver().try_iter().take(64) {
+            if matches!(
+                event,
+                tray_icon::TrayIconEvent::DoubleClick {
+                    button: tray_icon::MouseButton::Left,
+                    ..
+                }
+            ) {
+                actions.push(TrayAction::Open);
+            }
+        }
         let Some(model) = &self.model else {
-            return Vec::new();
+            return actions;
         };
-        tray_icon::menu::MenuEvent::receiver()
-            .try_iter()
-            .take(64)
-            .filter_map(|event| action_for(model, &event.id.0))
-            .collect()
+        actions.extend(
+            tray_icon::menu::MenuEvent::receiver()
+                .try_iter()
+                .take(64)
+                .filter_map(|event| action_for(model, &event.id.0)),
+        );
+        actions
     }
 }
 
@@ -428,9 +448,20 @@ impl TrayAdapter for NativeTray {
             self.icon.set_menu(Some(Box::new(menu)));
         }
         if previous.map(|previous| &previous.title) != Some(&model.title) {
-            // tray-icon treats None as a no-op on macOS.
-            self.icon
-                .set_title(Some(model.title.as_deref().unwrap_or("")));
+            #[cfg(target_os = "windows")]
+            {
+                let tooltip = match model.title.as_deref() {
+                    Some(title) if !title.is_empty() => format!("Anarlog — {title}"),
+                    _ => "Anarlog".to_string(),
+                };
+                let _ = self.icon.set_tooltip(Some(tooltip));
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                // tray-icon treats None as a no-op on macOS.
+                self.icon
+                    .set_title(Some(model.title.as_deref().unwrap_or("")));
+            }
         }
         if previous.map(|previous| previous.icon) != Some(model.icon) {
             self.icon

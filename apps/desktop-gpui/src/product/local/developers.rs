@@ -33,7 +33,16 @@ pub struct DeveloperTools {
 
 impl DeveloperTools {
     pub fn install_path(&self) -> PathBuf {
-        self.home.join(".local/bin").join(self.command_name)
+        #[cfg(target_os = "windows")]
+        {
+            let data_local =
+                dirs::data_local_dir().unwrap_or_else(|| self.home.join("AppData").join("Local"));
+            windows_install_path(&data_local, self.command_name)
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            self.home.join(".local/bin").join(self.command_name)
+        }
     }
 
     pub fn cli_status(&self) -> CliStatus {
@@ -45,7 +54,7 @@ impl DeveloperTools {
             state,
             details: details.map(Into::into),
         };
-        if !cfg!(unix) {
+        if !cfg!(any(unix, target_os = "windows")) {
             return status(
                 false,
                 CliState::Unsupported,
@@ -59,6 +68,18 @@ impl DeveloperTools {
                 Some("The CLI is not included in this build of Anarlog."),
             );
         }
+        #[cfg(target_os = "windows")]
+        {
+            return match classify_windows(&install_path) {
+                Ok(state) => status(
+                    true,
+                    state,
+                    windows_details(state, &install_path).as_deref(),
+                ),
+                Err(error) => status(true, CliState::Conflict, Some(&error)),
+            };
+        }
+        #[cfg(not(target_os = "windows"))]
         match classify(&install_path, &self.managed_path()) {
             Ok(state) => status(true, state, details(state, &install_path).as_deref()),
             Err(error) => status(true, CliState::Conflict, Some(&error)),
@@ -77,14 +98,98 @@ impl DeveloperTools {
             }
             CliState::Installed | CliState::Missing => {}
         }
-        install_managed(
-            &self.bundled_cli,
-            &self.managed_path(),
-            &self.install_path(),
-        )?;
-        Ok(self.cli_status())
+        #[cfg(target_os = "windows")]
+        {
+            let install_path = self.install_path();
+            windows_copy_replace(&self.bundled_cli, &install_path)?;
+            windows_cli::add_to_user_path(&install_path)?;
+            return Ok(self.cli_status());
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            install_managed(
+                &self.bundled_cli,
+                &self.managed_path(),
+                &self.install_path(),
+            )?;
+            Ok(self.cli_status())
+        }
     }
 
+    pub fn uninstall_cli(&self) -> Result<CliStatus, String> {
+        let install_path = self.install_path();
+        #[cfg(target_os = "windows")]
+        {
+            match std::fs::symlink_metadata(&install_path) {
+                Ok(metadata) if metadata.is_file() => {
+                    std::fs::remove_file(&install_path).map_err(|error| {
+                        format!(
+                            "Could not remove the CLI at {}: {error}",
+                            install_path.display()
+                        )
+                    })?;
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "Refusing to remove non-file entry at {}.",
+                        install_path.display()
+                    ));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "Failed to inspect {}: {error}",
+                        install_path.display()
+                    ));
+                }
+            }
+            windows_cli::remove_from_user_path(&install_path)?;
+            return Ok(self.cli_status());
+        }
+        #[cfg(unix)]
+        {
+            let managed = self.managed_path();
+            match std::fs::symlink_metadata(&install_path) {
+                Ok(metadata) if metadata.file_type().is_symlink() => {
+                    let target = std::fs::read_link(&install_path).map_err(|error| {
+                        format!(
+                            "Failed to inspect the installed command at {}: {error}",
+                            install_path.display()
+                        )
+                    })?;
+                    if replaceable_target(&target, &managed) {
+                        std::fs::remove_file(&install_path).map_err(|error| {
+                            format!(
+                                "Could not remove the command at {}: {error}",
+                                install_path.display()
+                            )
+                        })?;
+                    }
+                }
+                Ok(_) => {
+                    return Err(format!(
+                        "Refusing to remove unmanaged file at {}.",
+                        install_path.display()
+                    ));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    return Err(format!(
+                        "Failed to inspect {}: {error}",
+                        install_path.display()
+                    ));
+                }
+            }
+            Ok(self.cli_status())
+        }
+        #[cfg(not(any(unix, target_os = "windows")))]
+        {
+            let _ = install_path;
+            Ok(self.cli_status())
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
     fn managed_path(&self) -> PathBuf {
         self.home
             .join(".local/bin/.anarlog-cli")
@@ -156,6 +261,7 @@ pub fn mcp_configuration(command: &str) -> String {
     .unwrap_or_default()
 }
 
+#[cfg(not(target_os = "windows"))]
 fn details(state: CliState, install_path: &Path) -> Option<String> {
     let path = install_path.display();
     match state {
@@ -166,6 +272,275 @@ fn details(state: CliState, install_path: &Path) -> Option<String> {
     }
 }
 
+#[cfg(any(target_os = "windows", test))]
+fn windows_install_path(data_local_dir: &Path, command_name: &str) -> PathBuf {
+    data_local_dir
+        .join("Anarlog")
+        .join("bin")
+        .join(format!("{command_name}.exe"))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_details(state: CliState, install_path: &Path) -> Option<String> {
+    let path = install_path.display();
+    match state {
+        CliState::Installed => Some(format!(
+            "Installed at {path} and available in new terminals."
+        )),
+        CliState::Missing => Some(format!(
+            "Install the command at {path} and add it to your user PATH."
+        )),
+        CliState::Conflict => Some(format!("Another file already exists at {path}.")),
+        CliState::Unsupported | CliState::ResourceMissing => None,
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn classify_windows_with(
+    install_path: &Path,
+    path_contains: impl FnOnce(&Path) -> Result<bool, String>,
+) -> Result<CliState, String> {
+    match std::fs::symlink_metadata(install_path) {
+        Ok(metadata) if metadata.is_file() => {
+            // Reporting Conflict here would disable Install/Reinstall in settings, even though
+            // re-running the install is what repairs a missing or unreadable PATH entry.
+            let on_path = install_path
+                .parent()
+                .ok_or_else(|| "The CLI install directory is invalid.".to_string())
+                .and_then(path_contains)
+                .unwrap_or_else(|error| {
+                    tracing::warn!(%error, "failed to check Windows CLI user PATH");
+                    false
+                });
+            Ok(if on_path {
+                CliState::Installed
+            } else {
+                CliState::Missing
+            })
+        }
+        Ok(_) => Ok(CliState::Conflict),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(CliState::Missing),
+        Err(error) => Err(format!(
+            "Failed to inspect {}: {error}",
+            install_path.display()
+        )),
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn classify_windows(install_path: &Path) -> Result<CliState, String> {
+    classify_windows_with(install_path, windows_cli::path_contains)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn windows_copy_replace(resource_path: &Path, install_path: &Path) -> Result<(), String> {
+    let install_dir = install_path
+        .parent()
+        .ok_or_else(|| "The CLI install directory is invalid.".to_string())?;
+    std::fs::create_dir_all(install_dir)
+        .map_err(|error| format!("Could not create {}: {error}", install_dir.display()))?;
+
+    let file_name = install_path
+        .file_name()
+        .ok_or_else(|| "The CLI install path is invalid.".to_string())?;
+    let temp_path = install_path.with_file_name(format!(
+        ".{}.tmp-{}",
+        file_name.to_string_lossy(),
+        std::process::id()
+    ));
+    if std::fs::symlink_metadata(&temp_path).is_ok() {
+        std::fs::remove_file(&temp_path).map_err(|error| {
+            format!(
+                "Could not prepare the CLI update at {}: {error}",
+                temp_path.display()
+            )
+        })?;
+    }
+
+    std::fs::copy(resource_path, &temp_path).map_err(|error| {
+        format!(
+            "Could not copy the bundled CLI to {}: {error}",
+            temp_path.display()
+        )
+    })?;
+    // Windows refuses to delete a running executable but still allows renaming it, so the old
+    // binary is moved aside rather than removed.
+    let backup_path = install_path.with_file_name(format!(".{}.old", file_name.to_string_lossy()));
+    let _ = std::fs::remove_file(&backup_path);
+
+    let replaced = install_path.exists();
+    if replaced {
+        std::fs::rename(install_path, &backup_path).map_err(|error| {
+            let _ = std::fs::remove_file(&temp_path);
+            format!(
+                "Could not replace the CLI at {}: {error}",
+                install_path.display()
+            )
+        })?;
+    }
+
+    if let Err(error) = std::fs::rename(&temp_path, install_path) {
+        let _ = std::fs::remove_file(&temp_path);
+        if replaced {
+            let _ = std::fs::rename(&backup_path, install_path);
+        }
+        return Err(format!(
+            "Could not install the CLI at {}: {error}",
+            install_path.display()
+        ));
+    }
+
+    let _ = std::fs::remove_file(&backup_path);
+    Ok(())
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn normalize_windows_path_entry(entry: &str) -> String {
+    entry
+        .trim()
+        .trim_matches('"')
+        .trim_end_matches(['\\', '/'])
+        .to_string()
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn path_list_contains(path_list: &str, expected: &Path) -> bool {
+    let expected = normalize_windows_path_entry(&expected.to_string_lossy());
+    path_list
+        .split(';')
+        .any(|entry| normalize_windows_path_entry(entry).eq_ignore_ascii_case(&expected))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn append_to_path_list(path_list: &str, install_dir: &Path) -> Option<String> {
+    if path_list_contains(path_list, install_dir) {
+        return None;
+    }
+    Some(if path_list.trim().is_empty() {
+        install_dir.display().to_string()
+    } else {
+        format!(
+            "{};{}",
+            path_list.trim_end_matches(';'),
+            install_dir.display()
+        )
+    })
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn remove_from_path_list(path_list: &str, install_dir: &Path) -> Option<String> {
+    if !path_list_contains(path_list, install_dir) {
+        return None;
+    }
+    let expected = normalize_windows_path_entry(&install_dir.to_string_lossy());
+    let remaining: Vec<&str> = path_list
+        .split(';')
+        .filter(|entry| {
+            let trimmed = entry.trim();
+            !trimmed.is_empty()
+                && !normalize_windows_path_entry(trimmed).eq_ignore_ascii_case(&expected)
+        })
+        .collect();
+    Some(remaining.join(";"))
+}
+
+#[cfg(target_os = "windows")]
+mod windows_cli {
+    use std::path::Path;
+
+    use super::{append_to_path_list, path_list_contains, remove_from_path_list};
+
+    // Treating an unreadable Path as empty would let the caller overwrite the user PATH
+    // with only the install directory, so only a genuinely absent value reads as empty.
+    fn read_user_path(environment: &windows_registry::Key) -> Result<String, String> {
+        match environment.get_string("Path") {
+            Ok(path) => Ok(path),
+            Err(_) if environment.get_type("Path").is_err() => Ok(String::new()),
+            Err(error) => Err(format!("Could not read the user PATH: {error}")),
+        }
+    }
+
+    fn write_user_path(environment: &windows_registry::Key, updated: &str) -> Result<(), String> {
+        if environment.get_type("Path") == Ok(windows_registry::Type::ExpandString) {
+            environment
+                .set_expand_string("Path", updated)
+                .map_err(|error| format!("Could not update the user PATH: {error}"))
+        } else {
+            environment
+                .set_string("Path", updated)
+                .map_err(|error| format!("Could not update the user PATH: {error}"))
+        }
+    }
+
+    pub(super) fn path_contains(install_dir: &Path) -> Result<bool, String> {
+        let environment = windows_registry::CURRENT_USER
+            .open("Environment")
+            .map_err(|error| format!("Could not read the user environment: {error}"))?;
+        let path = read_user_path(&environment)?;
+        Ok(path_list_contains(&path, install_dir))
+    }
+
+    pub(super) fn add_to_user_path(install_path: &Path) -> Result<(), String> {
+        let install_dir = install_path
+            .parent()
+            .ok_or_else(|| "The CLI install directory is invalid.".to_string())?;
+        let environment = windows_registry::CURRENT_USER
+            .create("Environment")
+            .map_err(|error| format!("Could not open the user environment: {error}"))?;
+        let path = read_user_path(&environment)?;
+        let Some(updated) = append_to_path_list(&path, install_dir) else {
+            return Ok(());
+        };
+        write_user_path(&environment, &updated)?;
+        notify_environment_changed();
+        Ok(())
+    }
+
+    pub(super) fn remove_from_user_path(install_path: &Path) -> Result<(), String> {
+        let install_dir = install_path
+            .parent()
+            .ok_or_else(|| "The CLI install directory is invalid.".to_string())?;
+        let Ok(environment) = windows_registry::CURRENT_USER
+            .options()
+            .read()
+            .write()
+            .open("Environment")
+        else {
+            return Ok(());
+        };
+        let path = read_user_path(&environment)?;
+        let Some(updated) = remove_from_path_list(&path, install_dir) else {
+            return Ok(());
+        };
+        write_user_path(&environment, &updated)?;
+        notify_environment_changed();
+        Ok(())
+    }
+
+    fn notify_environment_changed() {
+        use windows::Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{
+                HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+            },
+        };
+
+        // SAFETY: Broadcasts a standard null-terminated UTF-16 "Environment" change notice.
+        unsafe {
+            let _ = SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                LPARAM(windows::core::w!("Environment").as_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                5_000,
+                None,
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
 fn classify(install_path: &Path, managed_path: &Path) -> Result<CliState, String> {
     let metadata = match std::fs::symlink_metadata(install_path) {
         Ok(metadata) => metadata,
@@ -218,12 +593,13 @@ fn executable(metadata: &std::fs::Metadata) -> bool {
     metadata.permissions().mode() & 0o100 != 0
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, target_os = "windows")))]
 fn executable(_: &std::fs::Metadata) -> bool {
     false
 }
 
 /// Another Anarlog version's managed binary, or (macOS) a CLI inside an Anarlog app bundle.
+#[cfg(not(target_os = "windows"))]
 fn replaceable_target(target: &Path, managed_path: &Path) -> bool {
     if managed_path
         .parent()
@@ -234,6 +610,7 @@ fn replaceable_target(target: &Path, managed_path: &Path) -> bool {
     cfg!(target_os = "macos") && legacy_app_target(target)
 }
 
+#[cfg(not(target_os = "windows"))]
 fn legacy_app_target(target: &Path) -> bool {
     let name = |path: Option<&Path>| {
         path.and_then(Path::file_name)
@@ -367,7 +744,7 @@ fn install_managed(resource: &Path, managed: &Path, install: &Path) -> Result<()
     result
 }
 
-#[cfg(not(unix))]
+#[cfg(not(any(unix, target_os = "windows")))]
 fn install_managed(_: &Path, _: &Path, _: &Path) -> Result<(), String> {
     Err("Bundled CLI installation is not yet available on this platform.".into())
 }
@@ -474,11 +851,14 @@ mod tests {
         assert_eq!(status.state, CliState::Installed);
         assert_eq!(std::fs::read(&install).unwrap(), b"fixture-cli");
         assert!(mcp_configuration(&status.install_path).contains(&status.install_path));
+        let uninstalled = tools.uninstall_cli().unwrap();
+        assert_eq!(uninstalled.state, CliState::Missing);
+        assert!(std::fs::symlink_metadata(&install).is_err());
 
-        std::fs::remove_file(&install).unwrap();
         std::fs::write(&install, b"user binary").unwrap();
         assert_eq!(tools.cli_status().state, CliState::Conflict);
         assert!(tools.install_cli().is_err());
+        assert!(tools.uninstall_cli().is_err());
         assert_eq!(std::fs::read(&install).unwrap(), b"user binary");
     }
 
@@ -494,5 +874,56 @@ mod tests {
         let status = tools.install_skill(SkillAgent::Codex).unwrap();
         assert!(status.detected && status.installed);
         assert_eq!(std::fs::read_to_string(&skill).unwrap(), SKILL_FILES[0].1);
+    }
+
+    #[test]
+    fn windows_cli_replaces_binary_and_manages_user_path_idempotently() {
+        let dir = tempfile::tempdir().unwrap();
+        let bundled = dir.path().join("anarlog-cli.exe");
+        std::fs::write(&bundled, b"cli-v1").unwrap();
+        let install = windows_install_path(dir.path(), "anarlog");
+        assert!(install.ends_with(Path::new("Anarlog").join("bin").join("anarlog.exe")));
+
+        assert_eq!(
+            classify_windows_with(&install, |_| Ok(false)).unwrap(),
+            CliState::Missing
+        );
+        windows_copy_replace(&bundled, &install).unwrap();
+        assert_eq!(std::fs::read(&install).unwrap(), b"cli-v1");
+        // Present binary without PATH entry stays Missing so Install repairs PATH.
+        assert_eq!(
+            classify_windows_with(&install, |_| Ok(false)).unwrap(),
+            CliState::Missing
+        );
+        assert_eq!(
+            classify_windows_with(&install, |_| Ok(true)).unwrap(),
+            CliState::Installed
+        );
+        assert!(
+            windows_details(CliState::Installed, &install)
+                .unwrap()
+                .contains("new terminals")
+        );
+
+        std::fs::write(&bundled, b"cli-v2").unwrap();
+        windows_copy_replace(&bundled, &install).unwrap();
+        assert_eq!(std::fs::read(&install).unwrap(), b"cli-v2");
+
+        let bin_dir = Path::new(r"C:\Users\Jane\AppData\Local\Anarlog\bin");
+        assert!(path_list_contains(
+            r#"C:\Windows\System32;"c:\users\jane\appdata\local\anarlog\bin\""#,
+            bin_dir,
+        ));
+        let added = append_to_path_list(r"C:\Windows\System32;", bin_dir).unwrap();
+        assert_eq!(
+            added,
+            r"C:\Windows\System32;C:\Users\Jane\AppData\Local\Anarlog\bin"
+        );
+        assert_eq!(append_to_path_list(&added, bin_dir), None);
+        assert_eq!(
+            remove_from_path_list(&added, bin_dir).as_deref(),
+            Some(r"C:\Windows\System32")
+        );
+        assert_eq!(remove_from_path_list(r"C:\Windows\System32", bin_dir), None);
     }
 }

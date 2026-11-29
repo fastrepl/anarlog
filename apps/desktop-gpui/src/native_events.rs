@@ -358,7 +358,11 @@ impl NativeEvents {
         };
         let sender = self.sender.clone();
         let (dictation, dictation_events) = crate::dictation::shortcut::channel();
-        let dictation_route = crate::dictation::shortcut::router(dictation.clone());
+        let cancel_active = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let dictation_route = crate::dictation::shortcut::router_with_cancel_gate(
+            dictation.clone(),
+            cancel_active.clone(),
+        );
         let base = vec![Shortcut {
             id: "record".into(),
             accelerator: "CommandOrControl+Shift+KeyR".into(),
@@ -389,6 +393,7 @@ impl NativeEvents {
                     base,
                     sender: dictation,
                     events: dictation_events,
+                    cancel_active,
                 });
                 Some(shortcuts)
             }
