@@ -159,37 +159,37 @@ describe("getPreferredProviderModel", () => {
     },
     {
       saved: "stt-v6",
-      models: [{ id: "stt-rt-v6" }],
+      models: [{ id: "stt-rt-v4" }, { id: "stt-rt-v5" }, { id: "stt-rt-v6" }],
       expected: "stt-rt-v6",
     },
     {
       saved: "stt-v5",
-      models: [{ id: "stt-rt-v6" }],
+      models: [{ id: "stt-rt-v4" }, { id: "stt-rt-v5" }, { id: "stt-rt-v6" }],
       expected: "stt-rt-v6",
     },
     {
       saved: "stt-rt-v5",
-      models: [{ id: "stt-rt-v6" }],
+      models: [{ id: "stt-rt-v4" }, { id: "stt-rt-v5" }, { id: "stt-rt-v6" }],
       expected: "stt-rt-v6",
     },
     {
       saved: "stt-async-v5",
-      models: [{ id: "stt-rt-v6" }],
+      models: [{ id: "stt-rt-v4" }, { id: "stt-rt-v5" }, { id: "stt-rt-v6" }],
       expected: "stt-rt-v6",
     },
     {
       saved: "stt-async-v4",
-      models: [{ id: "stt-rt-v6" }],
+      models: [{ id: "stt-rt-v4" }, { id: "stt-rt-v5" }, { id: "stt-rt-v6" }],
       expected: "stt-rt-v6",
     },
     {
       saved: "stt-rt-v4",
-      models: [{ id: "stt-rt-v6" }],
+      models: [{ id: "stt-rt-v4" }, { id: "stt-rt-v5" }, { id: "stt-rt-v6" }],
       expected: "stt-rt-v6",
     },
     {
       saved: "stt-rt-v3",
-      models: [{ id: "stt-rt-v6" }],
+      models: [{ id: "stt-rt-v4" }, { id: "stt-rt-v5" }, { id: "stt-rt-v6" }],
       expected: "stt-rt-v6",
     },
     {

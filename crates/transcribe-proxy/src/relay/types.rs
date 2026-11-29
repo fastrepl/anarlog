@@ -1,14 +1,16 @@
 use std::collections::HashSet;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use axum::extract::ws::WebSocket;
+use axum::extract::ws::{Message as AxumMessage, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub const DEFAULT_CLOSE_CODE: u16 = 1011;
+pub const MAX_STARTUP_REPLAY_BYTES: usize = 512 * 1024;
 
 pub type OnCloseCallback =
     Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
@@ -71,6 +73,145 @@ pub async fn wait_until_ready(waiter: &mut ReadyWaiter) {
 pub enum ShutdownSignal {
     Close { code: u16, reason: String },
     Abort,
+    Failover,
+}
+
+pub enum StreamingRunOutcome {
+    Finished,
+    RetryableStartupFailure {
+        client_socket: Box<WebSocket>,
+        replay_messages: Vec<AxumMessage>,
+        error_type: &'static str,
+    },
+}
+
+const STARTUP_FAILOVER_DISABLED: u8 = 0;
+const STARTUP_FAILOVER_ARMED: u8 = 1;
+const STARTUP_FAILOVER_TRIGGERED: u8 = 2;
+
+pub(crate) struct StartupFailoverState {
+    state: AtomicU8,
+    error_type: Mutex<Option<&'static str>>,
+}
+
+impl StartupFailoverState {
+    pub(crate) fn new(armed: bool) -> Self {
+        Self {
+            state: AtomicU8::new(if armed {
+                STARTUP_FAILOVER_ARMED
+            } else {
+                STARTUP_FAILOVER_DISABLED
+            }),
+            error_type: Mutex::new(None),
+        }
+    }
+
+    pub(crate) fn is_armed(&self) -> bool {
+        self.state.load(Ordering::Acquire) == STARTUP_FAILOVER_ARMED
+    }
+
+    pub(crate) fn is_triggered(&self) -> bool {
+        self.state.load(Ordering::Acquire) == STARTUP_FAILOVER_TRIGGERED
+    }
+
+    pub(crate) fn disable(&self) -> bool {
+        let _ = self.state.compare_exchange(
+            STARTUP_FAILOVER_ARMED,
+            STARTUP_FAILOVER_DISABLED,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        !self.is_triggered()
+    }
+
+    pub(crate) fn trigger(&self, error_type: &'static str) -> bool {
+        if self
+            .state
+            .compare_exchange(
+                STARTUP_FAILOVER_ARMED,
+                STARTUP_FAILOVER_TRIGGERED,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+        {
+            if let Ok(mut slot) = self.error_type.lock() {
+                *slot = Some(error_type);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn triggered_error_type(&self) -> &'static str {
+        self.error_type
+            .lock()
+            .ok()
+            .and_then(|slot| *slot)
+            .unwrap_or("upstream_startup_failed")
+    }
+}
+
+pub(crate) struct StartupReplayBuffer {
+    messages: Vec<AxumMessage>,
+    bytes: usize,
+}
+
+impl StartupReplayBuffer {
+    pub(crate) fn new(messages: Vec<AxumMessage>) -> Self {
+        let bytes = messages.iter().map(client_message_byte_len).sum();
+        Self { messages, bytes }
+    }
+
+    pub(crate) fn messages(&self) -> &[AxumMessage] {
+        &self.messages
+    }
+
+    pub(crate) fn record_or_disable(&mut self, msg: &AxumMessage, failover: &StartupFailoverState) {
+        if !failover.is_armed() {
+            if !failover.is_triggered() && !self.messages.is_empty() {
+                self.clear();
+            }
+            return;
+        }
+
+        let len = client_message_byte_len(msg);
+        if self.bytes + len > MAX_STARTUP_REPLAY_BYTES {
+            if failover.disable() {
+                self.clear();
+            }
+            return;
+        }
+
+        self.bytes += len;
+        self.messages.push(msg.clone());
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.messages.clear();
+        self.bytes = 0;
+    }
+
+    pub(crate) fn into_messages(self) -> Vec<AxumMessage> {
+        self.messages
+    }
+}
+
+pub(crate) fn is_retryable_startup_error(error: &owhisper_client::ProviderError) -> bool {
+    matches!(error.http_code, 408 | 429 | 500..=599)
+}
+
+pub(crate) fn is_retryable_startup_close_code(code: u16) -> bool {
+    matches!(code, 1011..=1013 | 4429 | 4500..=4599)
+}
+
+fn client_message_byte_len(msg: &AxumMessage) -> usize {
+    match msg {
+        AxumMessage::Binary(bytes) => bytes.len(),
+        AxumMessage::Text(text) => text.len(),
+        _ => 0,
+    }
 }
 
 pub type UpstreamSender = SplitSink<

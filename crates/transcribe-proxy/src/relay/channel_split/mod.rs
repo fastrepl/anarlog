@@ -2,10 +2,11 @@ mod coordinator;
 mod io;
 mod payload;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use axum::body::Body;
-use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::ws::{Message, WebSocketUpgrade};
 use axum::http::Response;
 use axum::response::IntoResponse;
 use futures_util::{SinkExt, StreamExt};
@@ -18,13 +19,12 @@ use tokio_tungstenite::{
 use owhisper_client::Provider;
 
 use self::coordinator::{CoordinatorAction, SplitCoordinator, SplitEvent};
-use self::io::{
-    GatedUpstream, relay_client_to_upstreams, relay_upstream_to_events, send_rewritten, send_text,
-};
+use self::io::{GatedUpstream, relay_client_to_upstreams, relay_upstream_to_events, send_text};
 use self::payload::{FinalizeMode, rewrite_split_response};
 use super::types::{
     ClientBinaryMessageMapper, ClientMessageFilter, DEFAULT_CLOSE_CODE, InitialMessage,
-    OnCloseCallback, ResponseTransformer, ShutdownSignal, UpstreamEvent, convert, ready_channel,
+    OnCloseCallback, ResponseTransformer, ShutdownSignal, StartupFailoverState,
+    StreamingRunOutcome, UpstreamEvent, convert, is_retryable_startup_error, ready_channel,
 };
 
 fn proxy_debug_enabled() -> bool {
@@ -146,16 +146,29 @@ impl ChannelSplitProxy {
         )
     }
 
-    pub(crate) async fn run_connected(
+    pub(crate) async fn run_connected_with_failover(
         &self,
         client_socket: axum::extract::ws::WebSocket,
         mic_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
         spk_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-    ) {
+        replay_messages: Vec<Message>,
+        allow_startup_failover: bool,
+    ) -> StreamingRunOutcome {
         let start_time = Instant::now();
 
-        self.run_relay(client_socket, mic_upstream, spk_upstream)
+        let outcome = self
+            .run_relay(
+                client_socket,
+                mic_upstream,
+                spk_upstream,
+                replay_messages,
+                allow_startup_failover,
+            )
             .await;
+
+        if matches!(outcome, StreamingRunOutcome::RetryableStartupFailure { .. }) {
+            return outcome;
+        }
 
         let duration = start_time.elapsed();
         if let Some(on_close) = &self.on_close {
@@ -166,6 +179,7 @@ impl ChannelSplitProxy {
             anarlog.duration_ms = %(duration.as_millis() as u64),
             "channel_split_proxy_closed"
         );
+        outcome
     }
 
     async fn handle(
@@ -173,7 +187,14 @@ impl ChannelSplitProxy {
         client_socket: axum::extract::ws::WebSocket,
     ) -> Result<(), crate::ProxyError> {
         let (mic_upstream, spk_upstream) = self.connect_upstreams().await?;
-        self.run_connected(client_socket, mic_upstream, spk_upstream)
+        let _ = self
+            .run_connected_with_failover(
+                client_socket,
+                mic_upstream,
+                spk_upstream,
+                Vec::new(),
+                false,
+            )
             .await;
 
         Ok(())
@@ -182,19 +203,17 @@ impl ChannelSplitProxy {
     async fn run_relay(
         &self,
         client_socket: axum::extract::ws::WebSocket,
-        mic_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-        spk_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
-    ) {
-        let (mut mic_tx, mut mic_rx) = mic_upstream.split();
-        let (mut spk_tx, mut spk_rx) = spk_upstream.split();
-        let (mut client_tx, client_rx) = client_socket.split();
-
-        for (tx, message) in [
-            (&mut mic_tx, &self.initial_messages[0]),
-            (&mut spk_tx, &self.initial_messages[1]),
+        mut mic_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+        mut spk_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+        replay_messages: Vec<Message>,
+        allow_startup_failover: bool,
+    ) -> StreamingRunOutcome {
+        for (upstream, message) in [
+            (&mut mic_upstream, &self.initial_messages[0]),
+            (&mut spk_upstream, &self.initial_messages[1]),
         ] {
             if let Some(message) = message
-                && tx
+                && upstream
                     .send(tokio_tungstenite::tungstenite::Message::Text(
                         message.as_str().into(),
                     ))
@@ -202,12 +221,24 @@ impl ChannelSplitProxy {
                     .is_err()
             {
                 tracing::error!("channel_split_initial_message_send_failed");
-                return;
+                if allow_startup_failover {
+                    return StreamingRunOutcome::RetryableStartupFailure {
+                        client_socket: Box::new(client_socket),
+                        replay_messages,
+                        error_type: "initial_message_send_failed",
+                    };
+                }
+                return StreamingRunOutcome::Finished;
             }
         }
 
-        let (shutdown_tx, _) = tokio::sync::broadcast::channel::<ShutdownSignal>(1);
+        let (mic_tx, mut mic_rx) = mic_upstream.split();
+        let (spk_tx, mut spk_rx) = spk_upstream.split();
+        let (mut client_tx, client_rx) = client_socket.split();
+
+        let (shutdown_tx, _) = tokio::sync::broadcast::channel::<ShutdownSignal>(4);
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<SplitEvent>(64);
+        let startup_failover = Arc::new(StartupFailoverState::new(allow_startup_failover));
 
         let readiness = self.upstream_readiness.as_ref();
         let (mic_ready_tx, mic_ready_rx) = ready_channel(readiness);
@@ -223,6 +254,8 @@ impl ChannelSplitProxy {
             self.client_binary_message_mapper.clone(),
             shutdown_tx.clone(),
             event_tx.clone(),
+            replay_messages,
+            startup_failover.clone(),
         );
         let mic_to_events = relay_upstream_to_events(
             &mut mic_rx,
@@ -243,11 +276,29 @@ impl ChannelSplitProxy {
 
         let event_coordinator = {
             let shutdown_tx = shutdown_tx.clone();
+            let mut shutdown_rx = shutdown_tx.subscribe();
             let response_transformers = self.response_transformers.clone();
+            let startup_failover = startup_failover.clone();
             async move {
                 let mut coordinator = SplitCoordinator::default();
 
-                while let Some(event) = event_rx.recv().await {
+                loop {
+                    let event = tokio::select! {
+                        biased;
+                        signal = shutdown_rx.recv() => {
+                            if matches!(signal, Ok(ShutdownSignal::Failover)) {
+                                break;
+                            }
+                            continue;
+                        }
+                        event = event_rx.recv() => {
+                            let Some(event) = event else {
+                                break;
+                            };
+                            event
+                        }
+                    };
+
                     let actions = match event {
                         SplitEvent::FinalizeRequested => {
                             coordinator.handle_finalize_requested();
@@ -255,7 +306,26 @@ impl ChannelSplitProxy {
                         }
                         SplitEvent::Text { channel, raw } => {
                             let raw_log = proxy_debug_enabled().then(|| raw.clone());
-                            let upstream_error = Provider::detect_any_error(raw.as_bytes())
+                            let detected_error = Provider::detect_any_error(raw.as_bytes());
+                            if let Some(error) = &detected_error {
+                                if is_retryable_startup_error(error)
+                                    && startup_failover.trigger("upstream_startup_error")
+                                {
+                                    tracing::warn!(
+                                        anarlog.stream.channel = channel,
+                                        http.response.status_code = error.http_code,
+                                        anarlog.stt.provider.error_code = ?error.provider_code,
+                                        error.type = "provider_rejected_stream",
+                                        "channel_split_startup_error_detected"
+                                    );
+                                    let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                                    break;
+                                }
+                                if !startup_failover.disable() {
+                                    break;
+                                }
+                            }
+                            let upstream_error = detected_error
                                 .map(|error| (error.to_ws_close_code(), error.message));
                             let transformed = match &response_transformers[channel as usize] {
                                 Some(transformer) => transformer(&raw),
@@ -315,16 +385,63 @@ impl ChannelSplitProxy {
                             channel,
                             code,
                             reason,
-                        } => coordinator.handle_upstream_closed(channel, code, reason),
-                        SplitEvent::Fatal(signal) => coordinator.handle_fatal(signal),
-                        SplitEvent::ClientClosed => coordinator
-                            .handle_client_closed(DEFAULT_CLOSE_CODE, "client_closed".to_string()),
+                            retryable_startup,
+                        } => {
+                            if retryable_startup
+                                && startup_failover.trigger("upstream_startup_closed")
+                            {
+                                tracing::warn!(
+                                    anarlog.stream.channel = channel,
+                                    anarlog.ws.close.code = code,
+                                    anarlog.ws.close.reason = %reason,
+                                    "channel_split_startup_abnormal_close"
+                                );
+                                let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                                break;
+                            }
+                            if startup_failover.is_triggered() {
+                                break;
+                            }
+                            coordinator.handle_upstream_closed(channel, code, reason)
+                        }
+                        SplitEvent::Fatal {
+                            signal,
+                            retryable_startup,
+                        } => {
+                            if retryable_startup
+                                && startup_failover.trigger("ws_upstream_receive_error")
+                            {
+                                tracing::warn!(
+                                    error.type = "ws_upstream_receive_error",
+                                    "channel_split_startup_receive_error"
+                                );
+                                let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                                break;
+                            }
+                            if startup_failover.is_triggered() {
+                                break;
+                            }
+                            coordinator.handle_fatal(signal)
+                        }
+                        SplitEvent::ClientClosed => {
+                            if !startup_failover.disable() {
+                                break;
+                            }
+                            coordinator.handle_client_closed(
+                                DEFAULT_CLOSE_CODE,
+                                "client_closed".to_string(),
+                            )
+                        }
                     };
 
                     let mut should_break = false;
                     for action in actions {
                         match action {
                             CoordinatorAction::ForwardText(text) => {
+                                if !startup_failover.disable() {
+                                    should_break = true;
+                                    break;
+                                }
                                 if !send_text(&mut client_tx, text).await {
                                     let _ = shutdown_tx.send(ShutdownSignal::Close {
                                         code: DEFAULT_CLOSE_CODE,
@@ -335,7 +452,14 @@ impl ChannelSplitProxy {
                                 }
                             }
                             CoordinatorAction::ForwardRewritten(response) => {
-                                if !send_rewritten(&mut client_tx, response).await {
+                                let Some(text) = response.into_text() else {
+                                    continue;
+                                };
+                                if !startup_failover.disable() {
+                                    should_break = true;
+                                    break;
+                                }
+                                if !send_text(&mut client_tx, text).await {
                                     let _ = shutdown_tx.send(ShutdownSignal::Close {
                                         code: DEFAULT_CLOSE_CODE,
                                         reason: "client_send_failed".to_string(),
@@ -345,12 +469,20 @@ impl ChannelSplitProxy {
                                 }
                             }
                             CoordinatorAction::CloseDownstream { code, reason } => {
+                                if !startup_failover.disable() {
+                                    should_break = true;
+                                    break;
+                                }
                                 let _ = client_tx.send(convert::to_axum_close(code, reason)).await;
                             }
                             CoordinatorAction::AbortDownstream => {
                                 should_break = true;
                             }
                             CoordinatorAction::ShutdownUpstreams(signal) => {
+                                if !startup_failover.disable() {
+                                    should_break = true;
+                                    break;
+                                }
                                 let _ = shutdown_tx.send(signal);
                                 should_break = true;
                                 break;
@@ -362,14 +494,29 @@ impl ChannelSplitProxy {
                         break;
                     }
                 }
+
+                client_tx
             }
         };
 
-        tokio::join!(
+        let ((client_rx, startup_replay), _, _, client_tx) = tokio::join!(
             client_to_upstreams,
             mic_to_events,
             spk_to_events,
             event_coordinator,
         );
+
+        if startup_failover.is_triggered() {
+            return match client_tx.reunite(client_rx) {
+                Ok(client_socket) => StreamingRunOutcome::RetryableStartupFailure {
+                    client_socket: Box::new(client_socket),
+                    replay_messages: startup_replay.into_messages(),
+                    error_type: startup_failover.triggered_error_type(),
+                },
+                Err(_) => StreamingRunOutcome::Finished,
+            };
+        }
+
+        StreamingRunOutcome::Finished
     }
 }

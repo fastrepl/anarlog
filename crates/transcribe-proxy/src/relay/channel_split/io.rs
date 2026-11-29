@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use axum::extract::ws::Message;
 use futures_util::{SinkExt, StreamExt};
 use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
@@ -6,11 +8,11 @@ use super::super::handler::UPSTREAM_READY_TIMEOUT;
 use super::super::pending::MAX_PENDING_QUEUE_BYTES;
 use super::super::types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, ClientReceiver,
-    ClientSender, DEFAULT_CLOSE_CODE, ReadyNotifier, ReadyWaiter, ShutdownSignal, UpstreamEvent,
-    UpstreamReceiver, UpstreamSender, convert, wait_until_ready,
+    ClientSender, DEFAULT_CLOSE_CODE, ReadyNotifier, ReadyWaiter, ShutdownSignal,
+    StartupFailoverState, StartupReplayBuffer, UpstreamEvent, UpstreamReceiver, UpstreamSender,
+    convert, is_retryable_startup_close_code, wait_until_ready,
 };
 use super::coordinator::SplitEvent;
-use super::payload::RewrittenSplitResponse;
 
 /// Upstream sink that buffers payloads until the upstream has acknowledged readiness.
 pub(super) struct GatedUpstream {
@@ -114,17 +116,133 @@ pub(super) async fn send_text(client_tx: &mut ClientSender, text: String) -> boo
     client_tx.send(Message::Text(text.into())).await.is_ok()
 }
 
-pub(super) async fn send_rewritten(
-    client_tx: &mut ClientSender,
-    response: RewrittenSplitResponse,
+#[allow(clippy::too_many_arguments)]
+async fn forward_split_data_message(
+    msg: Message,
+    mic_tx: &mut GatedUpstream,
+    spk_tx: &mut GatedUpstream,
+    client_message_filters: &[Option<ClientMessageFilter>; 2],
+    client_binary_message_mapper: &Option<ClientBinaryMessageMapper>,
+    shutdown_tx: &tokio::sync::broadcast::Sender<ShutdownSignal>,
+    event_tx: &tokio::sync::mpsc::Sender<SplitEvent>,
+    startup_failover: &StartupFailoverState,
 ) -> bool {
-    let Some(text) = response.into_text() else {
-        return true;
-    };
+    match msg {
+        Message::Binary(bytes) => {
+            if bytes.len() % FRAME_BYTES != 0 {
+                if !startup_failover.disable() {
+                    return true;
+                }
+                tracing::error!(
+                    anarlog.payload.size_bytes = bytes.len(),
+                    "invalid_stereo_frame_alignment"
+                );
+                let _ = event_tx
+                    .send(SplitEvent::Fatal {
+                        signal: ShutdownSignal::Close {
+                            code: DEFAULT_CLOSE_CODE,
+                            reason: "invalid_stereo_frame_alignment".to_string(),
+                        },
+                        retryable_startup: false,
+                    })
+                    .await;
+                return true;
+            }
 
-    send_text(client_tx, text).await
+            let (mic, spk) = deinterleave(&bytes);
+            let to_upstream = |data: Vec<u8>| {
+                let mapped = match client_binary_message_mapper.as_ref() {
+                    Some(mapper) => mapper(data)?,
+                    None => ClientBinaryMessage::Binary(data),
+                };
+
+                Some(match mapped {
+                    ClientBinaryMessage::Text(text) => TungsteniteMessage::Text(text.into()),
+                    ClientBinaryMessage::Binary(data) => TungsteniteMessage::Binary(data.into()),
+                })
+            };
+
+            let Some(mic_message) = to_upstream(mic) else {
+                return false;
+            };
+            let Some(spk_message) = to_upstream(spk) else {
+                return false;
+            };
+
+            if mic_tx.send(mic_message).await.is_err() || spk_tx.send(spk_message).await.is_err() {
+                if startup_failover.trigger("upstream_send_failed") {
+                    let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                    return true;
+                }
+                if startup_failover.is_triggered() {
+                    return true;
+                }
+                let _ = event_tx
+                    .send(SplitEvent::Fatal {
+                        signal: upstream_send_failed_signal(),
+                        retryable_startup: false,
+                    })
+                    .await;
+                return true;
+            }
+            false
+        }
+        Message::Text(text) => {
+            let text_str = text.to_string();
+            let is_finalize = matches!(
+                serde_json::from_str::<owhisper_interface::ControlMessage>(&text_str),
+                Ok(owhisper_interface::ControlMessage::Finalize)
+            );
+            let apply = |filter: &Option<ClientMessageFilter>| match filter {
+                Some(filter) => filter(text_str.clone()),
+                None => Some(text_str.clone()),
+            };
+            let mic_forwarded = apply(&client_message_filters[0]);
+            let spk_forwarded = apply(&client_message_filters[1]);
+            if mic_forwarded.is_none() && spk_forwarded.is_none() {
+                return false;
+            }
+
+            if is_finalize && event_tx.send(SplitEvent::FinalizeRequested).await.is_err() {
+                return true;
+            }
+
+            let mut failed = false;
+            if let Some(text) = mic_forwarded {
+                failed |= mic_tx
+                    .send(TungsteniteMessage::Text(text.into()))
+                    .await
+                    .is_err();
+            }
+            if let Some(text) = spk_forwarded {
+                failed |= spk_tx
+                    .send(TungsteniteMessage::Text(text.into()))
+                    .await
+                    .is_err();
+            }
+            if failed {
+                if startup_failover.trigger("upstream_send_failed") {
+                    let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                    return true;
+                }
+                if startup_failover.is_triggered() {
+                    return true;
+                }
+                let _ = event_tx
+                    .send(SplitEvent::Fatal {
+                        signal: upstream_send_failed_signal(),
+                        retryable_startup: false,
+                    })
+                    .await;
+                return true;
+            }
+            false
+        }
+        _ => false,
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn relay_client_to_upstreams(
     mut client_rx: ClientReceiver,
     mut mic_tx: GatedUpstream,
@@ -133,51 +251,126 @@ pub(super) async fn relay_client_to_upstreams(
     client_binary_message_mapper: Option<ClientBinaryMessageMapper>,
     shutdown_tx: tokio::sync::broadcast::Sender<ShutdownSignal>,
     event_tx: tokio::sync::mpsc::Sender<SplitEvent>,
-) {
+    replay_messages: Vec<Message>,
+    startup_failover: Arc<StartupFailoverState>,
+) -> (ClientReceiver, StartupReplayBuffer) {
     let mut shutdown_rx = shutdown_tx.subscribe();
+    let mut startup_replay = StartupReplayBuffer::new(replay_messages);
     let ready_deadline = tokio::time::sleep(UPSTREAM_READY_TIMEOUT);
     tokio::pin!(ready_deadline);
+
+    for idx in 0..startup_replay.messages().len() {
+        if let Ok(signal) = shutdown_rx.try_recv() {
+            if let ShutdownSignal::Close { code, reason } = signal {
+                let close = convert::to_tungstenite_close(code, reason);
+                let _ = mic_tx.send_now(close.clone()).await;
+                let _ = spk_tx.send_now(close).await;
+            }
+            return (client_rx, startup_replay);
+        }
+
+        let msg = startup_replay.messages()[idx].clone();
+        if forward_split_data_message(
+            msg,
+            &mut mic_tx,
+            &mut spk_tx,
+            &client_message_filters,
+            &client_binary_message_mapper,
+            &shutdown_tx,
+            &event_tx,
+            &startup_failover,
+        )
+        .await
+        {
+            return (client_rx, startup_replay);
+        }
+    }
+
+    if !startup_failover.is_armed() && !startup_failover.is_triggered() {
+        startup_replay.clear();
+    }
 
     loop {
         tokio::select! {
             biased;
             result = shutdown_rx.recv() => {
-                if let Ok(signal) = result
-                    && let ShutdownSignal::Close { code, reason } = signal {
-                        let close = convert::to_tungstenite_close(code, reason);
-                        let _ = mic_tx.send_now(close.clone()).await;
-                        let _ = spk_tx.send_now(close).await;
-                    }
+                if let Ok(ShutdownSignal::Close { code, reason }) = result {
+                    let close = convert::to_tungstenite_close(code, reason);
+                    let _ = mic_tx.send_now(close.clone()).await;
+                    let _ = spk_tx.send_now(close).await;
+                }
                 break;
             },
             _ = mic_tx.wait_ready(), if !mic_tx.is_ready() => {
                 if mic_tx.flush(None).await.is_err() {
-                    let _ = event_tx.send(SplitEvent::Fatal(upstream_send_failed_signal())).await;
+                    if startup_failover.trigger("upstream_send_failed") {
+                        let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                        break;
+                    }
+                    if startup_failover.is_triggered() {
+                        break;
+                    }
+                    let _ = event_tx
+                        .send(SplitEvent::Fatal {
+                            signal: upstream_send_failed_signal(),
+                            retryable_startup: false,
+                        })
+                        .await;
                     break;
                 }
             },
             _ = spk_tx.wait_ready(), if !spk_tx.is_ready() => {
                 if spk_tx.flush(None).await.is_err() {
-                    let _ = event_tx.send(SplitEvent::Fatal(upstream_send_failed_signal())).await;
+                    if startup_failover.trigger("upstream_send_failed") {
+                        let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                        break;
+                    }
+                    if startup_failover.is_triggered() {
+                        break;
+                    }
+                    let _ = event_tx
+                        .send(SplitEvent::Fatal {
+                            signal: upstream_send_failed_signal(),
+                            retryable_startup: false,
+                        })
+                        .await;
                     break;
                 }
             },
             _ = &mut ready_deadline, if !mic_tx.is_ready() || !spk_tx.is_ready() => {
+                if startup_failover.trigger("upstream_ready_timeout") {
+                    tracing::warn!(
+                        error.type = "upstream_ready_timeout",
+                        anarlog.timeout_ms = UPSTREAM_READY_TIMEOUT.as_millis() as u64,
+                        "startup_upstream_ready_timeout_failing_over"
+                    );
+                    let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                    break;
+                }
+                if !startup_failover.disable() {
+                    break;
+                }
                 tracing::error!(
                     error.type = "upstream_ready_timeout",
                     anarlog.timeout_ms = UPSTREAM_READY_TIMEOUT.as_millis() as u64,
                     "upstream_ready_timeout"
                 );
                 let _ = event_tx
-                    .send(SplitEvent::Fatal(ShutdownSignal::Close {
-                        code: DEFAULT_CLOSE_CODE,
-                        reason: "upstream_ready_timeout".to_string(),
-                    }))
+                    .send(SplitEvent::Fatal {
+                        signal: ShutdownSignal::Close {
+                            code: DEFAULT_CLOSE_CODE,
+                            reason: "upstream_ready_timeout".to_string(),
+                        },
+                        retryable_startup: false,
+                    })
                     .await;
                 break;
             },
             msg_opt = client_rx.next() => {
                 let Some(msg_result) = msg_opt else {
+                    if !startup_failover.disable() {
+                        break;
+                    }
                     let _ = event_tx.send(SplitEvent::ClientClosed).await;
                     break;
                 };
@@ -185,96 +378,36 @@ pub(super) async fn relay_client_to_upstreams(
                 let msg = match msg_result {
                     Ok(msg) => msg,
                     Err(_) => {
+                        if !startup_failover.disable() {
+                            break;
+                        }
                         let _ = event_tx.send(SplitEvent::ClientClosed).await;
                         break;
                     }
                 };
 
                 match msg {
-                    Message::Binary(bytes) => {
-                        if bytes.len() % FRAME_BYTES != 0 {
-                            tracing::error!(
-                                anarlog.payload.size_bytes = bytes.len(),
-                                "invalid_stereo_frame_alignment"
-                            );
-                            let _ = event_tx
-                                .send(SplitEvent::Fatal(ShutdownSignal::Close {
-                                    code: DEFAULT_CLOSE_CODE,
-                                    reason: "invalid_stereo_frame_alignment".to_string(),
-                                }))
-                                .await;
-                            break;
-                        }
-
-                        let (mic, spk) = deinterleave(&bytes);
-                        let to_upstream = |data: Vec<u8>| {
-                            let mapped = match client_binary_message_mapper.as_ref() {
-                                Some(mapper) => mapper(data)?,
-                                None => ClientBinaryMessage::Binary(data),
-                            };
-
-                            Some(match mapped {
-                                ClientBinaryMessage::Text(text) => TungsteniteMessage::Text(text.into()),
-                                ClientBinaryMessage::Binary(data) => TungsteniteMessage::Binary(data.into()),
-                            })
-                        };
-
-                        let Some(mic_message) = to_upstream(mic) else {
-                            continue;
-                        };
-                        let Some(spk_message) = to_upstream(spk) else {
-                            continue;
-                        };
-
-                        if mic_tx
-                            .send(mic_message)
-                            .await
-                            .is_err()
-                            || spk_tx.send(spk_message).await.is_err()
+                    Message::Binary(_) | Message::Text(_) => {
+                        startup_replay.record_or_disable(&msg, &startup_failover);
+                        if forward_split_data_message(
+                            msg,
+                            &mut mic_tx,
+                            &mut spk_tx,
+                            &client_message_filters,
+                            &client_binary_message_mapper,
+                            &shutdown_tx,
+                            &event_tx,
+                            &startup_failover,
+                        )
+                        .await
                         {
-                            let _ = event_tx
-                                .send(SplitEvent::Fatal(upstream_send_failed_signal()))
-                                .await;
-                            break;
-                        }
-                    }
-                    Message::Text(text) => {
-                        let text_str = text.to_string();
-                        let is_finalize = matches!(
-                            serde_json::from_str::<owhisper_interface::ControlMessage>(&text_str),
-                            Ok(owhisper_interface::ControlMessage::Finalize)
-                        );
-                        let apply = |filter: &Option<ClientMessageFilter>| match filter {
-                            Some(filter) => filter(text_str.clone()),
-                            None => Some(text_str.clone()),
-                        };
-                        let mic_forwarded = apply(&client_message_filters[0]);
-                        let spk_forwarded = apply(&client_message_filters[1]);
-                        if mic_forwarded.is_none() && spk_forwarded.is_none() {
-                            continue;
-                        }
-
-                        if is_finalize
-                            && event_tx.send(SplitEvent::FinalizeRequested).await.is_err()
-                        {
-                            break;
-                        }
-
-                        let mut failed = false;
-                        if let Some(text) = mic_forwarded {
-                            failed |= mic_tx.send(TungsteniteMessage::Text(text.into())).await.is_err();
-                        }
-                        if let Some(text) = spk_forwarded {
-                            failed |= spk_tx.send(TungsteniteMessage::Text(text.into())).await.is_err();
-                        }
-                        if failed {
-                            let _ = event_tx
-                                .send(SplitEvent::Fatal(upstream_send_failed_signal()))
-                                .await;
                             break;
                         }
                     }
                     Message::Close(frame) => {
+                        if !startup_failover.disable() {
+                            break;
+                        }
                         let (code, reason) = convert::extract_axum_close(frame, "client_closed");
                         let close = convert::to_tungstenite_close(code, reason);
                         let _ = mic_tx.send_now(close.clone()).await;
@@ -287,6 +420,8 @@ pub(super) async fn relay_client_to_upstreams(
             }
         }
     }
+
+    (client_rx, startup_replay)
 }
 
 pub(super) async fn relay_upstream_to_events(
@@ -306,7 +441,10 @@ pub(super) async fn relay_upstream_to_events(
             msg_opt = upstream_rx.next() => {
                 let Some(msg_result) = msg_opt else {
                     let _ = event_tx
-                        .send(SplitEvent::Fatal(upstream_disconnected_signal()))
+                        .send(SplitEvent::Fatal {
+                            signal: upstream_disconnected_signal(),
+                            retryable_startup: false,
+                        })
                         .await;
                     break;
                 };
@@ -315,7 +453,10 @@ pub(super) async fn relay_upstream_to_events(
                     Ok(msg) => msg,
                     Err(error) => {
                         let _ = event_tx
-                            .send(SplitEvent::Fatal(upstream_receive_error_signal(&error)))
+                            .send(SplitEvent::Fatal {
+                                signal: upstream_receive_error_signal(&error),
+                                retryable_startup: true,
+                            })
                             .await;
                         break;
                     }
@@ -353,12 +494,16 @@ pub(super) async fn relay_upstream_to_events(
                                     channel,
                                     code: 1000,
                                     reason: "upstream_task_finished".to_string(),
+                                    retryable_startup: false,
                                 })
                                 .await;
                             break;
                         }
                     }
                     TungsteniteMessage::Close(frame) => {
+                        let retryable_startup = frame
+                            .as_ref()
+                            .is_some_and(|frame| is_retryable_startup_close_code(u16::from(frame.code)));
                         let (code, reason) =
                             convert::extract_tungstenite_close(frame, "upstream_closed");
                         let _ = event_tx
@@ -366,6 +511,7 @@ pub(super) async fn relay_upstream_to_events(
                                 channel,
                                 code,
                                 reason,
+                                retryable_startup,
                             })
                             .await;
                         break;

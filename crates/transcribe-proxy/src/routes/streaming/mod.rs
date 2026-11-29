@@ -12,13 +12,13 @@ use axum::{
     http::{HeaderName, StatusCode, header::RETRY_AFTER, request::Parts},
     response::{IntoResponse, Response},
 };
-use owhisper_client::{Auth, Provider};
+use owhisper_client::Provider;
 use sentry::SentryFutureExt;
 
 use crate::anarlog_routing::{RoutingMode, should_use_anarlog_routing};
 use crate::provider_selector::SelectedProvider;
 use crate::query_params::{QueryParams, QueryValue};
-use crate::relay::{OnCloseCallback, StreamingProxy};
+use crate::relay::{OnCloseCallback, StreamingProxy, StreamingRunOutcome};
 use crate::session_gate::SessionPermit;
 
 use super::AppState;
@@ -255,6 +255,8 @@ fn handle_upgrade_with_failover(
         async move {
             let _permit = permit;
             let total = candidates.len();
+            let mut client_socket = Some(socket);
+            let mut replay_messages = Vec::new();
 
             for (attempt, candidate) in candidates.into_iter().enumerate() {
                 let remaining = total - attempt - 1;
@@ -309,8 +311,35 @@ fn handle_upgrade_with_failover(
                                 scope.set_tag("anarlog.stt.provider.name", &provider_name);
                             });
                         }
-                        connected.run(socket).await;
-                        return;
+                        let Some(socket) = client_socket.take() else {
+                            return;
+                        };
+                        match connected
+                            .run_with_failover(
+                                socket,
+                                std::mem::take(&mut replay_messages),
+                                remaining > 0,
+                            )
+                            .await
+                        {
+                            StreamingRunOutcome::Finished => return,
+                            StreamingRunOutcome::RetryableStartupFailure {
+                                client_socket: recovered_socket,
+                                replay_messages: recovered_messages,
+                                error_type,
+                            } => {
+                                tracing::warn!(
+                                    error.type = error_type,
+                                    anarlog.stt.provider.name = %provider_name,
+                                    anarlog.attempt.number = attempt + 1,
+                                    anarlog.remaining_provider_count = remaining,
+                                    "streaming_upstream_startup_failed_trying_next"
+                                );
+                                client_socket = Some(*recovered_socket);
+                                replay_messages = recovered_messages;
+                                continue;
+                            }
+                        }
                     }
                     Err(err) => {
                         let error_type = match err {
@@ -394,13 +423,25 @@ pub async fn handler(
         }
 
         params.remove_first("provider");
-        let provider_chain =
+        let mut provider_chain =
             state.resolve_anarlog_provider_chain_for_mode(RoutingMode::Live, &params);
         if provider_chain.is_empty() {
-            return record_selection_failure(
-                &span,
-                (StatusCode::BAD_REQUEST, "provider unavailable").into_response(),
-            );
+            // Preserve live primary-language fallback when no provider supports the full
+            // multi-language set (e.g., Deepgram-only deployments receiving en + ko).
+            match state.selector.select(None) {
+                Ok(default_provider) => provider_chain.push(default_provider),
+                Err(_) => {
+                    tracing::warn!(
+                        parent: &span,
+                        anarlog.stt.language_codes = ?params.get_languages(),
+                        "anarlog_routing_failed"
+                    );
+                    return record_selection_failure(
+                        &span,
+                        (StatusCode::BAD_REQUEST, "provider unavailable").into_response(),
+                    );
+                }
+            }
         }
 
         let total = provider_chain.len();
@@ -410,8 +451,7 @@ pub async fn handler(
         for (idx, selected) in provider_chain.into_iter().enumerate() {
             let provider = selected.provider();
             let remaining = total - idx - 1;
-            let needs_remote_session_init = matches!(provider.auth(), Auth::SessionInit { .. })
-                && selected.upstream_url().is_none();
+            let needs_remote_session_init = session::session_init_url(&selected).is_some();
 
             // Defer remote session init for fallback candidates so normal sessions do not
             // open unused upstream sessions on providers we never fall back to.

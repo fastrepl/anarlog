@@ -18,7 +18,7 @@ pub use builder::ClientRequestBuilder;
 pub use handler::WebSocketProxy;
 pub use types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, FirstMessageTransformer,
-    InitialMessage, OnCloseCallback, ResponseTransformer, UpstreamEvent,
+    InitialMessage, OnCloseCallback, ResponseTransformer, StreamingRunOutcome, UpstreamEvent,
 };
 pub use upstream_error::{UpstreamError, detect_upstream_error};
 
@@ -367,16 +367,36 @@ impl StreamingProxy {
 }
 
 impl ConnectedStreamingProxy {
-    pub async fn run(self, client_socket: WebSocket) {
+    pub async fn run_with_failover(
+        self,
+        client_socket: WebSocket,
+        replay_messages: Vec<axum::extract::ws::Message>,
+        allow_startup_failover: bool,
+    ) -> StreamingRunOutcome {
         match self {
-            Self::Single { proxy, upstream } => proxy.run_connected(client_socket, *upstream).await,
+            Self::Single { proxy, upstream } => {
+                proxy
+                    .run_connected_with_failover(
+                        client_socket,
+                        *upstream,
+                        replay_messages,
+                        allow_startup_failover,
+                    )
+                    .await
+            }
             Self::ChannelSplit {
                 proxy,
                 mic_upstream,
                 spk_upstream,
             } => {
                 proxy
-                    .run_connected(client_socket, *mic_upstream, *spk_upstream)
+                    .run_connected_with_failover(
+                        client_socket,
+                        *mic_upstream,
+                        *spk_upstream,
+                        replay_messages,
+                        allow_startup_failover,
+                    )
                     .await
             }
         }

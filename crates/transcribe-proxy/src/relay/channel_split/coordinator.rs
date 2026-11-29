@@ -13,8 +13,12 @@ pub(super) enum SplitEvent {
         channel: usize,
         code: u16,
         reason: String,
+        retryable_startup: bool,
     },
-    Fatal(ShutdownSignal),
+    Fatal {
+        signal: ShutdownSignal,
+        retryable_startup: bool,
+    },
     ClientClosed,
 }
 
@@ -164,6 +168,11 @@ impl SplitCoordinator {
             ShutdownSignal::Abort => {
                 actions.push(CoordinatorAction::AbortDownstream);
                 actions.push(CoordinatorAction::ShutdownUpstreams(ShutdownSignal::Abort));
+            }
+            ShutdownSignal::Failover => {
+                actions.push(CoordinatorAction::ShutdownUpstreams(
+                    ShutdownSignal::Failover,
+                ));
             }
         }
         actions
