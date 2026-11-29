@@ -1888,87 +1888,90 @@ impl Render for ApplicationView {
         let colors = theme(window);
         let _ = &self.subscriptions;
         self.sync_notice(window, cx);
-        if let Some(gate) = startup::gate(window, cx) {
-            return gate;
-        }
-        if let Some(gate) = lock::gate(window, cx) {
-            return gate;
-        }
-        // Shipping's `/app/instruction` route replaces the app while the browser hand-off runs.
-        if self.instruction.read(cx).is_active() {
-            return self.instruction_root(cx);
-        }
-        div()
-            .size_full()
-            .relative()
-            .flex()
-            .flex_col()
-            .bg(colors.background)
-            .text_color(colors.foreground)
-            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if this.closing || this.writers_paused {
-                    cx.stop_propagation();
-                    return;
-                }
-                if this.chrome_key(event, window, cx) {
-                    cx.stop_propagation();
-                }
-            }))
-            .when(!cfg!(target_os = "macos"), |view| {
-                view.child(self.title_bar(window, cx))
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .when_some(
-                        self.product
-                            .clone()
-                            .filter(|_| !self.closing && !self.writers_paused),
-                        |view, product| view.child(product),
-                    )
-                    .when(
-                        self.product.is_none() && !self.closing && !self.writers_paused,
-                        |view| {
-                            view.child(
-                                div()
-                                    .flex()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(self.workspace.clone()),
-                            )
-                            .when_some(
-                                self.meeting.clone().filter(|_| self.meeting_open),
-                                |view, meeting| {
-                                    view.child(
-                                        div()
-                                            .w(px(420.))
-                                            .h_full()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div()
-                                                    .id("hide-meeting")
-                                                    .a11y_button("Hide transcript")
-                                                    .p_2()
-                                                    .cursor_pointer()
-                                                    .child("Hide transcript")
-                                                    .on_click(cx.listener(|this, _, _, cx| {
-                                                        this.meeting_open = false;
-                                                        cx.notify();
-                                                    })),
-                                            )
-                                            .child(div().flex_1().min_h_0().child(meeting)),
-                                    )
-                                },
-                            )
-                        },
-                    ),
-            )
-            .child(self.toasts.clone())
-            .when_some(self.title_menu(window, cx), |view, menu| view.child(menu))
-            .child(self.trial_dialogs.clone())
+        let body = if let Some(gate) = startup::gate(window, cx) {
+            gate.into_any_element()
+        } else if let Some(gate) = lock::gate(window, cx) {
+            gate.into_any_element()
+        } else if self.instruction.read(cx).is_active() {
+            // Shipping's `/app/instruction` route replaces the app while the browser hand-off runs.
+            self.instruction_root(cx).into_any_element()
+        } else {
+            div()
+                .size_full()
+                .relative()
+                .flex()
+                .flex_col()
+                .bg(colors.background)
+                .text_color(colors.foreground)
+                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if this.closing || this.writers_paused {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if this.chrome_key(event, window, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .when(!cfg!(target_os = "macos"), |view| {
+                    view.child(self.title_bar(window, cx))
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .when_some(
+                            self.product
+                                .clone()
+                                .filter(|_| !self.closing && !self.writers_paused),
+                            |view, product| view.child(product),
+                        )
+                        .when(
+                            self.product.is_none() && !self.closing && !self.writers_paused,
+                            |view| {
+                                view.child(
+                                    div()
+                                        .flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(self.workspace.clone()),
+                                )
+                                .when_some(
+                                    self.meeting.clone().filter(|_| self.meeting_open),
+                                    |view, meeting| {
+                                        view.child(
+                                            div()
+                                                .w(px(420.))
+                                                .h_full()
+                                                .flex()
+                                                .flex_col()
+                                                .child(
+                                                    div()
+                                                        .id("hide-meeting")
+                                                        .a11y_button("Hide transcript")
+                                                        .p_2()
+                                                        .cursor_pointer()
+                                                        .child("Hide transcript")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.meeting_open = false;
+                                                            cx.notify();
+                                                        })),
+                                                )
+                                                .child(div().flex_1().min_h_0().child(meeting)),
+                                        )
+                                    },
+                                )
+                            },
+                        ),
+                )
+                .child(self.toasts.clone())
+                .when_some(self.title_menu(window, cx), |view, menu| view.child(menu))
+                .child(self.trial_dialogs.clone())
+                .into_any_element()
+        };
+        // Untranslated workspace subtrees stay tagged as English; localized views wrap themselves
+        // in `LocalizedRoot` / resolved-language scopes.
+        crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, body)
     }
 }
 

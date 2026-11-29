@@ -8,6 +8,7 @@ on:
       - plugins/local-llm/swift-lib/**
       - packages/design-system/src/tokens.css
       - apps/desktop/src/i18n/locales.ts
+      - apps/desktop/src/i18n/locales/**
       - apps/desktop/src/session/queries/sessions.ts
       - apps/desktop/src-tauri/icons/dev/32x32.png
       - .cargo/config.toml
@@ -21,6 +22,7 @@ on:
       - plugins/local-llm/swift-lib/**
       - packages/design-system/src/tokens.css
       - apps/desktop/src/i18n/locales.ts
+      - apps/desktop/src/i18n/locales/**
       - apps/desktop/src/session/queries/sessions.ts
       - apps/desktop/src-tauri/icons/dev/32x32.png
       - .cargo/config.toml

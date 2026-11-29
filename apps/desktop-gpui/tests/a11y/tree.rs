@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
-use gpui::accesskit::{Node as AkNode, NodeId, Role, Toggled, TreeUpdate};
+use gpui::accesskit::{Node as AkNode, NodeId, Role, TextDirection, Toggled, TreeUpdate};
 
 pub struct Tree {
     nodes: HashMap<NodeId, AkNode>,
+    parents: HashMap<NodeId, NodeId>,
     root: NodeId,
     pub focus: NodeId,
 }
@@ -16,8 +17,16 @@ pub struct Node<'a> {
 
 impl Tree {
     pub fn new(update: &TreeUpdate) -> Self {
+        let nodes: HashMap<NodeId, AkNode> = update.nodes.iter().cloned().collect();
+        let mut parents = HashMap::new();
+        for (&parent_id, node) in &nodes {
+            for &child_id in node.children() {
+                parents.insert(child_id, parent_id);
+            }
+        }
         Self {
-            nodes: update.nodes.iter().cloned().collect(),
+            nodes,
+            parents,
             root: update.tree.as_ref().map_or(NodeId(0), |tree| tree.root),
             focus: update.focus,
         }
@@ -92,6 +101,42 @@ impl<'a> Node<'a> {
 
     pub fn raw(&self) -> &'a AkNode {
         self.node()
+    }
+
+    pub fn parent(&self) -> Option<Node<'a>> {
+        self.tree
+            .parents
+            .get(&self.id)
+            .copied()
+            .filter(|id| self.tree.nodes.contains_key(id))
+            .map(|id| Node {
+                tree: self.tree,
+                id,
+            })
+    }
+
+    /// Effective BCP 47 language for this node, walking ancestor containers as AccessKit clients do.
+    pub fn effective_language(&self) -> Option<&'a str> {
+        let mut current = Some(*self);
+        while let Some(node) = current {
+            if let Some(language) = node.raw().language() {
+                return Some(language);
+            }
+            current = node.parent();
+        }
+        None
+    }
+
+    /// Effective text direction for this node, walking ancestor containers as AccessKit clients do.
+    pub fn effective_text_direction(&self) -> Option<TextDirection> {
+        let mut current = Some(*self);
+        while let Some(node) = current {
+            if let Some(direction) = node.raw().text_direction() {
+                return Some(direction);
+            }
+            current = node.parent();
+        }
+        None
     }
 
     pub fn clickable(&self) -> bool {
