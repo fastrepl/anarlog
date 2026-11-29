@@ -330,40 +330,63 @@ impl EditorModel {
         if from.path != to.path {
             super::transform::removable_inline(&to.node.children, 0..to.offset)?;
         }
-        if from.path != to.path {
-            let from_cell = from.path.iter().enumerate().find_map(|(index, _)| {
-                self.document
-                    .node(&from.path[..=index])
-                    .filter(|node| matches!(node.kind(), "tableCell" | "tableHeader"))
-                    .map(|_| &from.path[..=index])
-            });
-            let to_cell = to.path.iter().enumerate().find_map(|(index, _)| {
-                self.document
-                    .node(&to.path[..=index])
-                    .filter(|node| matches!(node.kind(), "tableCell" | "tableHeader"))
-                    .map(|_| &to.path[..=index])
-            });
-            if from_cell != to_cell && (from_cell.is_some() || to_cell.is_some()) {
-                let blocks = super::transform::selected_blocks(&self.document, range.clone())?;
-                let start_pos = range.start;
-                self.transaction(|model| {
-                    for block in blocks.iter().rev() {
-                        let start = range.start.max(block.start);
-                        let end = range.end.min(block.start + block.node.children.units());
-                        model.replace(
-                            start..end,
-                            if block.node.id == from.node.id {
-                                text
-                            } else {
-                                ""
-                            },
-                        )?;
-                    }
-                    model.selection = Selection::caret(range.start + text.encode_utf16().count());
-                    Ok(())
-                })?;
-                return Ok(start_pos);
+        let from_cell = from.path.iter().enumerate().find_map(|(index, _)| {
+            self.document
+                .node(&from.path[..=index])
+                .filter(|node| matches!(node.kind(), "tableCell" | "tableHeader"))
+                .map(|_| &from.path[..=index])
+        });
+        let to_cell = to.path.iter().enumerate().find_map(|(index, _)| {
+            self.document
+                .node(&to.path[..=index])
+                .filter(|node| matches!(node.kind(), "tableCell" | "tableHeader"))
+                .map(|_| &to.path[..=index])
+        });
+        let effective_start = if remove_leading { 0 } else { range.start };
+        let effective_end = if remove_trailing {
+            original_units
+        } else {
+            range.end
+        };
+        let crosses_table_cell = match (from_cell, to_cell) {
+            (None, None) => false,
+            (Some(fc), Some(tc)) if fc == tc => {
+                let cell_start = self.document.position_at_path(fc).unwrap_or(0);
+                let cell_end = cell_start + self.document.node(fc).map_or(0, |node| node.units());
+                effective_start < cell_start || effective_end > cell_end
             }
+            _ => true,
+        };
+        if crosses_table_cell {
+            let from_fields = self.insertion_fields(&from.node, from.offset);
+            let mapped_old = effective_start..effective_end;
+            let (root, caret_target) = super::transform::replace_preserving_table(
+                &self.document,
+                mapped_old.clone(),
+                &from,
+                text,
+                &from_fields,
+            )?;
+            let before = self.checkpoint();
+            self.document.root = root;
+            let inserted_units = text.encode_utf16().count();
+            let insert_start = caret_target
+                .and_then(|(id, offset)| {
+                    self.document.position_at_id(id).map(|pos| pos + 1 + offset)
+                })
+                .unwrap_or_else(|| self.document.first_caret());
+            self.selection = Selection::caret(insert_start + inserted_units);
+            let removed = mapped_old.len();
+            let new_units = self.document.units();
+            self.last_mapping = Some(Mapping {
+                inserted: (new_units + removed).saturating_sub(original_units),
+                old: mapped_old,
+            });
+            self.record(
+                before,
+                text.len() + removed * 4 + 2048 * (from.path.len() + to.path.len()),
+            );
+            return Ok(insert_start);
         }
         let (left, _) = split_inline(&from.node.children, from.offset)?;
         let (_, mut right) = split_inline(&to.node.children, to.offset)?;
@@ -2285,9 +2308,32 @@ impl EditorModel {
             if let (Some(item), Some(list)) =
                 (self.document.node(item_path), self.document.node(list_path))
                 && matches!(item.kind(), "listItem" | "taskItem")
-                && list.kind() == kind
             {
-                return self.indent_list(true);
+                if list.kind() == kind {
+                    return self.indent_list(true);
+                }
+                if item.kind() == "listItem"
+                    && matches!(list.kind(), "bulletList" | "orderedList")
+                    && matches!(kind, "bulletList" | "orderedList")
+                {
+                    let mut fields = (*list.fields).clone();
+                    fields.insert("type".into(), json!(kind));
+                    if kind == "bulletList"
+                        && let Some(mut attrs) = list.attrs().cloned()
+                    {
+                        attrs.remove("start");
+                        if attrs.is_empty() {
+                            fields.remove("attrs");
+                        } else {
+                            fields.insert("attrs".into(), attrs.into());
+                        }
+                    }
+                    let before = self.checkpoint();
+                    self.document
+                        .replace_node(list_path, list.with_fields(fields));
+                    self.record(before, 4096);
+                    return Ok(());
+                }
             }
         }
         if resolved.node.kind() != "paragraph" {

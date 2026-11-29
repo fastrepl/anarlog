@@ -177,6 +177,51 @@ pub(crate) fn visual_row_x(
     }
 }
 
+/// Precomputed byte-offset -> x-position lookup for a shaped `LineLayout`, matching
+/// `LineLayout::x_for_index` in O(1) per query after a single O(glyphs + len) pass.
+pub(crate) struct LineXLookup {
+    xs: Vec<Pixels>,
+    width: Pixels,
+}
+
+impl LineXLookup {
+    pub(crate) fn new(layout: &gpui::LineLayout) -> Self {
+        let len = layout.len;
+        let mut xs = vec![layout.width; len + 1];
+        let mut filled = 0usize;
+        'runs: for run in &layout.runs {
+            for glyph in &run.glyphs {
+                let end = glyph.index.min(len);
+                if filled <= end {
+                    xs[filled..=end].fill(glyph.position.x);
+                    filled = end + 1;
+                    if filled > len {
+                        break 'runs;
+                    }
+                }
+            }
+        }
+        Self {
+            xs,
+            width: layout.width,
+        }
+    }
+
+    pub(crate) fn x_for_index(&self, index: usize) -> Pixels {
+        self.xs.get(index).copied().unwrap_or(self.width)
+    }
+
+    pub(crate) fn visual_row_x(&self, row: &VisualRow, local_byte: usize) -> Pixels {
+        if local_byte <= row.bytes.start {
+            px(0.)
+        } else if local_byte >= row.bytes.end {
+            (row.end_x - row.start_x).max(px(0.))
+        } else {
+            (self.x_for_index(local_byte) - row.start_x).max(px(0.))
+        }
+    }
+}
+
 pub(crate) fn visual_row_for_index(rows: &[VisualRow], local_byte: usize, wrap_end: bool) -> usize {
     if rows.is_empty() {
         return 0;
@@ -2043,7 +2088,8 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
         && let Some((bounds, line)) = &geometry.single_line
         && line.len() == text.len()
     {
-        let measure = |offset: usize| line.x_for_index(offset);
+        let x_lookup = LineXLookup::new(line);
+        let measure = |offset: usize| x_lookup.x_for_index(offset);
         push_text_run_chunks(
             builder,
             &mut runs,
@@ -2072,6 +2118,7 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
             }
             let has_newline =
                 range.end < text.len() && text.as_bytes().get(range.end) == Some(&b'\n');
+            let x_lookup = LineXLookup::new(&line.unwrapped_layout);
             let vrows = wrapped_visual_rows(line);
             let last_vrow_ix = vrows.len().saturating_sub(1);
             for vrow in &vrows {
@@ -2086,11 +2133,9 @@ fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
                     continue;
                 }
                 let slice = &text[row_global_start..row_global_end];
-                let vrow_clone = vrow.clone();
                 let measure = |offset_in_slice: usize| {
-                    let local_in_line =
-                        (vrow_clone.bytes.start + offset_in_slice).min(vrow_clone.bytes.end);
-                    visual_row_x(line, &vrow_clone, local_in_line)
+                    let local_in_line = (vrow.bytes.start + offset_in_slice).min(vrow.bytes.end);
+                    x_lookup.visual_row_x(vrow, local_in_line)
                 };
                 push_text_run_chunks(
                     builder,
@@ -2740,5 +2785,85 @@ mod tests {
             .advance_clock(std::time::Duration::from_millis(120));
         cx.run_until_parked();
         assert_eq!(input.read_with(cx, |this, _| this.scroll_y), at_release);
+    }
+
+    #[test]
+    fn line_x_lookup_matches_x_for_index_across_multibyte_ligatures_and_wrapped_rows() {
+        // Multi-byte UTF-8 text ("a界😀 fix 世🌍") wrapped at "fix" and "世":
+        // include a ligature-like byte skip ("fi" -> single glyph at byte 9, next at 11)
+        // and duplicate glyph index (combining glyph at same byte offset).
+        let text = "a界😀 fix 世🌍";
+        let bytes_fix = text.find("fix").unwrap();
+        let bytes_world = text.find('世').unwrap();
+        let mut glyphs = Vec::new();
+        let mut x = 0.0f32;
+        for (byte_ix, ch) in text.char_indices() {
+            if byte_ix == bytes_fix + 1 {
+                // Simulate a 2-byte "fi" ligature with no glyph at 'i'.
+                continue;
+            }
+            glyphs.push(ShapedGlyph {
+                id: gpui::GlyphId(byte_ix as u32),
+                position: point(px(x), px(0.)),
+                index: byte_ix,
+                is_emoji: ch == '😀' || ch == '🌍',
+            });
+            if ch == '界' {
+                // Duplicate glyph at same byte index (e.g. combining mark in same cluster).
+                glyphs.push(ShapedGlyph {
+                    id: gpui::GlyphId(999),
+                    position: point(px(x + 2.0), px(0.)),
+                    index: byte_ix,
+                    is_emoji: false,
+                });
+            }
+            x += if ch.is_ascii() { 8.0 } else { 14.0 };
+        }
+        let wrap_boundaries = [bytes_fix, bytes_world]
+            .into_iter()
+            .map(|byte| WrapBoundary {
+                run_ix: 0,
+                glyph_ix: glyphs
+                    .iter()
+                    .position(|g| g.index == byte)
+                    .expect("wrap boundary glyph"),
+            })
+            .collect();
+        let layout = WrappedLineLayout {
+            unwrapped_layout: Arc::new(LineLayout {
+                font_size: px(14.),
+                width: px(x),
+                ascent: px(12.),
+                descent: px(-4.),
+                runs: vec![ShapedRun {
+                    font_id: gpui::FontId(0),
+                    glyphs,
+                }],
+                len: text.len(),
+            }),
+            wrap_boundaries,
+            wrap_width: Some(px(50.)),
+        };
+
+        let lookup = LineXLookup::new(&layout.unwrapped_layout);
+        for byte in 0..=text.len() + 2 {
+            assert_eq!(
+                lookup.x_for_index(byte),
+                layout.unwrapped_layout.x_for_index(byte),
+                "mismatch at byte {byte}"
+            );
+        }
+        let rows = wrapped_visual_rows(&layout);
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            for byte in row.bytes.start..=row.bytes.end {
+                assert_eq!(
+                    lookup.visual_row_x(row, byte),
+                    visual_row_x(&layout, row, byte),
+                    "visual_row_x mismatch on row {} at byte {byte}",
+                    row.row_ix
+                );
+            }
+        }
     }
 }

@@ -2486,3 +2486,66 @@ fn accesskit_editor_maps_multibyte_atoms_leading_empty_para_and_list_items() {
     assert_eq!(subtask.role(), Role::ListItem);
     assert_eq!(subtask.label(), Some("subtask"));
 }
+
+#[test]
+fn toggle_list_converts_compatible_bullet_and_ordered_wrappers_in_place() {
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"bulletList","content":[
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"one"}]}]},
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"two"}]}]}
+        ]}
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[0, 0, 0], 1)));
+    editor.toggle_list("orderedList").unwrap();
+    let value = editor.document.root.value();
+    assert_eq!(value["content"].as_array().unwrap().len(), 1);
+    assert_eq!(value["content"][0]["type"], "orderedList");
+    assert_eq!(value["content"][0]["content"].as_array().unwrap().len(), 2);
+    assert_eq!(value["content"][0]["content"][0]["type"], "listItem");
+    assert_eq!(
+        value["content"][0]["content"][0]["content"][0]["type"],
+        "paragraph"
+    );
+
+    // Undo restores the original bulletList wrapper.
+    editor.undo().unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "bulletList"
+    );
+
+    // Converting an orderedList with `start` to bulletList converts in place and drops `start`.
+    let mut ordered = fixture(json!({"type":"doc","content":[
+        {"type":"orderedList","attrs":{"start":3},"content":[
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"one"}]}]},
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"two"}]}]}
+        ]}
+    ]}));
+    ordered.select(Selection::caret(caret_at(&ordered, &[0, 0, 0], 0)));
+    ordered.toggle_list("bulletList").unwrap();
+    let value = ordered.document.root.value();
+    assert_eq!(value["content"][0]["type"], "bulletList");
+    assert!(value["content"][0].get("attrs").is_none());
+    assert_eq!(value["content"][0]["content"].as_array().unwrap().len(), 2);
+
+    // Same-kind toggle still lifts the item out of the list.
+    ordered.toggle_list("bulletList").unwrap();
+    let value = ordered.document.root.value();
+    assert_eq!(value["content"][0]["type"], "paragraph");
+    assert_eq!(value["content"][1]["type"], "bulletList");
+
+    // Incompatible list type (taskList) does not rewrite bulletList wrapper into a mismatched list.
+    let mut bullet = fixture(json!({"type":"doc","content":[
+        {"type":"bulletList","content":[
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"one"}]}]}
+        ]}
+    ]}));
+    bullet.select(Selection::caret(caret_at(&bullet, &[0, 0, 0], 0)));
+    bullet.toggle_list("taskList").unwrap();
+    let value = bullet.document.root.value();
+    assert_eq!(value["content"][0]["type"], "bulletList");
+    assert_eq!(
+        value["content"][0]["content"][0]["content"][0]["type"],
+        "taskList"
+    );
+}

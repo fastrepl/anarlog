@@ -309,6 +309,7 @@ fn image_resizing_keeps_shipping_limits_and_stores_a_percentage(cx: &mut TestApp
     });
     for (delta, expected) in [(100., 63.), (-1000., 15.), (2000., 100.)] {
         editor.update(cx, |editor, cx| {
+            editor.image_container_widths.insert(id, px(800.));
             editor.resize = Some(super::pane::ImageResize {
                 id,
                 start: 0,
@@ -550,6 +551,45 @@ fn image_resize_escape_cancels_and_clamps_to_narrow_container(cx: &mut TestAppCo
     assert_eq!(
         body(&editor, cx)["content"][0]["attrs"]["editorWidth"],
         json!(100.)
+    );
+
+    // Narrowing the column before mouse-up (without another pointer move) commits the
+    // previewed capped width relative to the narrowed column instead of snapping.
+    editor.update(cx, |editor, cx| {
+        editor.image_container_widths.insert(id, px(500.));
+        editor.resize = Some(super::pane::ImageResize {
+            id,
+            start: 0,
+            left: false,
+            origin: px(0.),
+            initial: px(400.),
+            max: px(800.),
+            width: px(600.),
+        });
+        editor.resize_commit(cx);
+    });
+    assert_eq!(
+        body(&editor, cx)["content"][0]["attrs"]["editorWidth"],
+        json!(100.)
+    );
+
+    // Unchanged column keeps the exact same saved percentage.
+    editor.update(cx, |editor, cx| {
+        editor.image_container_widths.insert(id, px(800.));
+        editor.resize = Some(super::pane::ImageResize {
+            id,
+            start: 0,
+            left: false,
+            origin: px(0.),
+            initial: px(400.),
+            max: px(800.),
+            width: px(600.),
+        });
+        editor.resize_commit(cx);
+    });
+    assert_eq!(
+        body(&editor, cx)["content"][0]["attrs"]["editorWidth"],
+        json!(75.)
     );
 }
 
@@ -1120,11 +1160,7 @@ fn select_all_clears_selected_image_and_macos_shifted_list_shortcuts_work(cx: &m
         e.focus.focus(window, cx);
         e.selected_image = Some((0, img_id));
     });
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-a"
-    } else {
-        "ctrl-a"
-    });
+    cx.simulate_keystrokes("secondary-a");
     frame(cx);
     assert!(editor.read_with(cx, |e, _| e.selected_image.is_none()));
     cx.simulate_keystrokes("backspace");
@@ -1421,17 +1457,9 @@ fn cut_after_select_all_and_shift_left_removes_leading_image_consistently(cx: &m
     editor.update_in(cx, |e, window, cx| {
         e.focus.focus(window, cx);
     });
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-a"
-    } else {
-        "ctrl-a"
-    });
+    cx.simulate_keystrokes("secondary-a");
     cx.simulate_keystrokes("shift-left");
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-x"
-    } else {
-        "ctrl-x"
-    });
+    cx.simulate_keystrokes("secondary-x");
     frame(cx);
 
     let clip = cx.read_from_clipboard().expect("cut wrote clipboard");
@@ -1466,28 +1494,59 @@ fn dropping_attachment_onto_nested_image_inserts_into_list_item(cx: &mut TestApp
         })],
     );
     let editor = fixture.editor.clone();
-    let nested_img_end = editor.read_with(cx, |e, _| {
+    let (img_id, img_pos, nested_img_end) = editor.read_with(cx, |e, _| {
         use super::sequence::Measured;
         let doc = &e.model.as_ref().unwrap().document;
-        let img_pos = doc.position_at_path(&[0, 0, 1]).unwrap();
-        let img_units = doc.node(&[0, 0, 1]).unwrap().units();
-        img_pos + img_units
+        let node = doc.node(&[0, 0, 1]).unwrap();
+        let pos = doc.position_at_path(&[0, 0, 1]).unwrap();
+        (node.id, pos, pos + node.units())
     });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.image_bounds.contains_key(&img_id))
+    });
+    let img_bounds = editor.read_with(cx, |e, _| e.image_bounds.get(&img_id).unwrap().1);
+
+    // Nested image must not initiate a top-level BlockDrag when dragged across the note.
+    cx.simulate_mouse_down(img_bounds.center(), MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(img_bounds.center().x, img_bounds.top() - px(24.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    assert!(
+        !cx.update(|_, cx| cx.has_active_drag()),
+        "nested image should not register a top-level BlockDrag"
+    );
+    cx.simulate_mouse_up(
+        point(img_bounds.center().x, img_bounds.top() - px(24.)),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+
+    // Exercise `drop_hit` end-to-end over the nested image's top and bottom halves.
+    let top_point = point(img_bounds.center().x, img_bounds.top() + px(1.));
+    let bottom_point = point(img_bounds.center().x, img_bounds.bottom() - px(1.));
+    let (top_target, bottom_target) = editor.read_with(cx, |e, _| {
+        (e.drop_hit(top_point, true), e.drop_hit(bottom_point, true))
+    });
+    assert_eq!(
+        top_target,
+        Some(super::pane::DropTarget::BlockBoundary(img_pos))
+    );
+    assert_eq!(
+        bottom_target,
+        Some(super::pane::DropTarget::BlockBoundary(nested_img_end))
+    );
+
+    let preview = super::AttachmentPreview {
+        id: "att-pdf".into(),
+        name: "report.pdf".into(),
+        mime: "application/pdf".into(),
+        size: 12,
+        path: std::sync::Arc::new(PathBuf::from("/tmp/report.pdf")),
+    };
     editor.update(cx, |e, cx| {
-        let model = e.model.as_mut().unwrap();
-        let before = model.revision;
-        let attrs = json!({
-            "attachmentId": "att-pdf",
-            "name": "report.pdf",
-            "mimeType": "application/pdf",
-            "size": 12
-        })
-        .as_object()
-        .unwrap()
-        .clone();
-        let res = model.insert_block_atom_at_boundary(nested_img_end, "fileAttachment", attrs);
-        assert!(res.is_ok(), "nested image boundary drop failed: {res:?}");
-        e.edited(before, res.map(|_| ()), cx);
+        e.insert_attachments(vec![preview], bottom_target, cx);
     });
     let doc = body(&editor, cx);
     let item_children = doc["content"][0]["content"][0]["content"]
@@ -1497,4 +1556,114 @@ fn dropping_attachment_onto_nested_image_inserts_into_list_item(cx: &mut TestApp
     assert_eq!(item_children[1]["type"], "image");
     assert_eq!(item_children[2]["type"], "fileAttachment");
     assert_eq!(item_children[2]["attrs"]["attachmentId"], "att-pdf");
+}
+
+#[gpui::test]
+fn partial_cut_across_image_only_first_cell_preserves_table_columns_and_failed_cut_keeps_clipboard(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![json!({
+            "type": "table",
+            "content": [
+                {
+                    "type": "tableRow",
+                    "content": [
+                        {
+                            "type": "tableCell",
+                            "attrs": {"colspan": 1, "rowspan": 1, "colwidth": [120]},
+                            "content": [{"type": "image", "attrs": {"src": "https://example.com/a.png"}}]
+                        },
+                        {
+                            "type": "tableCell",
+                            "content": [paragraph("ab")]
+                        }
+                    ]
+                },
+                {
+                    "type": "tableRow",
+                    "content": [
+                        {"type": "tableCell", "content": [paragraph("c")]},
+                        {"type": "tableCell", "content": [paragraph("d")]}
+                    ]
+                }
+            ]
+        })],
+    );
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |e, window, cx| {
+        e.focus.focus(window, cx);
+    });
+    cx.simulate_keystrokes("secondary-a");
+    for _ in 0..5 {
+        cx.simulate_keystrokes("shift-left");
+    }
+    cx.simulate_keystrokes("secondary-x");
+    frame(cx);
+
+    let clip = cx.read_from_clipboard().expect("cut wrote clipboard");
+    assert!(clip.metadata().unwrap().contains("\"type\":\"image\""));
+    assert_eq!(
+        clip.text().as_deref(),
+        Some("![](https://example.com/a.png)\n\na")
+    );
+
+    let doc = body(&editor, cx);
+    let rows = doc["content"][0]["content"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    let row0 = rows[0]["content"].as_array().unwrap();
+    assert_eq!(
+        row0.len(),
+        2,
+        "first row must retain both columns: {row0:?}"
+    );
+    assert_eq!(row0[0]["type"], "tableCell");
+    assert_eq!(
+        row0[0]["attrs"],
+        json!({"colspan": 1, "rowspan": 1, "colwidth": [120]})
+    );
+    assert_eq!(
+        row0[0]["content"],
+        json!([{"type": "paragraph", "content": []}])
+    );
+    assert_eq!(row0[1]["content"][0]["content"][0]["text"], "b");
+    let row1 = rows[1]["content"].as_array().unwrap();
+    assert_eq!(row1.len(), 2);
+    assert_eq!(row1[0]["content"][0]["content"][0]["text"], "c");
+    assert_eq!(row1[1]["content"][0]["content"][0]["text"], "d");
+
+    // Failed Cut (selection containing a future/unknown node) must report error without
+    // mutating the clipboard.
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep-clipboard".into()));
+    editor.update_in(cx, |e, window, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let doc = Document::parse(
+            json!({
+                "type": "doc",
+                "content": [
+                    {"type": "futureWidget"},
+                    paragraph("ab")
+                ]
+            })
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let res = model.replace_all(doc);
+        e.edited(before, res, cx);
+        e.focus.focus(window, cx);
+    });
+    cx.simulate_keystrokes("secondary-a");
+    cx.simulate_keystrokes("shift-left");
+    cx.simulate_keystrokes("secondary-x");
+    frame(cx);
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("keep-clipboard".into())
+    );
+    let doc = body(&editor, cx);
+    assert_eq!(doc["content"][0]["type"], "futureWidget");
+    assert_eq!(doc["content"][1]["content"][0]["text"], "ab");
 }

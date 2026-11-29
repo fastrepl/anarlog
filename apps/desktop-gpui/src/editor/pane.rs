@@ -109,7 +109,7 @@ pub struct EditorPane {
     /// Each painted image's rendered width, outer container width, and outer bounds.
     image_widths: HashMap<u64, Pixels>,
     pub(super) image_container_widths: HashMap<u64, Pixels>,
-    image_bounds: HashMap<u64, (usize, gpui::Bounds<Pixels>)>,
+    pub(super) image_bounds: HashMap<u64, (usize, gpui::Bounds<Pixels>)>,
     pub(super) resize: Option<ImageResize>,
     /// Native spellcheck backend, per-row misspelling cache, and right-click context menu.
     spell_checker: Arc<dyn SpellChecker>,
@@ -1055,8 +1055,15 @@ impl EditorPane {
         let (Some(resize), Some(model)) = (self.resize.take(), &mut self.model) else {
             return;
         };
-        let max = f32::from(resize.max).max(1.0);
-        let percent = (f64::from(f32::from(resize.width) / max) * 100.)
+        let max = self
+            .image_container_widths
+            .get(&resize.id)
+            .copied()
+            .filter(|width| *width > px(0.))
+            .unwrap_or(resize.max);
+        let width = resize.width.min(max);
+        let max = f32::from(max).max(1.0);
+        let percent = (f64::from(f32::from(width) / max) * 100.)
             .round()
             .clamp(MIN_IMAGE_WIDTH, MAX_IMAGE_WIDTH);
         let before = model.revision;
@@ -1796,6 +1803,13 @@ impl EditorPane {
             .into_any_element()
     }
 
+    fn is_top_level_atom(&self, start: usize, id: u64) -> bool {
+        self.model
+            .as_ref()
+            .and_then(|model| model.atom_path(start, id))
+            .is_some_and(|path| path.len() == 1)
+    }
+
     /// Shipping's `ResizableImageView`: `editorWidth` percent of the column (80 by default),
     /// a ring on hover or selection, side handles clamped to the container's width, AccessKit
     /// `Role::Image` semantics, and internal drag reordering.
@@ -1812,6 +1826,8 @@ impl EditorPane {
     ) -> gpui::AnyElement {
         let colors = theme(window);
         let id = node.id;
+        let reorderable =
+            !self.read_only && self.resize.is_none() && self.is_top_level_atom(start, id);
         let hovered = self.hovered_image == Some(id);
         let selected = self
             .selected_image
@@ -1927,7 +1943,7 @@ impl EditorPane {
                         Some(width) => view.w(width),
                         None => view.w(gpui::relative((percent / 100.) as f32)),
                     })
-                    .when(!self.read_only && self.resize.is_none(), |view| {
+                    .when(reorderable, |view| {
                         view.on_drag(
                             super::drop::BlockDrag {
                                 start,
@@ -2074,6 +2090,7 @@ impl EditorPane {
                 let path = preview.path.clone();
                 let image = preview.mime.starts_with("image/");
                 let drag_label: SharedString = preview.name.clone().into();
+                let reorderable = !self.read_only && self.is_top_level_atom(start, node.id);
                 Some(
                     div()
                         .id(("attachment", node.id))
@@ -2085,7 +2102,7 @@ impl EditorPane {
                         .items_center()
                         .gap_3()
                         .cursor_pointer()
-                        .when(!self.read_only, |view| {
+                        .when(reorderable, |view| {
                             view.on_drag(
                                 super::drop::BlockDrag {
                                     start,
@@ -2171,19 +2188,31 @@ impl EditorPane {
                 }
                 match result {
                     Ok(payload) => {
-                        cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(
-                            payload.text,
-                            payload.metadata,
-                        ));
-                        if cut && let Some(model) = &mut this.model {
-                            if model.revision != revision || model.selection != selection {
-                                this.message =
-                                    "Selection changed while copying; copied content was not cut."
-                                        .into();
-                            } else {
-                                let result = model.replace(selection.range(), "");
-                                this.edited(revision, result, cx);
+                        if cut {
+                            if let Some(model) = &mut this.model {
+                                if model.revision != revision || model.selection != selection {
+                                    this.message =
+                                        "Selection changed while copying; content was not cut."
+                                            .into();
+                                } else {
+                                    let result = model.replace(selection.range(), "");
+                                    let deleted = result.is_ok();
+                                    this.edited(revision, result, cx);
+                                    if deleted {
+                                        cx.write_to_clipboard(
+                                            ClipboardItem::new_string_with_metadata(
+                                                payload.text,
+                                                payload.metadata,
+                                            ),
+                                        );
+                                    }
+                                }
                             }
+                        } else {
+                            cx.write_to_clipboard(ClipboardItem::new_string_with_metadata(
+                                payload.text,
+                                payload.metadata,
+                            ));
                         }
                     }
                     Err(error) => this.message = error,
@@ -2680,7 +2709,7 @@ impl EditorPane {
             .and_then(|layout| layout.glyph_position_at(position))
     }
 
-    fn drop_hit(&self, position: Point<Pixels>, block_mode: bool) -> Option<DropTarget> {
+    pub(super) fn drop_hit(&self, position: Point<Pixels>, block_mode: bool) -> Option<DropTarget> {
         if block_mode
             && let Some((start, bounds)) = self
                 .image_bounds

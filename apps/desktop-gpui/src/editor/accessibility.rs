@@ -12,7 +12,7 @@ use super::{
 };
 use crate::ui::{
     a11y::A11yTreeSink,
-    input::{to_accesskit_rect, visual_row_x, wrapped_visual_rows},
+    input::{LineXLookup, to_accesskit_rect, wrapped_visual_rows},
 };
 
 struct Segment {
@@ -472,6 +472,7 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
                     let has_inner_nl = !is_last_line
                         && block_slice.as_bytes().get(line_byte_offset + line.len())
                             == Some(&b'\n');
+                    let x_lookup = LineXLookup::new(&line.unwrapped_layout);
                     let vrows = wrapped_visual_rows(line);
                     let last_vrow_ix = vrows.len().saturating_sub(1);
                     for vrow in &vrows {
@@ -491,11 +492,9 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
                             continue;
                         }
                         let slice = &full_text[global_start..global_end];
-                        let vrow_clone = vrow.clone();
                         let measure = |offset_in_slice: usize| {
-                            let local = (vrow_clone.bytes.start + offset_in_slice)
-                                .min(vrow_clone.bytes.end);
-                            visual_row_x(line, &vrow_clone, local)
+                            let local = (vrow.bytes.start + offset_in_slice).min(vrow.bytes.end);
+                            x_lookup.visual_row_x(vrow, local)
                         };
                         push_block_run_chunks(
                             builder,
