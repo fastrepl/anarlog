@@ -134,6 +134,11 @@ pub fn overlay(
     match mode {
         ChatMode::FloatingClosed if state::shows_cta(route) => {
             let open = chat.clone();
+            let cta = if matches!(route, Route::Task(_)) {
+                crate::i18n::t_resolved("Work on this task", cx)
+            } else {
+                crate::i18n::t_resolved("Ask anything", cx)
+            };
             Some(
                 div()
                     .absolute()
@@ -147,11 +152,8 @@ pub fn overlay(
                     .child(
                         div()
                             .id("chat-cta")
-                            .a11y_button(if matches!(route, Route::Task(_)) {
-                                "Work on this task"
-                            } else {
-                                "Ask anything"
-                            })
+                            .a11y_button(cta.text)
+                            .a11y_language(cta.locale)
                             .w_full()
                             .max_w(px(CTA_MAX_WIDTH))
                             .h(px(40.))
@@ -173,13 +175,7 @@ pub fn overlay(
                             .on_click(move |_, window, cx| {
                                 open.update(cx, |chat, cx| chat.event(ChatEvent::Open, window, cx))
                             })
-                            .child(div().flex_1().min_w_0().truncate().child(
-                                if matches!(route, Route::Task(_)) {
-                                    "Work on this task"
-                                } else {
-                                    "Ask anything"
-                                },
-                            )),
+                            .child(div().flex_1().min_w_0().truncate().child(cta.text)),
                     )
                     .into_any_element(),
             )
@@ -306,15 +302,20 @@ impl ChatView {
         listener: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        div()
-            .id(id)
-            // Shipping's toolbar labels.
-            .a11y_button(match id {
+        let label = crate::i18n::t_resolved(
+            match id {
                 "chat-new" => "New chat",
                 "chat-float" => "Float chat",
                 "chat-close" => "Close chat",
                 _ => "Open in right panel",
-            })
+            },
+            cx,
+        );
+        div()
+            .id(id)
+            // Shipping's toolbar labels.
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
             .group(id)
             .size(px(size))
             .flex()
@@ -383,9 +384,11 @@ impl ChatView {
             ]
         };
         let open = self.history_open;
+        let history_label = crate::i18n::t_resolved("Chat history", cx);
         let trigger = div()
             .id("chat-history")
-            .a11y_button("Chat history")
+            .a11y_button(history_label.text)
+            .a11y_language(history_label.locale)
             .aria_expanded(open)
             .group("chat-history")
             .relative()
@@ -550,15 +553,18 @@ impl ChatView {
                                     )
                                     .mb(px(6.)),
                                 )
-                                .child(
+                                .child({
+                                    let empty_label =
+                                        crate::i18n::t_resolved("No recent chats", cx);
                                     div()
                                         .id("chat-history-empty")
-                                        .a11y_text("No recent chats")
+                                        .a11y_text(empty_label.text)
+                                        .a11y_language(empty_label.locale)
                                         .text_xs()
                                         .line_height(px(16.))
                                         .text_color(colors.muted_foreground)
-                                        .child("No recent chats"),
-                                ),
+                                        .child(empty_label.text)
+                                }),
                         )
                     })
                     .when(!self.groups.is_empty(), |view| {
@@ -582,13 +588,15 @@ impl ChatView {
         at: Option<chrono::DateTime<Utc>>,
         with_day: bool,
         colors: &Theme,
+        cx: &App,
     ) -> Option<Div> {
+        let locale = crate::i18n::current_locale(cx);
         at.map(|at| {
             div()
                 .text_xs()
                 .line_height(px(16.))
                 .text_color(colors.muted_foreground)
-                .child(state::local_timestamp(at, with_day))
+                .child(state::local_timestamp_for_locale(at, with_day, locale))
         })
     }
 
@@ -640,10 +648,18 @@ impl ChatView {
         let copied = self.copied.as_deref() == Some(message.id.as_str());
         let (id, text) = (message.id.clone(), message.text());
         let body = self.visible_parts(entry, style, colors, window, cx);
+        let speaker_label = if user {
+            crate::i18n::t_resolved("You", cx)
+        } else {
+            crate::i18n::LocalizedText::english("Anarlog AI")
+        };
+        let copy_message_label = crate::i18n::t_resolved("Copy message", cx);
+        let regenerate_message_label = crate::i18n::t_resolved("Regenerate message", cx);
         div()
             .id(SharedString::from(format!("chat-message-{}", message.id)))
             .role(gpui::Role::ListItem)
-            .aria_label(if user { "You" } else { "Anarlog AI" })
+            .aria_label(speaker_label.text)
+            .a11y_language(speaker_label.locale)
             .aria_description(text.clone())
             .flex()
             .py_2()
@@ -694,7 +710,8 @@ impl ChatView {
                                 view.child(
                                     div()
                                         .id(SharedString::from(format!("chat-copy-{}", message.id)))
-                                        .a11y_button("Copy message")
+                                        .a11y_button(copy_message_label.text)
+                                        .a11y_language(copy_message_label.locale)
                                         .p_1()
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -710,7 +727,8 @@ impl ChatView {
                                     view.child(
                                         div()
                                             .id("chat-regenerate")
-                                            .a11y_button("Regenerate message")
+                                            .a11y_button(regenerate_message_label.text)
+                                            .a11y_language(regenerate_message_label.locale)
                                             .p_1()
                                             .cursor_pointer()
                                             .on_click(
@@ -724,7 +742,7 @@ impl ChatView {
                                     )
                                 })
                             })
-                            .children(self.timestamp(message.created_at, false, colors)),
+                            .children(self.timestamp(message.created_at, false, colors, cx)),
                     ),
             )
             .into_any_element()
@@ -766,23 +784,30 @@ impl ChatView {
                                     .text_size(px(10.))
                                     .line_height(px(15.))
                                     .font_weight(crate::ui::theme::MEDIUM)
-                                    .child("Beta"),
+                                    .child(crate::i18n::t("Beta", cx)),
                             ),
                     )
-                    .child(
+                    .child({
+                        let description = crate::i18n::t_resolved(
+                            "Hi, I'm Anarlog AI. Set up a language model and I'll be ready to help.",
+                            cx,
+                        );
                         div()
                             .id("chat-setup-description")
-                            .a11y_text("Hi, I'm Anarlog AI. Set up a language model and I'll be ready to help.")
+                            .a11y_text(description.text)
+                            .a11y_language(description.locale)
                             .mb_2()
                             .text_sm()
                             .line_height(px(20.))
                             .text_color(colors.muted_foreground)
-                            .child("Hi, I'm Anarlog AI. Set up a language model and I'll be ready to help."),
-                    )
-                    .child(
+                            .child(description.text)
+                    })
+                    .child({
+                        let open_settings = crate::i18n::t_resolved("Open AI Settings", cx);
                         div()
                             .id("chat-open-ai-settings")
-                            .a11y_button("Open AI Settings")
+                            .a11y_button(open_settings.text)
+                            .a11y_language(open_settings.locale)
                             .flex()
                             .flex_none()
                             .self_start()
@@ -808,8 +833,8 @@ impl ChatView {
                             .hover(|style| style.bg(colors.primary.opacity(0.9)))
                             .on_click(cx.listener(|this, _, _, cx| this.open_settings(cx)))
                             .child(icon("chat/SparkleIcon.svg", 12., colors.primary_foreground))
-                            .child("Open AI Settings"),
-                    )
+                            .child(open_settings.text)
+                    })
                     .into_any_element(),
             ),
             true => {
@@ -891,9 +916,12 @@ impl ChatView {
                         .gap(px(2.))
                         .pb_1()
                         .children(suggestions.into_iter().map(|(label, path, prompt)| {
+                            let display_label = crate::i18n::t_resolved(label, cx);
+                            let translated_prompt = crate::i18n::t(prompt, cx);
                             div()
                                 .id(label)
-                                .a11y_button(label)
+                                .a11y_button(display_label.text)
+                                .a11y_language(display_label.locale)
                                 .group(label)
                                 .w_full()
                                 .flex()
@@ -908,7 +936,7 @@ impl ChatView {
                                 .hover(|style| style.bg(colors.muted.opacity(0.55)))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let refs = this.pending_refs(cx);
-                                    this.submit(prompt.to_owned(), refs, cx)
+                                    this.submit(translated_prompt.to_owned(), refs, cx)
                                 }))
                                 .child(
                                     div().size(px(24.)).flex().items_center().justify_center().child(
@@ -918,7 +946,13 @@ impl ChatView {
                                             }),
                                     ),
                                 )
-                                .child(div().flex_1().min_w_0().truncate().child(label))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .child(display_label.text),
+                                )
                         }))
                         .into_any_element(),
                 )
@@ -938,6 +972,7 @@ impl ChatView {
             selection: self.markdown.selection.clone(),
             texts: self.markdown.texts.clone(),
             streaming: false,
+            locale: crate::i18n::current_locale(cx),
         };
         let last_assistant = self.entries.iter().rposition(|entry| !entry.message.user);
         let busy = self.busy();
@@ -961,7 +996,9 @@ impl ChatView {
                 .children(
                     self.entries
                         .first()
-                        .and_then(|entry| self.timestamp(entry.message.created_at, true, &colors))
+                        .and_then(|entry| {
+                            self.timestamp(entry.message.created_at, true, &colors, cx)
+                        })
                         .map(|stamp| div().pt_2().pb_4().flex().justify_center().child(stamp)),
                 )
                 .children(self.entries.iter().enumerate().map(|(index, entry)| {
@@ -1019,8 +1056,11 @@ impl ChatView {
                     ),
                 );
             } else if busy {
+                let thinking = crate::i18n::t_resolved("Thinking...", cx);
                 content = content.child(
-                    div().flex().py_2().child(
+                    div().flex().py_2().child(crate::i18n::locale_scope(
+                        "chat-thinking-locale",
+                        thinking.locale,
                         div()
                             .flex()
                             .items_center()
@@ -1029,13 +1069,14 @@ impl ChatView {
                             .line_height(px(20.))
                             .text_color(colors.foreground)
                             .child(spinner("chat-thinking", 16., colors.foreground))
-                            .child("Thinking...")
+                            .child(thinking.text)
                             .id("chat-thinking-status")
-                            .a11y_status("Thinking...", false),
-                    ),
+                            .a11y_status(thinking.text, false),
+                    )),
                 );
             }
             if let Phase::Failed(error) = &self.phase {
+                let retry_label = crate::i18n::t_resolved("Retry", cx);
                 content = content.child(
                     div().flex().py_2().child(
                         div()
@@ -1054,10 +1095,13 @@ impl ChatView {
                             .text_color(rgb(0xdc2626))
                             .child(SharedString::from(error.clone()))
                             .when(context_length_error(error), |view| {
+                                let help_label =
+                                    crate::i18n::t_resolved("Learn how to fix this", cx);
                                 view.child(
                                     div()
                                         .id("chat-context-length-help")
-                                        .a11y_link("Learn how to fix this")
+                                        .a11y_link(help_label.text)
+                                        .a11y_language(help_label.locale)
                                         .mt_2()
                                         .flex()
                                         .items_center()
@@ -1081,13 +1125,14 @@ impl ChatView {
                                             12.,
                                             rgb(0xb91c1c).into(),
                                         ))
-                                        .child("Learn how to fix this"),
+                                        .child(help_label.text),
                                 )
                             })
                             .child(
                                 div()
                                     .id("chat-retry")
-                                    .a11y_button("Retry")
+                                    .a11y_button(retry_label.text)
+                                    .a11y_language(retry_label.locale)
                                     .absolute()
                                     .top(px(-4.))
                                     .right(px(-4.))
@@ -1142,6 +1187,7 @@ impl ChatView {
                     .child(content),
             )
             .when(show_recent, |view| {
+                let recent_label = crate::i18n::t_resolved("Go to recent", cx);
                 view.child(
                     div()
                         .absolute()
@@ -1153,7 +1199,8 @@ impl ChatView {
                         .child(
                             div()
                                 .id("chat-go-to-recent")
-                                .a11y_button("Go to recent")
+                                .a11y_button(recent_label.text)
+                                .a11y_language(recent_label.locale)
                                 .h(px(32.))
                                 .px_3()
                                 .flex()
@@ -1172,7 +1219,7 @@ impl ChatView {
                                     cx.notify();
                                 }))
                                 .child(icon("ArrowDown01Icon.svg", 12., colors.accent_foreground))
-                                .child("Go to recent"),
+                                .child(recent_label.text),
                         ),
                 )
             })
@@ -1248,6 +1295,7 @@ impl ChatView {
         let has_content = !self.draft_empty(cx);
         let busy = self.busy();
         let show_send = right || busy || has_content;
+        let mic_label = crate::i18n::t_resolved("Start voice input", cx);
         let mic = div()
             .id("chat-voice")
             .size(px(28.))
@@ -1257,40 +1305,49 @@ impl ChatView {
             .justify_center()
             .cursor_pointer()
             .hover(|style| style.bg(colors.muted))
-            .a11y_button("Start voice input")
+            .a11y_button(mic_label.text)
+            .a11y_language(mic_label.locale)
             .on_click(cx.listener(|this, _, _, cx| this.start_voice(cx)))
             .child(icon("chat/Mic01Icon.svg", 17., colors.muted_foreground));
-        let send = div()
-            .id("chat-send")
-            .a11y_button("Send message")
-            .a11y_disabled(!has_content)
-            .size(px(28.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .border_1()
-            .when(!has_content, |view| view.border_color(colors.border))
-            .when(has_content, |view| {
-                view.bg(colors.primary)
-                    .border_color(rgb(0x57534e))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.primary.opacity(0.9)))
-                    .active(|style| style.bg(colors.primary.opacity(0.8)))
-            })
-            .on_click(cx.listener(|this, _, _, cx| this.submit_draft(cx)))
-            .child(icon(
-                "chat/ArrowUp02Icon.svg",
-                15.,
-                if has_content {
-                    colors.primary_foreground
-                } else {
-                    colors.muted_foreground.opacity(0.6)
-                },
-            ));
+        let send_label = crate::i18n::t_resolved("Send message", cx);
+        let send = crate::i18n::locale_scope(
+            "chat-send-locale",
+            send_label.locale,
+            div()
+                .id("chat-send")
+                .a11y_button(send_label.text)
+                .a11y_disabled(!has_content)
+                .size(px(28.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .border_1()
+                .when(!has_content, |view| view.border_color(colors.border))
+                .when(has_content, |view| {
+                    view.bg(colors.primary)
+                        .border_color(rgb(0x57534e))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.primary.opacity(0.9)))
+                        .active(|style| style.bg(colors.primary.opacity(0.8)))
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.submit_draft(cx)))
+                .child(icon(
+                    "chat/ArrowUp02Icon.svg",
+                    15.,
+                    if has_content {
+                        colors.primary_foreground
+                    } else {
+                        colors.muted_foreground.opacity(0.6)
+                    },
+                )),
+        )
+        .into_any_element();
+        let stop_label = crate::i18n::t_resolved("Stop response", cx);
         let stop = div()
             .id("chat-stop")
-            .a11y_button("Stop response")
+            .a11y_button(stop_label.text)
+            .a11y_language(stop_label.locale)
             .size(px(28.))
             .flex()
             .flex_none()
@@ -1314,6 +1371,8 @@ impl ChatView {
                 .when(!busy && show_send, |view| view.child(send))
         };
         let indicator = self.sent.position().map(|(position, total)| {
+            let position = position.to_string();
+            let total = total.to_string();
             div()
                 .pb_1()
                 .when(right, |view| view.px_2())
@@ -1321,7 +1380,11 @@ impl ChatView {
                 .text_size(px(11.))
                 .line_height(px(11.))
                 .text_color(colors.muted_foreground.opacity(0.8))
-                .child(format!("History {position}/{total}"))
+                .child(crate::i18n::tf(
+                    "History {0}/{1}",
+                    &[("0", &position), ("1", &total)],
+                    cx,
+                ))
         });
         // The floating draft keeps clear of the controls drawn over its right edge.
         let max_height = if right {
@@ -1424,7 +1487,7 @@ impl ChatView {
     fn voice_status(
         &self,
         stop: Stateful<Div>,
-        send: Stateful<Div>,
+        send: AnyElement,
         show_send: bool,
         colors: &Theme,
         cx: &mut Context<Self>,
@@ -1468,40 +1531,49 @@ impl ChatView {
                             colors.muted_foreground,
                         ))
                         .child(if self.voice == VoicePhase::Starting {
-                            "Starting…"
+                            crate::i18n::t("Starting…", cx)
                         } else {
-                            "Transcribing…"
+                            crate::i18n::t("Transcribing…", cx)
                         }),
                 ),
             });
-        let stop_voice = div()
-            .id("chat-voice-stop")
-            .a11y_button(if recording.is_some() {
+        let voice_stop_label = crate::i18n::t_resolved(
+            if recording.is_some() {
                 "Stop listening"
             } else if self.voice == VoicePhase::Starting {
                 "Starting voice input"
             } else {
                 "Transcribing voice input"
-            })
-            .a11y_disabled(recording.is_none())
-            .size(px(28.))
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .bg(colors.muted)
-            .text_color(colors.foreground)
-            .when(recording.is_none(), |view| view.opacity(0.6))
-            .when(recording.is_some(), |view| {
-                view.cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| this.stop_voice(cx)))
-            })
-            .child(match recording {
-                Some(_) => icon("chat/SquareIcon.svg", 12., colors.foreground).into_any_element(),
-                None => {
-                    spinner("chat-voice-stop-spinner", 14., colors.foreground).into_any_element()
-                }
-            });
+            },
+            cx,
+        );
+        let stop_voice = crate::i18n::locale_scope(
+            "chat-voice-stop-locale",
+            voice_stop_label.locale,
+            div()
+                .id("chat-voice-stop")
+                .a11y_button(voice_stop_label.text)
+                .a11y_disabled(recording.is_none())
+                .size(px(28.))
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_center()
+                .bg(colors.muted)
+                .text_color(colors.foreground)
+                .when(recording.is_none(), |view| view.opacity(0.6))
+                .when(recording.is_some(), |view| {
+                    view.cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.stop_voice(cx)))
+                })
+                .child(match recording {
+                    Some(_) => {
+                        icon("chat/SquareIcon.svg", 12., colors.foreground).into_any_element()
+                    }
+                    None => spinner("chat-voice-stop-spinner", 14., colors.foreground)
+                        .into_any_element(),
+                }),
+        );
         div()
             .flex()
             .w_full()
@@ -1594,6 +1666,7 @@ impl ChatView {
             selection: self.markdown.selection.clone(),
             texts: self.markdown.texts.clone(),
             streaming: false,
+            locale: crate::i18n::current_locale(cx),
         };
         let viewport = window.viewport_size();
         Some(
@@ -1619,10 +1692,12 @@ impl ChatView {
                                 .gap_1()
                                 .p_4()
                                 .child(markdown::table_controls(id, header, rows, &style))
-                                .child(
+                                .child({
+                                    let close_label = crate::i18n::t_resolved("Close", cx);
                                     div()
                                         .id("chat-table-fullscreen-close")
-                                        .a11y_button("Close")
+                                        .a11y_button(close_label.text)
+                                        .a11y_language(close_label.locale)
                                         .group("chat-table-fullscreen-close")
                                         .p_1()
                                         .cursor_pointer()
@@ -1638,8 +1713,8 @@ impl ChatView {
                                                     "chat-table-fullscreen-close",
                                                     |style| style.text_color(colors.foreground),
                                                 ),
-                                        ),
-                                ),
+                                        )
+                                }),
                         )
                         .child(
                             div()
@@ -1674,9 +1749,11 @@ impl Render for ChatView {
             self.focus_composer = false;
             gpui::Focusable::focus_handle(self.composer.read(cx), cx).focus(window, cx);
         }
+        let chat_label = crate::i18n::t_resolved("Chat", cx);
         div()
             .id("chat")
-            .a11y_group(gpui::Role::Complementary, "Chat")
+            .a11y_group(gpui::Role::Complementary, chat_label.text)
+            .a11y_language(chat_label.locale)
             .track_focus(&self.focus)
             .flex()
             .flex_col()

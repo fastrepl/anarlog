@@ -71,18 +71,26 @@ pub(super) fn watch(cx: &mut Context<ApplicationView>) {
 /// The invitation's toast, which never times out and whose View opens Teams settings, and the
 /// OS notification shipping posts when the app window is inactive.
 fn announce(invitation: &MyInvitation, view: &WeakEntity<ApplicationView>, cx: &mut App) {
-    let mut toast = toasts::Toast::info(format!(
-        "You've been invited to join {}",
-        invitation.workspace_name
-    ))
-    .id(toast_id(&invitation.invitation_id))
-    .sticky();
+    let (title, title_locale) = crate::i18n::tf_resolved(
+        "You've been invited to join {0}",
+        &[("0", invitation.workspace_name.as_ref())],
+        cx,
+    );
+    let mut toast = toasts::Toast::info(title)
+        .id(toast_id(&invitation.invitation_id))
+        .locale(title_locale)
+        .sticky();
     if let Some(email) = &invitation.invited_by_email {
-        toast = toast.description(format!("Invited by {email}"));
+        toast = toast.description(crate::i18n::tf(
+            "Invited by {0}",
+            &[("0", email.as_ref())],
+            cx,
+        ));
     }
     let view = view.clone();
+    let view_label = crate::i18n::t_resolved("View", cx);
     toasts::show(
-        toast.action("View", move |window, cx| {
+        toast.localized_action(view_label, move |window, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.automation_request(&Request::OpenSettings("team"), window, cx)
             });

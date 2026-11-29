@@ -15,7 +15,7 @@ use super::{
     model::ShareWorkspace,
     popover::{icon, select_item, select_list},
 };
-use crate::{product::account, ui::theme::theme};
+use crate::{i18n, product::account, ui::theme::theme};
 
 const RULES_ID: &str = "folder_default_share_access";
 const WORKSPACES_SQL: &str = "SELECT w.id, w.name FROM workspaces w
@@ -41,14 +41,18 @@ pub enum DefaultAccess {
 
 impl DefaultAccess {
     pub fn label(&self, workspaces: &[ShareWorkspace]) -> String {
+        let locale = i18n::active_locale();
         match self {
-            Self::OnlyMe => "Only me".into(),
-            Self::Participants => "People in the meeting".into(),
+            Self::OnlyMe => i18n::t_static(locale, "Only me").into(),
+            Self::Participants => i18n::t_static(locale, "People in the meeting").into(),
             Self::Workspace(id) => workspaces
                 .iter()
                 .find(|workspace| &workspace.id == id)
-                .map(|workspace| format!("Everyone in {}", workspace.name))
-                .unwrap_or_else(|| "Only me".into()),
+                .map(|workspace| {
+                    i18n::tf_for(locale, "Everyone in {0}", &[("0", workspace.name.as_ref())])
+                        .to_string()
+                })
+                .unwrap_or_else(|| i18n::t_static(locale, "Only me").into()),
         }
     }
 }
@@ -281,16 +285,17 @@ impl Render for FolderAccess {
                             .text_sm()
                             .line_height(px(20.))
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child("Default access"),
+                            .child(i18n::t("Default access", cx)),
                     )
                     .child(
                         div()
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child(
+                            .child(i18n::t(
                                 "Share new notes in this folder when their summary is ready. You can still change access on each note.",
-                            ),
+                                cx,
+                            )),
                     ),
             )
             .child(
@@ -394,7 +399,7 @@ impl FolderAccess {
         let colors = theme(window);
         let size = window.viewport_size();
         let enabled = !self.saving;
-        let button = |id: &'static str, text: &'static str, primary: bool| {
+        let button = |id: &'static str, text: SharedString, primary: bool| {
             div()
                 .id(id)
                 .h(px(36.))
@@ -453,15 +458,17 @@ impl FolderAccess {
                                             .text_lg()
                                             .line_height(px(18.))
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .child("Share new notes in this folder?"),
+                                            .child(i18n::t("Share new notes in this folder?", cx)),
                                     )
                                     .child(
                                         div()
                                             .text_sm()
                                             .line_height(px(20.))
                                             .text_color(colors.muted_foreground)
-                                            .child(format!(
-                                                "New notes in this folder will be shared with {label} once their summary is ready. Notes already in the folder are not changed."
+                                            .child(i18n::tf(
+                                                "New notes in this folder will be shared with {0} once their summary is ready. Notes already in the folder are not changed.",
+                                                &[("0", label.as_ref())],
+                                                cx,
                                             )),
                                     ),
                             )
@@ -470,26 +477,34 @@ impl FolderAccess {
                                     .flex()
                                     .justify_end()
                                     .gap_2()
-                                    .child(button("folder-access-cancel", "Cancel", false).when(
-                                        enabled,
-                                        |b| {
+                                    .child(
+                                        button(
+                                            "folder-access-cancel",
+                                            i18n::t_shared("Cancel", cx),
+                                            false,
+                                        )
+                                        .when(enabled, |b| {
                                             b.hover(|s| s.bg(colors.accent)).on_click(cx.listener(
                                                 |this, _, _, cx| {
                                                     this.confirm = None;
                                                     cx.notify();
                                                 },
                                             ))
-                                        },
-                                    ))
-                                    .child(button("folder-access-confirm-button", "Confirm", true).when(
-                                        enabled,
-                                        |b| {
+                                        }),
+                                    )
+                                    .child(
+                                        button(
+                                            "folder-access-confirm-button",
+                                            i18n::t_shared("Confirm", cx),
+                                            true,
+                                        )
+                                        .when(enabled, |b| {
                                             b.hover(|s| s.bg(colors.primary.opacity(0.9)))
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.save(access.clone(), cx)
                                                 }))
-                                        },
-                                    )),
+                                        }),
+                                    ),
                             )
                             .child(
                                 div()

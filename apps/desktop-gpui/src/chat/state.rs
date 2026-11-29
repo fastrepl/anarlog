@@ -129,10 +129,14 @@ impl SentHistory {
 }
 
 pub fn fallback_title(request: &str) -> String {
+    fallback_title_for_locale(request, crate::i18n::SOURCE_LOCALE)
+}
+
+pub fn fallback_title_for_locale(request: &str, locale: &str) -> String {
     const MAX: usize = 50;
     let title = request.split_whitespace().collect::<Vec<_>>().join(" ");
     if title.is_empty() {
-        return "New chat".into();
+        return crate::i18n::t_static(locale, "New chat").to_owned();
     }
     if title.chars().count() <= MAX {
         return title;
@@ -151,15 +155,27 @@ pub fn timestamp_label<Tz: TimeZone>(at: DateTime<Utc>, now: DateTime<Tz>, with_
 where
     Tz::Offset: std::fmt::Display,
 {
+    timestamp_label_for_locale(at, now, with_day, crate::i18n::SOURCE_LOCALE)
+}
+
+pub fn timestamp_label_for_locale<Tz: TimeZone>(
+    at: DateTime<Utc>,
+    now: DateTime<Tz>,
+    with_day: bool,
+    locale: &str,
+) -> String
+where
+    Tz::Offset: std::fmt::Display,
+{
     let at = at.with_timezone(&now.timezone());
     let time = at.format("%-I:%M %p").to_string();
     if !with_day {
         return time;
     }
     let day = if at.date_naive() == now.date_naive() {
-        "Today".to_owned()
+        crate::i18n::t_static(locale, "Today").to_owned()
     } else if now.date_naive().pred_opt() == Some(at.date_naive()) {
-        "Yesterday".to_owned()
+        crate::i18n::t_static(locale, "Yesterday").to_owned()
     } else if at.year() == now.year() {
         at.format("%b %-d").to_string()
     } else {
@@ -170,6 +186,10 @@ where
 
 pub fn local_timestamp(at: DateTime<Utc>, with_day: bool) -> String {
     timestamp_label(at, Local::now(), with_day)
+}
+
+pub fn local_timestamp_for_locale(at: DateTime<Utc>, with_day: bool, locale: &str) -> String {
+    timestamp_label_for_locale(at, Local::now(), with_day, locale)
 }
 
 /// date-fns `formatDistanceToNow(date, { addSuffix: true })`, used by the history menu.

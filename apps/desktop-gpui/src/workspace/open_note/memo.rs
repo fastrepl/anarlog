@@ -168,24 +168,27 @@ impl NoteView {
                         .child(title),
                 )
         };
-        let section = |label_text: &'static str,
+        let section = |label_msgid: &'static str,
                        templates: Vec<Template>,
                        cx: &mut Context<Self>| {
+            let label_resolved = crate::i18n::t_resolved(label_msgid, cx);
+            let untitled = crate::i18n::t_shared("Untitled", cx);
             (!templates.is_empty()).then(|| {
                 // Full width, like shipping's fragment: a fit-content section would size itself to
                 // its rows' margin boxes, and each row's `max_w_full` would then cut 8px (its
                 // negative margin) off the widest title.
                 div()
-                    .id(label_text)
-                    .a11y_group(gpui::Role::Group, label_text)
+                    .id(label_msgid)
+                    .a11y_group(gpui::Role::Group, label_resolved.text)
+                    .a11y_language(label_resolved.locale)
                     .w_full()
                     .flex()
                     .flex_col()
                     .items_start()
-                    .child(label(label_text))
+                    .child(label(label_resolved.text))
                     .children(templates.into_iter().map(|template| {
                         let title: SharedString = if template.title.is_empty() {
-                            "Untitled".into()
+                            untitled.clone()
                         } else {
                             template.title.to_string().into()
                         };
@@ -209,6 +212,7 @@ impl NoteView {
                     }))
             })
         };
+        let new_template = crate::i18n::t_resolved("New template", cx);
         Some(
             div()
                 .absolute()
@@ -227,8 +231,9 @@ impl NoteView {
                         "memo-new-template".into(),
                         icon("editor/PlusIcon.svg", 16., colors.muted_foreground)
                             .into_any_element(),
-                        "New template".into(),
+                        SharedString::new_static(new_template.text),
                     )
+                    .a11y_language(new_template.locale)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(NoteEvent::OpenTemplates))),
                 )
                 .into_any_element(),

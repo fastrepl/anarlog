@@ -299,57 +299,64 @@ impl Render for NoteWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         // Shipping wraps every window in `AppLockGate`; the note and its chat hide with the app.
-        if let Some(gate) = crate::application::lock::gate(window, cx) {
-            return div()
+        let body = if let Some(gate) = crate::application::lock::gate(window, cx) {
+            div()
                 .id("note-window")
                 .size_full()
                 .font_family(system_font(cx))
-                .child(gate);
-        }
-        if self.paused {
-            return div().id("note-window").size_full().bg(colors.background);
-        }
-        let route = Route::Session(self.id.clone());
-        div()
-            .id("note-window")
-            .size_full()
-            .flex()
-            .font_family(system_font(cx))
-            .text_color(colors.foreground)
-            .bg(colors.background)
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.escape(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                // Shipping's `MainPanel`: a bordered card.
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .overflow_hidden()
-                    .bg(colors.card)
-                    .border_1()
-                    .border_color(colors.border)
-                    .child(div().flex_1().min_h_0().child(self.note.clone()))
-                    .when(!self.status.is_empty(), |card| {
-                        card.child(
-                            div()
-                                .px_3()
-                                .py_1()
-                                .text_xs()
-                                .text_color(colors.muted_foreground)
-                                .child(self.status.clone()),
-                        )
-                    })
-                    .children(crate::chat::overlay(&self.chat, &route, window, cx)),
-            )
-            .children(crate::chat::right_panel(&self.chat, window, cx))
+                .child(gate)
+                .into_any_element()
+        } else if self.paused {
+            div()
+                .id("note-window")
+                .size_full()
+                .bg(colors.background)
+                .into_any_element()
+        } else {
+            let route = Route::Session(self.id.clone());
+            div()
+                .id("note-window")
+                .size_full()
+                .flex()
+                .font_family(system_font(cx))
+                .text_color(colors.foreground)
+                .bg(colors.background)
+                .track_focus(&self.focus)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.escape(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    // Shipping's `MainPanel`: a bordered card.
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .overflow_hidden()
+                        .bg(colors.card)
+                        .border_1()
+                        .border_color(colors.border)
+                        .child(div().flex_1().min_h_0().child(self.note.clone()))
+                        .when(!self.status.is_empty(), |card| {
+                            card.child(
+                                div()
+                                    .px_3()
+                                    .py_1()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(self.status.clone()),
+                            )
+                        })
+                        .children(crate::chat::overlay(&self.chat, &route, window, cx)),
+                )
+                .children(crate::chat::right_panel(&self.chat, window, cx))
+                .into_any_element()
+        };
+        crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)
     }
 }

@@ -1164,6 +1164,11 @@ impl Uploads {
         self.summaries.remove(session)
     }
 
+    /// Requests automatic summary generation once live capture has persisted its transcript.
+    pub fn capture_transcribed(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        self.transcribed(session, true, cx);
+    }
+
     fn transcribed(&mut self, session: SessionId, if_empty: bool, cx: &mut Context<Self>) {
         self.summaries.insert(session.clone(), if_empty);
         cx.emit(UploadEvent::Transcribed(session));
@@ -1173,6 +1178,13 @@ impl Uploads {
     pub fn stop(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         if let Some(run) = self.runs.remove(session) {
             run.cancellation.cancel();
+            self.jobs.remove(session);
+            cx.notify();
+        }
+    }
+
+    pub fn clear_failed(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        if matches!(self.jobs.get(session), Some(Job::Failed(_))) {
             self.jobs.remove(session);
             cx.notify();
         }
@@ -2194,5 +2206,61 @@ mod tests {
                 .contains("synthetic_text")
         );
         assert!(is_audio(Path::new("call.M4A")) && !is_audio(Path::new("notes.txt")));
+    }
+
+    #[gpui::test]
+    fn clear_failed_removes_only_failed_jobs(cx: &mut gpui::TestAppContext) {
+        let failed = SessionId("failed".into());
+        let running = SessionId("running".into());
+        let running_job = Job::Running {
+            phase: Phase::Transcribing,
+            percentage: 0.5,
+        };
+        let uploads = cx.new(|_| {
+            let mut uploads = Uploads::default();
+            uploads
+                .jobs
+                .insert(failed.clone(), Job::Failed("provider error".into()));
+            uploads.jobs.insert(running.clone(), running_job.clone());
+            uploads
+        });
+        uploads.update(cx, |uploads, cx| {
+            uploads.clear_failed(&failed, cx);
+            uploads.clear_failed(&running, cx);
+        });
+        uploads.read_with(cx, |uploads, _| {
+            assert_eq!(uploads.job(&failed), None);
+            assert_eq!(uploads.job(&running), Some(&running_job));
+        });
+    }
+
+    #[gpui::test]
+    fn capture_transcribed_announces_an_if_empty_summary_request(cx: &mut gpui::TestAppContext) {
+        let uploads = cx.update(Uploads::global);
+        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = events.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&uploads, move |_, event, _| {
+                if let UploadEvent::Transcribed(session) = event {
+                    recorded.lock().unwrap().push(session.clone());
+                }
+            })
+        });
+        let session = SessionId("live-session".into());
+        cx.update(|cx| {
+            uploads.update(cx, |uploads, cx| {
+                uploads.capture_transcribed(session.clone(), cx);
+            });
+        });
+        cx.run_until_parked();
+        assert_eq!(*events.lock().unwrap(), vec![session.clone()]);
+        assert_eq!(
+            cx.update(|cx| uploads.update(cx, |uploads, _| uploads.claim_summary(&session))),
+            Some(true)
+        );
+        assert_eq!(
+            cx.update(|cx| uploads.update(cx, |uploads, _| uploads.claim_summary(&session))),
+            None
+        );
     }
 }

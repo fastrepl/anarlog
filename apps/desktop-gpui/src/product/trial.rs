@@ -293,13 +293,14 @@ impl TrialDialogs {
 
 fn button(
     id: &'static str,
-    label: &'static str,
+    label: crate::i18n::LocalizedText,
     primary: bool,
     colors: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
     let base = div()
         .id(id)
-        .a11y_button(label)
+        .a11y_button(label.text)
+        .a11y_language(label.locale)
         .h(px(32.))
         .px_4()
         .flex()
@@ -308,7 +309,7 @@ fn button(
         .text_xs()
         .font_weight(crate::ui::theme::MEDIUM)
         .cursor_pointer()
-        .child(label);
+        .child(label.text);
     if primary {
         let dark = colors.background.l < 0.5;
         let (bg, fg): (Hsla, Hsla) = if dark {
@@ -359,39 +360,56 @@ impl Render for TrialDialogs {
             return div().into_any_element();
         };
         let colors = theme(window);
-        let (started, title, description) = match &dialog {
+        let (started, (title, title_locale), description) = match &dialog {
             Dialog::Started {
                 days,
                 has_payment_method,
-            } => (
-                true,
-                "Your Pro trial just started".to_owned(),
-                if *has_payment_method {
-                    format!("Your {days}-day Pro trial starts now. Pro will continue automatically when it ends.")
+            } => {
+                let heading = crate::i18n::t_resolved("Your Pro trial just started", cx);
+                let days_str = days.to_string();
+                let desc = crate::i18n::tf(
+                    if *has_payment_method {
+                        "Your {days}-day Pro trial starts now. Pro will continue automatically when it ends."
+                    } else {
+                        "Your {days}-day Pro trial starts now. Add a payment method before it ends to keep Pro."
+                    },
+                    &[("days", &days_str)],
+                    cx,
+                );
+                (true, (heading.text.to_owned(), heading.locale), desc)
+            }
+            Dialog::Reminder { days } => {
+                let title = if *days == 1 {
+                    let heading = crate::i18n::t_resolved("Your Pro trial ends in 1 day", cx);
+                    (heading.text.to_owned(), heading.locale)
                 } else {
-                    format!("Your {days}-day Pro trial starts now. Add a payment method before it ends to keep Pro.")
-                },
-            ),
-            Dialog::Reminder { days } => (
-                true,
-                if *days == 1 {
-                    "Your Pro trial ends in 1 day".to_owned()
-                } else {
-                    format!("Your Pro trial ends in {days} days")
-                },
-                "Add a payment method before it ends to keep using Pro without an interruption."
-                    .to_owned(),
-            ),
-            Dialog::Ended => (
-                false,
-                "Your Pro trial has ended".to_owned(),
-                if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-                    "Your notes and recordings are safe. Free local transcription still works. Upgrade anytime to keep Pro features."
-                } else {
-                    "Your notes and recordings are safe. Upgrade anytime to keep cloud transcription and Pro features, or configure your own transcription provider."
-                }
-                .to_owned(),
-            ),
+                    let days_str = days.to_string();
+                    crate::i18n::tf_resolved(
+                        "Your Pro trial ends in {daysRemaining} days",
+                        &[("daysRemaining", &days_str)],
+                        cx,
+                    )
+                };
+                let desc = crate::i18n::t(
+                    "Add a payment method before it ends to keep using Pro without an interruption.",
+                    cx,
+                )
+                .to_owned();
+                (true, title, desc)
+            }
+            Dialog::Ended => {
+                let heading = crate::i18n::t_resolved("Your Pro trial has ended", cx);
+                let desc = crate::i18n::t(
+                    if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+                        "Your notes and recordings are safe. Free local transcription still works. Upgrade anytime to keep Pro features."
+                    } else {
+                        "Your notes and recordings are safe. Upgrade anytime to keep cloud transcription and Pro features, or configure your own transcription provider."
+                    },
+                    cx,
+                )
+                .to_owned();
+                (false, (heading.text.to_owned(), heading.locale), desc)
+            }
         };
         let reminder_days = match &dialog {
             Dialog::Reminder { days } => Some(*days),
@@ -399,6 +417,7 @@ impl Render for TrialDialogs {
         };
         let nudge = (matches!(dialog, Dialog::Reminder { .. }) && self.can_refer).then(|| {
             let threshold = reminder_days.map_or(7, |d| if d <= 3 { 3 } else { 7 });
+            let invite_friends = crate::i18n::t_resolved("Invite friends", cx);
             div()
                 .pt_4()
                 .border_t_1()
@@ -413,19 +432,23 @@ impl Render for TrialDialogs {
                         .text_size(px(13.))
                         .line_height(px(20.))
                         .font_weight(crate::ui::theme::MEDIUM)
-                        .child("Need more time? Refer a friend."),
+                        .child(crate::i18n::t("Need more time? Refer a friend.", cx)),
                 )
                 .child(
                     div()
                         .text_xs()
                         .line_height(px(19.5))
                         .text_color(colors.muted_foreground)
-                        .child("When they start their free trial, yours gets one more month. Up to 3 friends."),
+                        .child(crate::i18n::t(
+                            "When they start their free trial, yours gets one more month. Up to 3 friends.",
+                            cx,
+                        )),
                 )
                 .child(
                     div()
                         .id("trial-refer-friend")
-                        .a11y_button("Invite friends")
+                        .a11y_button(invite_friends.text)
+                        .a11y_language(invite_friends.locale)
                         .text_xs()
                         .line_height(px(16.))
                         .font_weight(crate::ui::theme::MEDIUM)
@@ -443,14 +466,19 @@ impl Render for TrialDialogs {
                             cx.emit(ReferFriend);
                             this.close(cx);
                         }))
-                        .child("Invite friends"),
+                        .child(invite_friends.text),
                 )
         });
         let footer = match dialog {
             Dialog::Started { .. } => div().child(
-                button("trial-got-it", "Got it", true, &colors)
-                    .w_full()
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                button(
+                    "trial-got-it",
+                    crate::i18n::t_resolved("Got it", cx),
+                    true,
+                    &colors,
+                )
+                .w_full()
+                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             ),
             Dialog::Reminder { days } => {
                 let threshold = if days <= 3 { 3 } else { 7 };
@@ -459,26 +487,35 @@ impl Render for TrialDialogs {
                     .grid_cols(2)
                     .gap_2()
                     .child(
-                        button("trial-not-now", "Not now", false, &colors)
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                        button(
+                            "trial-not-now",
+                            crate::i18n::t_resolved("Not now", cx),
+                            false,
+                            &colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     )
                     .child(
-                        button("trial-add-payment", "Add payment method", true, &colors).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                crate::telemetry::track(
-                                    "trial_payment_method_clicked",
-                                    &[
-                                        ("days_remaining", json!(days)),
-                                        ("reminder_threshold", json!(threshold)),
-                                    ],
-                                );
-                                this.open_web(
-                                    "/app/portal",
-                                    vec![("intent", "payment_method_update".into())],
-                                    cx,
-                                )
-                            }),
-                        ),
+                        button(
+                            "trial-add-payment",
+                            crate::i18n::t_resolved("Add payment method", cx),
+                            true,
+                            &colors,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            crate::telemetry::track(
+                                "trial_payment_method_clicked",
+                                &[
+                                    ("days_remaining", json!(days)),
+                                    ("reminder_threshold", json!(threshold)),
+                                ],
+                            );
+                            this.open_web(
+                                "/app/portal",
+                                vec![("intent", "payment_method_update".into())],
+                                cx,
+                            )
+                        })),
                     )
             }
             Dialog::Ended => div()
@@ -486,27 +523,32 @@ impl Render for TrialDialogs {
                 .grid_cols(2)
                 .gap_2()
                 .child(
-                    button("trial-later", "Maybe later", false, &colors)
-                        .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    button(
+                        "trial-later",
+                        crate::i18n::t_resolved("Maybe later", cx),
+                        false,
+                        &colors,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                 )
                 .child(
-                    button("trial-upgrade", "Upgrade to Pro", true, &colors).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            crate::telemetry::track(
-                                "upgrade_clicked",
-                                &[
-                                    ("plan", json!("pro")),
-                                    ("period", json!("monthly")),
-                                    ("source", json!("trial_ended")),
-                                ],
-                            );
-                            this.open_web(
-                                "/app/checkout",
-                                vec![("source", "trial_ended".into())],
-                                cx,
-                            )
-                        },
-                    )),
+                    button(
+                        "trial-upgrade",
+                        crate::i18n::t_resolved("Upgrade to Pro", cx),
+                        true,
+                        &colors,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        crate::telemetry::track(
+                            "upgrade_clicked",
+                            &[
+                                ("plan", json!("pro")),
+                                ("period", json!("monthly")),
+                                ("source", json!("trial_ended")),
+                            ],
+                        );
+                        this.open_web("/app/checkout", vec![("source", "trial_ended".into())], cx)
+                    })),
                 ),
         };
         let size = window.viewport_size();
@@ -527,7 +569,7 @@ impl Render for TrialDialogs {
                         .child(
                             div()
                                 .id("trial-dialog")
-                                .a11y_dialog(title.clone())
+                                .a11y_dialog_language(title.clone(), title_locale)
                                 .aria_description(description.clone())
                                 .w(px(320.))
                                 .p_5()

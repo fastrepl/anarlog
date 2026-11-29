@@ -47,6 +47,16 @@ impl Human {
         }
     }
 
+    pub fn localized_display_name(&self, cx: &gpui::App) -> SharedString {
+        if !self.name.is_empty() {
+            self.name.clone()
+        } else if !self.email.is_empty() {
+            self.email.clone()
+        } else {
+            crate::i18n::t_shared("Unnamed", cx)
+        }
+    }
+
     fn emails(&self) -> HashSet<String> {
         std::iter::once(&self.email)
             .chain(&self.additional_emails)
@@ -97,6 +107,15 @@ impl SortOption {
         (Self::Oldest, "Oldest"),
         (Self::Newest, "Newest"),
     ];
+
+    pub fn localized_label(self, cx: &gpui::App) -> &'static str {
+        match self {
+            Self::Alphabetical => "A-Z",
+            Self::ReverseAlphabetical => "Z-A",
+            Self::Oldest => crate::i18n::t("Oldest", cx),
+            Self::Newest => crate::i18n::t("Newest", cx),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -61,9 +61,23 @@ fn parse_format(value: &str) -> Format {
 }
 
 /// Shipping's file name: `<title>_<ISO time with : and . as ->.<ext>`.
+#[cfg(test)]
 pub(super) fn file_name(title: &str, now: chrono::DateTime<chrono::Utc>, format: Format) -> String {
+    file_name_for_locale(title, now, format, crate::i18n::SOURCE_LOCALE)
+}
+
+fn file_name_for_locale(
+    title: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    format: Format,
+    locale: &str,
+) -> String {
     let title = title.trim();
-    let title = if title.is_empty() { "Untitled" } else { title };
+    let title = if title.is_empty() {
+        crate::i18n::t_static(locale, "Untitled")
+    } else {
+        title
+    };
     let safe: String = title
         .chars()
         .map(|c| if "<>:\"/\\|?*".contains(c) { '_' } else { c })
@@ -94,6 +108,7 @@ pub struct ExportModal {
     focus: FocusHandle,
     /// The note's open editors, saved before reading the note so recent typing is exported.
     editors: Vec<WeakEntity<EditorPane>>,
+    _locale: gpui::Subscription,
 }
 
 impl EventEmitter<ExportEvent> for ExportModal {}
@@ -141,6 +156,7 @@ impl ExportModal {
             }
         })
         .detach();
+        let locale = cx.observe_global::<crate::i18n::LocaleState>(|_, cx| cx.notify());
         Self {
             runtime,
             session,
@@ -155,6 +171,7 @@ impl ExportModal {
             failed: false,
             focus,
             editors,
+            _locale: locale,
         }
     }
 
@@ -188,7 +205,12 @@ impl ExportModal {
             transcript: self.transcript,
             summary_id: self.summary_id.as_ref().map(|id| id.0.to_string()),
         };
-        let path = directory.join(file_name(&self.title, chrono::Utc::now(), self.format));
+        let path = directory.join(file_name_for_locale(
+            &self.title,
+            chrono::Utc::now(),
+            self.format,
+            crate::i18n::current_locale(cx),
+        ));
         let submitted = [
             ("export_format", json!(format_key(self.format))),
             ("export_include_memo", json!(self.memo)),
@@ -308,7 +330,7 @@ impl ExportModal {
     fn checkbox(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: crate::i18n::LocalizedText,
         checked: bool,
         toggle: fn(&mut Self),
         colors: Theme,
@@ -316,7 +338,8 @@ impl ExportModal {
     ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
-            .a11y_checkbox(label, checked)
+            .a11y_checkbox(label.text, checked)
+            .a11y_language(label.locale)
             .flex()
             .items_center()
             .gap(px(6.))
@@ -349,7 +372,7 @@ impl ExportModal {
                         }
                     }),
             )
-            .child(label)
+            .child(label.text)
     }
 }
 
@@ -401,14 +424,17 @@ impl Render for ExportModal {
                             .text_base()
                             .line_height(px(24.))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Export"),
+                            .child(crate::i18n::t("Export", cx)),
                     )
                     .child(
                         div()
                             .text_sm()
                             .line_height(px(20.))
                             .text_color(colors.muted_foreground)
-                            .child("Choose a file format and what to include."),
+                            .child(crate::i18n::t(
+                                "Choose a file format and what to include.",
+                                cx,
+                            )),
                     ),
             )
             .child(
@@ -422,13 +448,25 @@ impl Render for ExportModal {
                             .flex_col()
                             .items_center()
                             .gap_2()
-                            .child(section("File format"))
-                            .child(div().id("export-formats").a11y_group(gpui::Role::RadioGroup, "File format").flex().justify_center().gap_4().children(
-                                FORMATS
-                                    .iter()
-                                    .map(|(format, label)| self.radio(*format, label, colors, cx))
-                                    .collect::<Vec<_>>(),
-                            )),
+                            .child(section(crate::i18n::t("File format", cx)))
+                            .child({
+                                let file_format = crate::i18n::t_resolved("File format", cx);
+                                div()
+                                    .id("export-formats")
+                                    .a11y_group(gpui::Role::RadioGroup, file_format.text)
+                                    .a11y_language(file_format.locale)
+                                    .flex()
+                                    .justify_center()
+                                    .gap_4()
+                                    .children(
+                                        FORMATS
+                                            .iter()
+                                            .map(|(format, label)| {
+                                                self.radio(*format, label, colors, cx)
+                                            })
+                                            .collect::<Vec<_>>(),
+                                    )
+                            }),
                     )
                     .child(
                         div()
@@ -436,17 +474,19 @@ impl Render for ExportModal {
                             .flex_col()
                             .items_center()
                             .gap_2()
-                            .child(section("Include"))
-                            .child(
+                            .child(section(crate::i18n::t("Include", cx)))
+                            .child({
+                                let include = crate::i18n::t_resolved("Include", cx);
                                 div()
                                     .id("export-include")
-                                    .a11y_group(gpui::Role::Group, "Include")
+                                    .a11y_group(gpui::Role::Group, include.text)
+                                    .a11y_language(include.locale)
                                     .flex()
                                     .justify_center()
                                     .gap_4()
                                     .child(self.checkbox(
                                         "export-memo",
-                                        "Memo",
+                                        crate::i18n::t_resolved("Memo", cx),
                                         self.memo,
                                         |this| this.memo = !this.memo,
                                         colors,
@@ -454,7 +494,7 @@ impl Render for ExportModal {
                                     ))
                                     .child(self.checkbox(
                                         "export-summary",
-                                        "Summary",
+                                        crate::i18n::t_resolved("Summary", cx),
                                         self.summary,
                                         |this| this.summary = !this.summary,
                                         colors,
@@ -462,94 +502,115 @@ impl Render for ExportModal {
                                     ))
                                     .child(self.checkbox(
                                         "export-transcript",
-                                        "Transcript",
+                                        crate::i18n::t_resolved("Transcript", cx),
                                         self.transcript,
                                         |this| this.transcript = !this.transcript,
                                         colors,
                                         cx,
-                                    )),
-                            ),
+                                    ))
+                            }),
                     ),
             )
             .when(self.failed, |card| {
-                card.child(
+                let error_text = crate::i18n::t_resolved(
+                    "Could not export. Check the export location in Settings and try again.",
+                    cx,
+                );
+                card.child(crate::i18n::locale_scope(
+                    "export-error-locale",
+                    error_text.locale,
                     div()
                         .id("export-error")
-                        .a11y_status(
-                            "Could not export. Check the export location in Settings and try again.",
-                            true,
-                        )
+                        .a11y_status(error_text.text, true)
                         .text_xs()
                         .text_center()
                         .text_color(rgba(0xef4444ff))
-                        .child("Could not export. Check the export location in Settings and try again."),
-                )
+                        .child(error_text.text),
+                ))
             })
-            .child(
-                div()
-                    .id("export-submit")
-                    .a11y_button(if self.pending { "Exporting..." } else { "Export" })
-                    .a11y_disabled(disabled)
-                    .h(px(40.))
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .border_2()
-                    .border_color(colors.primary)
-                    .bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-                    .text_sm()
-                    .font_weight(MEDIUM)
-                    .shadow(vec![BoxShadow {
-                        color: hsla(30. / 360., 0.05, 0.33, 0.4),
-                        offset: point(px(0.), px(4.)),
-                        blur_radius: px(14.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .when_else(
-                        disabled,
-                        |button| button.opacity(0.5).cursor_not_allowed(),
-                        |button| {
-                            button
-                                .cursor_pointer()
-                                .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                                .on_click(cx.listener(|this, _, _, cx| this.export(cx)))
-                        },
-                    )
-                    .child(if self.pending { "Exporting..." } else { "Export" }),
-            );
+            .child({
+                let submit = crate::i18n::t_resolved(
+                    if self.pending {
+                        "Exporting..."
+                    } else {
+                        "Export"
+                    },
+                    cx,
+                );
+                crate::i18n::locale_scope(
+                    "export-submit-locale",
+                    submit.locale,
+                    div()
+                        .id("export-submit")
+                        .a11y_button(submit.text)
+                        .a11y_disabled(disabled)
+                        .h(px(40.))
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_2()
+                        .border_color(colors.primary)
+                        .bg(colors.primary)
+                        .text_color(colors.primary_foreground)
+                        .text_sm()
+                        .font_weight(MEDIUM)
+                        .shadow(vec![BoxShadow {
+                            color: hsla(30. / 360., 0.05, 0.33, 0.4),
+                            offset: point(px(0.), px(4.)),
+                            blur_radius: px(14.),
+                            spread_radius: px(0.),
+                            inset: false,
+                        }])
+                        .when_else(
+                            disabled,
+                            |button| button.opacity(0.5).cursor_not_allowed(),
+                            |button| {
+                                button
+                                    .cursor_pointer()
+                                    .hover(move |style| style.bg(colors.primary.opacity(0.9)))
+                                    .on_click(cx.listener(|this, _, _, cx| this.export(cx)))
+                            },
+                        )
+                        .child(submit.text),
+                )
+            });
+        let export_title = crate::i18n::t_resolved("Export", cx);
+        let export_description = crate::i18n::t("Choose a file format and what to include.", cx);
         gpui::deferred(
-            gpui::anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .id("export-overlay")
-                    .a11y_dialog("Export")
-                    .aria_description("Choose a file format and what to include.")
-                    .track_focus(&self.focus)
-                    .w(window.viewport_size().width)
-                    .h(window.viewport_size().height)
-                    .occlude()
-                    .bg(rgba(0x00000033))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            if !this.pending {
-                                cx.emit(ExportEvent::Close)
+            gpui::anchored()
+                .position(point(px(0.), px(0.)))
+                .child(crate::i18n::locale_scope(
+                    "export-overlay-locale",
+                    export_title.locale,
+                    div()
+                        .id("export-overlay")
+                        .a11y_dialog(export_title.text)
+                        .aria_description(export_description)
+                        .track_focus(&self.focus)
+                        .w(window.viewport_size().width)
+                        .h(window.viewport_size().height)
+                        .occlude()
+                        .bg(rgba(0x00000033))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(|this, _, _, cx| {
+                                if !this.pending {
+                                    cx.emit(ExportEvent::Close)
+                                }
+                            }),
+                        )
+                        .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "escape" && !this.pending {
+                                cx.emit(ExportEvent::Close);
+                                cx.stop_propagation();
                             }
-                        }),
-                    )
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "escape" && !this.pending {
-                            cx.emit(ExportEvent::Close);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(card),
-            ),
+                        }))
+                        .child(card),
+                )),
         )
         .with_priority(2)
     }
@@ -670,5 +731,95 @@ mod tests {
             file_name("  ", now, Format::Pdf),
             "Untitled_2026-11-17T08-51-28-123Z.pdf"
         );
+    }
+
+    #[test]
+    fn export_modal_exposes_localized_controls_and_disabled_state_across_locale_switches() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let modal_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(480.), px(480.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            move |window, cx| {
+                let modal = cx.new(|cx| {
+                    ExportModal::new(
+                        modal_runtime,
+                        SessionId("s".into()),
+                        "Sync".into(),
+                        None,
+                        Vec::new(),
+                        window,
+                        cx,
+                    )
+                });
+                crate::i18n::LocalizedRoot::new(modal, cx)
+            },
+        );
+
+        let assert_controls =
+            |tree: &crate::ui::a11y::test_tree::Tree, locale: &str, expect_disabled: bool| {
+                let export = crate::i18n::t_resolved_for(locale, "Export");
+                let file_format = crate::i18n::t_resolved_for(locale, "File format");
+                let include = crate::i18n::t_resolved_for(locale, "Include");
+                assert_eq!(
+                    tree.find(Role::Dialog, export.text).effective_language(),
+                    Some(export.locale)
+                );
+                assert_eq!(
+                    tree.find(Role::RadioGroup, file_format.text)
+                        .effective_language(),
+                    Some(file_format.locale)
+                );
+                assert_eq!(
+                    tree.find(Role::Group, include.text).effective_language(),
+                    Some(include.locale)
+                );
+                for msgid in ["Memo", "Summary", "Transcript"] {
+                    let item = crate::i18n::t_resolved_for(locale, msgid);
+                    assert_eq!(
+                        tree.find(Role::CheckBox, item.text).effective_language(),
+                        Some(item.locale)
+                    );
+                }
+                let submit = tree.find(Role::Button, export.text);
+                assert_eq!(submit.effective_language(), Some(export.locale));
+                assert_eq!(submit.disabled(), expect_disabled);
+            };
+
+        let en_tree = window.draw_tree();
+        assert_eq!(
+            en_tree.root().items(Role::GenericContainer)[0]
+                .raw()
+                .language(),
+            Some("en")
+        );
+        assert_controls(&en_tree, "en", false);
+
+        window.set_locale("ko");
+        let ko_tree = window.draw_tree();
+        assert_eq!(
+            ko_tree.root().items(Role::GenericContainer)[0]
+                .raw()
+                .language(),
+            Some("ko")
+        );
+        assert_controls(&ko_tree, "ko", false);
+
+        // Unchecking the sole selected section through its AccessKit Click action disables Export
+        // while keeping the button's resolved language through `locale_scope`.
+        let summary = crate::i18n::t_resolved_for("ko", "Summary");
+        window.press(ko_tree.find(Role::CheckBox, summary.text).id);
+        let disabled_tree = window.draw_tree();
+        assert_controls(&disabled_tree, "ko", true);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

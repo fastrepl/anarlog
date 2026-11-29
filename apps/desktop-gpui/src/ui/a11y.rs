@@ -90,6 +90,19 @@ pub trait Accessible: StatefulInteractiveElement {
             .a11y_synthetic_children(|builder| builder.parent_node().set_modal())
     }
 
+    /// A modal dialog named by `label` with its BCP 47 language tag and text direction applied in
+    /// the same synthetic-children hook so neither overwrites the other.
+    fn a11y_dialog_language(self, label: impl Into<SharedString>, locale: &'static str) -> Self {
+        let locale = crate::i18n::resolve_display_locale(locale);
+        self.role(Role::Dialog)
+            .aria_label(label)
+            .a11y_synthetic_children(move |builder| {
+                let node = builder.parent_node();
+                node.set_modal();
+                apply_a11y_language(node, locale);
+            })
+    }
+
     fn a11y_heading(self, label: impl Into<SharedString>, level: usize) -> Self {
         self.role(Role::Heading).aria_label(label).aria_level(level)
     }
@@ -109,6 +122,29 @@ pub trait Accessible: StatefulInteractiveElement {
         self.role(if assertive { Role::Alert } else { Role::Status })
             .aria_label(text)
             .a11y_synthetic_children(move |builder| builder.parent_node().set_live(live))
+    }
+
+    /// A live region with its BCP 47 language tag and text direction applied in the same
+    /// synthetic-children hook so neither overwrites the other.
+    fn a11y_status_language(
+        self,
+        text: impl Into<SharedString>,
+        assertive: bool,
+        locale: &'static str,
+    ) -> Self {
+        let live = if assertive {
+            accesskit::Live::Assertive
+        } else {
+            accesskit::Live::Polite
+        };
+        let locale = crate::i18n::resolve_display_locale(locale);
+        self.role(if assertive { Role::Alert } else { Role::Status })
+            .aria_label(text)
+            .a11y_synthetic_children(move |builder| {
+                let node = builder.parent_node();
+                node.set_live(live);
+                apply_a11y_language(node, locale);
+            })
     }
 
     /// The screen reader's press for a control that acts on mouse down: GPUI only wires
@@ -131,7 +167,8 @@ pub trait Accessible: StatefulInteractiveElement {
     }
 
     /// GPUI's element API has no disabled state, so it is set on the element's own node.
-    /// This takes the element's synthetic-children slot; don't combine it with another.
+    /// This takes the element's synthetic-children slot; use `a11y_disabled_language` when pairing
+    /// with a language override.
     fn a11y_disabled(self, disabled: bool) -> Self {
         if disabled {
             self.a11y_synthetic_children(|builder| builder.parent_node().set_disabled())
@@ -140,21 +177,38 @@ pub trait Accessible: StatefulInteractiveElement {
         }
     }
 
-    /// Sets the AccessKit BCP 47 language and text direction on this element's own node.
-    /// This takes the element's synthetic-children slot; don't combine it with another.
-    fn a11y_language(self, locale: &'static str) -> Self {
+    /// Sets both disabled state and AccessKit BCP 47 language/text direction in a single
+    /// synthetic-children hook so neither overwrites the other.
+    fn a11y_disabled_language(self, disabled: bool, locale: &'static str) -> Self {
         let locale = crate::i18n::resolve_display_locale(locale);
-        let direction = if crate::i18n::is_rtl(locale) {
-            accesskit::TextDirection::RightToLeft
-        } else {
-            accesskit::TextDirection::LeftToRight
-        };
         self.a11y_synthetic_children(move |builder| {
             let node = builder.parent_node();
-            node.set_language(locale);
-            node.set_text_direction(direction);
+            if disabled {
+                node.set_disabled();
+            }
+            apply_a11y_language(node, locale);
         })
     }
+
+    /// Sets the AccessKit BCP 47 language and text direction on this element's own node.
+    /// This takes the element's synthetic-children slot; use `a11y_disabled_language`,
+    /// `a11y_dialog_language`, or `a11y_status_language` when pairing with those hooks.
+    fn a11y_language(self, locale: &'static str) -> Self {
+        let locale = crate::i18n::resolve_display_locale(locale);
+        self.a11y_synthetic_children(move |builder| {
+            apply_a11y_language(builder.parent_node(), locale);
+        })
+    }
+}
+
+fn apply_a11y_language(node: &mut accesskit::Node, locale: &'static str) {
+    let direction = if crate::i18n::is_rtl(locale) {
+        accesskit::TextDirection::RightToLeft
+    } else {
+        accesskit::TextDirection::LeftToRight
+    };
+    node.set_language(locale);
+    node.set_text_direction(direction);
 }
 
 impl<E: StatefulInteractiveElement> Accessible for E {}
@@ -342,5 +396,115 @@ pub fn text_runs(
     }
     for (id, run, _, _) in runs {
         builder.push_child(id, run);
+    }
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tests/a11y/platform.rs"]
+pub(crate) mod test_platform;
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tests/a11y/tree.rs"]
+pub(crate) mod test_tree;
+
+#[cfg(test)]
+pub(crate) struct TestA11yWindow<V: 'static> {
+    pub platform: std::rc::Rc<test_platform::A11yPlatform>,
+    pub app: gpui::ApplicationHandle,
+    pub window: gpui::WindowHandle<V>,
+}
+
+#[cfg(test)]
+impl<V: gpui::Render + 'static> TestA11yWindow<V> {
+    pub fn open(
+        size: gpui::Size<gpui::Pixels>,
+        setup: impl FnOnce(&mut gpui::App),
+        build: impl FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V + 'static,
+    ) -> Self {
+        use gpui::AppContext as _;
+
+        let platform = test_platform::A11yPlatform::new();
+        platform.dispatcher.allow_parking();
+        let app = gpui::Application::with_platform(platform.clone())
+            .with_assets(crate::workspace::assets::Assets)
+            .run_embedded(|_| {});
+        app.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            setup(cx);
+        });
+        let window = app.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                        gpui::point(gpui::px(0.), gpui::px(0.)),
+                        size,
+                    ))),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| build(window, cx)),
+            )
+            .unwrap()
+        });
+        Self {
+            platform,
+            app,
+            window,
+        }
+    }
+
+    pub fn draw_tree(&self) -> test_tree::Tree {
+        use gpui::AppContext as _;
+
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        for _ in 0..2 {
+            self.app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap()
+            });
+            self.platform.dispatcher.run_until_parked();
+        }
+        let state = self.platform.window(handle);
+        let state = state.borrow();
+        test_tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    }
+
+    pub fn update_view<R>(
+        &self,
+        update: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) -> R,
+    ) -> R {
+        let result = self.app.update(|cx| {
+            self.window
+                .update(cx, |view, window, cx| update(view, window, cx))
+                .unwrap()
+        });
+        self.platform.dispatcher.run_until_parked();
+        result
+    }
+
+    pub fn set_locale(&self, locale: &str) {
+        self.app.update(|cx| {
+            cx.set_global(crate::i18n::LocaleState::new(locale));
+            cx.refresh_windows();
+        });
+        self.platform.dispatcher.run_until_parked();
+    }
+
+    pub fn press(&self, node: accesskit::NodeId) {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        let state = self.platform.window(handle);
+        let state = state.borrow();
+        let callbacks = state.callbacks.as_ref().unwrap();
+        (callbacks.action)(accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: node,
+            data: None,
+        });
+        drop(state);
+        self.platform.dispatcher.run_until_parked();
     }
 }

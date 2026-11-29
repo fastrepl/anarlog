@@ -121,11 +121,12 @@ fn date(seconds: i64) -> String {
         .unwrap_or_default()
 }
 
-fn days_left(days: i64) -> String {
+fn days_left(days: i64, cx: &gpui::App) -> String {
     if days == 1 {
-        "1 day left".into()
+        crate::i18n::t("1 day left", cx).into()
     } else {
-        format!("{days} days left")
+        let count = days.to_string();
+        crate::i18n::tf("{remaining} days left", &[("remaining", &count)], cx)
     }
 }
 
@@ -136,20 +137,21 @@ fn text_sm(colors: &Theme, muted: bool) -> Div {
         .when(muted, |view| view.text_color(colors.muted_foreground))
 }
 
-fn heading(text: &'static str) -> Stateful<Div> {
+fn heading(text: crate::i18n::LocalizedText) -> Stateful<Div> {
     div()
-        .id(text)
-        .a11y_heading(text, 3)
+        .id(text.text)
+        .a11y_heading(text.text, 3)
+        .a11y_language(text.locale)
         .text_sm()
         .line_height(px(20.))
         .font_weight(crate::ui::theme::MEDIUM)
-        .child(text)
+        .child(text.text)
 }
 
 /// `rounded-pill px-3 py-1.5 text-xs` (or the `px-2 py-0.5 text-[10px]` chip).
 fn pill(
     id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
+    label: crate::i18n::LocalizedText,
     primary: bool,
     chip: bool,
     colors: &Theme,
@@ -184,16 +186,16 @@ fn pill(
                 .text_color(colors.muted_foreground)
                 .hover(move |style| style.text_color(foreground))
         })
-        .map(|view| {
-            let label = label.into();
-            view.a11y_button(label.clone()).child(label)
-        })
+        .a11y_button(label.text)
+        .a11y_language(label.locale)
+        .child(label.text)
 }
 
-fn status_chip(label: &'static str, emphasis: bool, colors: &Theme) -> Stateful<Div> {
+fn status_chip(label: crate::i18n::LocalizedText, emphasis: bool, colors: &Theme) -> Stateful<Div> {
     div()
-        .id(label)
-        .a11y_text(label)
+        .id(label.text)
+        .a11y_text(label.text)
+        .a11y_language(label.locale)
         .px_2()
         .py(px(2.))
         .text_size(px(10.))
@@ -206,13 +208,13 @@ fn status_chip(label: &'static str, emphasis: bool, colors: &Theme) -> Stateful<
         .when(!emphasis, |view| {
             view.bg(colors.muted).text_color(colors.muted_foreground)
         })
-        .child(label)
+        .child(label.text)
 }
 
 /// `Button` with the destructive variant (`h-9 px-4`).
 fn destructive_button(
     id: &'static str,
-    label: &'static str,
+    label: crate::i18n::LocalizedText,
     enabled: bool,
     colors: &Theme,
 ) -> Stateful<Div> {
@@ -230,9 +232,9 @@ fn destructive_button(
         .shadow_xs()
         .text_sm()
         .font_weight(crate::ui::theme::MEDIUM)
-        .a11y_button(label)
-        .a11y_disabled(!enabled)
-        .child(label)
+        .a11y_button(label.text)
+        .a11y_disabled_language(!enabled, label.locale)
+        .child(label.text)
         .when(!enabled, |view| view.opacity(0.5))
         .when(enabled, |view| {
             view.cursor_pointer().hover(move |style| style.bg(hover))
@@ -243,13 +245,14 @@ fn destructive_button(
 fn small_outline(
     id: &'static str,
     icon: Option<&'static str>,
-    label: &'static str,
+    label: crate::i18n::LocalizedText,
     colors: &Theme,
 ) -> Stateful<Div> {
     let hover = colors.accent;
     div()
         .id(id)
-        .a11y_button(label)
+        .a11y_button(label.text)
+        .a11y_language(label.locale)
         .h(px(28.))
         .px_2()
         .flex()
@@ -267,12 +270,12 @@ fn small_outline(
         .when_some(icon, |view, icon| {
             view.child(controls::icon(icon, 14., colors.foreground))
         })
-        .child(label)
+        .child(label.text)
 }
 
 /// `Container` from `account.tsx`: title and description with the action on the right.
 fn container(
-    title: &'static str,
+    title: crate::i18n::LocalizedText,
     description: Option<AnyElement>,
     action: Option<AnyElement>,
 ) -> Div {
@@ -297,27 +300,32 @@ fn container(
         })
 }
 
-fn page(title: &'static str) -> Div {
+fn page(title: crate::i18n::LocalizedText) -> Div {
     div()
         .flex()
         .flex_col()
         .gap_8()
-        .child(controls::page_title(title))
+        .child(controls::page_title(title.text).a11y_language(title.locale))
 }
 
-fn section(title: &'static str, description: Option<&'static str>, colors: &Theme) -> Div {
+fn section(
+    title: crate::i18n::LocalizedText,
+    description: Option<crate::i18n::LocalizedText>,
+    colors: &Theme,
+) -> Div {
     div()
         .mb_2()
         .flex()
         .flex_col()
         .gap_1()
-        .child(controls::section_title(title))
+        .child(controls::section_title(title.text).a11y_language(title.locale))
         .when_some(description, |view, description| {
             view.child(
                 text_sm(colors, true)
-                    .id(description)
-                    .a11y_text(description)
-                    .child(description),
+                    .id(description.text)
+                    .a11y_text(description.text)
+                    .a11y_language(description.locale)
+                    .child(description.text),
             )
         })
 }
@@ -437,7 +445,7 @@ impl ProductPane {
                         }
                         this.account_ui.signing_out = false;
                         this.account_ui.error = Some(if action == Action::SignOut {
-                            "Anarlog couldn't sign you out. Try again.".into()
+                            crate::i18n::t("Anarlog couldn't sign you out. Try again.", cx).into()
                         } else {
                             error.to_string()
                         });
@@ -518,13 +526,17 @@ impl ProductPane {
         Some(match self.active.id {
             "account" => self.account(&account, colors, cx),
             "billing" => self.billing(&account, colors, cx),
-            "team" if !signed_in => page("Teams").child(
-                text_sm(colors, true).child("Sign in to create a shared workspace for your team."),
-            ),
-            "sync" if !signed_in => page("Sync").child(self.sync_signed_out(colors, cx)),
-            "sync" if !pro => page("Sync").child(plan_gate(
+            "team" if !signed_in => {
+                page(crate::i18n::t_resolved("Teams", cx)).child(text_sm(colors, true).child(
+                    crate::i18n::t("Sign in to create a shared workspace for your team.", cx),
+                ))
+            }
+            "sync" if !signed_in => {
+                page(crate::i18n::t_resolved("Sync", cx)).child(self.sync_signed_out(colors, cx))
+            }
+            "sync" if !pro => page(crate::i18n::t_resolved("Sync", cx)).child(plan_gate(
                 false,
-                sync_preview(colors),
+                sync_preview(colors, cx),
                 cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
             )),
             "referrals" => self.referrals(&account, colors, cx),
@@ -574,23 +586,33 @@ impl ProductPane {
         let error = self.error_notice(colors);
         let Some(user) = account.user.clone() else {
             if self.account_ui.signing_in {
-                return page("Account")
+                let reopen = crate::i18n::t_resolved("Reopen sign-in page", cx);
+                return page(crate::i18n::t_resolved("Account", cx))
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .child(container(
-                                "Finish sign-in",
+                                crate::i18n::t_resolved("Finish sign-in", cx),
                                 None,
                                 Some(
-                                    controls::outline_button(
-                                        "reopen-sign-in",
-                                        "Reopen sign-in page",
-                                        !self.account_ui.busy,
-                                        colors,
-                                        Some(Box::new(cx.listener(|this, _, _, cx| {
-                                            this.account_action(Surface::Account, Action::SignIn, vec![], cx)
-                                        }))),
+                                    crate::i18n::locale_scope(
+                                        "locale:reopen-sign-in",
+                                        reopen.locale,
+                                        controls::outline_button(
+                                            "reopen-sign-in",
+                                            reopen.text,
+                                            !self.account_ui.busy,
+                                            colors,
+                                            Some(Box::new(cx.listener(|this, _, _, cx| {
+                                                this.account_action(
+                                                    Surface::Account,
+                                                    Action::SignIn,
+                                                    vec![],
+                                                    cx,
+                                                )
+                                            }))),
+                                        ),
                                     )
                                     .into_any_element(),
                                 ),
@@ -601,13 +623,17 @@ impl ProductPane {
                                     .text_xs()
                                     .line_height(px(16.))
                                     .text_color(colors.muted_foreground)
-                                    .child("If Anarlog stays closed, paste the link in the sign-in window."),
+                                    .child(crate::i18n::t(
+                                        "If Anarlog stays closed, paste the link in the sign-in window.",
+                                        cx,
+                                    )),
                             ),
                     )
                     .children(error);
             }
             let hover = colors.primary.opacity(0.9);
-            return page("Account")
+            let get_started = crate::i18n::t_resolved("Get started", cx);
+            return page(crate::i18n::t_resolved("Account", cx))
                 .child(
                     div()
                         .pb_4()
@@ -621,15 +647,17 @@ impl ProductPane {
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .child(heading("Sign in to Anarlog"))
-                                .child(text_sm(colors, true).child(
+                                .child(heading(crate::i18n::t_resolved("Sign in to Anarlog", cx)))
+                                .child(text_sm(colors, true).child(crate::i18n::t(
                                     "Sign in for cloud transcription, AI models, and sharing.",
-                                )),
+                                    cx,
+                                ))),
                         )
                         .child(
                             div()
                                 .id("account-get-started")
-                                .a11y_button("Get started")
+                                .a11y_button(get_started.text)
+                                .a11y_language(get_started.locale)
                                 .h(px(40.))
                                 .px_6()
                                 .flex()
@@ -659,7 +687,7 @@ impl ProductPane {
                                         cx,
                                     )
                                 }))
-                                .child("Get started"),
+                                .child(get_started.text),
                         )
                         .children(error),
                 )
@@ -668,41 +696,52 @@ impl ProductPane {
         let email_hover = colors.foreground;
         let user_id = user.id.clone();
         let busy = self.account_ui.busy;
-        page("Account")
+        let manage_methods = crate::i18n::t_resolved("Manage sign-in methods", cx);
+        let sign_out_label = crate::i18n::t_resolved(
+            if self.account_ui.signing_out {
+                "Signing out..."
+            } else {
+                "Sign out"
+            },
+            cx,
+        );
+        page(crate::i18n::t_resolved("Account", cx))
             .child(container(
-                "Your Account",
+                crate::i18n::t_resolved("Your Account", cx),
                 Some(match user.email.clone() {
-                    Some(email) => div()
-                        .id("account-email")
-                        .a11y_button(format!("{email}, Edit"))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_sm()
-                        .line_height(px(20.))
-                        .text_color(colors.muted_foreground)
-                        .cursor_pointer()
-                        .hover(move |style| style.text_color(email_hover))
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.open_web("/app/account", vec![], None, cx)
-                        }))
-                        .child(email.to_string())
-                        .child(controls::icon(
-                            "product/PencilEdit01Icon.svg",
-                            12.,
-                            colors.muted_foreground,
-                        ))
+                    Some(email) => {
+                        let edit = crate::i18n::t_resolved("Edit", cx);
+                        div()
+                            .id("account-email")
+                            .a11y_button(format!("{email}, {}", edit.text))
+                            .a11y_language(edit.locale)
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_sm()
+                            .line_height(px(20.))
+                            .text_color(colors.muted_foreground)
+                            .cursor_pointer()
+                            .hover(move |style| style.text_color(email_hover))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_web("/app/account", vec![], None, cx)
+                            }))
+                            .child(email.to_string())
+                            .child(controls::icon(
+                                "product/PencilEdit01Icon.svg",
+                                12.,
+                                colors.muted_foreground,
+                            ))
+                            .into_any_element()
+                    }
+                    None => text_sm(colors, true)
+                        .child(crate::i18n::t("Signed in", cx))
                         .into_any_element(),
-                    None => text_sm(colors, true).child("Signed in").into_any_element(),
                 }),
                 Some(
                     destructive_button(
                         "account-sign-out",
-                        if self.account_ui.signing_out {
-                            "Signing out..."
-                        } else {
-                            "Sign out"
-                        },
+                        sign_out_label,
                         !self.account_ui.signing_out,
                         colors,
                     )
@@ -714,26 +753,30 @@ impl ProductPane {
                 ),
             ))
             .child(container(
-                "Connected accounts",
+                crate::i18n::t_resolved("Connected accounts", cx),
                 None,
                 Some(
-                    controls::outline_button(
-                        "account-connected",
-                        "Manage sign-in methods",
-                        !busy,
-                        colors,
-                        Some(Box::new(cx.listener(move |this, _, _, cx| {
-                            this.open_web(
-                                "/app/account",
-                                vec![
-                                    ("flow", "web".into()),
-                                    ("section", "connected-accounts".into()),
-                                    ("account_user_id", user_id.to_string()),
-                                ],
-                                Some("connected-accounts"),
-                                cx,
-                            )
-                        }))),
+                    crate::i18n::locale_scope(
+                        "locale:account-connected",
+                        manage_methods.locale,
+                        controls::outline_button(
+                            "account-connected",
+                            manage_methods.text,
+                            !busy,
+                            colors,
+                            Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                this.open_web(
+                                    "/app/account",
+                                    vec![
+                                        ("flow", "web".into()),
+                                        ("section", "connected-accounts".into()),
+                                        ("account_user_id", user_id.to_string()),
+                                    ],
+                                    Some("connected-accounts"),
+                                    cx,
+                                )
+                            }))),
+                        ),
                     )
                     .into_any_element(),
                 ),
@@ -750,6 +793,20 @@ impl ProductPane {
         let pending = self.account_ui.signing_out;
         let cancel_hover = colors.background.opacity(0.8);
         let confirm_hover = colors.destructive.opacity(0.9);
+        let title = crate::i18n::t_resolved("Sign out of Anarlog?", cx);
+        let description = crate::i18n::t(
+            "You'll need to sign in again to use cloud sync and account features.",
+            cx,
+        );
+        let cancel_label = crate::i18n::t_resolved("Cancel", cx);
+        let confirm_label = crate::i18n::t_resolved(
+            if pending {
+                "Signing out..."
+            } else {
+                "Sign out"
+            },
+            cx,
+        );
         Some(
             div()
                 .absolute()
@@ -762,10 +819,8 @@ impl ProductPane {
                 .child(
                     div()
                         .id("sign-out-dialog")
-                        .a11y_dialog("Sign out of Anarlog?")
-                        .aria_description(
-                            "You'll need to sign in again to use cloud sync and account features.",
-                        )
+                        .a11y_dialog_language(title.text, title.locale)
+                        .aria_description(description)
                         .w(px(320.))
                         .p_5()
                         .flex()
@@ -783,8 +838,13 @@ impl ProductPane {
                                 .gap_2()
                                 .text_center()
                                 .text_size(px(13.))
-                                .child(div().line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).child("Sign out of Anarlog?"))
-                                .child(div().line_height(px(17.7)).child("You'll need to sign in again to use cloud sync and account features.")),
+                                .child(
+                                    div()
+                                        .line_height(px(20.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(title.text),
+                                )
+                                .child(div().line_height(px(17.7)).child(description)),
                         )
                         .child(
                             div()
@@ -794,7 +854,8 @@ impl ProductPane {
                                 .child(
                                     div()
                                         .id("sign-out-cancel")
-                                        .a11y_button("Cancel")
+                                        .a11y_button(cancel_label.text)
+                                        .a11y_language(cancel_label.locale)
                                         .h(px(32.))
                                         .flex()
                                         .items_center()
@@ -814,12 +875,13 @@ impl ProductPane {
                                                     cx.notify();
                                                 }))
                                         })
-                                        .child("Cancel"),
+                                        .child(cancel_label.text),
                                 )
                                 .child(
                                     div()
                                         .id("sign-out-confirm")
-                                        .a11y_button(if pending { "Signing out..." } else { "Sign out" })
+                                        .a11y_button(confirm_label.text)
+                                        .a11y_language(confirm_label.locale)
                                         .h(px(32.))
                                         .flex()
                                         .items_center()
@@ -835,10 +897,15 @@ impl ProductPane {
                                                 .hover(move |style| style.bg(confirm_hover))
                                                 .on_click(cx.listener(|this, _, _, cx| {
                                                     this.account_ui.signing_out = true;
-                                                    this.account_action(Surface::Account, Action::SignOut, vec![], cx);
+                                                    this.account_action(
+                                                        Surface::Account,
+                                                        Action::SignOut,
+                                                        vec![],
+                                                        cx,
+                                                    );
                                                 }))
                                         })
-                                        .child(if pending { "Signing out..." } else { "Sign out" }),
+                                        .child(confirm_label.text),
                                 ),
                         ),
                 ),
@@ -848,12 +915,15 @@ impl ProductPane {
     fn billing(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         if !account.signed_in() {
             let primary = colors.primary;
-            return page("Billing")
+            let sign_in = crate::i18n::t_resolved("Sign in to Anarlog", cx);
+            let plans_title = crate::i18n::t_resolved("Plans", cx);
+            return page(crate::i18n::t_resolved("Billing", cx))
                 .child(
                     div().flex().child(
                         div()
                             .id("billing-sign-in")
-                            .a11y_button("Sign in to Anarlog")
+                            .a11y_button(sign_in.text)
+                            .a11y_language(sign_in.locale)
                             .text_sm()
                             .line_height(px(20.))
                             .font_weight(crate::ui::theme::MEDIUM)
@@ -862,7 +932,7 @@ impl ProductPane {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.select_page(super::navigation::page("account"), cx)
                             }))
-                            .child("Sign in to Anarlog"),
+                            .child(sign_in.text),
                     ),
                 )
                 .child(
@@ -873,11 +943,14 @@ impl ProductPane {
                                 .flex()
                                 .flex_col()
                                 .gap_1()
-                                .child(controls::section_title("Plans"))
                                 .child(
-                                    text_sm(colors, true)
-                                        .child("Compare Free, Pro, Team, and Enterprise."),
-                                ),
+                                    controls::section_title(plans_title.text)
+                                        .a11y_language(plans_title.locale),
+                                )
+                                .child(text_sm(colors, true).child(crate::i18n::t(
+                                    "Compare Free, Pro, Team, and Enterprise.",
+                                    cx,
+                                ))),
                         )
                         .child(self.plan_tiers(account, Some(Tier::Free), false, colors, cx)),
                 );
@@ -888,14 +961,18 @@ impl ProductPane {
         let workspace_plan = account.workspace_tier().is_some();
         let trialing = !workspace_plan && billing.is_trialing;
         let paused = !workspace_plan && billing.is_paused;
-        page("Billing")
+        page(crate::i18n::t_resolved("Billing", cx))
             .child(self.plan_card(account, colors, cx))
-            .when_some(self.plan_limits(account, colors), |view, limits| {
+            .when_some(self.plan_limits(account, colors, cx), |view, limits| {
                 view.child(limits)
             })
             .child(
                 div()
-                    .child(section("Compare plans", None, colors))
+                    .child(section(
+                        crate::i18n::t_resolved("Compare plans", cx),
+                        None,
+                        colors,
+                    ))
                     .when(tier == Some(Tier::Free) && !paused, |view| {
                         view.child(self.period_toggle(colors, cx))
                     })
@@ -914,14 +991,21 @@ impl ProductPane {
         let paid = workspace_plan || billing.is_paid;
         let busy = self.account_ui.busy;
         let label = match tier {
-            Some(Tier::Pro) => "Pro",
+            Some(Tier::Pro) => crate::i18n::t("Pro", cx),
             Some(Tier::Enterprise) => "Enterprise",
-            _ => "Free",
+            _ => crate::i18n::t("Free", cx),
         };
         let pro = tier == Some(Tier::Pro);
         let needs_payment = pro && trialing && !billing.has_payment_method;
         let price = match tier {
-            Some(Tier::Pro) if trialing => Some(format!("${PRO_MONTHLY} /month after trial")),
+            Some(Tier::Pro) if trialing => {
+                let monthly = PRO_MONTHLY.to_string();
+                Some(crate::i18n::tf(
+                    "${0} /month after trial",
+                    &[("0", &monthly)],
+                    cx,
+                ))
+            }
             Some(Tier::Pro) if paid => None,
             Some(tier) => PLAN_TIERS
                 .iter()
@@ -932,37 +1016,58 @@ impl ProductPane {
         let status: Option<AnyElement> = match tier {
             None => None,
             Some(Tier::Pro) if trialing => {
-                let mut text = "Pro trial".to_owned();
+                let mut text = crate::i18n::t("Pro trial", cx).to_owned();
                 if let Some(days) = billing.trial_days_remaining {
-                    text.push_str(&format!(" - {}", days_left(days)));
+                    text.push_str(&format!(" - {}", days_left(days, cx)));
                 }
                 if let Some(end) = billing.trial_end {
-                    text.push_str(&format!(" · ends {}", date(end)));
+                    let formatted = date(end);
+                    let ends = crate::i18n::tf(
+                        "ends {formattedTrialEnd}",
+                        &[("formattedTrialEnd", &formatted)],
+                        cx,
+                    );
+                    text.push_str(&format!(" · {ends}"));
                 }
                 Some(div().child(text).into_any_element())
             }
-            _ if paused => Some(div().child("Your Pro trial has ended").into_any_element()),
+            _ if paused => Some(
+                div()
+                    .child(crate::i18n::t("Your Pro trial has ended", cx))
+                    .into_any_element(),
+            ),
             _ => {
                 let renewal = (!workspace_plan && paid)
                     .then_some(billing.current_period_end)
                     .flatten()
                     .map(|end| {
+                        let formatted = date(end);
+                        let key = if billing.cancel_at_period_end {
+                            "ends {formattedPeriodEnd}"
+                        } else {
+                            "renews {formattedPeriodEnd}"
+                        };
                         format!(
-                            " · {} {}",
-                            if billing.cancel_at_period_end {
-                                "ends"
-                            } else {
-                                "renews"
-                            },
-                            date(end)
+                            " · {}",
+                            crate::i18n::tf(key, &[("formattedPeriodEnd", &formatted)], cx)
                         )
                     });
+                let plan_line = crate::i18n::tf(
+                    "You're on the <0>{planLabel}</0> plan",
+                    &[("planLabel", label)],
+                    cx,
+                );
+                let segments = crate::i18n::rich_segments(&plan_line);
                 Some(
                     div()
                         .flex()
-                        .child("You're on the\u{a0}")
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
-                        .child("\u{a0}plan")
+                        .flex_wrap()
+                        .children(segments.into_iter().map(|segment| match segment {
+                            crate::i18n::RichSegment::Text(text) => div().child(text),
+                            crate::i18n::RichSegment::Tagged { text, .. } => {
+                                div().font_weight(FontWeight::SEMIBOLD).child(text)
+                            }
+                        }))
                         .when_some(renewal, |view, renewal| view.child(renewal))
                         .into_any_element(),
                 )
@@ -976,7 +1081,7 @@ impl ProductPane {
                 .into_any_element(),
             Some(_) if needs_payment => pill(
                 "billing-add-payment",
-                "Add payment method",
+                crate::i18n::t_resolved("Add payment method", cx),
                 true,
                 false,
                 colors,
@@ -1000,38 +1105,49 @@ impl ProductPane {
             })
             .when(busy, |view| view.opacity(0.5))
             .into_any_element(),
-            Some(_) if paused => pill("billing-resume", "Resume", true, false, colors)
-                .on_click(
-                    cx.listener(|this, _, _, cx| this.open_web("/app/portal", vec![], None, cx)),
-                )
-                .when(busy, |view| view.opacity(0.5))
-                .into_any_element(),
-            Some(_) if workspace_plan => {
-                pill("billing-open-teams", "Open Teams", false, false, colors)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.select_page(super::navigation::page("team"), cx)
-                    }))
-                    .into_any_element()
-            }
-            Some(Tier::Pro) if paid => {
-                pill("billing-manage", "Manage billing", false, false, colors)
-                    .on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.open_web("/app/portal", vec![], None, cx)
-                        }),
-                    )
-                    .when(busy, |view| view.opacity(0.5))
-                    .into_any_element()
-            }
+            Some(_) if paused => pill(
+                "billing-resume",
+                crate::i18n::t_resolved("Resume", cx),
+                true,
+                false,
+                colors,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_web("/app/portal", vec![], None, cx)))
+            .when(busy, |view| view.opacity(0.5))
+            .into_any_element(),
+            Some(_) if workspace_plan => pill(
+                "billing-open-teams",
+                crate::i18n::t_resolved("Open Teams", cx),
+                false,
+                false,
+                colors,
+            )
+            .on_click(
+                cx.listener(|this, _, _, cx| this.select_page(super::navigation::page("team"), cx)),
+            )
+            .into_any_element(),
+            Some(Tier::Pro) if paid => pill(
+                "billing-manage",
+                crate::i18n::t_resolved("Manage billing", cx),
+                false,
+                false,
+                colors,
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.open_web("/app/portal", vec![], None, cx)))
+            .when(busy, |view| view.opacity(0.5))
+            .into_any_element(),
             Some(Tier::Free) => {
                 match account::tier_action(Tier::Pro, Tier::Free, account.can_start_trial(now)) {
                     Some(action) => pill(
                         "billing-upgrade",
-                        if action == TierAction::StartTrial {
-                            "Start free trial"
-                        } else {
-                            "Get Pro"
-                        },
+                        crate::i18n::t_resolved(
+                            if action == TierAction::StartTrial {
+                                "Start free trial"
+                            } else {
+                                "Get Pro"
+                            },
+                            cx,
+                        ),
                         true,
                         false,
                         colors,
@@ -1048,8 +1164,11 @@ impl ProductPane {
         };
         div()
             .child(section(
-                "Your plan",
-                Some("Manage or cancel your subscription in the billing portal."),
+                crate::i18n::t_resolved("Your plan", cx),
+                Some(crate::i18n::t_resolved(
+                    "Manage or cancel your subscription in the billing portal.",
+                    cx,
+                )),
                 colors,
             ))
             .child(
@@ -1117,10 +1236,10 @@ impl ProductPane {
             )
     }
 
-    fn plan_limits(&self, account: &Account, colors: &Theme) -> Option<Div> {
+    fn plan_limits(&self, account: &Account, colors: &Theme, cx: &gpui::App) -> Option<Div> {
         let now = account::now();
         let billing = account.billing(now);
-        let row = |label: &'static str,
+        let row = |label: crate::i18n::LocalizedText,
                    sublabel: Option<String>,
                    metric: String,
                    fraction: Option<f32>| {
@@ -1175,9 +1294,12 @@ impl ProductPane {
             && let Some(days) = billing.trial_days_remaining
         {
             rows.push(row(
-                "Pro trial",
-                billing.trial_end.map(|end| format!("Ends {}", date(end))),
-                days_left(days.max(0)),
+                crate::i18n::t_resolved("Pro trial", cx),
+                billing.trial_end.map(|end| {
+                    let formatted = date(end);
+                    crate::i18n::tf("Ends {0}", &[("0", &formatted)], cx)
+                }),
+                days_left(days.max(0), cx),
                 None,
             ));
         }
@@ -1185,12 +1307,16 @@ impl ProductPane {
             if workspace.tier == WorkspaceTier::Free {
                 continue;
             }
+            let used = workspace.used_seats.to_string();
             rows.push(row(
-                "Team seats",
+                crate::i18n::t_resolved("Team seats", cx),
                 Some(workspace.name.to_string()),
                 match workspace.seat_limit {
-                    Some(limit) => format!("{} of {limit} used", workspace.used_seats),
-                    None => format!("{} in use", workspace.used_seats),
+                    Some(limit) => {
+                        let limit_str = limit.to_string();
+                        crate::i18n::tf("{0} of {1} used", &[("0", &used), ("1", &limit_str)], cx)
+                    }
+                    None => crate::i18n::tf("{0} in use", &[("0", &used)], cx),
                 },
                 workspace
                     .seat_limit
@@ -1205,8 +1331,11 @@ impl ProductPane {
         Some(
             div()
                 .child(section(
-                    "Plan limits",
-                    Some("Shared across cloud sync and your workspaces."),
+                    crate::i18n::t_resolved("Plan limits", cx),
+                    Some(crate::i18n::t_resolved(
+                        "Shared across cloud sync and your workspaces.",
+                        cx,
+                    )),
                     colors,
                 ))
                 .child(
@@ -1223,10 +1352,26 @@ impl ProductPane {
     }
 
     fn period_toggle(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
-        let savings = PRO_MONTHLY * 12 - PRO_YEARLY;
+        let savings = (PRO_MONTHLY * 12 - PRO_YEARLY).to_string();
+        let monthly = PRO_MONTHLY.to_string();
+        let yearly = PRO_YEARLY.to_string();
         let options = [
-            (false, format!("Monthly · ${PRO_MONTHLY}/mo")),
-            (true, format!("Yearly · ${PRO_YEARLY}/yr (save ${savings})")),
+            (
+                false,
+                crate::i18n::tf(
+                    "Monthly · ${monthlyPrice}/mo",
+                    &[("monthlyPrice", &monthly)],
+                    cx,
+                ),
+            ),
+            (
+                true,
+                crate::i18n::tf(
+                    "Yearly · ${yearlyPrice}/yr (save ${yearlySavings})",
+                    &[("yearlyPrice", &yearly), ("yearlySavings", &savings)],
+                    cx,
+                ),
+            ),
         ];
         let foreground = colors.foreground;
         div().flex().child(
@@ -1356,35 +1501,50 @@ impl ProductPane {
                     None
                 } else if tier.id == Tier::Enterprise {
                     Some(
-                        pill("tier-enterprise", "Talk to sales", false, true, colors)
-                            .on_click(|_, _, cx| cx.open_url("https://anarlog.so/enterprise/"))
-                            .into_any_element(),
+                        pill(
+                            "tier-enterprise",
+                            crate::i18n::t_resolved("Talk to sales", cx),
+                            false,
+                            true,
+                            colors,
+                        )
+                        .on_click(|_, _, cx| cx.open_url("https://anarlog.so/enterprise/"))
+                        .into_any_element(),
                     )
                 } else {
                     match action {
                         None => None,
                         Some(TierAction::Current) => needs_payment.then(|| {
-                            pill("tier-add-payment", "Add payment method", true, true, colors)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.open_web(
-                                        "/app/portal",
-                                        vec![("intent", "payment_method_update".into())],
-                                        None,
-                                        cx,
-                                    )
-                                }))
-                                .into_any_element()
+                            pill(
+                                "tier-add-payment",
+                                crate::i18n::t_resolved("Add payment method", cx),
+                                true,
+                                true,
+                                colors,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.open_web(
+                                    "/app/portal",
+                                    vec![("intent", "payment_method_update".into())],
+                                    None,
+                                    cx,
+                                )
+                            }))
+                            .into_any_element()
                         }),
                         Some(action) => Some(
                             pill(
                                 SharedString::from(format!("tier-action-{}", tier.name)),
-                                if paused {
-                                    "Resume"
-                                } else if action == TierAction::StartTrial {
-                                    "Start free trial"
-                                } else {
-                                    "Get Pro"
-                                },
+                                crate::i18n::t_resolved(
+                                    if paused {
+                                        "Resume"
+                                    } else if action == TierAction::StartTrial {
+                                        "Start free trial"
+                                    } else {
+                                        "Get Pro"
+                                    },
+                                    cx,
+                                ),
                                 true,
                                 true,
                                 colors,
@@ -1401,7 +1561,10 @@ impl ProductPane {
                         .text_xs()
                         .line_height(px(16.))
                         .text_color(colors.muted_foreground)
-                        .child("On-device transcription, recordings, and your own keys.")
+                        .child(crate::i18n::t(
+                            "On-device transcription, recordings, and your own keys.",
+                            cx,
+                        ))
                 } else {
                     div()
                         .flex()
@@ -1459,13 +1622,21 @@ impl ProductPane {
                                     } else {
                                         crate::ui::theme::MEDIUM
                                     })
-                                    .child(tier.name),
+                                    .child(crate::i18n::t(tier.name, cx)),
                             )
                             .when(is_current, |view| {
-                                view.child(status_chip("Current", false, colors))
+                                view.child(status_chip(
+                                    crate::i18n::t_resolved("Current", cx),
+                                    false,
+                                    colors,
+                                ))
                             })
                             .when(is_current && is_pro && trialing, |view| {
-                                view.child(status_chip("Trial", true, colors))
+                                view.child(status_chip(
+                                    crate::i18n::t_resolved("Trial", cx),
+                                    true,
+                                    colors,
+                                ))
                             })
                             .children(control),
                     )
@@ -1527,20 +1698,34 @@ impl ProductPane {
                             )),
                     )
                     .child(
-                        div().child(heading("Sign in to use cloud sync")).child(
-                            div()
-                                .mt_1()
-                                .text_xs()
-                                .line_height(px(20.))
-                                .text_color(colors.muted_foreground)
-                                .child("Keep notes encrypted and synced across your devices."),
-                        ),
+                        div()
+                            .child(heading(crate::i18n::t_resolved(
+                                "Sign in to use cloud sync",
+                                cx,
+                            )))
+                            .child(
+                                div()
+                                    .mt_1()
+                                    .text_xs()
+                                    .line_height(px(20.))
+                                    .text_color(colors.muted_foreground)
+                                    .child(crate::i18n::t(
+                                        "Keep notes encrypted and synced across your devices.",
+                                        cx,
+                                    )),
+                            ),
                     ),
             )
             .child(
-                small_outline("sync-sign-in", None, "Sign in", colors).on_click(cx.listener(
-                    |this, _, _, cx| this.select_page(super::navigation::page("account"), cx),
-                )),
+                small_outline(
+                    "sync-sign-in",
+                    None,
+                    crate::i18n::t_resolved("Sign in", cx),
+                    colors,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.select_page(super::navigation::page("account"), cx)
+                })),
             )
     }
 
@@ -1573,51 +1758,66 @@ impl ProductPane {
         let muted = colors.muted_foreground;
         let text = |value: String| div().text_sm().line_height(px(20.)).child(value);
         let retry = |cx: &mut Context<Self>| {
-            controls::outline_button(
-                "referrals-retry",
-                "Try again",
-                true,
-                colors,
-                Some(Box::new(cx.listener(|this, _, _, cx| {
-                    if let Some((user, _)) = this.referrals.take() {
-                        this.load_referrals(user, cx);
-                    }
-                    cx.notify();
-                }))),
+            let retry_label = crate::i18n::t_resolved("Try again", cx);
+            crate::i18n::locale_scope(
+                "locale:referrals-retry",
+                retry_label.locale,
+                controls::outline_button(
+                    "referrals-retry",
+                    retry_label.text,
+                    true,
+                    colors,
+                    Some(Box::new(cx.listener(|this, _, _, cx| {
+                        if let Some((user, _)) = this.referrals.take() {
+                            this.load_referrals(user, cx);
+                        }
+                        cx.notify();
+                    }))),
+                ),
             )
         };
         let body = match (
             &user,
             self.referrals.as_ref().and_then(|(_, state)| state.clone()),
         ) {
-            (None, _) => div()
-                .flex()
-                .flex_col()
-                .items_start()
-                .gap_3()
-                .child(text("Sign in to see your referral invites.".into()))
-                .child(controls::outline_button(
-                    "referrals-sign-in",
-                    "Sign in",
-                    true,
-                    colors,
-                    Some(Box::new(cx.listener(|this, _, _, cx| {
-                        this.select_page(super::navigation::page("account"), cx)
-                    }))),
-                )),
-            (Some(_), None) => text("Loading your invites...".into()),
+            (None, _) => {
+                let sign_in = crate::i18n::t_resolved("Sign in", cx);
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_3()
+                    .child(text(
+                        crate::i18n::t("Sign in to see your referral invites.", cx).into(),
+                    ))
+                    .child(crate::i18n::locale_scope(
+                        "locale:referrals-sign-in",
+                        sign_in.locale,
+                        controls::outline_button(
+                            "referrals-sign-in",
+                            sign_in.text,
+                            true,
+                            colors,
+                            Some(Box::new(cx.listener(|this, _, _, cx| {
+                                this.select_page(super::navigation::page("account"), cx)
+                            }))),
+                        ),
+                    ))
+            }
+            (Some(_), None) => text(crate::i18n::t("Loading your invites...", cx).into()),
             (Some(_), Some(Err(_))) => div()
                 .flex()
                 .flex_col()
                 .items_start()
                 .gap_3()
                 .child(text(
-                    "We couldn't load your invites. Please try again.".into(),
+                    crate::i18n::t("We couldn't load your invites. Please try again.", cx).into(),
                 ))
                 .child(retry(cx)),
             (Some(_), Some(Ok(data))) => self.referral_summary(&data, colors, cx),
         };
-        page("Invite friends")
+        let email_us = crate::i18n::t_resolved("Email us", cx);
+        page(crate::i18n::t_resolved("Invite friends", cx))
             .gap_8()
             .child(body)
             .child(
@@ -1632,17 +1832,24 @@ impl ProductPane {
                         div()
                             .text_color(colors.foreground)
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child("Missing a referral reward?"),
+                            .child(crate::i18n::t("Missing a referral reward?", cx)),
                     )
-                    .child("If your friend signed up through your link and started their free trial, but your free month hasn't appeared, email us and we'll help.")
+                    .child(crate::i18n::t(
+                        "If your friend signed up through your link and started their free trial, but your free month hasn't appeared, email us and we'll help.",
+                        cx,
+                    ))
                     .child(
                         div()
                             .id("referral-support")
+                            .a11y_link(email_us.text)
+                            .a11y_language(email_us.locale)
                             .underline()
                             .cursor_pointer()
-                            .child("Email us")
+                            .child(email_us.text)
                             .on_click(|_, _, cx| {
-                                cx.open_url("mailto:team@fastrepl.com?subject=Referral%20reward%20help")
+                                cx.open_url(
+                                    "mailto:team@fastrepl.com?subject=Referral%20reward%20help",
+                                )
                             }),
                     ),
             )
@@ -1678,6 +1885,7 @@ impl ProductPane {
                 )
         };
         let copied = self.referral_copied;
+        let refresh = crate::i18n::t_resolved("Refresh", cx);
         div()
             .flex()
             .flex_col()
@@ -1696,31 +1904,51 @@ impl ProductPane {
                             .text_xl()
                             .line_height(px(28.))
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child("Refer friends, get a month free"),
+                            .child(crate::i18n::t("Refer friends, get a month free", cx)),
                     )
                     .child(div().text_sm().line_height(px(22.75)).text_color(muted).child(
-                        "Get one free month when a friend signs up through your link and starts their free trial. Invite up to 3 friends. Each friend gets 30 days of Pro free.",
+                        crate::i18n::t(
+                            "Get one free month when a friend signs up through your link and starts their free trial. Invite up to 3 friends. Each friend gets 30 days of Pro free.",
+                            cx,
+                        ),
                     ))
                     .child(div().text_xs().line_height(px(16.)).text_color(muted).child(
-                        "Your trial or paid subscription is extended by one month. No payment from your friend is required.",
+                        crate::i18n::t(
+                            "Your trial or paid subscription is extended by one month. No payment from your friend is required.",
+                            cx,
+                        ),
                     ))
             } else {
-                div().text_sm().child(
+                div().text_sm().child(crate::i18n::t(
                     "The new referral offer is not available yet. Your previous referrals are shown below.",
-                )
+                    cx,
+                ))
             })
             .when(data.enabled, |view| {
                 view.child(
                     div()
                         .flex()
                         .gap_3()
-                        .child(stat("Accepted", format!("{} / 3", data.accepted)))
-                        .child(stat("Free months earned", data.months_earned.to_string()))
-                        .child(stat("Invites remaining", data.remaining.to_string())),
+                        .child(stat(
+                            crate::i18n::t("Accepted", cx),
+                            format!("{} / 3", data.accepted),
+                        ))
+                        .child(stat(
+                            crate::i18n::t("Free months earned", cx),
+                            data.months_earned.to_string(),
+                        ))
+                        .child(stat(
+                            crate::i18n::t("Invites remaining", cx),
+                            data.remaining.to_string(),
+                        )),
                 )
                 .child(if data.remaining == 0 {
-                    div().text_sm().child("All 3 invites have been accepted.")
+                    div()
+                        .text_sm()
+                        .child(crate::i18n::t("All 3 invites have been accepted.", cx))
                 } else if let (true, Some(link)) = (data.eligible, data.link.clone()) {
+                    let copy_label =
+                        crate::i18n::t_resolved(if copied { "Copied" } else { "Copy link" }, cx);
                     div()
                         .p_4()
                         .flex()
@@ -1730,10 +1958,12 @@ impl ProductPane {
                         .border_1()
                         .border_color(colors.border)
                         .child(div().flex_1().min_w_0().text_sm().child(link.clone()))
-                        .child(
+                        .child(crate::i18n::locale_scope(
+                            "locale:copy-referral-link",
+                            copy_label.locale,
                             controls::outline_button(
                                 "copy-referral-link",
-                                if copied { "Copied" } else { "Copy link" },
+                                copy_label.text,
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -1758,24 +1988,30 @@ impl ProductPane {
                                 16.,
                                 colors.foreground,
                             )),
-                        )
+                        ))
                 } else {
+                    let view_billing = crate::i18n::t_resolved("View billing", cx);
                     div()
                         .flex()
                         .flex_col()
                         .items_start()
                         .gap_3()
-                        .child(div().text_sm().text_color(muted).child(
+                        .child(div().text_sm().text_color(muted).child(crate::i18n::t(
                             "New referral invites are available with an active personal Pro trial or paid subscription. Team-only subscriptions aren't eligible.",
-                        ))
-                        .child(controls::outline_button(
-                            "referrals-billing",
-                            "View billing",
-                            true,
-                            colors,
-                            Some(Box::new(cx.listener(|this, _, _, cx| {
-                                this.select_page(super::navigation::page("billing"), cx)
-                            }))),
+                            cx,
+                        )))
+                        .child(crate::i18n::locale_scope(
+                            "locale:referrals-billing",
+                            view_billing.locale,
+                            controls::outline_button(
+                                "referrals-billing",
+                                view_billing.text,
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.select_page(super::navigation::page("billing"), cx)
+                                }))),
+                            ),
                         ))
                 })
             })
@@ -1784,10 +2020,16 @@ impl ProductPane {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().font_weight(crate::ui::theme::MEDIUM).child("Your referrals"))
+                    .child(
+                        div()
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .child(crate::i18n::t("Your referrals", cx)),
+                    )
                     .child(
                         div()
                             .id("refresh-referrals")
+                            .a11y_button(refresh.text)
+                            .a11y_language(refresh.locale)
                             .h(px(28.))
                             .px_2()
                             .flex()
@@ -1797,8 +2039,12 @@ impl ProductPane {
                             .font_weight(crate::ui::theme::MEDIUM)
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.accent))
-                            .child(controls::icon("product/RefreshIcon.svg", 16., colors.foreground))
-                            .child("Refresh")
+                            .child(controls::icon(
+                                "product/RefreshIcon.svg",
+                                16.,
+                                colors.foreground,
+                            ))
+                            .child(refresh.text)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if let Some((user, _)) = this.referrals.take() {
                                     this.load_referrals(user, cx);
@@ -1808,27 +2054,34 @@ impl ProductPane {
                     ),
             )
             .child(if data.invites.is_empty() {
-                div().text_sm().text_color(muted).child(
+                div().text_sm().text_color(muted).child(crate::i18n::t(
                     "No accepted invites yet. Copying your link doesn't count as an accepted invite.",
-                )
+                    cx,
+                ))
             } else {
                 div()
                     .border_1()
                     .border_color(colors.border)
                     .children(data.invites.iter().enumerate().map(|(index, invite)| {
-                        let status = match invite.status.as_str() {
-                            "accepted" => "Accepted · Waiting for trial to start",
-                            "applying" => "Trial started · Applying your free month",
-                            "applied" => "Reward applied · 1 free month added",
-                            "pending" => "Reward pending · Contact us for help",
-                            "legacy_pending" => "Previous referral offer · Waiting for first payment",
-                            _ => "Previous referral offer · Reward applied",
-                        };
+                        let status = crate::i18n::t(
+                            match invite.status.as_str() {
+                                "accepted" => "Accepted · Waiting for trial to start",
+                                "applying" => "Trial started · Applying your free month",
+                                "applied" => "Reward applied · 1 free month added",
+                                "pending" => "Reward pending · Contact us for help",
+                                "legacy_pending" => {
+                                    "Previous referral offer · Waiting for first payment"
+                                }
+                                _ => "Previous referral offer · Reward applied",
+                            },
+                            cx,
+                        );
                         let date = |value: &str| {
                             chrono::DateTime::parse_from_rfc3339(value)
                                 .map(|date| date.format("%-m/%-d/%Y").to_string())
                                 .unwrap_or_default()
                         };
+                        let slot = invite.slot.to_string();
                         div()
                             .p_4()
                             .flex()
@@ -1840,7 +2093,7 @@ impl ProductPane {
                                     .flex()
                                     .text_sm()
                                     .font_weight(crate::ui::theme::MEDIUM)
-                                    .child(format!("Invite {}", invite.slot))
+                                    .child(crate::i18n::tf("Invite {slot}", &[("slot", &slot)], cx))
                                     .child(
                                         div()
                                             .ml_3()
@@ -1851,28 +2104,44 @@ impl ProductPane {
                             )
                             .child(div().text_sm().text_color(muted).child(status))
                             .when(invite.policy == "legacy_payment", |view| {
-                                view.child(div().text_xs().text_color(muted).child(format!(
-                                    "Original offer: ${:.2} off your subscription after your friend's first payment.",
-                                    invite.legacy_amount_cents as f64 / 100.
-                                )))
+                                let amount = format!("${:.2}", invite.legacy_amount_cents as f64 / 100.);
+                                view.child(div().text_xs().text_color(muted).child(
+                                    crate::i18n::tf(
+                                        "Original offer: {amount} off your subscription after your friend's first payment.",
+                                        &[("amount", &amount)],
+                                        cx,
+                                    ),
+                                ))
                             })
                             .when_some(invite.extended_until.as_deref().map(date), |view, end| {
-                                view.child(div().text_xs().text_color(muted).child(format!(
-                                    "Extended through {end} when this reward was applied."
-                                )))
+                                view.child(div().text_xs().text_color(muted).child(
+                                    crate::i18n::tf(
+                                        "Extended through {end} when this reward was applied.",
+                                        &[("end", &end)],
+                                        cx,
+                                    ),
+                                ))
                             })
                     }))
             })
-            .when(data.invites.iter().any(|invite| invite.policy == "legacy_payment"), |view| {
-                view.child(div().text_xs().text_color(muted).child(
-                    "Previous referrals keep their original reward terms and count toward your 3-invite limit.",
-                ))
-            })
+            .when(
+                data.invites
+                    .iter()
+                    .any(|invite| invite.policy == "legacy_payment"),
+                |view| {
+                    view.child(div().text_xs().text_color(muted).child(crate::i18n::t(
+                        "Previous referrals keep their original reward terms and count toward your 3-invite limit.",
+                        cx,
+                    )))
+                },
+            )
     }
 }
 
 /// `SyncSettingsPreview`: the Sync page as a free account sees it behind the plan gate.
-fn sync_preview(colors: &Theme) -> Div {
+fn sync_preview(colors: &Theme, cx: &gpui::App) -> Div {
+    let cloud_sync = crate::i18n::t_resolved("Cloud sync", cx);
+    let devices_title = crate::i18n::t_resolved("Devices", cx);
     div()
         .flex()
         .flex_col()
@@ -1902,20 +2171,28 @@ fn sync_preview(colors: &Theme) -> Div {
                                 )),
                         )
                         .child(
-                            div().min_w_0().child(heading("Sync paused")).child(
-                                div()
-                                    .mt_1()
-                                    .text_xs()
-                                    .line_height(px(20.))
-                                    .text_color(colors.muted_foreground)
-                                    .child("Changes stay on this device until you resume sync."),
-                            ),
+                            div()
+                                .min_w_0()
+                                .child(heading(crate::i18n::t_resolved("Sync paused", cx)))
+                                .child(
+                                    div()
+                                        .mt_1()
+                                        .text_xs()
+                                        .line_height(px(20.))
+                                        .text_color(colors.muted_foreground)
+                                        .child(crate::i18n::t(
+                                            "Changes stay on this device until you resume sync.",
+                                            cx,
+                                        )),
+                                ),
                         ),
                 )
-                .child(
+                .child(crate::i18n::locale_scope(
+                    "locale:sync-preview-switch",
+                    cloud_sync.locale,
                     controls::switch("sync-preview-switch", false, true, colors, |_, _, _| {})
-                        .aria_label("Cloud sync"),
-                ),
+                        .aria_label(cloud_sync.text),
+                )),
         )
         .child(
             div()
@@ -1928,18 +2205,22 @@ fn sync_preview(colors: &Theme) -> Div {
                         .text_xs()
                         .line_height(px(16.))
                         .text_color(colors.muted_foreground)
-                        .child("Keep notes current automatically."),
+                        .child(crate::i18n::t("Keep notes current automatically.", cx)),
                 )
                 .child(small_outline(
                     "sync-preview-now",
                     Some("product/RefreshIcon.svg"),
-                    "Sync now",
+                    crate::i18n::t_resolved("Sync now", cx),
                     colors,
                 )),
         )
         .child(
             div()
-                .child(controls::section_title("Devices").mb_4())
+                .child(
+                    controls::section_title(devices_title.text)
+                        .a11y_language(devices_title.locale)
+                        .mb_4(),
+                )
                 .child(
                     div()
                         .overflow_hidden()
@@ -1953,7 +2234,7 @@ fn sync_preview(colors: &Theme) -> Div {
                                 .text_xs()
                                 .line_height(px(16.))
                                 .text_color(colors.muted_foreground)
-                                .child("No devices registered yet."),
+                                .child(crate::i18n::t("No devices registered yet.", cx)),
                         ),
                 ),
         )

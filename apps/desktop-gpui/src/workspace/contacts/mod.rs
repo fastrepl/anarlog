@@ -679,7 +679,8 @@ impl Contacts {
                         .child(
                             div()
                                 .relative()
-                                .child(
+                                .child({
+                                    let options = crate::i18n::t_resolved("Contact options", cx);
                                     menu_trigger(
                                         "contact-options",
                                         "workspace/MoreHorizontalIcon.svg",
@@ -687,7 +688,8 @@ impl Contacts {
                                         self.menu,
                                         colors,
                                     )
-                                    .a11y_button("Contact options")
+                                    .a11y_button(options.text)
+                                    .a11y_language(options.locale)
                                     .aria_expanded(self.menu)
                                     .on_click(cx.listener(
                                         |this, event, _, cx| {
@@ -696,8 +698,8 @@ impl Contacts {
                                             }
                                             cx.notify();
                                         },
-                                    )),
-                                )
+                                    ))
+                                })
                                 .when(self.menu, |view| {
                                     view.child(dropdown(
                                         true,
@@ -725,6 +727,7 @@ impl Contacts {
         };
         // `DropdownMenuItem`; Delete swaps the accent hover for red.
         let item = |id: &'static str, icon: &'static str, label: &'static str, danger: bool| {
+            let resolved = crate::i18n::t_resolved(label, cx);
             let color = if danger {
                 red(600)
             } else {
@@ -732,7 +735,8 @@ impl Contacts {
             };
             div()
                 .id(id)
-                .a11y_menu_item(label)
+                .a11y_menu_item(resolved.text)
+                .a11y_language(resolved.locale)
                 .group(id)
                 .h(px(32.))
                 .px_2()
@@ -760,7 +764,7 @@ impl Contacts {
                             icon.group_hover(id, |style| style.text_color(red(700)))
                         }),
                 )
-                .child(label)
+                .child(resolved.text)
         };
         let (pin_id, remove_id, delete_id) = (id.clone(), id.clone(), id);
         floating_panel(192., colors)
@@ -825,9 +829,11 @@ impl Contacts {
         avatar: gpui::Div,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let change_photo = crate::i18n::t_resolved("Change photo", cx);
         div()
             .id("change-photo")
-            .a11y_button("Change photo")
+            .a11y_button(change_photo.text)
+            .a11y_language(change_photo.locale)
             .group("change-photo")
             .relative()
             .cursor_pointer()
@@ -909,9 +915,9 @@ impl Render for Contacts {
                 .child(text_sm(div()).text_color(colors.muted_foreground).child(
                     match self.effective_selection() {
                         Some(Selection::Organization(_)) => {
-                            "Select an organization to view details"
+                            crate::i18n::t("Select an organization to view details", cx)
                         }
-                        _ => "Select a person to view details",
+                        _ => crate::i18n::t("Select a person to view details", cx),
                     },
                 ))
                 .into_any_element(),
@@ -943,9 +949,9 @@ impl Render for Contacts {
 }
 
 /// `RelatedNotesSection`'s note dates and the summary placeholder share these helpers.
-pub(super) fn related_note_label(note: &RelatedNote) -> SharedString {
+pub(super) fn related_note_label(note: &RelatedNote, cx: &App) -> SharedString {
     if note.title.is_empty() {
-        "Untitled Note".into()
+        crate::i18n::t_shared("Untitled Note", cx)
     } else {
         note.title.clone()
     }

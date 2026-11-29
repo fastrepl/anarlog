@@ -42,10 +42,11 @@ impl Capability {
     }
 
     pub fn label(self) -> &'static str {
+        let locale = crate::i18n::active_locale();
         match self {
-            Self::Viewer => "Can view",
-            Self::Commenter => "Can comment",
-            Self::Editor => "Can edit",
+            Self::Viewer => crate::i18n::t_static(locale, "Can view"),
+            Self::Commenter => crate::i18n::t_static(locale, "Can comment"),
+            Self::Editor => crate::i18n::t_static(locale, "Can edit"),
         }
     }
 
@@ -97,19 +98,21 @@ impl AccessEntry {
         contact
             .filter(|name| !name.is_empty())
             .or(self.email.as_deref())
-            .unwrap_or("Anarlog user")
+            .unwrap_or_else(|| crate::i18n::t_static(crate::i18n::active_locale(), "Anarlog user"))
             .to_owned()
     }
 
     /// `AccessEntryRow`'s second line.
     pub fn detail(&self, contact: Option<&str>) -> String {
+        let locale = crate::i18n::active_locale();
         match (contact.filter(|name| !name.is_empty()), &self.email) {
             (Some(_), Some(email)) => email.to_string(),
             _ => match self.kind {
-                EntryKind::Grant => "Anarlog member".into(),
-                EntryKind::Invitation => "Invitation pending".into(),
+                EntryKind::Grant => crate::i18n::t_static(locale, "Anarlog member").into(),
+                EntryKind::Invitation => crate::i18n::t_static(locale, "Invitation pending").into(),
                 EntryKind::Request => {
-                    format!("Requested {}", self.capability.label().to_lowercase())
+                    let capability = self.capability.label().to_lowercase();
+                    crate::i18n::tf_for(locale, "Requested {0}", &[("0", &capability)]).to_string()
                 }
             },
         }
@@ -152,15 +155,23 @@ impl GeneralAccess {
     }
 
     pub fn label(&self, workspaces: &[ShareWorkspace]) -> String {
+        let locale = crate::i18n::active_locale();
         match self {
-            Self::Restricted => "Only people invited".into(),
+            Self::Restricted => crate::i18n::t_static(locale, "Only people invited").into(),
             Self::Workspace(id) => workspaces
                 .iter()
                 .find(|workspace| &workspace.id == id)
-                .map(|workspace| format!("Everyone in {}", workspace.name))
+                .map(|workspace| {
+                    crate::i18n::tf_for(
+                        locale,
+                        "Everyone in {workspaceLabel}",
+                        &[("workspaceLabel", workspace.name.as_ref())],
+                    )
+                    .to_string()
+                })
                 .unwrap_or_default(),
-            Self::Link => "Anyone with the link".into(),
-            Self::Public => "Public on the web".into(),
+            Self::Link => crate::i18n::t_static(locale, "Anyone with the link").into(),
+            Self::Public => crate::i18n::t_static(locale, "Public on the web").into(),
         }
     }
 }

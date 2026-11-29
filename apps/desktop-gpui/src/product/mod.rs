@@ -15,6 +15,7 @@ mod pages;
 mod preferences_view;
 mod profile;
 pub(crate) mod provider_catalog;
+mod provider_models;
 pub(crate) mod providers;
 mod service_view;
 pub mod services;
@@ -72,6 +73,7 @@ pub struct ProductPane {
     account_ui: account_view::AccountUi,
     profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
     onboarding: Option<Entity<OnboardingView>>,
+    onboarding_root: Option<Entity<crate::i18n::LocalizedRoot<OnboardingView>>>,
     notice: String,
     pro_notice: Option<ProNotice>,
     insights: Option<(String, Entity<insights::InsightsView>)>,
@@ -89,7 +91,7 @@ pub struct ProductPane {
     surface_plan_subscription: Option<Subscription>,
     open_page_subscription: Option<Subscription>,
     scope_subscription: Option<Subscription>,
-    _account_subscriptions: [Subscription; 1],
+    _account_subscriptions: [Subscription; 2],
 }
 
 impl ProductPane {
@@ -120,7 +122,7 @@ impl ProductPane {
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new("Search settings...", cx)
+            TextInput::new(crate::i18n::t("Search settings...", cx), cx)
                 .inline()
                 .label("Search settings")
         });
@@ -129,7 +131,15 @@ impl ProductPane {
                 cx.notify();
             }
         });
-        let account_subscriptions = [cx.observe_global::<account::Account>(|_, cx| cx.notify())];
+        let account_subscriptions = [
+            cx.observe_global::<account::Account>(|_, cx| cx.notify()),
+            cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+                let placeholder = crate::i18n::t("Search settings...", cx);
+                this.search
+                    .update(cx, |input, _| input.set_placeholder(placeholder));
+                cx.notify();
+            }),
+        ];
         let providers = cx
             .try_global::<crate::meeting::config::ProviderServices>()
             .cloned()
@@ -149,6 +159,7 @@ impl ProductPane {
             account_ui: Default::default(),
             profile: None,
             onboarding: None,
+            onboarding_root: None,
             notice: String::new(),
             pro_notice: None,
             insights: None,
@@ -219,6 +230,7 @@ impl ProductPane {
             _ => None,
         };
         self.onboarding = None;
+        self.onboarding_root = None;
         let (page, surface) = match route {
             ProductRoute::Settings => ("app", None),
             ProductRoute::Transcription => ("transcription", None),
@@ -247,7 +259,11 @@ impl ProductPane {
                     Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
                         cx.emit(event.clone())
                     }));
+                let root = cx.new(|cx| {
+                    crate::i18n::LocalizedRoot::with_id("onboarding-locale-root", view.clone(), cx)
+                });
                 self.onboarding = Some(view);
+                self.onboarding_root = Some(root);
                 cx.notify();
                 return;
             }
@@ -425,8 +441,8 @@ impl ProductPane {
         self.pro_notice = Some((
             id,
             crate::workspace::resource_list::WarningToast {
-                message: "This requires Anarlog Pro",
-                action: "Upgrade",
+                message: crate::i18n::t("This requires Anarlog Pro", cx),
+                action: crate::i18n::t("Upgrade", cx),
                 remaining_ms: TOTAL,
                 total_ms: TOTAL,
                 paused: false,
@@ -543,6 +559,12 @@ impl ProductPane {
         }
         let muted = colors.muted_foreground;
         let hover = colors.sidebar_accent.opacity(0.5);
+        let go_home = crate::i18n::t_resolved("Go home", cx);
+        let clear_search = crate::i18n::t_resolved("Clear search", cx);
+        let no_results = crate::i18n::t_resolved("No results found.", cx);
+        let requires_pro = crate::i18n::t_resolved("Requires Anarlog Pro", cx);
+        let release_notes_label = crate::i18n::t_resolved("Release notes", cx);
+        let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
         let header = div()
             .h(px(48.))
             .flex_shrink_0()
@@ -554,7 +576,8 @@ impl ProductPane {
             .child(
                 div()
                     .id("settings-back")
-                    .a11y_button("Go home")
+                    .a11y_button(go_home.text)
+                    .a11y_language(go_home.locale)
                     .group("settings-back")
                     .size(px(28.))
                     .flex()
@@ -604,7 +627,8 @@ impl ProductPane {
                     view.child(
                         div()
                             .id("clear-settings-search")
-                            .a11y_button("Clear search")
+                            .a11y_button(clear_search.text)
+                            .a11y_language(clear_search.locale)
                             .group("clear-settings-search")
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -639,16 +663,19 @@ impl ProductPane {
                         .child(
                             div()
                                 .id("settings-no-results")
-                                .a11y_text("No results found.")
+                                .a11y_text(no_results.text)
+                                .a11y_language(no_results.locale)
                                 .text_sm()
-                                .child("No results found."),
+                                .child(no_results.text),
                         ),
                 )
             })
             .children(groups.into_iter().map(|(group, pages)| {
+                let group_label = crate::i18n::t_resolved(group, cx);
                 div()
                     .id(group)
-                    .a11y_group(gpui::Role::List, group)
+                    .a11y_group(gpui::Role::List, group_label.text)
+                    .a11y_language(group_label.locale)
                     .flex()
                     .flex_col()
                     .gap(px(2.))
@@ -660,23 +687,25 @@ impl ProductPane {
                             .line_height(px(16.5))
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(muted.opacity(0.6))
-                            .child(group.to_uppercase()),
+                            .child(group_label.text.to_uppercase()),
                     )
                     .children(pages.into_iter().map(|page| {
                         let active = page.id == self.active.id;
                         let locked = account::locked(page.id, page.requires_pro, &account);
                         let tint = if active { colors.foreground } else { muted };
                         let group = SharedString::from(format!("settings-nav-{}", page.id));
+                        let page_label = crate::i18n::t_resolved(page.label, cx);
                         div()
                             .id(page.id)
                             .a11y_row(
                                 if locked {
-                                    format!("{}, Requires Anarlog Pro", page.label)
+                                    format!("{}, {}", page_label.text, requires_pro.text)
                                 } else {
-                                    page.label.to_owned()
+                                    page_label.text.to_owned()
                                 },
                                 active,
                             )
+                            .a11y_language(page_label.locale)
                             .group(group.clone())
                             .w_full()
                             .px_3()
@@ -702,7 +731,7 @@ impl ProductPane {
                                         style.text_color(colors.foreground)
                                     }),
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(page.label))
+                            .child(div().flex_1().min_w_0().truncate().child(page_label.text))
                             .when(locked, |view| {
                                 view.child(
                                     controls::icon("product/LockPasswordIcon.svg", 14., tint)
@@ -722,7 +751,8 @@ impl ProductPane {
                 div()
                     .id("settings-release-notes")
                     .debug_selector(|| "settings-release-notes".into())
-                    .a11y_button("Release notes")
+                    .a11y_button(release_notes_label.text)
+                    .a11y_language(release_notes_label.locale)
                     .group("settings-release-notes")
                     .w_full()
                     .px_3()
@@ -744,7 +774,13 @@ impl ProductPane {
                                 style.text_color(colors.foreground)
                             }),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child("Release notes")),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(release_notes_label.text),
+                    ),
             );
         div()
             .w(px(200.))
@@ -758,7 +794,8 @@ impl ProductPane {
             .child(
                 div()
                     .id("settings-navigation")
-                    .a11y_group(gpui::Role::Navigation, "Settings")
+                    .a11y_group(gpui::Role::Navigation, settings_nav_label.text)
+                    .a11y_language(settings_nav_label.locale)
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -781,9 +818,6 @@ impl ProductPane {
                     | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
-            if self.active.id == "todo" {
-                return div().child(view);
-            }
             if let Some(localized) = self.preferences_root.clone() {
                 return div().child(localized);
             }
@@ -795,11 +829,13 @@ impl ProductPane {
         {
             return page;
         }
-        let title = self
-            .service
-            .as_ref()
-            .map(|view| view.read(cx).surface.title())
-            .unwrap_or(self.active.label);
+        let title = crate::i18n::t_resolved(
+            self.service
+                .as_ref()
+                .map(|view| view.read(cx).surface.title())
+                .unwrap_or(self.active.label),
+            cx,
+        );
         // These surfaces lay out their own title row, like shipping's pages.
         let titled = matches!(surface, Some(Surface::Permissions | Surface::Developers))
             || self
@@ -819,25 +855,30 @@ impl ProductPane {
                     None
                 };
                 if let Some((id, label, target)) = action {
+                    let action_label = crate::i18n::t_resolved(label, cx);
                     view.child(
                         div()
                             .flex()
                             .items_center()
                             .justify_between()
                             .gap_4()
-                            .child(controls::page_title(title))
-                            .child(controls::outline_button(
-                                id,
-                                label,
-                                true,
-                                colors,
-                                Some(Box::new(cx.listener(move |this, _, _, cx| {
-                                    this.show_surface(target, cx)
-                                }))),
+                            .child(controls::page_title(title.text).a11y_language(title.locale))
+                            .child(crate::i18n::locale_scope(
+                                SharedString::from(format!("locale:{id}")),
+                                action_label.locale,
+                                controls::outline_button(
+                                    id,
+                                    action_label.text,
+                                    true,
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.show_surface(target, cx)
+                                    }))),
+                                ),
                             )),
                     )
                 } else {
-                    view.child(controls::page_title(title))
+                    view.child(controls::page_title(title.text).a11y_language(title.locale))
                 }
             })
             .when(!self.notice.is_empty(), |view| {
@@ -866,6 +907,9 @@ impl ProductPane {
 impl Render for ProductPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // Onboarding is edge to edge, without the settings sidebar or content card.
+        if let Some(onboarding) = self.onboarding_root.clone() {
+            return div().size_full().child(onboarding);
+        }
         if let Some(onboarding) = self.onboarding.clone() {
             return div().size_full().child(onboarding);
         }

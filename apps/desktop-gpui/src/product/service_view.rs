@@ -306,24 +306,22 @@ impl Render for ServiceView {
                     .text_color(colors.muted_foreground)
                     .child(self.status.clone()),
             )
-            .child(
+            .child({
+                let refresh = if self.loading {
+                    crate::i18n::LocalizedText::english("Refreshing…")
+                } else {
+                    crate::i18n::t_resolved("Refresh", cx)
+                };
                 div()
                     .id("refresh-service")
-                    .a11y_button(if self.loading {
-                        "Refreshing…"
-                    } else {
-                        "Refresh"
-                    })
-                    .child(if self.loading {
-                        "Refreshing…"
-                    } else {
-                        "Refresh"
-                    })
+                    .a11y_button(refresh.text)
+                    .a11y_language(refresh.locale)
+                    .child(refresh.text)
                     .when(!busy && !self.loading, |view| {
                         view.cursor_pointer()
                             .on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
-                    }),
-            );
+                    })
+            });
         if let Some(panel) = self.panel.clone() {
             view = view.children(panel.rows.iter().map(|row| {
                 div()
@@ -427,27 +425,31 @@ impl Render for ServiceView {
                         div()
                             .flex()
                             .gap_4()
-                            .child(
+                            .child({
+                                let confirm = crate::i18n::t_resolved("Confirm", cx);
                                 div()
                                     .id("confirm-operation")
-                                    .a11y_button("Confirm")
+                                    .a11y_button(confirm.text)
+                                    .a11y_language(confirm.locale)
                                     .cursor_pointer()
-                                    .child("Confirm")
+                                    .child(confirm.text)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.perform(operation.clone(), cx)
-                                    })),
-                            )
-                            .child(
+                                    }))
+                            })
+                            .child({
+                                let cancel = crate::i18n::t_resolved("Cancel", cx);
                                 div()
                                     .id("cancel-operation")
-                                    .a11y_button("Cancel")
+                                    .a11y_button(cancel.text)
+                                    .a11y_language(cancel.locale)
                                     .cursor_pointer()
-                                    .child("Cancel")
+                                    .child(cancel.text)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.confirmation = None;
                                         cx.notify();
-                                    })),
-                            ),
+                                    }))
+                            }),
                     ),
             );
         }

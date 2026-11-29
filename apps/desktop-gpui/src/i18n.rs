@@ -844,4 +844,41 @@ mod tests {
             assert_eq!(t("Main language", cx), "Main language");
         });
     }
+
+    #[test]
+    fn overlay_translates_camera_backgrounds_and_settings_strings_across_all_overlay_locales() {
+        const OVERLAY_LOCALES: &[&str] = &[
+            "ko", "ja", "es", "fr", "de", "zh", "pt", "it", "ru", "ar", "nl", "pl", "tr", "vi",
+            "sv", "uk", "id", "th", "hi",
+        ];
+        const CAMERA_BACKGROUNDS: &[&str] =
+            &["Background", "None", "Blur", "Studio", "Dusk", "Daylight"];
+        const PAGES_STRINGS: &[&str] = &[
+            "Languages",
+            "Select sound",
+            "5 sec",
+            "10 sec",
+            "15 sec",
+            "30 sec",
+            "1 min",
+            "2 min",
+            "Dictation shortcut unavailable",
+            "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
+            "Press ⌘Q again to Quit",
+        ];
+
+        for &locale in OVERLAY_LOCALES {
+            for &msgid in CAMERA_BACKGROUNDS.iter().chain(PAGES_STRINGS.iter()) {
+                let resolved = t_resolved_for(locale, msgid);
+                assert_eq!(
+                    resolved.locale, locale,
+                    "overlay locale {locale} did not resolve {msgid:?}"
+                );
+                assert!(
+                    !resolved.text.is_empty(),
+                    "overlay locale {locale} had empty translation for {msgid:?}"
+                );
+            }
+        }
+    }
 }

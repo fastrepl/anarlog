@@ -485,6 +485,13 @@ impl Workflow {
         }
     }
 
+    pub fn localized_display_title(&self, cx: &gpui::App) -> &str {
+        match self.title.trim() {
+            "" => crate::i18n::t("Untitled automation", cx),
+            title => title,
+        }
+    }
+
     pub fn has_drive(&self) -> bool {
         self.steps.iter().any(|step| step.kind() == StepType::Drive)
     }

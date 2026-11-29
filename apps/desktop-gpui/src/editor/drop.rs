@@ -27,6 +27,18 @@ impl SessionDrag {
                 .into(),
         }
     }
+
+    pub fn localized(id: SessionId, title: &str, cx: &gpui::App) -> Self {
+        let title = title.trim();
+        Self {
+            id,
+            title: if title.is_empty() {
+                crate::i18n::t_shared("Untitled", cx)
+            } else {
+                title.to_owned().into()
+            },
+        }
+    }
 }
 
 /// The ghost under the pointer, like the browser's drag image of the timeline item.

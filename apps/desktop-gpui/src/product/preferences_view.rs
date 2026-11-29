@@ -115,10 +115,15 @@ impl PreferencesView {
         storage_locations: Option<super::services::StorageLocations>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let menu_search = cx.new(|cx| TextInput::new("Search...", cx).inline());
+        let menu_search = cx.new(|cx| TextInput::new(crate::i18n::t("Search...", cx), cx).inline());
         let subscription = cx.subscribe(&menu_search, |_, _, _: &InputEvent, cx| cx.notify());
-        let dictionary_input = cx
-            .new(|cx| TextInput::new("Add names, jargon, or product terms to prefer", cx).inline());
+        let dictionary_input = cx.new(|cx| {
+            TextInput::new(
+                crate::i18n::t("Add names, jargon, or product terms to prefer", cx),
+                cx,
+            )
+            .inline()
+        });
         let dictionary_subscription =
             cx.subscribe(&dictionary_input, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Submitted) && super::account::is_pro(cx) {
@@ -134,17 +139,36 @@ impl PreferencesView {
             }
         });
         let dictation_try = cx.new(|cx| {
-            TextInput::new("Click here, then use your dictation shortcut.", cx)
-                .inline()
-                .multiline()
-                .rows(2, None)
+            TextInput::new(
+                crate::i18n::t("Click here, then use your dictation shortcut.", cx),
+                cx,
+            )
+            .inline()
+            .multiline()
+            .rows(2, None)
         });
         let (ticket, ticket_subscription) = super::ticket::Ticket::new(cx);
+        let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            let search_placeholder = crate::i18n::t("Search...", cx);
+            this.menu_search
+                .update(cx, |input, _| input.set_placeholder(search_placeholder));
+            let dictionary_placeholder =
+                crate::i18n::t("Add names, jargon, or product terms to prefer", cx);
+            this.dictionary_input
+                .update(cx, |input, _| input.set_placeholder(dictionary_placeholder));
+            let dictation_placeholder =
+                crate::i18n::t("Click here, then use your dictation shortcut.", cx);
+            this.dictation_try
+                .update(cx, |input, _| input.set_placeholder(dictation_placeholder));
+            this.ticket.refresh_locale(cx);
+            cx.notify();
+        });
         let mut subscriptions = vec![
             subscription,
             dictionary_subscription,
             spoken_subscription,
             ticket_subscription,
+            locale_subscription,
         ];
         if let Some(status) = crate::dictation::DictationStatus::global(cx) {
             subscriptions.push(cx.observe(&status, |_, _, cx| cx.notify()));
@@ -632,123 +656,155 @@ impl PreferencesView {
             .collect::<Vec<_>>()
             .join(", ");
 
-        let mut rows = div().flex().flex_col().gap_4().child(controls::setting_row(
-            "Anarlog Camera",
-            None,
-            false,
-            controls::switch(
-                "switch-camera-watermark-enabled",
-                enabled,
-                true,
+        let camera_title = crate::i18n::t_resolved("Anarlog Camera", cx);
+        let mut rows = div().flex().flex_col().gap_4().child(
+            controls::setting_row(
+                camera_title.text,
+                None,
+                false,
+                controls::switch(
+                    "switch-camera-watermark-enabled",
+                    enabled,
+                    true,
+                    &colors,
+                    cx.listener(move |this, _, _, cx| this.set_camera_enabled(!enabled, cx)),
+                )
+                .aria_label(camera_title.text),
                 &colors,
-                cx.listener(move |this, _, _, cx| this.set_camera_enabled(!enabled, cx)),
             )
-            .aria_label("Anarlog Camera"),
-            &colors,
-        ));
+            .a11y_language(camera_title.locale),
+        );
 
         if enabled && state.extension != ExtensionSetup::Active {
             let detail: SharedString = match state.extension {
-                ExtensionSetup::NeedsApproval => {
-                    "Approve Anarlog Camera in System Settings under Login Items & Extensions."
-                        .into()
-                }
-                ExtensionSetup::Failed => format!(
-                    "macOS couldn't add the camera: {}",
-                    state
-                        .extension_failure
-                        .as_deref()
-                        .unwrap_or("unknown error")
+                ExtensionSetup::NeedsApproval => crate::i18n::t(
+                    "Approve Anarlog Camera in System Settings under Login Items & Extensions.",
+                    cx,
                 )
                 .into(),
+                ExtensionSetup::Failed => {
+                    let unknown = crate::i18n::t("unknown error", cx);
+                    let failure = state.extension_failure.as_deref().unwrap_or(unknown);
+                    crate::i18n::tf(
+                        "macOS couldn't add the camera: {extensionFailure}",
+                        &[("extensionFailure", failure)],
+                        cx,
+                    )
+                    .into()
+                }
                 ExtensionSetup::NotAdded | ExtensionSetup::Active => {
-                    "macOS asks you to approve the camera once.".into()
+                    crate::i18n::t("macOS asks you to approve the camera once.", cx).into()
                 }
             };
-            let action = if state.extension == ExtensionSetup::NeedsApproval {
-                controls::outline_button(
-                    "camera-open-extension-settings",
-                    "Open System Settings",
-                    true,
-                    &colors,
-                    Some(Box::new(cx.listener(|this, _, _, cx| {
-                        this.open_camera_extension_settings(cx)
-                    }))),
+            let action: AnyElement = if state.extension == ExtensionSetup::NeedsApproval {
+                let open_settings = crate::i18n::t_resolved("Open System Settings", cx);
+                crate::i18n::locale_scope(
+                    "locale:camera-open-extension-settings",
+                    open_settings.locale,
+                    controls::outline_button(
+                        "camera-open-extension-settings",
+                        open_settings.text,
+                        true,
+                        &colors,
+                        Some(Box::new(cx.listener(|this, _, _, cx| {
+                            this.open_camera_extension_settings(cx)
+                        }))),
+                    ),
                 )
+                .into_any_element()
             } else {
-                let label = if self.camera_adding {
-                    "Adding…"
-                } else {
-                    "Add camera"
-                };
-                controls::outline_button(
-                    "camera-add-extension",
-                    label,
-                    !self.camera_adding,
-                    &colors,
-                    Some(Box::new(
-                        cx.listener(|this, _, _, cx| this.add_camera_extension(cx)),
-                    )),
+                let label = crate::i18n::t_resolved(
+                    if self.camera_adding {
+                        "Adding…"
+                    } else {
+                        "Add camera"
+                    },
+                    cx,
+                );
+                crate::i18n::locale_scope(
+                    "locale:camera-add-extension",
+                    label.locale,
+                    controls::outline_button(
+                        "camera-add-extension",
+                        label.text,
+                        !self.camera_adding,
+                        &colors,
+                        Some(Box::new(
+                            cx.listener(|this, _, _, cx| this.add_camera_extension(cx)),
+                        )),
+                    ),
                 )
+                .into_any_element()
             };
-            rows = rows.child(controls::setting_row(
-                "Add Anarlog Camera to macOS",
-                Some(detail),
-                false,
-                action,
-                &colors,
-            ));
+            let add_title = crate::i18n::t_resolved("Add Anarlog Camera to macOS", cx);
+            rows = rows.child(
+                controls::setting_row(add_title.text, Some(detail), false, action, &colors)
+                    .a11y_language(add_title.locale),
+            );
         }
 
         if enabled && state.camera_access != CameraAccess::Allowed {
             let detail: SharedString = if state.camera_access == CameraAccess::Denied {
-                "Turn on Anarlog Camera in System Settings under Privacy & Security, Camera.".into()
+                crate::i18n::t(
+                    "Turn on Anarlog Camera in System Settings under Privacy & Security, Camera.",
+                    cx,
+                )
+                .into()
             } else {
-                "Anarlog Camera needs your camera to show you.".into()
+                crate::i18n::t("Anarlog Camera needs your camera to show you.", cx).into()
             };
             let control: AnyElement = if state.camera_access == CameraAccess::NotAsked {
-                controls::outline_button(
-                    "camera-allow-access",
-                    "Allow camera",
-                    true,
-                    &colors,
-                    Some(Box::new(
-                        cx.listener(|this, _, _, cx| this.allow_camera_access(cx)),
-                    )),
+                let allow_label = crate::i18n::t_resolved("Allow camera", cx);
+                crate::i18n::locale_scope(
+                    "locale:camera-allow-access",
+                    allow_label.locale,
+                    controls::outline_button(
+                        "camera-allow-access",
+                        allow_label.text,
+                        true,
+                        &colors,
+                        Some(Box::new(
+                            cx.listener(|this, _, _, cx| this.allow_camera_access(cx)),
+                        )),
+                    ),
                 )
                 .into_any_element()
             } else {
                 div().into_any_element()
             };
-            rows = rows.child(controls::setting_row(
-                "Camera access",
-                Some(detail),
-                false,
-                control,
-                &colors,
-            ));
+            let access_title = crate::i18n::t_resolved("Camera access", cx);
+            rows = rows.child(
+                controls::setting_row(access_title.text, Some(detail), false, control, &colors)
+                    .a11y_language(access_title.locale),
+            );
         }
 
         if !switch_apps.is_empty() {
-            rows = rows.child(controls::setting_row(
-                "Switch my camera automatically",
-                Some(
-                    format!(
-                        "When Anarlog records a call in {switch_apps}, switch its camera to Anarlog Camera."
+            let auto_switch_title = crate::i18n::t_resolved("Switch my camera automatically", cx);
+            let auto_switch_detail = crate::i18n::tf(
+                "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera.",
+                &[("switchApps", &switch_apps)],
+                cx,
+            );
+            rows = rows.child(
+                controls::setting_row(
+                    auto_switch_title.text,
+                    Some(auto_switch_detail.into()),
+                    false,
+                    controls::switch(
+                        "switch-camera-watermark-auto-switch",
+                        enabled && auto_switch,
+                        enabled,
+                        &colors,
+                        cx.listener(move |this, _, _, cx| {
+                            this.set_camera_auto_switch(!auto_switch, cx)
+                        }),
                     )
-                    .into(),
-                ),
-                false,
-                controls::switch(
-                    "switch-camera-watermark-auto-switch",
-                    enabled && auto_switch,
-                    enabled,
+                    .aria_label(auto_switch_title.text),
                     &colors,
-                    cx.listener(move |this, _, _, cx| this.set_camera_auto_switch(!auto_switch, cx)),
                 )
-                .aria_label("Switch my camera automatically"),
-                &colors,
-            ));
+                .a11y_language(auto_switch_title.locale),
+            );
         }
 
         let background_label = crate::i18n::t_resolved("Background", cx);
@@ -792,12 +848,17 @@ impl PreferencesView {
             );
         }
 
+        let section_title = crate::i18n::t_resolved("Camera", cx);
         Some(
             div()
                 .id("settings-camera-watermark")
                 .flex()
                 .flex_col()
-                .child(controls::section_title("Camera").mb_4())
+                .child(
+                    controls::section_title(section_title.text)
+                        .a11y_language(section_title.locale)
+                        .mb_4(),
+                )
                 .child(rows)
                 .into_any_element(),
         )
@@ -938,8 +999,9 @@ impl PreferencesView {
                 view.on_click(cx.listener(move |this, _, _, cx| {
                     this.menu = Some(id);
                     if searchable {
+                        let placeholder = crate::i18n::t("Search...", cx);
                         this.menu_search.update(cx, |search, cx| {
-                            search.set_placeholder("Search...");
+                            search.set_placeholder(placeholder);
                             search.set_text(String::new(), cx);
                         });
                     }
@@ -999,16 +1061,17 @@ impl PreferencesView {
                         .flex()
                         .flex_col()
                         .when(empty, |view| {
+                            let no_results = crate::i18n::t_resolved("No results found.", cx);
                             view.child(
                                 div()
                                     .id("no-results")
-                                    .a11y_text("No results found.")
-                                    .a11y_language(crate::i18n::SOURCE_LOCALE)
+                                    .a11y_text(no_results.text)
+                                    .a11y_language(no_results.locale)
                                     .px_2()
                                     .py(px(6.))
                                     .text_sm()
                                     .text_color(colors.muted_foreground)
-                                    .child("No results found."),
+                                    .child(no_results.text),
                             )
                         })
                         .children(visible.into_iter().map(|option| {

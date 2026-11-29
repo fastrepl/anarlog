@@ -67,12 +67,19 @@ impl CalendarSyncIssue {
     }
 
     pub fn message(self) -> &'static str {
+        let locale = crate::i18n::active_locale();
         match self {
-            Self::OutlookMailboxUnavailable => {
-                "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
+            Self::OutlookMailboxUnavailable => crate::i18n::t_static(
+                locale,
+                "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account.",
+            ),
+            Self::ReconnectRequired => {
+                crate::i18n::t_static(locale, "Reconnect your calendar account to resume syncing.")
             }
-            Self::ReconnectRequired => "Reconnect your calendar account to resume syncing.",
-            Self::SyncFailed => "Some calendars could not sync. Refresh to try again.",
+            Self::SyncFailed => crate::i18n::t_static(
+                locale,
+                "Some calendars could not sync. Refresh to try again.",
+            ),
         }
     }
 }

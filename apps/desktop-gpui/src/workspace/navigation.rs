@@ -107,6 +107,36 @@ impl Route {
         }
     }
 
+    pub fn localized_label(&self, cx: &gpui::App) -> crate::i18n::LocalizedText {
+        match self {
+            Self::Session(_) => {
+                let resolved = crate::i18n::t_resolved("note", cx);
+                if resolved.locale == crate::i18n::SOURCE_LOCALE {
+                    crate::i18n::LocalizedText::english("Note")
+                } else {
+                    resolved
+                }
+            }
+            Self::SharedSession(_)
+            | Self::Contacts
+            | Self::Human(_)
+            | Self::Organization(_)
+            | Self::Templates
+            | Self::Automations
+            | Self::Folders
+            | Self::Folder(_)
+            | Self::Calendar
+            | Self::Settings(_)
+            | Self::Edit(_) => crate::i18n::t_resolved(self.label(), cx),
+            Self::SharedPreview(_)
+            | Self::Empty
+            | Self::Changelog
+            | Self::Onboarding
+            | Self::Task(_)
+            | Self::DailySummary(_) => crate::i18n::LocalizedText::english(self.label()),
+        }
+    }
+
     pub fn analytics_view(&self) -> Option<&'static str> {
         Some(match self {
             Self::Session(_) => "sessions",

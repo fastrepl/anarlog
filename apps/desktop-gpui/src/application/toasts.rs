@@ -41,14 +41,22 @@ pub enum Tone {
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone)]
+struct ToastAction {
+    label: SharedString,
+    locale: Option<&'static str>,
+    handler: Handler,
+}
+
+#[derive(Clone)]
 pub struct Toast {
     id: SharedString,
     message: SharedString,
+    locale: &'static str,
     description: Option<SharedString>,
     tone: Tone,
     loading: bool,
     image: Option<SharedString>,
-    action: Option<(SharedString, Handler)>,
+    action: Option<ToastAction>,
     duration: Option<Duration>,
     dismissible: bool,
     gauge: Option<(Instant, Duration)>,
@@ -61,6 +69,7 @@ impl Toast {
         Self {
             id: format!("notification-{}", NEXT.fetch_add(1, Ordering::Relaxed) + 1).into(),
             message: message.into(),
+            locale: crate::i18n::SOURCE_LOCALE,
             description: None,
             tone,
             loading: false,
@@ -103,6 +112,11 @@ impl Toast {
         self
     }
 
+    pub fn locale(mut self, locale: &'static str) -> Self {
+        self.locale = crate::i18n::resolve_display_locale(locale);
+        self
+    }
+
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
         self
@@ -114,7 +128,25 @@ impl Toast {
         label: impl Into<SharedString>,
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.action = Some((label.into(), Rc::new(handler)));
+        self.action = Some(ToastAction {
+            label: label.into(),
+            locale: None,
+            handler: Rc::new(handler),
+        });
+        self
+    }
+
+    /// The primary button tagged with its own resolved display language for screen readers.
+    pub fn localized_action(
+        mut self,
+        label: crate::i18n::LocalizedText,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.action = Some(ToastAction {
+            label: label.text.into(),
+            locale: Some(crate::i18n::resolve_display_locale(label.locale)),
+            handler: Rc::new(handler),
+        });
         self
     }
 
@@ -473,20 +505,28 @@ impl Toasts {
         };
         let mut actions = Vec::new();
         if !behind {
-            if let Some((label, handler)) = toast.action.clone() {
+            if let Some(action) = toast.action.clone() {
                 actions.push(
-                    button(format!("toast-action-{id}").into(), label, true, &colors)
-                        .on_click(run(id.clone(), Some(handler))),
+                    button(
+                        format!("toast-action-{id}").into(),
+                        action.label,
+                        true,
+                        &colors,
+                    )
+                    .when_some(action.locale, |button, locale| button.a11y_language(locale))
+                    .on_click(run(id.clone(), Some(action.handler))),
                 );
             }
             if toast.dismissible {
+                let dismiss = crate::i18n::t_resolved("Dismiss", cx);
                 actions.push(
                     button(
                         format!("toast-dismiss-{id}").into(),
-                        "Dismiss".into(),
+                        dismiss.text.into(),
                         false,
                         &colors,
                     )
+                    .a11y_language(dismiss.locale)
                     .on_click(run(id.clone(), toast.on_dismiss.clone())),
                 );
             }
@@ -553,7 +593,7 @@ impl Toasts {
                     div()
                         .text_color(colors.foreground)
                         .font_weight(MEDIUM)
-                        .child(if paused { "Resume" } else { "Pause" }),
+                        .child(crate::i18n::t(if paused { "Resume" } else { "Pause" }, cx)),
                 )
                 .child(bottom_bar(progress, 2., bar))
         });
@@ -562,7 +602,11 @@ impl Toasts {
         let card = div()
             .id(SharedString::from(format!("toast-{id}")))
             // Sonner's toasts are live regions; errors interrupt.
-            .a11y_status(toast.message.clone(), toast.tone == Tone::Error)
+            .a11y_status_language(
+                toast.message.clone(),
+                toast.tone == Tone::Error,
+                toast.locale,
+            )
             .when_some(toast.description.clone(), |card, text| {
                 card.aria_description(text)
             })

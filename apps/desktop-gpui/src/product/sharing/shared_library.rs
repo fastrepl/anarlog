@@ -441,7 +441,10 @@ impl Render for SharedLibrary {
                                 .text_xs()
                                 .line_height(px(20.))
                                 .text_color(colors.muted_foreground)
-                                .child("This adds a copy you can edit without changing the shared item."),
+                                .child(crate::i18n::t(
+                                    "This adds a copy you can edit without changing the shared item.",
+                                    cx,
+                                )),
                         )
                         .when_some(self.error.clone(), |view, error| {
                             view.child(
@@ -456,24 +459,40 @@ impl Render for SharedLibrary {
                                 .flex()
                                 .gap_2()
                                 .child(
-                                    dialog_button("dialog-cancel", "Cancel", false, colors)
-                                        .flex_1()
-                                        .when(!importing, |b| {
-                                            b.on_click(cx.listener(|this, _, _, cx| {
-                                                this.selected = None;
-                                                cx.notify();
-                                            }))
-                                        }),
+                                    dialog_button(
+                                        "dialog-cancel",
+                                        crate::i18n::t_static(
+                                            crate::i18n::current_locale(cx),
+                                            "Cancel",
+                                        ),
+                                        false,
+                                        colors,
+                                    )
+                                    .flex_1()
+                                    .when(!importing, |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| {
+                                            this.selected = None;
+                                            cx.notify();
+                                        }))
+                                    }),
                                 )
                                 .child(
-                                    dialog_button("shared-resource-import", "Add a copy", false, colors)
-                                        .flex_1()
-                                        .h(px(36.))
-                                        .text_sm()
-                                        .when(importing, |b| b.opacity(0.5))
-                                        .when(!importing, |b| {
-                                            b.on_click(cx.listener(|this, _, _, cx| this.import(cx)))
-                                        }),
+                                    dialog_button(
+                                        "shared-resource-import",
+                                        crate::i18n::t_static(
+                                            crate::i18n::current_locale(cx),
+                                            "Add a copy",
+                                        ),
+                                        false,
+                                        colors,
+                                    )
+                                    .flex_1()
+                                    .h(px(36.))
+                                    .text_sm()
+                                    .when(importing, |b| b.opacity(0.5))
+                                    .when(!importing, |b| {
+                                        b.on_click(cx.listener(|this, _, _, cx| this.import(cx)))
+                                    }),
                                 ),
                         )
                         .into_any_element(),
