@@ -1440,3 +1440,257 @@ async fn streaming_failover_resolves_backup_model_for_backup_provider() {
         other => panic!("expected transcript response, got {other:?}"),
     }
 }
+
+#[tokio::test]
+async fn streaming_channel_split_immediate_replay_write_failure_returns_terminal_error_with_open_sibling()
+ {
+    let (sox_503_url, sox_attempts) =
+        start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
+
+    let el_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let el_addr = el_listener.local_addr().unwrap();
+    let first_reset = Arc::new(tokio::sync::Notify::new());
+    let first_reset_for_server = first_reset.clone();
+
+    tokio::spawn(async move {
+        let mut conn_idx = 0usize;
+        while let Ok((stream, _)) = el_listener.accept().await {
+            let is_reset_channel = conn_idx == 0;
+            conn_idx += 1;
+            let first_reset = first_reset_for_server.clone();
+            tokio::spawn(async move {
+                if is_reset_channel {
+                    if let Ok(ws) = accept_async(stream).await {
+                        // Send TCP RST right after handshake so the proxy's first replay write
+                        // fails before either upstream reader is polled.
+                        let raw_stream = ws.into_inner();
+                        let _ = raw_stream.set_zero_linger();
+                        drop(raw_stream);
+                        first_reset.notify_one();
+                    }
+                } else {
+                    first_reset.notified().await;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    if let Ok(_ws) = accept_async(stream).await {
+                        futures_util::future::pending::<()>().await;
+                    }
+                }
+            });
+        }
+    });
+
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.soniox_api_key = Some("test-key".to_string());
+    env.stt.elevenlabs_api_key = Some("test-key".to_string());
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::Soniox, Provider::ElevenLabs],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::Soniox, sox_503_url)
+        .with_upstream_url(Provider::ElevenLabs, format!("ws://{el_addr}"));
+    let proxy = start_server(config).await;
+
+    let mut ws = connect_to_url(&stereo_listen_url(proxy, "model=cloud&language=en")).await;
+    ws.send(Message::Binary(split_test_audio_frame().into()))
+        .await
+        .expect("failed to send stereo frame");
+    let (messages, close_info) = collect_json_messages(ws, TIMEOUT).await;
+
+    assert!(
+        sox_attempts.load(Ordering::SeqCst) >= 1,
+        "Soniox should have received audio before failing over to ElevenLabs"
+    );
+    assert_eq!(
+        messages.len(),
+        1,
+        "expected withheld Soniox 503 terminal error payload, got {messages:?}"
+    );
+    assert_eq!(messages[0]["type"], "Error");
+    assert_eq!(messages[0]["error_code"], 503);
+    assert_eq!(messages[0]["provider"], "soniox");
+    assert_eq!(close_info, Some((4500, "provider error".to_string())));
+}
+
+#[tokio::test]
+async fn streaming_channel_split_final_fallback_flushes_buffered_finalize_transcript_on_sibling_1011()
+ {
+    let start_deepgram_1011_after_audio = || async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((stream, _)) = listener.accept().await
+                && let Ok(mut ws) = accept_async(stream).await
+            {
+                while let Some(Ok(msg)) = ws.next().await {
+                    if matches!(msg, Message::Binary(_)) {
+                        let _ = ws
+                            .send(Message::Close(Some(CloseFrame {
+                                code: CloseCode::Error,
+                                reason: "deepgram failed".into(),
+                            })))
+                            .await;
+                        break;
+                    }
+                }
+            }
+        });
+        format!("ws://{addr}")
+    };
+
+    let start_soniox_buffered_finalize_then_sibling_1011 = |finalize_payload: String| async move {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let finalize_sent = Arc::new(tokio::sync::Notify::new());
+        let finalize_sent_for_server = finalize_sent.clone();
+
+        tokio::spawn(async move {
+            let mut conn_idx = 0usize;
+            while let Ok((stream, _)) = listener.accept().await {
+                let is_finalize_channel = conn_idx == 0;
+                conn_idx += 1;
+                let finalize_payload = finalize_payload.clone();
+                let finalize_sent = finalize_sent_for_server.clone();
+                tokio::spawn(async move {
+                    let Ok(mut ws) = accept_async(stream).await else {
+                        return;
+                    };
+                    let mut saw_config = false;
+                    while let Some(Ok(msg)) = ws.next().await {
+                        match msg {
+                            Message::Text(_) if !saw_config => {
+                                saw_config = true;
+                            }
+                            Message::Binary(_) if saw_config => {
+                                if is_finalize_channel {
+                                    let _ = ws.send(Message::Text(finalize_payload.into())).await;
+                                    finalize_sent.notify_one();
+                                    let _ = tokio::time::timeout(TIMEOUT, async {
+                                        while let Some(Ok(msg)) = ws.next().await {
+                                            if matches!(msg, Message::Close(_)) {
+                                                break;
+                                            }
+                                        }
+                                    })
+                                    .await;
+                                } else {
+                                    finalize_sent.notified().await;
+                                    tokio::time::sleep(Duration::from_millis(50)).await;
+                                    let _ = ws
+                                        .send(Message::Close(Some(CloseFrame {
+                                            code: CloseCode::Error,
+                                            reason: "speaker_failed".into(),
+                                        })))
+                                        .await;
+                                }
+                                break;
+                            }
+                            _ => {}
+                        }
+                    }
+                });
+            }
+        });
+
+        format!("ws://{addr}")
+    };
+
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.deepgram_api_key = Some("test-key".to_string());
+    env.stt.soniox_api_key = Some("test-key".to_string());
+
+    // 1. Nonempty buffered finalize transcript on final stereo fallback must be flushed before close.
+    let dg_url = start_deepgram_1011_after_audio().await;
+    let nonempty_finalize = serde_json::json!({
+        "tokens": [
+            {
+                "text": "Mic final words",
+                "start_ms": 0,
+                "end_ms": 100,
+                "confidence": 1.0,
+                "is_final": true
+            },
+            {
+                "text": "<fin>",
+                "is_final": true
+            }
+        ],
+        "finished": false
+    })
+    .to_string();
+    let sox_url = start_soniox_buffered_finalize_then_sibling_1011(nonempty_finalize).await;
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::Deepgram, Provider::Soniox],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::Deepgram, dg_url)
+        .with_upstream_url(Provider::Soniox, sox_url);
+    let proxy = start_server(config).await;
+
+    let mut ws = connect_to_url(&stereo_listen_url(proxy, "model=cloud&language=en")).await;
+    ws.send(Message::Binary(split_test_audio_frame().into()))
+        .await
+        .expect("failed to send stereo frame");
+    let (messages, close_info) = collect_json_messages(ws, TIMEOUT).await;
+
+    assert!(
+        messages.iter().any(|msg| {
+            msg["type"] == "Results"
+                && msg["channel"]["alternatives"][0]["transcript"] == "Mic final words"
+                && msg["from_finalize"] == false
+        }),
+        "buffered nonempty finalize transcript must be delivered before 1011 close, got {messages:?}"
+    );
+    assert_eq!(close_info, Some((1011, "speaker_failed".to_string())));
+
+    // 2. Empty finalize marker stays non-committing so sibling 1011 still reports terminal error.
+    let dg_url = start_deepgram_1011_after_audio().await;
+    let empty_finalize = serde_json::json!({
+        "tokens": [
+            {
+                "text": "<fin>",
+                "is_final": true
+            }
+        ],
+        "finished": false
+    })
+    .to_string();
+    let sox_url = start_soniox_buffered_finalize_then_sibling_1011(empty_finalize).await;
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::Deepgram, Provider::Soniox],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::Deepgram, dg_url)
+        .with_upstream_url(Provider::Soniox, sox_url);
+    let proxy = start_server(config).await;
+
+    let mut ws = connect_to_url(&stereo_listen_url(proxy, "model=cloud&language=en")).await;
+    ws.send(Message::Binary(split_test_audio_frame().into()))
+        .await
+        .expect("failed to send stereo frame");
+    let (messages, close_info) = collect_json_messages(ws, TIMEOUT).await;
+
+    assert_eq!(
+        messages.len(),
+        1,
+        "empty finalize marker should stay non-committing and report terminal error, got {messages:?}"
+    );
+    assert_eq!(messages[0]["type"], "Error");
+    assert_eq!(messages[0]["error_code"], 503);
+    assert_eq!(close_info, Some((4500, "provider error".to_string())));
+}

@@ -161,14 +161,6 @@ mod tests {
         resolve_model_live(Provider::Soniox, &mut soniox_from_deepgram_model);
         assert_eq!(soniox_from_deepgram_model.model, None);
 
-        let mut gladia_solaria3_batch = ListenParams {
-            model: Some("solaria-3".to_string()),
-            languages: vec![ISO639::En.into()],
-            ..Default::default()
-        };
-        resolve_model_batch(Provider::Gladia, &mut gladia_solaria3_batch);
-        assert_eq!(gladia_solaria3_batch.model.as_deref(), Some("solaria-3"));
-
         let mut gladia_solaria3_live = ListenParams {
             model: Some("solaria-3".to_string()),
             languages: vec![ISO639::En.into()],

@@ -299,11 +299,11 @@ pub(super) async fn relay_client_to_upstreams(
     client_message_filters: [Option<ClientMessageFilter>; 2],
     client_binary_message_mapper: Option<ClientBinaryMessageMapper>,
     shutdown_tx: tokio::sync::broadcast::Sender<ShutdownSignal>,
+    mut shutdown_rx: tokio::sync::broadcast::Receiver<ShutdownSignal>,
     event_tx: tokio::sync::mpsc::Sender<SplitEvent>,
     replay_messages: Vec<Message>,
     startup_failover: Arc<StartupFailoverState>,
 ) -> (ClientReceiver, StartupReplayBuffer) {
-    let mut shutdown_rx = shutdown_tx.subscribe();
     let mut startup_replay = StartupReplayBuffer::new(replay_messages);
     let ready_deadline = tokio::time::sleep(UPSTREAM_READY_TIMEOUT);
     tokio::pin!(ready_deadline);
@@ -481,12 +481,10 @@ pub(super) async fn relay_upstream_to_events(
     upstream_rx: &mut UpstreamReceiver,
     channel: usize,
     event_tx: tokio::sync::mpsc::Sender<SplitEvent>,
-    shutdown_tx: tokio::sync::broadcast::Sender<ShutdownSignal>,
+    mut shutdown_rx: tokio::sync::broadcast::Receiver<ShutdownSignal>,
     mut readiness: Option<(UpstreamEvent, ReadyNotifier)>,
     completion: Option<&UpstreamEvent>,
 ) {
-    let mut shutdown_rx = shutdown_tx.subscribe();
-
     loop {
         tokio::select! {
             biased;

@@ -56,6 +56,12 @@ impl SplitCoordinator {
         self.current_finalize_generation += 1;
     }
 
+    pub(super) fn has_committing_pending_finalize(&self) -> bool {
+        self.pending_finalize
+            .as_ref()
+            .is_some_and(|pending| pending.response.commits_upstream())
+    }
+
     pub(super) fn handle_text(
         &mut self,
         channel: usize,

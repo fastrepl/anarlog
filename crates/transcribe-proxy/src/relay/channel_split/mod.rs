@@ -242,7 +242,11 @@ impl ChannelSplitProxy {
         let (spk_tx, mut spk_rx) = spk_upstream.split();
         let (mut client_tx, client_rx) = client_socket.split();
 
-        let (shutdown_tx, _) = tokio::sync::broadcast::channel::<ShutdownSignal>(4);
+        let (shutdown_tx, client_shutdown_rx) =
+            tokio::sync::broadcast::channel::<ShutdownSignal>(4);
+        let mic_shutdown_rx = shutdown_tx.subscribe();
+        let spk_shutdown_rx = shutdown_tx.subscribe();
+        let mut coordinator_shutdown_rx = shutdown_tx.subscribe();
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<SplitEvent>(64);
         let startup_failover = Arc::new(StartupFailoverState::new(failover_mode));
 
@@ -259,6 +263,7 @@ impl ChannelSplitProxy {
             self.client_message_filters.clone(),
             self.client_binary_message_mapper.clone(),
             shutdown_tx.clone(),
+            client_shutdown_rx,
             event_tx.clone(),
             replay_messages,
             startup_failover.clone(),
@@ -267,7 +272,7 @@ impl ChannelSplitProxy {
             &mut mic_rx,
             0,
             event_tx.clone(),
-            shutdown_tx.clone(),
+            mic_shutdown_rx,
             mic_readiness,
             self.upstream_completion.as_ref(),
         );
@@ -275,14 +280,13 @@ impl ChannelSplitProxy {
             &mut spk_rx,
             1,
             event_tx,
-            shutdown_tx.clone(),
+            spk_shutdown_rx,
             spk_readiness,
             self.upstream_completion.as_ref(),
         );
 
         let event_coordinator = {
             let shutdown_tx = shutdown_tx.clone();
-            let mut shutdown_rx = shutdown_tx.subscribe();
             let response_transformers = self.response_transformers.clone();
             let startup_failover = startup_failover.clone();
             async move {
@@ -291,7 +295,7 @@ impl ChannelSplitProxy {
                 loop {
                     let event = tokio::select! {
                         biased;
-                        signal = shutdown_rx.recv() => {
+                        signal = coordinator_shutdown_rx.recv() => {
                             if matches!(signal, Ok(ShutdownSignal::Failover)) {
                                 break;
                             }
@@ -387,12 +391,19 @@ impl ChannelSplitProxy {
                                 );
                             }
 
-                            coordinator.handle_text(
+                            let actions = coordinator.handle_text(
                                 channel,
                                 rewritten,
                                 passthrough_text,
                                 upstream_error,
-                            )
+                            );
+                            if !startup_failover.buffers_replay()
+                                && coordinator.has_committing_pending_finalize()
+                                && !startup_failover.disable()
+                            {
+                                break;
+                            }
+                            actions
                         }
                         SplitEvent::UpstreamClosed {
                             channel,
