@@ -224,7 +224,6 @@ pub fn seal_delete_guard(
     expected: &AttachmentBlobPlaintextMetadata,
     cancellation: &CancellationToken,
 ) -> Result<(AttachmentBlobMetadata, DeleteGuardFileGuard)> {
-    let guard = DeleteGuardFileGuard::new(guard_path.to_path_buf());
     let mut source = CancellableReader {
         inner: std::fs::File::open(source_path)?,
         cancellation: cancellation.clone(),
@@ -237,6 +236,7 @@ pub fn seal_delete_guard(
         options.mode(0o600);
     }
     let mut destination = options.open(guard_path)?;
+    let guard = DeleteGuardFileGuard::new(guard_path.to_path_buf());
     let metadata = match key.seal_attachment_blob(context, &mut source, &mut destination, expected)
     {
         Ok(metadata) => metadata,
@@ -302,8 +302,29 @@ pub fn reconcile_staged_delete_guard_once(
     destination: &Path,
     expected_size: u64,
     expected_sha256: &str,
-    mut conflicts: Vec<PathBuf>,
+    conflicts: Vec<PathBuf>,
 ) -> Result<DeleteGuardReconcile> {
+    reconcile_staged_delete_guard_once_with_sync(
+        staged,
+        destination,
+        expected_size,
+        expected_sha256,
+        conflicts,
+        sync_destination_directory,
+    )
+}
+
+fn reconcile_staged_delete_guard_once_with_sync<S>(
+    staged: tempfile::NamedTempFile,
+    destination: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+    mut conflicts: Vec<PathBuf>,
+    mut sync_dir: S,
+) -> Result<DeleteGuardReconcile>
+where
+    S: FnMut(&Path) -> Result<()>,
+{
     let parent = destination
         .parent()
         .ok_or(Error::LocalAttachmentUnavailable)?;
@@ -316,7 +337,16 @@ pub fn reconcile_staged_delete_guard_once(
     }
 
     match regular_file_matches(destination, expected_size, expected_sha256) {
-        Ok(true) => return Ok(DeleteGuardReconcile::Ready(conflicts)),
+        Ok(true) => {
+            if let Err(error) = sync_dir(parent) {
+                return Ok(DeleteGuardReconcile::Retry {
+                    staged,
+                    conflicts,
+                    error,
+                });
+            }
+            return Ok(DeleteGuardReconcile::Ready(conflicts));
+        }
         Ok(false) => {}
         Err(error) => {
             return Ok(DeleteGuardReconcile::Retry {
@@ -332,7 +362,7 @@ pub fn reconcile_staged_delete_guard_once(
             match std::fs::rename(destination, &conflict) {
                 Ok(()) => {
                     conflicts.push(conflict);
-                    if let Err(error) = sync_destination_directory(parent) {
+                    if let Err(error) = sync_dir(parent) {
                         return Ok(DeleteGuardReconcile::Retry {
                             staged,
                             conflicts,
@@ -361,7 +391,7 @@ pub fn reconcile_staged_delete_guard_once(
     }
     match staged.persist_noclobber(destination) {
         Ok(_) => {
-            sync_destination_directory(parent)?;
+            sync_dir(parent)?;
             Ok(DeleteGuardReconcile::Ready(conflicts))
         }
         Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
@@ -501,9 +531,74 @@ pub fn reconcile_delete_guard_files(
     Ok(removed)
 }
 
+fn collect_orphan_delete_guard_candidates(
+    root: &Path,
+    referenced: &HashSet<String>,
+    orphan_before: SystemTime,
+) -> Result<Vec<(PathBuf, Option<String>)>> {
+    let root_metadata = match std::fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    if !root_metadata.file_type().is_dir() || root_metadata.file_type().is_symlink() {
+        return Err(Error::CacheUnavailable);
+    }
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut candidates = Vec::new();
+    for entry in entries {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if !file_type.is_file() && !file_type.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if path.extension().is_none_or(|extension| extension != "anb1") {
+            continue;
+        }
+        let guard_id = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("");
+        let valid_id = if valid_cache_id(guard_id) {
+            if referenced.contains(guard_id) {
+                continue;
+            }
+            Some(guard_id.to_string())
+        } else {
+            None
+        };
+        let modified = match std::fs::symlink_metadata(&path) {
+            Ok(metadata) => metadata.modified()?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if modified > orphan_before {
+            continue;
+        }
+        candidates.push((path, valid_id));
+    }
+    Ok(candidates)
+}
+
 pub async fn reconcile_delete_guards(
     pool: &sqlx::SqlitePool,
     paths: &TransferPaths,
+) -> Result<u64> {
+    let orphan_before = SystemTime::now()
+        .checked_sub(DELETE_GUARD_ORPHAN_GRACE)
+        .ok_or(Error::CacheUnavailable)?;
+    reconcile_delete_guards_before(pool, paths, orphan_before).await
+}
+
+async fn reconcile_delete_guards_before(
+    pool: &sqlx::SqlitePool,
+    paths: &TransferPaths,
+    orphan_before: SystemTime,
 ) -> Result<u64> {
     let referenced = sqlx::query_scalar::<_, String>(
         "SELECT cache_id FROM attachment_transfer_jobs
@@ -515,14 +610,62 @@ pub async fn reconcile_delete_guards(
     .filter(|cache_id| valid_cache_id(cache_id))
     .collect::<HashSet<_>>();
     let root = paths.delete_guard_root();
-    let orphan_before = SystemTime::now()
-        .checked_sub(DELETE_GUARD_ORPHAN_GRACE)
-        .ok_or(Error::CacheUnavailable)?;
-    tokio::task::spawn_blocking(move || {
-        reconcile_delete_guard_files(&root, &referenced, orphan_before)
+    let candidates = tokio::task::spawn_blocking(move || {
+        collect_orphan_delete_guard_candidates(&root, &referenced, orphan_before)
     })
     .await
-    .map_err(|_| Error::CacheUnavailable)?
+    .map_err(|_| Error::CacheUnavailable)??;
+    if candidates.is_empty() {
+        return Ok(0);
+    }
+    reconcile_delete_guard_candidates(pool, candidates, orphan_before).await
+}
+
+async fn reconcile_delete_guard_candidates(
+    pool: &sqlx::SqlitePool,
+    candidates: Vec<(PathBuf, Option<String>)>,
+    orphan_before: SystemTime,
+) -> Result<u64> {
+    let mut removed = 0_u64;
+    for (path, valid_id) in candidates {
+        // Hold BEGIN IMMEDIATE across the reference check and unlink so
+        // prepare_delete_guard cannot publish this cache_id concurrently.
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(guard_id) = valid_id.as_deref() {
+            let is_referenced: bool = sqlx::query_scalar(
+                "SELECT EXISTS(
+                   SELECT 1 FROM attachment_transfer_jobs
+                   WHERE direction = 'delete' AND phase <> 'completed' AND cache_id = ?
+                 )",
+            )
+            .bind(guard_id)
+            .fetch_one(&mut *tx)
+            .await?;
+            if is_referenced {
+                tx.commit().await?;
+                continue;
+            }
+        }
+        let path_for_unlink = path.clone();
+        let unlinked = tokio::task::spawn_blocking(move || -> Result<bool> {
+            let metadata = match std::fs::symlink_metadata(&path_for_unlink) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                Err(error) => return Err(error.into()),
+            };
+            if metadata.modified()? > orphan_before {
+                return Ok(false);
+            }
+            cleanup_delete_guard_path(&path_for_unlink)
+        })
+        .await
+        .map_err(|_| Error::CacheUnavailable)??;
+        tx.commit().await?;
+        if unlinked {
+            removed = removed.saturating_add(1);
+        }
+    }
+    Ok(removed)
 }
 
 async fn clear_delete_guard_link(
@@ -702,6 +845,15 @@ where
     let ciphertext_sha256 = metadata.ciphertext.sha256_hex();
     let ciphertext_size_bytes =
         i64::try_from(metadata.ciphertext.size_bytes).map_err(|_| Error::InvalidMetadata)?;
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let guard_exists = match tokio::fs::symlink_metadata(&guard_path).await {
+        Ok(metadata) => metadata.file_type().is_file(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+    if !guard_exists {
+        return Err(Error::CacheUnavailable);
+    }
     operation.begin_commit()?;
     let updated = sqlx::query(
         "UPDATE attachment_transfer_jobs
@@ -740,11 +892,12 @@ where
     .bind(record.ciphertext_size_bytes)
     .bind(&attachment.relative_path)
     .bind(&attachment.source_type)
-    .execute(pool)
+    .execute(&mut *transaction)
     .await?;
     if updated.rows_affected() != 1 {
         return Err(Error::DeleteGuardChanged);
     }
+    transaction.commit().await?;
     guard.disarm();
     cleanup_linked_delete_guard(paths, &record.cache_id).await;
     Ok(prepared(DeleteGuardOutcome::DeleteWithGuard { guard_id }))
@@ -848,19 +1001,29 @@ where
         staged.map(|(file, destination, attachment)| (file, destination, attachment, Vec::new()));
     let mut retry_delays = [0, 50, 250, 1_000].into_iter();
     let mut last_retry_error = None;
+    let mut commit_started = false;
     let (_write_guard, mut transaction, current, current_attachment) = loop {
         let Some(delay_ms) = retry_delays.next() else {
             return Err(last_retry_error.unwrap_or(Error::CacheUnavailable));
         };
-        operation.ensure_active()?;
+        if !commit_started {
+            operation.ensure_active()?;
+        }
         if delay_ms > 0 {
-            tokio::select! {
-                () = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
-                () = operation.cancellation().cancelled() => return Err(Error::Cancelled),
+            if commit_started {
+                tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            } else {
+                tokio::select! {
+                    () = tokio::time::sleep(Duration::from_millis(delay_ms)) => {}
+                    () = operation.cancellation().cancelled() => return Err(Error::Cancelled),
+                }
             }
         }
 
         let write_guard = acquire_write_lock().await;
+        if !commit_started {
+            operation.ensure_active()?;
+        }
         let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
         let current = sqlx::query_as::<_, DeleteSourcePreflight>(DELETE_PREFLIGHT_SELECT)
             .bind(job_id)
@@ -871,15 +1034,21 @@ where
         if !same_delete_job(&record, &current) || current.cache_id != guard_id {
             return Err(Error::DeleteGuardChanged);
         }
-        if exact_delete_dependency(&current)? {
-            return Err(Error::DeleteGuardChanged);
-        }
         let current_attachment = delete_source_attachment(&current)?;
         if current_attachment.is_some()
             && staged.as_ref().map(|(_, _, attachment, _)| attachment)
                 != current_attachment.as_ref()
         {
             return Err(Error::DeleteGuardChanged);
+        }
+
+        // Cross the commit boundary before the first filesystem mutation so
+        // cancellation before this point leaves destination untouched, and
+        // cancellation after it completes the matching DB commit instead of
+        // returning Cancelled with uncommitted filesystem changes.
+        if !commit_started {
+            operation.begin_commit()?;
+            commit_started = true;
         }
 
         if current_attachment.is_some() {
@@ -910,8 +1079,6 @@ where
 
         break (write_guard, transaction, current, current_attachment);
     };
-    operation.ensure_active()?;
-    operation.begin_commit()?;
 
     if let Some(attachment) = current_attachment.as_ref() {
         let local_state = sqlx::query(
@@ -975,6 +1142,48 @@ where
            )",
     )
     .bind(&current.attachment_id)
+    .bind(&current.object_key)
+    .bind(job_id)
+    .bind(attempt_count)
+    .bind(&current.attachment_id)
+    .bind(&current.session_id)
+    .bind(&current.workspace_id)
+    .bind(&current.expected_sha256)
+    .bind(current.expected_size_bytes)
+    .bind(&current.object_key)
+    .bind(&current.cache_id)
+    .bind(&current.ciphertext_sha256)
+    .bind(current.ciphertext_size_bytes)
+    .execute(&mut *transaction)
+    .await?;
+
+    sqlx::query(
+        "UPDATE attachment_transfer_jobs
+         SET phase = 'completed',
+             completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             last_error = ''
+         WHERE attachment_id = ? AND session_id = ? AND workspace_id = ?
+           AND direction = 'download'
+           AND expected_sha256 = ? AND expected_size_bytes = ?
+           AND object_key = ?
+           AND phase IN ('queued', 'retry_wait', 'failed')
+           AND EXISTS (
+             SELECT 1 FROM attachment_transfer_jobs AS job
+             WHERE job.id = ? AND job.attempt_count = ?
+               AND job.direction = 'delete' AND job.phase = 'finalizing'
+               AND job.attachment_id = ? AND job.session_id = ?
+               AND job.workspace_id = ? AND job.expected_sha256 = ?
+               AND job.expected_size_bytes = ? AND job.object_key = ?
+               AND job.cache_id = ? AND job.ciphertext_sha256 = ?
+               AND job.ciphertext_size_bytes = ?
+           )",
+    )
+    .bind(&current.attachment_id)
+    .bind(&current.session_id)
+    .bind(&current.workspace_id)
+    .bind(&current.expected_sha256)
+    .bind(current.expected_size_bytes)
     .bind(&current.object_key)
     .bind(job_id)
     .bind(attempt_count)
@@ -1180,5 +1389,556 @@ mod tests {
         assert_eq!(removed, 1);
         assert!(directory.path().join(format!("{live}.anb1")).is_file());
         assert!(!directory.path().join(format!("{orphan}.anb1")).exists());
+    }
+
+    #[test]
+    fn seal_delete_guard_preserves_existing_file_on_create_new_collision() {
+        let directory = tempfile::tempdir().unwrap();
+        let canonical = b"canonical private attachment";
+        let existing_bytes = b"pre-existing guard contents";
+        let source_path = directory.path().join("source.bin");
+        let guard_path = directory.path().join(format!("{}.anb1", Uuid::new_v4()));
+        std::fs::write(&source_path, canonical).unwrap();
+        std::fs::write(&guard_path, existing_bytes).unwrap();
+
+        let key = anlg_e2ee::RecoveryKey::generate()
+            .unwrap()
+            .workspace_key("workspace-a")
+            .unwrap();
+        let context =
+            AttachmentBlobContext::new("workspace-a", "attachment-a", Uuid::new_v4().to_string())
+                .unwrap();
+        let expected = AttachmentBlobPlaintextMetadata::from_hex(
+            canonical.len() as u64,
+            &hex_digest(Sha256::digest(canonical).as_slice()),
+        )
+        .unwrap();
+
+        let err = seal_delete_guard(
+            &key,
+            &context,
+            &source_path,
+            &guard_path,
+            &expected,
+            &CancellationToken::new(),
+        )
+        .err()
+        .expect("seal_delete_guard must reject an existing guard_path");
+        assert!(
+            matches!(&err, Error::Io(io_err) if io_err.kind() == std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(std::fs::read(&guard_path).unwrap(), existing_bytes);
+    }
+
+    #[test]
+    fn reconcile_staged_delete_guard_requires_directory_sync_on_existing_match() {
+        let directory = tempfile::tempdir().unwrap();
+        let canonical = b"durable restored attachment";
+        let expected_sha256 = hex_digest(Sha256::digest(canonical).as_slice());
+        let destination = directory.path().join("restored.bin");
+
+        // First attempt: persist_noclobber places destination, then sync fails.
+        let staged_first = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
+        std::fs::write(staged_first.path(), canonical).unwrap();
+        let first_err = reconcile_staged_delete_guard_once_with_sync(
+            staged_first,
+            &destination,
+            canonical.len() as u64,
+            &expected_sha256,
+            Vec::new(),
+            |_| Err(Error::Io(std::io::Error::other("sync failed"))),
+        )
+        .err()
+        .expect("persist path must fail when directory sync fails");
+        assert!(matches!(first_err, Error::Io(_)));
+        assert_eq!(std::fs::read(&destination).unwrap(), canonical);
+
+        // Retry with checksum-matching destination must STILL require directory sync before Ready.
+        let staged_retry = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
+        std::fs::write(staged_retry.path(), canonical).unwrap();
+        let staged_after_retry = match reconcile_staged_delete_guard_once_with_sync(
+            staged_retry,
+            &destination,
+            canonical.len() as u64,
+            &expected_sha256,
+            Vec::new(),
+            |_| Err(Error::Io(std::io::Error::other("sync still failing"))),
+        )
+        .unwrap()
+        {
+            DeleteGuardReconcile::Retry {
+                staged,
+                error: Error::Io(_),
+                ..
+            } => staged,
+            DeleteGuardReconcile::Ready(_) => {
+                panic!("matching destination must not return Ready before directory sync succeeds")
+            }
+            DeleteGuardReconcile::Retry { error, .. } => panic!("unexpected error: {error}"),
+        };
+
+        let mut synced = false;
+        match reconcile_staged_delete_guard_once_with_sync(
+            staged_after_retry,
+            &destination,
+            canonical.len() as u64,
+            &expected_sha256,
+            Vec::new(),
+            |_| {
+                synced = true;
+                Ok(())
+            },
+        )
+        .unwrap()
+        {
+            DeleteGuardReconcile::Ready(conflicts) => assert!(conflicts.is_empty()),
+            DeleteGuardReconcile::Retry { error, .. } => {
+                panic!("expected Ready once sync succeeds, got {error}")
+            }
+        }
+        assert!(synced);
+    }
+
+    struct CommitFixture {
+        _dir: tempfile::TempDir,
+        db: anlg_db_core::Db,
+        paths: TransferPaths,
+        attachment_path: PathBuf,
+        recovery_key: anlg_e2ee::RecoveryKey,
+        object_key: String,
+        canonical: Vec<u8>,
+        sha256: String,
+    }
+
+    impl CommitFixture {
+        async fn setup(canonical: &[u8]) -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+            anlg_db_app::prepare_schema(&db).await.unwrap();
+            sqlx::query(
+                "INSERT INTO sessions (id, workspace_id, title) VALUES ('s1', 'ws1', 'Note')",
+            )
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+            let sha256 = hex_digest(Sha256::digest(canonical).as_slice());
+            let object_key = format!("{}/{}.anb1", Uuid::new_v4(), Uuid::new_v4());
+            let attachment_path = dir
+                .path()
+                .join("session")
+                .join("attachments")
+                .join("doc.bin");
+            std::fs::create_dir_all(attachment_path.parent().unwrap()).unwrap();
+            std::fs::write(&attachment_path, canonical).unwrap();
+
+            sqlx::query(
+                "INSERT INTO session_attachments (
+                   id, workspace_id, session_id, filename, relative_path, content_type,
+                   size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                   source_type, source_id
+                 ) VALUES ('att-1', 'ws1', 's1', 'doc.bin', 'attachments/doc.bin',
+                           'application/octet-stream', ?, ?, 'private_cloud', ?, 0,
+                           'note_upload', 'doc.bin')",
+            )
+            .bind(canonical.len() as i64)
+            .bind(&sha256)
+            .bind(&object_key)
+            .execute(db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                 VALUES ('att-1', 's1', 'attachments/doc.bin', 'present')",
+            )
+            .execute(db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_transfer_jobs (
+                   id, attachment_id, session_id, workspace_id, direction,
+                   expected_sha256, expected_size_bytes, object_key, phase, attempt_count
+                 ) VALUES ('job-del', 'att-1', 's1', 'ws1', 'delete', ?, ?, ?, 'finalizing', 1)",
+            )
+            .bind(&sha256)
+            .bind(canonical.len() as i64)
+            .bind(&object_key)
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+            let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+            let recovery_key = anlg_e2ee::RecoveryKey::generate().unwrap();
+            Self {
+                _dir: dir,
+                db,
+                paths,
+                attachment_path,
+                recovery_key,
+                object_key,
+                canonical: canonical.to_vec(),
+                sha256,
+            }
+        }
+
+        fn workspace_key(&self, remote_workspace_id: &str) -> Result<WorkspaceKey> {
+            self.recovery_key
+                .workspace_key(remote_workspace_id)
+                .map_err(|_| Error::WorkspaceKeyUnavailable)
+        }
+
+        async fn prepare_guard(&self) -> String {
+            let control = crate::control::DownloadControl::default();
+            let op_id = Uuid::new_v4().to_string();
+            control.begin(&op_id, None).unwrap();
+            let op = control.start(&op_id, None).unwrap();
+            let prepared = prepare_delete_guard(
+                self.db.pool(),
+                &self.paths,
+                |_| Ok(self.attachment_path.clone()),
+                |ws| self.workspace_key(ws),
+                &op,
+                "job-del",
+                1,
+                true,
+            )
+            .await
+            .unwrap();
+            match prepared.outcome {
+                DeleteGuardOutcome::DeleteWithGuard { guard_id } => guard_id,
+                other => panic!("expected DeleteWithGuard, got {other:?}"),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn reconcile_delete_guards_rechecks_published_links_before_unlink() {
+        let fixture = CommitFixture::setup(b"guarded attachment").await;
+        let guard_root = fixture.paths.delete_guard_root();
+        create_delete_guard_root(&guard_root).await.unwrap();
+
+        let orphan_id = Uuid::new_v4().to_string();
+        let orphan_path = delete_guard_path(&guard_root, &orphan_id).unwrap();
+        std::fs::write(&orphan_path, b"stale orphan").unwrap();
+
+        // Simulate a file sealed before the sweep snapshot and published before unlink.
+        let published_id = Uuid::new_v4().to_string();
+        let published_path = delete_guard_path(&guard_root, &published_id).unwrap();
+        std::fs::write(&published_path, b"published guard").unwrap();
+
+        let cutoff = SystemTime::now() + Duration::from_secs(60);
+        let stale_candidates =
+            collect_orphan_delete_guard_candidates(&guard_root, &HashSet::new(), cutoff).unwrap();
+        assert_eq!(stale_candidates.len(), 2);
+
+        // Publication commits after the initial scan but before unlink.
+        sqlx::query(
+            "UPDATE attachment_transfer_jobs
+             SET cache_id = ?, ciphertext_sha256 = ?, ciphertext_size_bytes = 15
+             WHERE id = 'job-del'",
+        )
+        .bind(&published_id)
+        .bind("e".repeat(64))
+        .execute(fixture.db.pool())
+        .await
+        .unwrap();
+
+        let removed =
+            reconcile_delete_guard_candidates(fixture.db.pool(), stale_candidates, cutoff)
+                .await
+                .unwrap();
+        assert_eq!(removed, 1);
+        assert!(published_path.is_file());
+        assert!(!orphan_path.exists());
+    }
+
+    #[tokio::test]
+    async fn commit_delete_guard_restores_local_file_and_completes_job() {
+        let fixture = CommitFixture::setup(b"canonical bytes for delete commit").await;
+        let guard_id = fixture.prepare_guard().await;
+        let guard_path = delete_guard_path(&fixture.paths.delete_guard_root(), &guard_id).unwrap();
+        assert!(guard_path.is_file());
+
+        // Remove the local file after preparing the guard to verify full restoration.
+        std::fs::remove_file(&fixture.attachment_path).unwrap();
+
+        let control = crate::control::DownloadControl::default();
+        let op_id = Uuid::new_v4().to_string();
+        control.begin(&op_id, None).unwrap();
+        let op = control.start(&op_id, None).unwrap();
+
+        commit_delete_guard(
+            fixture.db.pool(),
+            &fixture.paths,
+            |_| Ok(fixture.attachment_path.clone()),
+            |ws| fixture.workspace_key(ws),
+            || async {},
+            &op,
+            "job-del",
+            1,
+            Some(&guard_id),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            std::fs::read(&fixture.attachment_path).unwrap(),
+            fixture.canonical
+        );
+        assert!(!guard_path.exists());
+
+        let (storage_kind, cloud_object_key): (String, String) = sqlx::query_as(
+            "SELECT storage_kind, cloud_object_key FROM session_attachments WHERE id = 'att-1'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(storage_kind, "local_file");
+        assert!(cloud_object_key.is_empty());
+
+        let availability: String = sqlx::query_scalar(
+            "SELECT availability FROM attachment_local_state WHERE attachment_id = 'att-1'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(availability, "present");
+
+        let (phase, cache_id, ct_sha, ct_size): (String, String, String, i64) = sqlx::query_as(
+            "SELECT phase, cache_id, ciphertext_sha256, ciphertext_size_bytes
+             FROM attachment_transfer_jobs WHERE id = 'job-del'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(phase, "completed");
+        assert!(cache_id.is_empty());
+        assert!(ct_sha.is_empty());
+        assert_eq!(ct_size, 0);
+    }
+
+    #[tokio::test]
+    async fn commit_delete_guard_recovers_reenabled_sync_with_replacement_upload() {
+        let fixture = CommitFixture::setup(b"reenabled sync attachment bytes").await;
+        let guard_id = fixture.prepare_guard().await;
+
+        // User re-enables cloud sync after remote delete succeeded but before local commit.
+        // Also simulate an obsolete queued download for the now-deleted object_key.
+        sqlx::query("UPDATE session_attachments SET cloud_sync_enabled = 1 WHERE id = 'att-1'")
+            .execute(fixture.db.pool())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes, object_key, phase
+             ) VALUES ('job-old-dl', 'att-1', 's1', 'ws1', 'download', ?, ?, ?, 'queued')",
+        )
+        .bind(&fixture.sha256)
+        .bind(fixture.canonical.len() as i64)
+        .bind(&fixture.object_key)
+        .execute(fixture.db.pool())
+        .await
+        .unwrap();
+
+        let control = crate::control::DownloadControl::default();
+        let op_id = Uuid::new_v4().to_string();
+        control.begin(&op_id, None).unwrap();
+        let op = control.start(&op_id, None).unwrap();
+
+        commit_delete_guard(
+            fixture.db.pool(),
+            &fixture.paths,
+            |_| Ok(fixture.attachment_path.clone()),
+            |ws| fixture.workspace_key(ws),
+            || async {},
+            &op,
+            "job-del",
+            1,
+            Some(&guard_id),
+        )
+        .await
+        .unwrap();
+
+        // Local file is preserved, stale remote key is cleared, delete job is completed,
+        // obsolete download is retired, and a fresh replacement upload job is queued.
+        assert_eq!(
+            std::fs::read(&fixture.attachment_path).unwrap(),
+            fixture.canonical
+        );
+        let (storage_kind, cloud_object_key, sync_enabled): (String, String, i64) = sqlx::query_as(
+            "SELECT storage_kind, cloud_object_key, cloud_sync_enabled
+             FROM session_attachments WHERE id = 'att-1'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(storage_kind, "local_file");
+        assert!(cloud_object_key.is_empty());
+        assert_eq!(sync_enabled, 1);
+
+        let del_phase: String =
+            sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del'")
+                .fetch_one(fixture.db.pool())
+                .await
+                .unwrap();
+        assert_eq!(del_phase, "completed");
+
+        let old_dl_phase: String = sqlx::query_scalar(
+            "SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-old-dl'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(old_dl_phase, "completed");
+
+        let queued_uploads: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM attachment_transfer_jobs
+             WHERE attachment_id = 'att-1' AND direction = 'upload' AND phase = 'queued'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(queued_uploads, 1);
+    }
+
+    #[tokio::test]
+    async fn commit_delete_guard_cancellation_is_atomic_across_first_filesystem_mutation() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // Case 1: Cancellation before the first filesystem mutation leaves destination untouched.
+        let fixture = CommitFixture::setup(b"canonical before cancel").await;
+        let guard_id = fixture.prepare_guard().await;
+        let local_edit = b"local edit kept untouched";
+        std::fs::write(&fixture.attachment_path, local_edit).unwrap();
+
+        let control = crate::control::DownloadControl::default();
+        let op_id = Uuid::new_v4().to_string();
+        control.begin(&op_id, None).unwrap();
+        let op = control.start(&op_id, None).unwrap();
+        let cancel_control = control.clone();
+        let cancel_op_id = op_id.clone();
+
+        let err = commit_delete_guard(
+            fixture.db.pool(),
+            &fixture.paths,
+            |_| Ok(fixture.attachment_path.clone()),
+            |ws| fixture.workspace_key(ws),
+            move || {
+                let cancel_control = cancel_control.clone();
+                let cancel_op_id = cancel_op_id.clone();
+                async move {
+                    cancel_control.cancel(&cancel_op_id).unwrap();
+                }
+            },
+            &op,
+            "job-del",
+            1,
+            Some(&guard_id),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, Error::Cancelled));
+        assert_eq!(std::fs::read(&fixture.attachment_path).unwrap(), local_edit);
+        let dir_entries: Vec<_> = std::fs::read_dir(fixture.attachment_path.parent().unwrap())
+            .unwrap()
+            .collect();
+        assert_eq!(dir_entries.len(), 1);
+        let phase: String =
+            sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del'")
+                .fetch_one(fixture.db.pool())
+                .await
+                .unwrap();
+        assert_eq!(phase, "finalizing");
+
+        // Case 2: Cancellation after crossing the commit boundary completes the DB commit
+        // across both retry backoff and Ready instead of returning Cancelled with uncommitted
+        // filesystem mutations.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+
+            let fixture = CommitFixture::setup(b"canonical after commit boundary").await;
+            let guard_id = fixture.prepare_guard().await;
+            std::fs::remove_file(&fixture.attachment_path).unwrap();
+            let parent = fixture.attachment_path.parent().unwrap().to_path_buf();
+
+            struct RestoreDirMode(PathBuf);
+            impl Drop for RestoreDirMode {
+                fn drop(&mut self) {
+                    let _ =
+                        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+                }
+            }
+            let _restore_mode = RestoreDirMode(parent.clone());
+
+            let control = crate::control::DownloadControl::default();
+            let op_id = Uuid::new_v4().to_string();
+            control.begin(&op_id, None).unwrap();
+            let op = control.start(&op_id, None).unwrap();
+            let calls = std::sync::Arc::new(AtomicUsize::new(0));
+            let calls_for_lock = calls.clone();
+            let cancel_control = control.clone();
+            let cancel_op_id = op_id.clone();
+            let parent_for_lock = parent.clone();
+
+            commit_delete_guard(
+                fixture.db.pool(),
+                &fixture.paths,
+                |_| Ok(fixture.attachment_path.clone()),
+                |ws| fixture.workspace_key(ws),
+                move || {
+                    let attempt = calls_for_lock.fetch_add(1, Ordering::SeqCst);
+                    let cancel_control = cancel_control.clone();
+                    let cancel_op_id = cancel_op_id.clone();
+                    let parent_for_lock = parent_for_lock.clone();
+                    async move {
+                        match attempt {
+                            0 => {
+                                // Block persist_noclobber after staging so attempt 0 enters
+                                // commit_started and retries.
+                                std::fs::set_permissions(
+                                    &parent_for_lock,
+                                    std::fs::Permissions::from_mode(0o500),
+                                )
+                                .unwrap();
+                            }
+                            1 => {
+                                // Cancel while already past the commit boundary; attempt 1
+                                // still hits Retry so attempt 2 exercises loop ensure_active
+                                // and backoff sleep with cancellation already signalled.
+                                cancel_control.cancel(&cancel_op_id).unwrap();
+                            }
+                            _ => {
+                                std::fs::set_permissions(
+                                    &parent_for_lock,
+                                    std::fs::Permissions::from_mode(0o755),
+                                )
+                                .unwrap();
+                            }
+                        }
+                    }
+                },
+                &op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(calls.load(Ordering::SeqCst), 3);
+            assert_eq!(
+                std::fs::read(&fixture.attachment_path).unwrap(),
+                fixture.canonical
+            );
+            let phase: String = sqlx::query_scalar(
+                "SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del'",
+            )
+            .fetch_one(fixture.db.pool())
+            .await
+            .unwrap();
+            assert_eq!(phase, "completed");
+        }
     }
 }

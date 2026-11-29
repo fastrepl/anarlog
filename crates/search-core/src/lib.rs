@@ -14,7 +14,7 @@ use tokio::sync::RwLock;
 pub use error::{Error, Result};
 pub use ext::{detect_language, parse_query_parts, truncate_utf8_boundary};
 pub use query::build_created_at_range_query;
-pub use schema::{SchemaFields, build_schema, extract_search_document, get_fields};
+pub use schema::{SchemaFields, build_schema, extract_search_document, get_fields, try_get_fields};
 pub use tokenizer::{get_tokenizer_name_for_language, register_tokenizers};
 
 pub const SCHEMA_VERSION: u32 = 2;
@@ -177,7 +177,7 @@ pub async fn register_with_retry_delay<E, F, Fut>(
     Fut: std::future::Future<Output = std::result::Result<(), E>>,
 {
     let max_delay = std::time::Duration::from_secs(300);
-    let mut delay = initial_delay;
+    let mut delay = initial_delay.min(max_delay);
     let mut logged_error = false;
     loop {
         match attempt().await {

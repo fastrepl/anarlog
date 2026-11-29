@@ -121,6 +121,9 @@ impl TransferAttachmentRow {
 /// Scans `session_attachments` and `attachment_local_state`, completes obsolete downloads,
 /// and enqueues missing upload, cloud hydration download, and delete jobs.
 pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
+    let now = now_iso8601();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+
     let rows = sqlx::query_as::<_, ReconcileRow>(
         "SELECT
            attachment.id,
@@ -162,7 +165,7 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
            )
          ORDER BY attachment.updated_at, attachment.id",
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
 
     let obsolete_downloads = sqlx::query_as::<_, ObsoleteDownloadJobRow>(
@@ -186,15 +189,14 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
            )
          ORDER BY job.created_at, job.id",
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *tx)
     .await?;
 
     if rows.is_empty() && obsolete_downloads.is_empty() {
+        tx.commit().await?;
         return Ok(0);
     }
 
-    let now = now_iso8601();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let mut total = 0_u64;
 
     for job in obsolete_downloads {
@@ -974,7 +976,7 @@ pub async fn defer_delete_for_preservation(
                AND preservation.expected_sha256 = job.expected_sha256
                AND preservation.expected_size_bytes = job.expected_size_bytes
                AND preservation.object_key = job.object_key
-               AND preservation.phase <> 'completed'
+               AND preservation.phase NOT IN ('completed', 'failed')
            )
          ON CONFLICT(attachment_id) DO UPDATE SET
            session_id = excluded.session_id,
@@ -1029,7 +1031,7 @@ pub async fn defer_delete_for_preservation(
                AND preservation.expected_sha256 = job.expected_sha256
                AND preservation.expected_size_bytes = job.expected_size_bytes
                AND preservation.object_key = job.object_key
-               AND preservation.phase <> 'completed'
+               AND preservation.phase NOT IN ('completed', 'failed')
            )",
     )
     .bind(&now)
@@ -1967,5 +1969,169 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn defer_delete_for_preservation_rejects_failed_download_and_accepts_queued_or_running() {
+        let db = test_db().await;
+        let sha = "d".repeat(64);
+        let obj_key_1 =
+            "11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222.anb1";
+        let obj_key_2 =
+            "11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333.anb1";
+
+        for (att_id, path, obj_key, del_id, dl_id, dl_phase) in [
+            (
+                "att-1",
+                "attachments/a.pdf",
+                obj_key_1,
+                "job-del-1",
+                "job-dl-1",
+                "failed",
+            ),
+            (
+                "att-2",
+                "attachments/b.pdf",
+                obj_key_2,
+                "job-del-2",
+                "job-dl-2",
+                "transferring",
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO session_attachments (
+                   id, workspace_id, session_id, filename, relative_path, content_type,
+                   size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                   source_type, source_id
+                 ) VALUES (?, 'ws1', 's1', 'a.pdf', ?, 'application/pdf',
+                           64, ?, 'private_cloud', ?, 0, 'note_upload', 'a.pdf')",
+            )
+            .bind(att_id)
+            .bind(path)
+            .bind(&sha)
+            .bind(obj_key)
+            .execute(db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                 VALUES (?, 's1', ?, 'present')",
+            )
+            .bind(att_id)
+            .bind(path)
+            .execute(db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_transfer_jobs (
+                   id, attachment_id, session_id, workspace_id, direction,
+                   expected_sha256, expected_size_bytes, object_key, phase, attempt_count
+                 ) VALUES (?, ?, 's1', 'ws1', 'delete', ?, 64, ?, 'finalizing', 1)",
+            )
+            .bind(del_id)
+            .bind(att_id)
+            .bind(&sha)
+            .bind(obj_key)
+            .execute(db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_transfer_jobs (
+                   id, attachment_id, session_id, workspace_id, direction,
+                   expected_sha256, expected_size_bytes, object_key, phase, attempt_count
+                 ) VALUES (?, ?, 's1', 'ws1', 'download', ?, 64, ?, ?, 1)",
+            )
+            .bind(dl_id)
+            .bind(att_id)
+            .bind(&sha)
+            .bind(obj_key)
+            .bind(dl_phase)
+            .execute(db.pool())
+            .await
+            .unwrap();
+        }
+
+        let make_delete_job = |id: &str, att_id: &str, obj_key: &str| AttachmentTransferJob {
+            id: id.to_string(),
+            attachment_id: att_id.to_string(),
+            session_id: "s1".to_string(),
+            workspace_id: "ws1".to_string(),
+            direction: AttachmentTransferDirection::Delete,
+            expected_sha256: sha.clone(),
+            expected_size_bytes: 64,
+            ciphertext_sha256: String::new(),
+            ciphertext_size_bytes: 0,
+            remote_object_id: String::new(),
+            object_key: obj_key.to_string(),
+            cache_id: String::new(),
+            phase: AttachmentTransferPhase::Finalizing,
+            attempt_count: 1,
+            cloud_sync_enabled: false,
+            current_object_key: obj_key.to_string(),
+            attachment_deleted: false,
+            local_present: true,
+            attachment_version_matches: true,
+        };
+
+        let del_job_1 = make_delete_job("job-del-1", "att-1", obj_key_1);
+        let err = defer_delete_for_preservation(db.pool(), &del_job_1)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::InvalidTransferState));
+
+        let del_phase_1: String =
+            sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del-1'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        let avail_1: String = sqlx::query_scalar(
+            "SELECT availability FROM attachment_local_state WHERE attachment_id = 'att-1'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(del_phase_1, "finalizing");
+        assert_eq!(avail_1, "present");
+
+        // Once the matching download is queued again, preservation deferral succeeds.
+        sqlx::query("UPDATE attachment_transfer_jobs SET phase = 'queued' WHERE id = 'job-dl-1'")
+            .execute(db.pool())
+            .await
+            .unwrap();
+        defer_delete_for_preservation(db.pool(), &del_job_1)
+            .await
+            .unwrap();
+        let del_phase_1: String =
+            sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del-1'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        let avail_1: String = sqlx::query_scalar(
+            "SELECT availability FROM attachment_local_state WHERE attachment_id = 'att-1'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(del_phase_1, "completed");
+        assert_eq!(avail_1, "absent");
+
+        // Running (transferring) matching download is also accepted.
+        let del_job_2 = make_delete_job("job-del-2", "att-2", obj_key_2);
+        defer_delete_for_preservation(db.pool(), &del_job_2)
+            .await
+            .unwrap();
+        let del_phase_2: String =
+            sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del-2'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        let avail_2: String = sqlx::query_scalar(
+            "SELECT availability FROM attachment_local_state WHERE attachment_id = 'att-2'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(del_phase_2, "completed");
+        assert_eq!(avail_2, "absent");
     }
 }

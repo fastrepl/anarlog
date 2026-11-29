@@ -404,6 +404,12 @@ where
                     && remote_offset <= total_size
                 {
                     offset = remote_offset;
+                    if offset == total_size {
+                        if let Some(callback) = on_progress {
+                            callback(offset, total_size);
+                        }
+                        return Ok(());
+                    }
                 }
             }
             Err(error) => return Err(error),
@@ -427,7 +433,10 @@ where
     Fut: Future<Output = Result<Vec<u8>>>,
 {
     let first_end = total_size.min(chunk_size);
-    let first_chunk = read_chunk(0, first_end).await?;
+    let first_chunk = tokio::select! {
+        _ = cancellation.cancelled() => return Err(Error::Cancelled),
+        chunk = read_chunk(0, first_end) => chunk?,
+    };
     if first_chunk.len() as u64 != first_end {
         return Err(Error::InvalidRange);
     }
@@ -483,7 +492,10 @@ where
 {
     let end = (offset + chunk_size).min(total_size);
     let expected_len = end - offset;
-    let chunk = read_chunk(offset, end).await?;
+    let chunk = tokio::select! {
+        _ = cancellation.cancelled() => return Err(Error::Cancelled),
+        chunk = read_chunk(offset, end) => chunk?,
+    };
     if chunk.len() as u64 != expected_len {
         return Err(Error::InvalidRange);
     }
@@ -638,6 +650,7 @@ mod tests {
         received: Vec<u8>,
         headers_seen: Vec<(String, HashMap<String, String>)>,
         fail_first_patch: bool,
+        fail_after_storing_patch_at: Option<usize>,
     }
 
     async fn spawn_mock_tus_server(state: Arc<Mutex<MockTusState>>) -> String {
@@ -707,9 +720,14 @@ mod tests {
                                     if expected_offset == guard.received.len() {
                                         guard.received.extend_from_slice(&body);
                                         let offset = guard.received.len();
-                                        format!(
-                                            "HTTP/1.1 204 No Content\r\nUpload-Offset: {offset}\r\nTus-Resumable: 1.0.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-                                        )
+                                        if guard.fail_after_storing_patch_at == Some(offset) {
+                                            guard.fail_after_storing_patch_at = None;
+                                            "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                                        } else {
+                                            format!(
+                                                "HTTP/1.1 204 No Content\r\nUpload-Offset: {offset}\r\nTus-Resumable: 1.0.0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                                            )
+                                        }
                                     } else {
                                         "HTTP/1.1 409 Conflict\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
                                     }
@@ -829,5 +847,136 @@ mod tests {
         .unwrap();
         assert_eq!(uploaded, object_key);
         assert_eq!(state.lock().unwrap().received, bytes);
+    }
+
+    #[tokio::test]
+    async fn completes_tus_upload_when_recovery_head_reports_full_length() {
+        let payload = b"0123456789abcdefghij".to_vec();
+        let state = Arc::new(Mutex::new(MockTusState {
+            fail_after_storing_patch_at: Some(payload.len()),
+            ..Default::default()
+        }));
+        let base_url = spawn_mock_tus_server(state.clone()).await;
+        let object_key = format!("{USER_ID}/{OBJECT_ID}.anb1");
+        let progress = Arc::new(Mutex::new(Vec::new()));
+        let progress_sink = progress.clone();
+        let callback = move |sent: u64, total: u64| {
+            progress_sink.lock().unwrap().push((sent, total));
+        };
+
+        let uploaded = upload_private_attachment_with_config(
+            &PrivateAttachmentUpload {
+                object_key: &object_key,
+                signed_upload_token: "signed-token",
+                ciphertext_sha256: &"a".repeat(64),
+                ciphertext_size_bytes: payload.len() as u64,
+                supabase_url: &base_url,
+            },
+            &TusUploadConfig {
+                chunk_size: 8,
+                retry_delays: vec![Duration::ZERO, Duration::from_millis(1)],
+            },
+            &CancellationToken::new(),
+            Some(&callback),
+            |start, end| {
+                let slice = payload[start as usize..end as usize].to_vec();
+                async move { Ok(slice) }
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(uploaded, object_key);
+        let guard = state.lock().unwrap();
+        assert_eq!(guard.received, payload);
+        let methods: Vec<&str> = guard
+            .headers_seen
+            .iter()
+            .map(|(method, _)| method.as_str())
+            .collect();
+        assert_eq!(methods, vec!["POST", "PATCH", "PATCH", "HEAD"]);
+        assert_eq!(*progress.lock().unwrap(), vec![(8, 20), (16, 20), (20, 20)]);
+    }
+
+    #[tokio::test]
+    async fn cancels_tus_upload_while_waiting_on_read_chunk() {
+        let state = Arc::new(Mutex::new(MockTusState::default()));
+        let base_url = spawn_mock_tus_server(state.clone()).await;
+        let object_key = format!("{USER_ID}/{OBJECT_ID}.anb1");
+
+        // Cancel during initial chunk read in create_upload.
+        let initial_cancel = CancellationToken::new();
+        let cancel_trigger = initial_cancel.clone();
+        let (first_started_tx, first_started_rx) = tokio::sync::oneshot::channel();
+        let first_started = Arc::new(Mutex::new(Some(first_started_tx)));
+        let canceller = tokio::spawn(async move {
+            let _ = first_started_rx.await;
+            cancel_trigger.cancel();
+        });
+        let first_result = upload_private_attachment_with_config(
+            &PrivateAttachmentUpload {
+                object_key: &object_key,
+                signed_upload_token: "signed-token",
+                ciphertext_sha256: &"a".repeat(64),
+                ciphertext_size_bytes: 16,
+                supabase_url: &base_url,
+            },
+            &TusUploadConfig {
+                chunk_size: 8,
+                retry_delays: vec![],
+            },
+            &initial_cancel,
+            None,
+            move |_start, _end| {
+                if let Some(tx) = first_started.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                std::future::pending::<Result<Vec<u8>>>()
+            },
+        )
+        .await;
+        canceller.await.unwrap();
+        assert!(matches!(first_result, Err(Error::Cancelled)));
+
+        // Cancel during subsequent chunk read in patch_next_chunk.
+        let patch_cancel = CancellationToken::new();
+        let cancel_trigger = patch_cancel.clone();
+        let (patch_started_tx, patch_started_rx) = tokio::sync::oneshot::channel();
+        let patch_started = Arc::new(Mutex::new(Some(patch_started_tx)));
+        let canceller = tokio::spawn(async move {
+            let _ = patch_started_rx.await;
+            cancel_trigger.cancel();
+        });
+        let patch_result = upload_private_attachment_with_config(
+            &PrivateAttachmentUpload {
+                object_key: &object_key,
+                signed_upload_token: "signed-token",
+                ciphertext_sha256: &"a".repeat(64),
+                ciphertext_size_bytes: 16,
+                supabase_url: &base_url,
+            },
+            &TusUploadConfig {
+                chunk_size: 8,
+                retry_delays: vec![],
+            },
+            &patch_cancel,
+            None,
+            move |start, end| {
+                let patch_started = patch_started.clone();
+                async move {
+                    if start == 0 {
+                        Ok(vec![b'x'; (end - start) as usize])
+                    } else {
+                        if let Some(tx) = patch_started.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        std::future::pending::<Result<Vec<u8>>>().await
+                    }
+                }
+            },
+        )
+        .await;
+        canceller.await.unwrap();
+        assert!(matches!(patch_result, Err(Error::Cancelled)));
     }
 }

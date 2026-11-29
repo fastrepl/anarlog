@@ -11,7 +11,7 @@ use tantivy::snippet::SnippetGenerator;
 use tantivy::{DateTime, Index, ReloadPolicy, TantivyDocument, Term};
 
 use crate::query::build_created_at_range_query;
-use crate::schema::{SchemaFields, extract_search_document, get_fields};
+use crate::schema::{SchemaFields, extract_search_document, get_fields, try_get_fields};
 use crate::tokenizer::register_tokenizers;
 use crate::{
     CollectionConfig, CollectionIndex, HighlightRange, IndexState, SearchDocument, SearchHit,
@@ -160,6 +160,7 @@ impl IndexState {
         }
 
         let schema = (config.schema_builder)();
+        try_get_fields(&schema)?;
 
         let needs_reindex = if index_path.join("meta.json").exists() {
             let stored_version = std::fs::read_to_string(&version_path)
@@ -227,6 +228,7 @@ impl IndexState {
             return Ok(());
         }
         let schema = schema_builder();
+        try_get_fields(&schema)?;
         let index = Index::create_in_ram(schema.clone());
         register_tokenizers(&index);
         let reader = index
@@ -903,10 +905,47 @@ mod tests {
             .unwrap();
         assert_eq!(standard_result.count, 1);
         let snippet = standard_result.hits[0].title_snippet.as_ref().unwrap();
+        assert!(!snippet.highlights.is_empty());
         for range in &snippet.highlights {
             assert!(snippet.fragment.is_char_boundary(range.start));
             assert!(snippet.fragment.is_char_boundary(range.end));
             let _ = &snippet.fragment[range.start..range.end];
         }
+    }
+
+    #[tokio::test]
+    async fn register_collection_in_ram_rejects_incompatible_schema() {
+        fn partial_schema() -> Schema {
+            let mut schema = Schema::builder();
+            schema.add_text_field("content", TEXT | STORED);
+            schema.build()
+        }
+
+        let state = IndexState::new();
+        let err = state
+            .register_collection_in_ram("partial", partial_schema)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            crate::Error::Tantivy(tantivy::TantivyError::FieldNotFound(_))
+        ));
+
+        let missing = state
+            .search(SearchRequest {
+                query: "test".to_string(),
+                collection: Some("partial".to_string()),
+                filters: SearchFilters::default(),
+                limit: 10,
+                options: SearchOptions::default(),
+            })
+            .await
+            .unwrap_err();
+        assert!(matches!(missing, crate::Error::CollectionNotFound(_)));
+
+        state
+            .register_collection_in_ram("default", build_schema)
+            .await
+            .unwrap();
     }
 }
