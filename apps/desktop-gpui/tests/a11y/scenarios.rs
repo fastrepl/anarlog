@@ -1254,3 +1254,149 @@ fn a11y_disabled_language_and_onboarding_localized_root() {
         Some("en")
     );
 }
+
+#[test]
+fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
+    use desktop_gpui::{
+        i18n,
+        product::{
+            account::{Account, Claims, User},
+            local::developers_view::DevelopersView,
+        },
+        ui::theme::UiFonts,
+    };
+    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, accesskit, point, px, size};
+
+    let platform = crate::platform::A11yPlatform::new();
+    platform.dispatcher.allow_parking();
+    let app = gpui::Application::with_platform(platform.clone())
+        .with_assets(desktop_gpui::workspace::assets::Assets)
+        .run_embedded(|_| {});
+    app.update(|cx| {
+        UiFonts::init(cx);
+        cx.set_global(i18n::LocaleState::new("ko"));
+        cx.set_global(Account {
+            user: Some(User {
+                id: "user-pro".into(),
+                email: Some("pro@example.com".into()),
+                created_at: None,
+            }),
+            claims: Some(Claims {
+                entitlements: vec!["hyprnote_pro".into()],
+                ..Claims::default()
+            }),
+            ..Account::default()
+        });
+    });
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(800.), px(600.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| {
+                let view = cx.new(DevelopersView::new);
+                cx.new(|cx| i18n::LocalizedRoot::new(view, cx))
+            },
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    for _ in 0..2 {
+        app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap()
+        });
+        platform.dispatcher.run_until_parked();
+    }
+    let tree = {
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+
+    let expected = app.update(|cx| i18n::t_resolved("Enable Cloud API & Connectors", cx));
+    let switch = tree.find(Role::Switch, expected.text);
+    assert!(
+        switch.raw().is_disabled(),
+        "pending Cloud API switch must preserve AccessKit disabled state:\n{}",
+        tree.outline()
+    );
+    assert_eq!(switch.raw().language(), Some(expected.locale));
+    assert_eq!(switch.effective_language(), Some(expected.locale));
+    assert_eq!(
+        switch.raw().text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+}
+
+#[test]
+fn toast_localized_action_keeps_its_own_language_over_english_fallback_title() {
+    use desktop_gpui::{application::toasts, i18n, ui::theme::UiFonts};
+    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, point, px, size};
+
+    let platform = crate::platform::A11yPlatform::new();
+    platform.dispatcher.allow_parking();
+    let app = gpui::Application::with_platform(platform.clone())
+        .with_assets(desktop_gpui::workspace::assets::Assets)
+        .run_embedded(|_| {});
+    let view = app.update(|cx| {
+        UiFonts::init(cx);
+        cx.set_global(i18n::LocaleState::new("ko"));
+        toasts::install(cx)
+    });
+    app.update(|cx| {
+        let (title, title_locale) =
+            i18n::tf_resolved("You've been invited to join {0}", &[("0", "Acme")], cx);
+        let view_label = i18n::t_resolved("View", cx);
+        assert_eq!(title_locale, "en");
+        assert_eq!(view_label.locale, "ko");
+        toasts::show(
+            toasts::Toast::info(title)
+                .id("team-invitation:test")
+                .locale(title_locale)
+                .sticky()
+                .localized_action(view_label, |_, _| {}),
+            cx,
+        );
+    });
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(800.), px(600.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| cx.new(|cx| i18n::LocalizedRoot::new(view.clone(), cx)),
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    for _ in 0..2 {
+        app.update(|cx| {
+            cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap()
+        });
+        platform.dispatcher.run_until_parked();
+    }
+    let tree = {
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+
+    let status = tree.find(Role::Status, "You've been invited to join Acme");
+    assert_eq!(status.raw().language(), Some("en"));
+    let action = tree.find(Role::Button, "보기");
+    assert_eq!(action.raw().language(), Some("ko"));
+    assert_eq!(action.effective_language(), Some("ko"));
+}

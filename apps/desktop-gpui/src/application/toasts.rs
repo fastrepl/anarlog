@@ -41,6 +41,13 @@ pub enum Tone {
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 #[derive(Clone)]
+struct ToastAction {
+    label: SharedString,
+    locale: Option<&'static str>,
+    handler: Handler,
+}
+
+#[derive(Clone)]
 pub struct Toast {
     id: SharedString,
     message: SharedString,
@@ -49,7 +56,7 @@ pub struct Toast {
     tone: Tone,
     loading: bool,
     image: Option<SharedString>,
-    action: Option<(SharedString, Handler)>,
+    action: Option<ToastAction>,
     duration: Option<Duration>,
     dismissible: bool,
     gauge: Option<(Instant, Duration)>,
@@ -121,7 +128,25 @@ impl Toast {
         label: impl Into<SharedString>,
         handler: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.action = Some((label.into(), Rc::new(handler)));
+        self.action = Some(ToastAction {
+            label: label.into(),
+            locale: None,
+            handler: Rc::new(handler),
+        });
+        self
+    }
+
+    /// The primary button tagged with its own resolved display language for screen readers.
+    pub fn localized_action(
+        mut self,
+        label: crate::i18n::LocalizedText,
+        handler: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.action = Some(ToastAction {
+            label: label.text.into(),
+            locale: Some(crate::i18n::resolve_display_locale(label.locale)),
+            handler: Rc::new(handler),
+        });
         self
     }
 
@@ -480,10 +505,16 @@ impl Toasts {
         };
         let mut actions = Vec::new();
         if !behind {
-            if let Some((label, handler)) = toast.action.clone() {
+            if let Some(action) = toast.action.clone() {
                 actions.push(
-                    button(format!("toast-action-{id}").into(), label, true, &colors)
-                        .on_click(run(id.clone(), Some(handler))),
+                    button(
+                        format!("toast-action-{id}").into(),
+                        action.label,
+                        true,
+                        &colors,
+                    )
+                    .when_some(action.locale, |button, locale| button.a11y_language(locale))
+                    .on_click(run(id.clone(), Some(action.handler))),
                 );
             }
             if toast.dismissible {

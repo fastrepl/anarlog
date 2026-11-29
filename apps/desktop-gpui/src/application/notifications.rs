@@ -119,7 +119,7 @@ struct Notice {
     message: String,
     locale: &'static str,
     detail: Option<String>,
-    action: Option<(&'static str, Act)>,
+    action: Option<(crate::i18n::LocalizedText, Act)>,
     lifecycle: Lifecycle,
     error: bool,
     loading: bool,
@@ -149,15 +149,20 @@ impl Notice {
     }
 
     fn presentation(&self) -> String {
+        let (action_label, action_locale) = self
+            .action
+            .map(|(label, _)| (label.text, label.locale))
+            .unwrap_or_default();
         format!(
-            "{}:{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}:{}:{}",
             self.id,
             self.message,
             self.locale,
             self.detail.as_deref().unwrap_or_default(),
             self.error,
             self.loading,
-            self.action.map(|(label, _)| label).unwrap_or_default()
+            action_label,
+            action_locale,
         )
     }
 }
@@ -207,7 +212,7 @@ fn update_notice(update: &UpdateMenu, installing: bool, locale: &str) -> Option<
             );
             Notice {
                 action: (!installing)
-                    .then_some((crate::i18n::t_static(locale, "Restart"), Act::Install)),
+                    .then_some((crate::i18n::t_resolved_for(locale, "Restart"), Act::Install)),
                 ..Notice::new(
                     format!("desktop-update:{version}:ready"),
                     message,
@@ -244,7 +249,7 @@ fn update_notice(update: &UpdateMenu, installing: bool, locale: &str) -> Option<
             };
             Notice {
                 action: (!installing)
-                    .then_some((crate::i18n::t_static(locale, "Retry"), Act::Download)),
+                    .then_some((crate::i18n::t_resolved_for(locale, "Retry"), Act::Download)),
                 error: true,
                 ..Notice::new(
                     format!("desktop-update:{version}:failed"),
@@ -261,7 +266,10 @@ fn update_notice(update: &UpdateMenu, installing: bool, locale: &str) -> Option<
                 &[("0", version.as_ref())],
             );
             Notice {
-                action: Some((crate::i18n::t_static(locale, "Download"), Act::Download)),
+                action: Some((
+                    crate::i18n::t_resolved_for(locale, "Download"),
+                    Act::Download,
+                )),
                 ..Notice::new(
                     format!("desktop-update:{version}:available"),
                     message,
@@ -327,7 +335,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
         let message = crate::i18n::t_resolved_for(locale, "Sign in to get the most out of Anarlog");
         notices.push(Notice {
             dismissal: "auth-promotion".into(),
-            action: Some((crate::i18n::t_static(locale, "Sign in"), Act::SignIn)),
+            action: Some((crate::i18n::t_resolved_for(locale, "Sign in"), Act::SignIn)),
             logo: true,
             ..Notice::new(
                 "sign-in-benefits",
@@ -340,7 +348,10 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
     if !usable_stt && inputs.section != Some("transcription") {
         let message = crate::i18n::t_resolved_for(locale, "Transcription provider needed");
         notices.push(Notice {
-            action: Some((crate::i18n::t_static(locale, "Add"), Act::Transcription)),
+            action: Some((
+                crate::i18n::t_resolved_for(locale, "Add"),
+                Act::Transcription,
+            )),
             ..Notice::new(
                 "missing-stt",
                 message.text,
@@ -352,7 +363,10 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
     if usable_stt && !usable_llm && inputs.section != Some("intelligence") {
         let message = crate::i18n::t_resolved_for(locale, "Language model needed");
         notices.push(Notice {
-            action: Some((crate::i18n::t_static(locale, "Add"), Act::Intelligence)),
+            action: Some((
+                crate::i18n::t_resolved_for(locale, "Add"),
+                Act::Intelligence,
+            )),
             ..Notice::new(
                 "missing-llm",
                 message.text,
@@ -365,7 +379,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
         let message = crate::i18n::t_resolved_for(locale, "Pro features available");
         notices.push(Notice {
             dismissal: "auth-promotion".into(),
-            action: Some((crate::i18n::t_static(locale, "Upgrade"), Act::SignIn)),
+            action: Some((crate::i18n::t_resolved_for(locale, "Upgrade"), Act::SignIn)),
             ..Notice::new(
                 "upgrade-to-pro",
                 message.text,
@@ -647,7 +661,7 @@ impl ApplicationView {
         }
         if let Some((label, act)) = notice.action {
             let view = view.clone();
-            toast = toast.action(label, move |window, cx| {
+            toast = toast.localized_action(label, move |window, cx| {
                 let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
             });
         }
@@ -875,7 +889,10 @@ mod tests {
         assert_eq!(downloading.message, "Downloading Anarlog 1.2.0 (58%)");
         assert!(downloading.loading && downloading.action.is_none());
         let ready = notice(UpdateMenu::RestartToApply("1.2.0".into()), false).unwrap();
-        assert_eq!(ready.action, Some(("Restart", Act::Install)));
+        assert_eq!(
+            ready.action,
+            Some((crate::i18n::LocalizedText::english("Restart"), Act::Install))
+        );
         let installing = notice(UpdateMenu::RestartToApply("1.2.0".into()), true).unwrap();
         assert_eq!(installing.action, None);
         let failed = notice(UpdateMenu::Failed("1.2.0".into(), "".into()), false).unwrap();
@@ -883,7 +900,7 @@ mod tests {
             (failed.message.as_str(), failed.action, failed.error),
             (
                 "The update download failed",
-                Some(("Retry", Act::Download)),
+                Some((crate::i18n::LocalizedText::english("Retry"), Act::Download)),
                 true
             )
         );

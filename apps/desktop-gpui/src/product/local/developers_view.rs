@@ -1207,7 +1207,7 @@ impl DevelopersView {
                             cx.listener(move |this, _, _, cx| this.toggle_cloud(!enabled, cx)),
                         )
                         .aria_label(enable_label.text)
-                        .a11y_language(enable_label.locale),
+                        .a11y_disabled_language(!interactive, enable_label.locale),
                     ),
             )
             .when(enabled, |view| {

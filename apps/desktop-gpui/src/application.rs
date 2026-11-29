@@ -1337,7 +1337,7 @@ impl ApplicationView {
         let runtime = self.runtime.clone();
         let (session, transcript, retained) =
             (capture.session, capture.transcript, capture.retained);
-        let discard_label = crate::i18n::t("Discard", cx);
+        let discard_label = crate::i18n::t_resolved("Discard", cx);
         toasts::show(
             toasts::Toast::warning(format!(
                 "The interrupted recording in “{title}” could not be recovered"
@@ -1347,7 +1347,7 @@ impl ApplicationView {
                 "{error} Anarlog retries at the next launch, or you can discard its unrecovered audio."
             ))
             .sticky()
-            .action(discard_label, move |_, cx| {
+            .localized_action(discard_label, move |_, cx| {
                 let work = runtime.clone();
                 let (vault, session, transcript) =
                     (vault.clone(), session.clone(), transcript.clone());

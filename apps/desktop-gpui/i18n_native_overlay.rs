@@ -69,6 +69,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "데스크톱에 키보드 취소 단축키가 지정되어 있지 않습니다. 받아쓰기를 취소하려면 취소 버튼을 사용하세요.",
             ),
+            ("Press ⌘Q again to Quit", "종료하려면 ⌘Q를 다시 누르세요"),
         ],
     ),
     (
@@ -134,6 +135,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "キーボードのキャンセルショートカットがデスクトップで割り当てられていません。音声入力をキャンセルするには「キャンセル」ボタンを使用してください。",
+            ),
+            (
+                "Press ⌘Q again to Quit",
+                "終了するにはもう一度⌘Qを押してください",
             ),
         ],
     ),
@@ -207,6 +212,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Tu escritorio no tiene asignado un atajo de teclado para cancelar. Usa el botón Cancelar para cancelar el dictado.",
             ),
+            ("Press ⌘Q again to Quit", "Pulsa ⌘Q otra vez para salir"),
         ],
     ),
     (
@@ -278,6 +284,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Aucun raccourci clavier d'annulation n'est attribué par votre bureau. Utilisez le bouton Annuler pour annuler la dictée.",
+            ),
+            (
+                "Press ⌘Q again to Quit",
+                "Appuyez de nouveau sur ⌘Q pour quitter",
             ),
         ],
     ),
@@ -351,6 +361,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Ihr Desktop hat keinen Tastaturkurzbefehl zum Abbrechen zugewiesen. Verwenden Sie zum Abbrechen des Diktats die Schaltfläche „Abbrechen“.",
             ),
+            ("Press ⌘Q again to Quit", "Zum Beenden erneut ⌘Q drücken"),
         ],
     ),
     (
@@ -414,6 +425,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "您的桌面未分配键盘取消快捷键。请使用“取消”按钮取消听写。",
             ),
+            ("Press ⌘Q again to Quit", "再次按下 ⌘Q 以退出"),
         ],
     ),
     (
@@ -486,6 +498,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "O atalho de teclado para cancelar não está atribuído pela área de trabalho. Use o botão Cancelar para cancelar o ditado.",
             ),
+            ("Press ⌘Q again to Quit", "Pressione ⌘Q novamente para sair"),
         ],
     ),
     (
@@ -558,6 +571,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "La scorciatoia da tastiera per annullare non è assegnata dal desktop. Usa il pulsante Annulla per annullare la dettatura.",
             ),
+            ("Press ⌘Q again to Quit", "Premi di nuovo ⌘Q per uscire"),
         ],
     ),
     (
@@ -627,6 +641,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "В вашей среде рабочего стола не назначено сочетание клавиш для отмены. Используйте кнопку «Отмена», чтобы отменить диктовку.",
             ),
+            (
+                "Press ⌘Q again to Quit",
+                "Нажмите ⌘Q ещё раз, чтобы завершить",
+            ),
         ],
     ),
     (
@@ -690,6 +708,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "لم يقم سطح المكتب بتعيين اختصار لوحة مفاتيح للإلغاء. استخدم زر الإلغاء لإلغاء الإملاء.",
             ),
+            ("Press ⌘Q again to Quit", "اضغط على ⌘Q مرة أخرى للإنهاء"),
         ],
     ),
     (
@@ -759,6 +778,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Er is geen sneltoets voor annuleren toegewezen door je bureaublad. Gebruik de knop Annuleren om het dicteren te annuleren.",
             ),
+            (
+                "Press ⌘Q again to Quit",
+                "Druk nogmaals op ⌘Q om te stoppen",
+            ),
         ],
     ),
     (
@@ -827,6 +850,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Środowisko graficzne nie przypisało skrótu klawiszowego do anulowania. Użyj przycisku Anuluj, aby anulować dyktowanie.",
+            ),
+            (
+                "Press ⌘Q again to Quit",
+                "Naciśnij ponownie ⌘Q, aby zakończyć",
             ),
         ],
     ),
@@ -900,6 +927,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Masaüstünüz tarafından klavye iptal kısayolu atanmamış. Dikteyi iptal etmek için İptal düğmesini kullanın.",
             ),
+            ("Press ⌘Q again to Quit", "Çıkmak için tekrar ⌘Q'ya basın"),
         ],
     ),
     (
@@ -972,6 +1000,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Môi trường máy tính của bạn chưa gán phím tắt hủy. Hãy dùng nút Hủy để hủy đọc chính tả.",
             ),
+            ("Press ⌘Q again to Quit", "Nhấn ⌘Q lần nữa để thoát"),
         ],
     ),
     (
@@ -1041,6 +1070,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Inget kortkommando för att avbryta har tilldelats av skrivbordet. Använd knappen Avbryt för att avbryta dikteringen.",
             ),
+            ("Press ⌘Q again to Quit", "Tryck på ⌘Q igen för att avsluta"),
         ],
     ),
     (
@@ -1107,6 +1137,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "У вашому робочому середовищі не призначено комбінацію клавіш для скасування. Використовуйте кнопку «Скасувати», щоб скасувати диктування.",
             ),
+            ("Press ⌘Q again to Quit", "Натисніть ⌘Q ще раз, щоб вийти"),
         ],
     ),
     (
@@ -1176,6 +1207,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "Pintasan keyboard untuk membatalkan belum ditetapkan oleh desktop Anda. Gunakan tombol Batal untuk membatalkan dikte.",
             ),
+            ("Press ⌘Q again to Quit", "Tekan ⌘Q lagi untuk keluar"),
         ],
     ),
     (
@@ -1242,6 +1274,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "เดสก์ท็อปของคุณไม่ได้กำหนดปุ่มลัดแป้นพิมพ์สำหรับยกเลิก ใช้ปุ่มยกเลิกเพื่อยกเลิกการเขียนตามคำบอก",
             ),
+            ("Press ⌘Q again to Quit", "กด ⌘Q อีกครั้งเพื่อออก"),
         ],
     ),
     (
@@ -1305,6 +1338,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
                 "आपके डेस्कटॉप द्वारा कीबोर्ड रद्द शॉर्टकट असाइन नहीं किया गया है। श्रुतलेख रद्द करने के लिए रद्द करें बटन का उपयोग करें।",
             ),
+            ("Press ⌘Q again to Quit", "बंद करने के लिए ⌘Q फिर से दबाएँ"),
         ],
     ),
 ];

@@ -2075,7 +2075,7 @@ impl TeamsView {
                         cx.listener(move |this, _, _, cx| this.set_auto_join(!enabled, cx)),
                     )
                     .aria_label(auto_join_label.text)
-                    .a11y_language(auto_join_label.locale),
+                    .a11y_disabled_language(!allowed, auto_join_label.locale),
                     colors,
                 ))
                 .children(error.map(|error| {
@@ -2548,7 +2548,7 @@ impl TeamsView {
                     colors,
                 )
                 .aria_label(role_aria.text)
-                .a11y_language(role_aria.locale)
+                .a11y_disabled_language(!enabled, role_aria.locale)
                 .h(px(32.))
                 .when(enabled, |view| {
                     view.on_click(

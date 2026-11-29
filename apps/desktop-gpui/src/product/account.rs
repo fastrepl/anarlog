@@ -273,12 +273,12 @@ pub fn locked(page: &str, requires_pro: bool, account: &Account) -> bool {
 pub fn notify_plan_required(cx: &mut App) {
     use crate::application::toasts;
     let message = crate::i18n::t_resolved("This requires Anarlog Pro", cx);
-    let upgrade = crate::i18n::t("Upgrade", cx);
+    let upgrade = crate::i18n::t_resolved("Upgrade", cx);
     toasts::show(
         toasts::Toast::warning(message.text)
             .id("plan-required")
             .locale(message.locale)
-            .action(upgrade, |_, cx| {
+            .localized_action(upgrade, |_, cx| {
                 let Some(cloud) = super::cloud::calls::installed(cx) else {
                     return;
                 };

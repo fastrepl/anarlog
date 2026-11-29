@@ -88,9 +88,9 @@ fn announce(invitation: &MyInvitation, view: &WeakEntity<ApplicationView>, cx: &
         ));
     }
     let view = view.clone();
-    let view_label = crate::i18n::t("View", cx);
+    let view_label = crate::i18n::t_resolved("View", cx);
     toasts::show(
-        toast.action(view_label, move |window, cx| {
+        toast.localized_action(view_label, move |window, cx| {
             let _ = view.update(cx, |this, cx| {
                 this.automation_request(&Request::OpenSettings("team"), window, cx)
             });

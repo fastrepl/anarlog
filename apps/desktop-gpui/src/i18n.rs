@@ -864,16 +864,8 @@ mod tests {
             "2 min",
             "Dictation shortcut unavailable",
             "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
+            "Press ⌘Q again to Quit",
         ];
-
-        for &msgid in CAMERA_BACKGROUNDS {
-            let resolved = t_resolved_for("ko", msgid);
-            assert_eq!(resolved.locale, "ko", "ko missing camera key {msgid:?}");
-            assert_ne!(
-                resolved.text, msgid,
-                "ko camera key {msgid:?} must not fall back to English"
-            );
-        }
 
         for &locale in OVERLAY_LOCALES {
             for &msgid in CAMERA_BACKGROUNDS.iter().chain(PAGES_STRINGS.iter()) {
