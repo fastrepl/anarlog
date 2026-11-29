@@ -628,39 +628,46 @@ async fn reconcile_delete_guard_candidates(
 ) -> Result<u64> {
     let mut removed = 0_u64;
     for (path, valid_id) in candidates {
-        // Hold BEGIN IMMEDIATE across the reference check and unlink so
-        // prepare_delete_guard cannot publish this cache_id concurrently.
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-        if let Some(guard_id) = valid_id.as_deref() {
-            let is_referenced: bool = sqlx::query_scalar(
-                "SELECT EXISTS(
-                   SELECT 1 FROM attachment_transfer_jobs
-                   WHERE direction = 'delete' AND phase <> 'completed' AND cache_id = ?
-                 )",
-            )
-            .bind(guard_id)
-            .fetch_one(&mut *tx)
-            .await?;
-            if is_referenced {
-                tx.commit().await?;
-                continue;
+        // Run each check-and-unlink step inside a spawned task so dropping the
+        // outer sweep future cannot drop the BEGIN IMMEDIATE transaction (and
+        // release the SQLite write lock) before the blocking unlink finishes.
+        let pool = pool.clone();
+        let unlinked = tokio::spawn(async move {
+            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+            if let Some(guard_id) = valid_id.as_deref() {
+                let is_referenced: bool = sqlx::query_scalar(
+                    "SELECT EXISTS(
+                       SELECT 1 FROM attachment_transfer_jobs
+                       WHERE direction = 'delete' AND phase <> 'completed' AND cache_id = ?
+                     )",
+                )
+                .bind(guard_id)
+                .fetch_one(&mut *tx)
+                .await?;
+                if is_referenced {
+                    tx.commit().await?;
+                    return Ok(false);
+                }
             }
-        }
-        let path_for_unlink = path.clone();
-        let unlinked = tokio::task::spawn_blocking(move || -> Result<bool> {
-            let metadata = match std::fs::symlink_metadata(&path_for_unlink) {
-                Ok(metadata) => metadata,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-                Err(error) => return Err(error.into()),
-            };
-            if metadata.modified()? > orphan_before {
-                return Ok(false);
-            }
-            cleanup_delete_guard_path(&path_for_unlink)
+            let path_for_unlink = path.clone();
+            let unlinked = tokio::task::spawn_blocking(move || -> Result<bool> {
+                let metadata = match std::fs::symlink_metadata(&path_for_unlink) {
+                    Ok(metadata) => metadata,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+                    Err(error) => return Err(error.into()),
+                };
+                if metadata.modified()? > orphan_before {
+                    return Ok(false);
+                }
+                cleanup_delete_guard_path(&path_for_unlink)
+            })
+            .await
+            .map_err(|_| Error::CacheUnavailable)??;
+            tx.commit().await?;
+            Ok::<bool, Error>(unlinked)
         })
         .await
         .map_err(|_| Error::CacheUnavailable)??;
-        tx.commit().await?;
         if unlinked {
             removed = removed.saturating_add(1);
         }
@@ -921,6 +928,47 @@ where
     L: Fn() -> LFut,
     LFut: Future<Output = Guard>,
 {
+    commit_delete_guard_with_reconcile(
+        pool,
+        paths,
+        resolve_destination,
+        workspace_key,
+        acquire_write_lock,
+        operation,
+        job_id,
+        attempt_count,
+        guard_id,
+        reconcile_staged_delete_guard_once,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn commit_delete_guard_with_reconcile<F, K, L, LFut, Guard, R>(
+    pool: &sqlx::SqlitePool,
+    paths: &TransferPaths,
+    resolve_destination: F,
+    workspace_key: K,
+    acquire_write_lock: L,
+    operation: &DownloadOperation,
+    job_id: &str,
+    attempt_count: i64,
+    guard_id: Option<&str>,
+    mut reconcile: R,
+) -> Result<()>
+where
+    F: Fn(&LocalAttachment) -> Result<PathBuf>,
+    K: Fn(&str) -> Result<WorkspaceKey>,
+    L: Fn() -> LFut,
+    LFut: Future<Output = Guard>,
+    R: FnMut(
+        tempfile::NamedTempFile,
+        &Path,
+        u64,
+        &str,
+        Vec<PathBuf>,
+    ) -> Result<DeleteGuardReconcile>,
+{
     operation.ensure_active()?;
     validate_opaque_id(job_id)?;
     let guard_id = match guard_id {
@@ -1055,7 +1103,7 @@ where
             let (file, destination, attachment, conflicts) =
                 staged.take().ok_or(Error::DeleteGuardChanged)?;
             let expected_size = validate_plaintext_size(current.expected_size_bytes)?;
-            match reconcile_staged_delete_guard_once(
+            match reconcile(
                 file,
                 &destination,
                 expected_size,
@@ -1160,14 +1208,14 @@ where
     sqlx::query(
         "UPDATE attachment_transfer_jobs
          SET phase = 'completed',
+             cache_id = '',
              completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
              last_error = ''
          WHERE attachment_id = ? AND session_id = ? AND workspace_id = ?
            AND direction = 'download'
            AND expected_sha256 = ? AND expected_size_bytes = ?
-           AND object_key = ?
-           AND phase IN ('queued', 'retry_wait', 'failed')
+           AND phase <> 'completed'
            AND EXISTS (
              SELECT 1 FROM attachment_transfer_jobs AS job
              WHERE job.id = ? AND job.attempt_count = ?
@@ -1184,7 +1232,6 @@ where
     .bind(&current.workspace_id)
     .bind(&current.expected_sha256)
     .bind(current.expected_size_bytes)
-    .bind(&current.object_key)
     .bind(job_id)
     .bind(attempt_count)
     .bind(&current.attachment_id)
@@ -1853,24 +1900,11 @@ mod tests {
 
         // Case 2: Cancellation after crossing the commit boundary completes the DB commit
         // across both retry backoff and Ready instead of returning Cancelled with uncommitted
-        // filesystem mutations.
-        #[cfg(unix)]
+        // filesystem mutations, deterministically regardless of filesystem privilege level.
         {
-            use std::os::unix::fs::PermissionsExt;
-
             let fixture = CommitFixture::setup(b"canonical after commit boundary").await;
             let guard_id = fixture.prepare_guard().await;
             std::fs::remove_file(&fixture.attachment_path).unwrap();
-            let parent = fixture.attachment_path.parent().unwrap().to_path_buf();
-
-            struct RestoreDirMode(PathBuf);
-            impl Drop for RestoreDirMode {
-                fn drop(&mut self) {
-                    let _ =
-                        std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
-                }
-            }
-            let _restore_mode = RestoreDirMode(parent.clone());
 
             let control = crate::control::DownloadControl::default();
             let op_id = Uuid::new_v4().to_string();
@@ -1880,9 +1914,9 @@ mod tests {
             let calls_for_lock = calls.clone();
             let cancel_control = control.clone();
             let cancel_op_id = op_id.clone();
-            let parent_for_lock = parent.clone();
+            let mut reconcile_attempts = 0usize;
 
-            commit_delete_guard(
+            commit_delete_guard_with_reconcile(
                 fixture.db.pool(),
                 &fixture.paths,
                 |_| Ok(fixture.attachment_path.clone()),
@@ -1891,31 +1925,12 @@ mod tests {
                     let attempt = calls_for_lock.fetch_add(1, Ordering::SeqCst);
                     let cancel_control = cancel_control.clone();
                     let cancel_op_id = cancel_op_id.clone();
-                    let parent_for_lock = parent_for_lock.clone();
                     async move {
-                        match attempt {
-                            0 => {
-                                // Block persist_noclobber after staging so attempt 0 enters
-                                // commit_started and retries.
-                                std::fs::set_permissions(
-                                    &parent_for_lock,
-                                    std::fs::Permissions::from_mode(0o500),
-                                )
-                                .unwrap();
-                            }
-                            1 => {
-                                // Cancel while already past the commit boundary; attempt 1
-                                // still hits Retry so attempt 2 exercises loop ensure_active
-                                // and backoff sleep with cancellation already signalled.
-                                cancel_control.cancel(&cancel_op_id).unwrap();
-                            }
-                            _ => {
-                                std::fs::set_permissions(
-                                    &parent_for_lock,
-                                    std::fs::Permissions::from_mode(0o755),
-                                )
-                                .unwrap();
-                            }
+                        if attempt == 1 {
+                            // Cancel while already past the commit boundary; attempt 1
+                            // still hits Retry so attempt 2 exercises loop ensure_active
+                            // and backoff sleep with cancellation already signalled.
+                            cancel_control.cancel(&cancel_op_id).unwrap();
                         }
                     }
                 },
@@ -1923,6 +1938,25 @@ mod tests {
                 "job-del",
                 1,
                 Some(&guard_id),
+                move |staged, destination, expected_size, expected_sha256, conflicts| {
+                    let attempt = reconcile_attempts;
+                    reconcile_attempts += 1;
+                    if attempt < 2 {
+                        Ok(DeleteGuardReconcile::Retry {
+                            staged,
+                            conflicts,
+                            error: Error::Io(std::io::Error::other("simulated transient persist")),
+                        })
+                    } else {
+                        reconcile_staged_delete_guard_once(
+                            staged,
+                            destination,
+                            expected_size,
+                            expected_sha256,
+                            conflicts,
+                        )
+                    }
+                },
             )
             .await
             .unwrap();
@@ -1940,5 +1974,67 @@ mod tests {
             .unwrap();
             assert_eq!(phase, "completed");
         }
+    }
+
+    #[tokio::test]
+    async fn commit_delete_guard_retires_transferring_download_and_queues_replacement_upload() {
+        let fixture = CommitFixture::setup(b"canonical with active download").await;
+        let guard_id = fixture.prepare_guard().await;
+
+        // Re-enable sync and simulate a concurrent matching download in `transferring`
+        // holding the live-version slot before the delete commit runs.
+        sqlx::query("UPDATE session_attachments SET cloud_sync_enabled = 1 WHERE id = 'att-1'")
+            .execute(fixture.db.pool())
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+             ) VALUES ('job-dl-active', 'att-1', 's1', 'ws1', 'download', ?, ?, ?, 'dl-cache', 'transferring', 1)",
+        )
+        .bind(&fixture.sha256)
+        .bind(fixture.canonical.len() as i64)
+        .bind(&fixture.object_key)
+        .execute(fixture.db.pool())
+        .await
+        .unwrap();
+
+        let control = crate::control::DownloadControl::default();
+        let op_id = Uuid::new_v4().to_string();
+        control.begin(&op_id, None).unwrap();
+        let op = control.start(&op_id, None).unwrap();
+
+        commit_delete_guard(
+            fixture.db.pool(),
+            &fixture.paths,
+            |_| Ok(fixture.attachment_path.clone()),
+            |ws| fixture.workspace_key(ws),
+            || async {},
+            &op,
+            "job-del",
+            1,
+            Some(&guard_id),
+        )
+        .await
+        .unwrap();
+
+        let (dl_phase, dl_cache): (String, String) = sqlx::query_as(
+            "SELECT phase, cache_id FROM attachment_transfer_jobs WHERE id = 'job-dl-active'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(dl_phase, "completed");
+        assert_eq!(dl_cache, "");
+
+        let upload_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM attachment_transfer_jobs
+             WHERE attachment_id = 'att-1' AND direction = 'upload' AND phase = 'queued'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(upload_count, 1);
     }
 }

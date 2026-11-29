@@ -276,7 +276,8 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
 }
 
 /// Enqueues a cloud hydration download job for a specific session attachment that has a
-/// cloud object key and is not yet present locally.
+/// cloud object key and is not yet present locally, requeuing a matching failed download
+/// if one already occupies the live-version slot.
 pub async fn enqueue_attachment_hydration(
     pool: &SqlitePool,
     session_id: &str,
@@ -284,7 +285,9 @@ pub async fn enqueue_attachment_hydration(
 ) -> Result<bool> {
     validate_opaque_id(session_id)?;
     validate_opaque_id(attachment_id)?;
-    let result = sqlx::query(
+    let now = now_iso8601();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let inserted = sqlx::query(
         "INSERT OR IGNORE INTO attachment_transfer_jobs (
            id, attachment_id, session_id, workspace_id, direction,
            expected_sha256, expected_size_bytes, object_key
@@ -305,9 +308,54 @@ pub async fn enqueue_attachment_hydration(
     .bind(Uuid::new_v4().to_string())
     .bind(attachment_id)
     .bind(session_id)
-    .execute(pool)
-    .await?;
-    Ok(result.rows_affected() == 1)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+
+    let requeued = if inserted == 0 {
+        sqlx::query(
+            "UPDATE attachment_transfer_jobs
+             SET phase = 'queued',
+                 attempt_count = attempt_count + 1,
+                 cache_id = '',
+                 remote_object_id = '',
+                 next_attempt_at = ?,
+                 last_error = '',
+                 updated_at = ?
+             WHERE attachment_id = ?
+               AND session_id = ?
+               AND direction = 'download'
+               AND phase = 'failed'
+               AND EXISTS (
+                 SELECT 1
+                 FROM session_attachments AS attachment
+                 LEFT JOIN attachment_local_state AS local
+                   ON local.attachment_id = attachment.id
+                 WHERE attachment.id = attachment_transfer_jobs.attachment_id
+                   AND attachment.session_id = attachment_transfer_jobs.session_id
+                   AND attachment.workspace_id = attachment_transfer_jobs.workspace_id
+                   AND attachment.sha256 = attachment_transfer_jobs.expected_sha256
+                   AND attachment.size_bytes = attachment_transfer_jobs.expected_size_bytes
+                   AND attachment.cloud_object_key = attachment_transfer_jobs.object_key
+                   AND attachment.cloud_object_key <> ''
+                   AND attachment.deleted_at IS NULL
+                   AND length(attachment.sha256) = 64
+                   AND attachment.sha256 NOT GLOB '*[^0-9a-f]*'
+                   AND COALESCE(local.availability, 'absent') <> 'present'
+               )",
+        )
+        .bind(&now)
+        .bind(&now)
+        .bind(attachment_id)
+        .bind(session_id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+    } else {
+        0
+    };
+    tx.commit().await?;
+    Ok(inserted == 1 || requeued == 1)
 }
 
 pub async fn reset_process_local_attempts(pool: &SqlitePool) -> Result<u64> {
@@ -937,6 +985,60 @@ pub async fn defer_delete_for_preservation(
            AND job.object_key = ?",
     )
     .bind(Uuid::new_v4().to_string())
+    .bind(&job.id)
+    .bind(job.attempt_count)
+    .bind(&job.attachment_id)
+    .bind(&job.session_id)
+    .bind(&job.workspace_id)
+    .bind(&job.expected_sha256)
+    .bind(expected_size)
+    .bind(&job.object_key)
+    .execute(&mut *tx)
+    .await?;
+
+    // If a matching preservation download previously failed, requeue it inside
+    // the same transaction so the attachment is never stranded without a
+    // claimable restore path after remote deletion is cancelled.
+    sqlx::query(
+        "UPDATE attachment_transfer_jobs
+         SET phase = 'queued',
+             attempt_count = attempt_count + 1,
+             cache_id = '',
+             remote_object_id = '',
+             next_attempt_at = ?,
+             last_error = '',
+             updated_at = ?
+         WHERE attachment_id = ? AND session_id = ? AND workspace_id = ?
+           AND direction = 'download'
+           AND expected_sha256 = ? AND expected_size_bytes = ?
+           AND object_key = ?
+           AND phase = 'failed'
+           AND EXISTS (
+             SELECT 1
+             FROM attachment_transfer_jobs AS job
+             JOIN session_attachments AS attachment
+               ON attachment.id = job.attachment_id
+              AND attachment.session_id = job.session_id
+              AND attachment.workspace_id = job.workspace_id
+              AND attachment.sha256 = job.expected_sha256
+              AND attachment.size_bytes = job.expected_size_bytes
+              AND attachment.cloud_object_key = job.object_key
+              AND attachment.deleted_at IS NULL
+             WHERE job.id = ? AND job.attempt_count = ? AND job.direction = 'delete'
+               AND job.phase = 'finalizing' AND job.attachment_id = ?
+               AND job.session_id = ? AND job.workspace_id = ?
+               AND job.expected_sha256 = ? AND job.expected_size_bytes = ?
+               AND job.object_key = ?
+           )",
+    )
+    .bind(&now)
+    .bind(&now)
+    .bind(&job.attachment_id)
+    .bind(&job.session_id)
+    .bind(&job.workspace_id)
+    .bind(&job.expected_sha256)
+    .bind(expected_size)
+    .bind(&job.object_key)
     .bind(&job.id)
     .bind(job.attempt_count)
     .bind(&job.attachment_id)
@@ -1972,7 +2074,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn defer_delete_for_preservation_rejects_failed_download_and_accepts_queued_or_running() {
+    async fn defer_delete_for_preservation_requeues_failed_download_and_accepts_running() {
         let db = test_db().await;
         let sha = "d".repeat(64);
         let obj_key_1 =
@@ -2073,11 +2175,12 @@ mod tests {
             attachment_version_matches: true,
         };
 
+        // A failed matching preservation download is requeued atomically so the
+        // remote copy stays preserved and a real production claim can restore it.
         let del_job_1 = make_delete_job("job-del-1", "att-1", obj_key_1);
-        let err = defer_delete_for_preservation(db.pool(), &del_job_1)
+        defer_delete_for_preservation(db.pool(), &del_job_1)
             .await
-            .unwrap_err();
-        assert!(matches!(err, Error::InvalidTransferState));
+            .unwrap();
 
         let del_phase_1: String =
             sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del-1'")
@@ -2090,30 +2193,40 @@ mod tests {
         .fetch_one(db.pool())
         .await
         .unwrap();
-        assert_eq!(del_phase_1, "finalizing");
-        assert_eq!(avail_1, "present");
-
-        // Once the matching download is queued again, preservation deferral succeeds.
-        sqlx::query("UPDATE attachment_transfer_jobs SET phase = 'queued' WHERE id = 'job-dl-1'")
-            .execute(db.pool())
-            .await
-            .unwrap();
-        defer_delete_for_preservation(db.pool(), &del_job_1)
-            .await
-            .unwrap();
-        let del_phase_1: String =
-            sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del-1'")
-                .fetch_one(db.pool())
-                .await
-                .unwrap();
-        let avail_1: String = sqlx::query_scalar(
-            "SELECT availability FROM attachment_local_state WHERE attachment_id = 'att-1'",
+        let (dl_phase_1, dl_attempts_1): (String, i64) = sqlx::query_as(
+            "SELECT phase, attempt_count FROM attachment_transfer_jobs WHERE id = 'job-dl-1'",
         )
         .fetch_one(db.pool())
         .await
         .unwrap();
         assert_eq!(del_phase_1, "completed");
         assert_eq!(avail_1, "absent");
+        assert_eq!(dl_phase_1, "queued");
+        assert_eq!(dl_attempts_1, 2);
+
+        let claimed = claim_next_transfer_job(db.pool())
+            .await
+            .unwrap()
+            .expect("requeued preservation download must be claimable");
+        assert_eq!(claimed.id, "job-dl-1");
+        assert_eq!(claimed.direction, AttachmentTransferDirection::Download);
+        assert_eq!(claimed.attempt_count, 3);
+
+        // If that download fails again later, explicit hydration enqueue also requeues it.
+        fail_transfer_job(db.pool(), &claimed, "transient failure")
+            .await
+            .unwrap();
+        assert!(
+            enqueue_attachment_hydration(db.pool(), "s1", "att-1")
+                .await
+                .unwrap()
+        );
+        let claimed_again = claim_next_transfer_job(db.pool())
+            .await
+            .unwrap()
+            .expect("hydration enqueue must requeue a failed download");
+        assert_eq!(claimed_again.id, "job-dl-1");
+        assert_eq!(claimed_again.attempt_count, 5);
 
         // Running (transferring) matching download is also accepted.
         let del_job_2 = make_delete_job("job-del-2", "att-2", obj_key_2);
