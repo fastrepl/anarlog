@@ -121,17 +121,16 @@ impl Zoom {
     }
 
     /// The native application with every window scaled by this zoom. Install `self` as a global
-    /// once it runs. Windows has no zoom yet, so its windows stay at 100% and the adapter only
-    /// converts wheel notches there.
+    /// once it runs.
     pub fn application(&self) -> Application {
-        let factor = if cfg!(target_os = "windows") {
-            Factor::new(DEFAULT)
-        } else {
-            self.factor.clone()
-        };
+        self.application_with_platform(gpui_platform::current_platform(false))
+    }
+
+    /// Wraps a custom GPUI platform (used by accessibility tests) with this zoom adapter.
+    pub fn application_with_platform(&self, native: Rc<dyn gpui::Platform>) -> Application {
         Application::with_platform(Rc::new(platform::ZoomPlatform::new(
-            gpui_platform::current_platform(false),
-            factor,
+            native,
+            self.factor.clone(),
             self.min_sizes.clone(),
         )))
     }
@@ -148,10 +147,6 @@ pub fn apply(direction: Step, cx: &mut App) {
 
 /// Sets the factor for every window and saves it.
 pub fn set(factor: f32, cx: &mut App) {
-    // Without an adapter a new factor would only resize the content-sized windows.
-    if cfg!(target_os = "windows") {
-        return;
-    }
     let Some(zoom) = cx.try_global::<Zoom>() else {
         return;
     };
@@ -201,7 +196,8 @@ fn fit_min_size(window: &mut Window, base: Size<Pixels>, factor: f32, cx: &App) 
         .display(cx)
         .map(|display| display.visible_bounds().size);
     let minimum = min_size(base, factor, area);
-    if let Err(error) = crate::platform::windows::set_min_size(window, minimum) {
+    let native_scale = (window.scale_factor() / factor).max(1.0);
+    if let Err(error) = crate::platform::windows::set_min_size(window, minimum, native_scale) {
         tracing::debug!(%error, "window minimum size is unchanged");
     }
     // The viewport is in zoomed points.
@@ -330,21 +326,6 @@ mod tests {
             apply(Step::In, cx);
         });
         cx.run_until_parked();
-
-        if cfg!(target_os = "windows") {
-            // Windows deliberately has no zoom adapter yet (ANLG-320).
-            assert_eq!(cx.update(|cx| factor(cx)), DEFAULT);
-            assert!(!path.exists(), "a no-op must not persist a zoom change");
-            for window in [main, note] {
-                assert_eq!(
-                    window
-                        .update(cx, |probe, _, _| probe.bounds_changes)
-                        .unwrap(),
-                    0
-                );
-            }
-            return;
-        }
 
         assert_eq!(cx.update(|cx| factor(cx)), 1.25);
         for window in [main, note] {

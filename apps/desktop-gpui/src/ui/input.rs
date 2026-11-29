@@ -1,13 +1,15 @@
-use std::ops::Range;
+use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context, DispatchPhase, Element,
-    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
-    Focusable, GlobalElementId, InspectorElementId, KeyDownEvent, LayoutId, MouseButton,
-    MouseMoveEvent, Pixels, Point, Role, ScrollEvent, ShapedLine, SharedString, Style, TextAlign,
-    TextRun, UTF16Selection, UnderlineStyle, Window, WrappedLine, canvas, div, fill, point,
+    AnyWindowHandle, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context,
+    DispatchPhase, Element, ElementId, ElementInputHandler, Entity, EntityId, EntityInputHandler,
+    EventEmitter, FocusHandle, Focusable, Global, GlobalElementId, InspectorElementId,
+    KeyDownEvent, LayoutId, MouseButton, MouseMoveEvent, Pixels, Point, Role, ScrollEvent,
+    ShapedLine, SharedString, Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle,
+    WeakEntity, Window, WrappedLine, WrappedLineLayout, accesskit, canvas, div, fill, point,
     prelude::*, px, relative, rgb, size,
 };
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::{
     caret::Caret,
@@ -20,6 +22,377 @@ pub enum InputEvent {
     Changed,
     Submitted,
     Rejected,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TitleToEditorAction {
+    FocusStart,
+    FocusPixelWidth(Pixels),
+    TransferContent(String),
+}
+
+type EditorBridgeHandler = Rc<dyn Fn(TitleToEditorAction, &mut Window, &mut App) -> bool>;
+
+#[derive(Default)]
+struct WindowTitleEditorPair {
+    title: Option<WeakEntity<TextInput>>,
+    editor: Option<(EntityId, EditorBridgeHandler)>,
+}
+
+#[derive(Default)]
+struct TitleEditorBridge {
+    windows: HashMap<AnyWindowHandle, WindowTitleEditorPair>,
+}
+
+impl Global for TitleEditorBridge {}
+
+fn register_title_bridge(window: &Window, title: WeakEntity<TextInput>, cx: &mut App) {
+    let handle = window.window_handle();
+    if !cx.has_global::<TitleEditorBridge>() {
+        cx.set_global(TitleEditorBridge::default());
+    }
+    cx.global_mut::<TitleEditorBridge>()
+        .windows
+        .entry(handle)
+        .or_default()
+        .title = Some(title);
+}
+
+pub fn register_editor_bridge(
+    window: &Window,
+    editor_id: EntityId,
+    handler: EditorBridgeHandler,
+    cx: &mut App,
+) {
+    let handle = window.window_handle();
+    if !cx.has_global::<TitleEditorBridge>() {
+        cx.set_global(TitleEditorBridge::default());
+    }
+    cx.global_mut::<TitleEditorBridge>()
+        .windows
+        .entry(handle)
+        .or_default()
+        .editor = Some((editor_id, handler));
+}
+
+pub fn has_registered_editor_bridge(window: &Window, cx: &App) -> bool {
+    cx.try_global::<TitleEditorBridge>()
+        .and_then(|bridge| bridge.windows.get(&window.window_handle()))
+        .is_some_and(|pair| pair.editor.is_some())
+}
+
+fn dispatch_title_to_editor(
+    window: &mut Window,
+    action: TitleToEditorAction,
+    cx: &mut App,
+) -> bool {
+    let handler = cx
+        .try_global::<TitleEditorBridge>()
+        .and_then(|bridge| bridge.windows.get(&window.window_handle()))
+        .and_then(|pair| pair.editor.as_ref().map(|(_, handler)| handler.clone()));
+    if let Some(handler) = handler {
+        handler(action, window, cx)
+    } else {
+        false
+    }
+}
+
+pub fn focus_title_at_end(window: &mut Window, cx: &mut App) -> bool {
+    let title = cx
+        .try_global::<TitleEditorBridge>()
+        .and_then(|bridge| bridge.windows.get(&window.window_handle()))
+        .and_then(|pair| pair.title.as_ref())
+        .and_then(WeakEntity::upgrade);
+    if let Some(title) = title {
+        title.update(cx, |this, cx| this.focus_at_end(window, cx));
+        true
+    } else {
+        false
+    }
+}
+
+pub fn focus_title_at_pixel_width(pixel_width: Pixels, window: &mut Window, cx: &mut App) -> bool {
+    let title = cx
+        .try_global::<TitleEditorBridge>()
+        .and_then(|bridge| bridge.windows.get(&window.window_handle()))
+        .and_then(|pair| pair.title.as_ref())
+        .and_then(WeakEntity::upgrade);
+    if let Some(title) = title {
+        title.update(cx, |this, cx| {
+            this.focus_at_pixel_width(pixel_width, window, cx)
+        });
+        true
+    } else {
+        false
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct VisualRow {
+    pub row_ix: usize,
+    pub bytes: Range<usize>,
+    pub start_x: Pixels,
+    pub end_x: Pixels,
+}
+
+/// Decomposes a GPUI `WrappedLineLayout` into visual rows using the exact glyph positions
+/// that GPUI paints wrap boundaries from.
+pub(crate) fn wrapped_visual_rows(layout: &WrappedLineLayout) -> Vec<VisualRow> {
+    let mut rows = Vec::with_capacity(layout.wrap_boundaries.len() + 1);
+    let mut start_byte = 0usize;
+    let mut start_x = px(0.);
+    for (row_ix, boundary) in layout.wrap_boundaries.iter().enumerate() {
+        let glyph = &layout.unwrapped_layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix];
+        let end_byte = glyph.index;
+        let end_x = glyph.position.x;
+        rows.push(VisualRow {
+            row_ix,
+            bytes: start_byte..end_byte,
+            start_x,
+            end_x,
+        });
+        start_byte = end_byte;
+        start_x = end_x;
+    }
+    rows.push(VisualRow {
+        row_ix: layout.wrap_boundaries.len(),
+        bytes: start_byte..layout.unwrapped_layout.len,
+        start_x,
+        end_x: layout.unwrapped_layout.width,
+    });
+    rows
+}
+
+pub(crate) fn visual_row_x(
+    layout: &WrappedLineLayout,
+    row: &VisualRow,
+    local_byte: usize,
+) -> Pixels {
+    if local_byte <= row.bytes.start {
+        px(0.)
+    } else if local_byte >= row.bytes.end {
+        (row.end_x - row.start_x).max(px(0.))
+    } else {
+        (layout.unwrapped_layout.x_for_index(local_byte) - row.start_x).max(px(0.))
+    }
+}
+
+/// Precomputed byte-offset -> x-position lookup for a shaped `LineLayout`, matching
+/// `LineLayout::x_for_index` in O(1) per query after a single O(glyphs + len) pass.
+pub(crate) struct LineXLookup {
+    xs: Vec<Pixels>,
+    width: Pixels,
+}
+
+impl LineXLookup {
+    pub(crate) fn new(layout: &gpui::LineLayout) -> Self {
+        let len = layout.len;
+        let mut xs = vec![layout.width; len + 1];
+        let mut filled = 0usize;
+        'runs: for run in &layout.runs {
+            for glyph in &run.glyphs {
+                let end = glyph.index.min(len);
+                if filled <= end {
+                    xs[filled..=end].fill(glyph.position.x);
+                    filled = end + 1;
+                    if filled > len {
+                        break 'runs;
+                    }
+                }
+            }
+        }
+        Self {
+            xs,
+            width: layout.width,
+        }
+    }
+
+    pub(crate) fn x_for_index(&self, index: usize) -> Pixels {
+        self.xs.get(index).copied().unwrap_or(self.width)
+    }
+
+    pub(crate) fn visual_row_x(&self, row: &VisualRow, local_byte: usize) -> Pixels {
+        if local_byte <= row.bytes.start {
+            px(0.)
+        } else if local_byte >= row.bytes.end {
+            (row.end_x - row.start_x).max(px(0.))
+        } else {
+            (self.x_for_index(local_byte) - row.start_x).max(px(0.))
+        }
+    }
+}
+
+pub(crate) fn visual_row_for_index(rows: &[VisualRow], local_byte: usize, wrap_end: bool) -> usize {
+    if rows.is_empty() {
+        return 0;
+    }
+    if wrap_end {
+        rows.iter()
+            .position(|row| local_byte <= row.bytes.end)
+            .unwrap_or(rows.len() - 1)
+    } else {
+        rows.iter()
+            .rposition(|row| row.bytes.start <= local_byte)
+            .unwrap_or(0)
+    }
+}
+
+pub(crate) fn hit_test_visual_row(
+    layout: &WrappedLineLayout,
+    row: &VisualRow,
+    row_count: usize,
+    local_x: Pixels,
+) -> (usize, bool) {
+    if local_x <= px(0.) {
+        return (row.bytes.start, false);
+    }
+    let unwrapped_x = row.start_x + local_x;
+    if unwrapped_x >= row.end_x {
+        let is_soft_wrap = row.row_ix + 1 < row_count;
+        return (row.bytes.end, is_soft_wrap);
+    }
+    let index = layout
+        .unwrapped_layout
+        .closest_index_for_x(unwrapped_x)
+        .clamp(row.bytes.start, row.bytes.end);
+    let is_soft_wrap = row.row_ix + 1 < row_count && index == row.bytes.end;
+    (index, is_soft_wrap)
+}
+
+pub(crate) fn hit_test_wrapped_line(
+    layout: &WrappedLineLayout,
+    local: Point<Pixels>,
+    line_height: Pixels,
+) -> (usize, bool) {
+    let rows = wrapped_visual_rows(layout);
+    let row_ix = if line_height <= px(0.) || local.y < px(0.) {
+        0
+    } else {
+        ((local.y / line_height).floor() as usize).min(rows.len().saturating_sub(1))
+    };
+    hit_test_visual_row(layout, &rows[row_ix], rows.len(), local.x)
+}
+
+pub(crate) fn glyph_index_in_wrapped_line(
+    layout: &WrappedLineLayout,
+    local: Point<Pixels>,
+    line_height: Pixels,
+) -> Option<usize> {
+    if local.x < px(0.) || local.y < px(0.) || line_height <= px(0.) {
+        return None;
+    }
+    let rows = wrapped_visual_rows(layout);
+    let row_ix = (local.y / line_height).floor() as usize;
+    let row = rows.get(row_ix)?;
+    let unwrapped_x = row.start_x + local.x;
+    if unwrapped_x >= row.end_x {
+        return None;
+    }
+    let index = layout.unwrapped_layout.index_for_x(unwrapped_x)?;
+    (row.bytes.start..row.bytes.end)
+        .contains(&index)
+        .then_some(index)
+}
+
+pub(crate) fn position_in_wrapped_line(
+    layout: &WrappedLineLayout,
+    local_byte: usize,
+    line_height: Pixels,
+    wrap_end: bool,
+) -> Point<Pixels> {
+    let rows = wrapped_visual_rows(layout);
+    let row_ix = visual_row_for_index(&rows, local_byte, wrap_end);
+    let row = &rows[row_ix];
+    point(
+        visual_row_x(layout, row, local_byte),
+        line_height * row.row_ix as f32,
+    )
+}
+
+pub(crate) fn range_rects_in_wrapped_line(
+    layout: &WrappedLineLayout,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+    range: Range<usize>,
+    include_trailing_newline_sliver: bool,
+) -> Vec<Bounds<Pixels>> {
+    let rows = wrapped_visual_rows(layout);
+    let last_ix = rows.len().saturating_sub(1);
+    let mut rects = Vec::new();
+    for row in &rows {
+        let from = range.start.max(row.bytes.start);
+        let to = range.end.min(row.bytes.end);
+        let sliver =
+            include_trailing_newline_sliver && row.row_ix == last_ix && to == row.bytes.end;
+        if from > to || (from == to && !sliver) {
+            continue;
+        }
+        let left = visual_row_x(layout, row, from);
+        let right = visual_row_x(layout, row, to);
+        let width = (right - left).max(if sliver { px(4.) } else { px(0.) });
+        if width <= px(0.) {
+            continue;
+        }
+        rects.push(Bounds::new(
+            point(origin.x + left, origin.y + line_height * row.row_ix as f32),
+            size(width, line_height),
+        ));
+    }
+    rects
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct A11yRunSpan {
+    pub id: accesskit::NodeId,
+    pub byte_start: usize,
+    pub char_lengths: Vec<usize>,
+    pub soft_wrap_end: bool,
+}
+
+pub(crate) fn resolve_a11y_position_with_affinity(
+    spans: &[A11yRunSpan],
+    position: accesskit::TextPosition,
+) -> Option<(usize, bool)> {
+    let span = spans.iter().find(|span| span.id == position.node)?;
+    let count = position.character_index.min(span.char_lengths.len());
+    let delta: usize = span.char_lengths.iter().take(count).sum();
+    let wrap_end = span.soft_wrap_end && count == span.char_lengths.len();
+    Some((span.byte_start + delta, wrap_end))
+}
+
+#[cfg(test)]
+pub(crate) fn resolve_a11y_position(
+    spans: &[A11yRunSpan],
+    position: accesskit::TextPosition,
+) -> Option<usize> {
+    resolve_a11y_position_with_affinity(spans, position).map(|(byte, _)| byte)
+}
+
+pub(crate) fn to_accesskit_rect(bounds: Bounds<Pixels>, scale: f32) -> accesskit::Rect {
+    accesskit::Rect {
+        x0: (f32::from(bounds.origin.x) * scale) as f64,
+        y0: (f32::from(bounds.origin.y) * scale) as f64,
+        x1: (f32::from(bounds.origin.x + bounds.size.width) * scale) as f64,
+        y1: (f32::from(bounds.origin.y + bounds.size.height) * scale) as f64,
+    }
+}
+
+#[derive(Default)]
+struct A11yInputLayout {
+    scale: f32,
+    line_height: Pixels,
+    showing_placeholder: bool,
+    single_line: Option<(Bounds<Pixels>, ShapedLine)>,
+    multiline: Vec<(Range<usize>, Point<Pixels>, Arc<WrappedLineLayout>)>,
+    fallback_origin: Option<Point<Pixels>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum DragMode {
+    #[default]
+    Character,
+    Word(usize, usize),
+    Line(usize, usize),
 }
 
 fn horizontal_scroll(scroll: Pixels, cursor: Pixels, text_width: Pixels, width: Pixels) -> Pixels {
@@ -47,7 +420,7 @@ pub struct TextInput {
     read_only: bool,
     /// A single-line field's text size; 14px (`text-sm`) unless set.
     text_size: Pixels,
-    /// Multi-line layout from the last paint: each source line's byte range, origin and
+    /// Multi-line layout from the last prepaint: each source line's byte range, origin and
     /// wrapped shape.
     rows: Vec<(Range<usize>, Point<Pixels>, WrappedLine)>,
     line_height: Pixels,
@@ -61,9 +434,19 @@ pub struct TextInput {
     paragraph_gap: Pixels,
     scroll_y: Pixels,
     viewport_height: Pixels,
+    viewport_bounds: Option<Bounds<Pixels>>,
     reveal: bool,
     dragging: bool,
+    drag_mode: DragMode,
+    drag_position: Option<Point<Pixels>>,
+    drag_scroll: Option<gpui::Task<()>>,
+    /// Trailing wrap-boundary caret affinity for soft-wrapped multiline rows.
+    wrap_end: bool,
+    /// Sticky horizontal pixel offset preserved across consecutive vertical moves.
+    preferred_x: Option<Pixels>,
     caret: Option<Entity<Caret>>,
+    a11y_layout: Rc<RefCell<A11yInputLayout>>,
+    a11y_runs: Rc<RefCell<Vec<A11yRunSpan>>>,
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
@@ -92,9 +475,17 @@ impl TextInput {
             paragraph_gap: px(0.),
             scroll_y: px(0.),
             viewport_height: px(0.),
+            viewport_bounds: None,
             reveal: false,
             dragging: false,
+            drag_mode: DragMode::Character,
+            drag_position: None,
+            drag_scroll: None,
+            wrap_end: false,
+            preferred_x: None,
             caret: None,
+            a11y_layout: Rc::new(RefCell::new(A11yInputLayout::default())),
+            a11y_runs: Rc::new(RefCell::new(Vec::new())),
         }
     }
 
@@ -179,8 +570,88 @@ impl TextInput {
         self.layout = None;
         self.rows.clear();
         self.dragging = false;
+        self.drag_mode = DragMode::Character;
+        self.wrap_end = false;
+        self.preferred_x = None;
         self.reset_caret(cx);
         cx.notify();
+    }
+
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.buffer.anchor = 0;
+        self.buffer.cursor = self.buffer.text.len();
+        self.wrap_end = false;
+        self.preferred_x = None;
+        self.reset_caret(cx);
+        cx.notify();
+    }
+
+    pub fn focus_at_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let end = self.buffer.text.len();
+        self.buffer.move_to(end, false);
+        self.wrap_end = false;
+        self.preferred_x = None;
+        self.reveal = true;
+        self.focus.focus(window, cx);
+        self.reset_caret(cx);
+        cx.notify();
+    }
+
+    pub fn focus_at_pixel_width(
+        &mut self,
+        pixel_width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let index = if self.buffer.text.is_empty() {
+            0
+        } else if let Some((_, line)) = &self.layout {
+            line.closest_index_for_x(pixel_width.max(px(0.)))
+                .min(self.buffer.text.len())
+        } else {
+            let style = window.text_style();
+            let run = TextRun {
+                len: self.buffer.text.len(),
+                font: style.font(),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(
+                self.buffer.text.clone().into(),
+                self.text_size,
+                &[run],
+                None,
+            );
+            line.closest_index_for_x(pixel_width.max(px(0.)))
+                .min(self.buffer.text.len())
+        };
+        self.buffer.move_to(index, false);
+        self.wrap_end = false;
+        self.preferred_x = None;
+        self.reveal = true;
+        self.focus.focus(window, cx);
+        self.reset_caret(cx);
+        cx.notify();
+    }
+
+    pub fn cursor_pixel_x(&self) -> Pixels {
+        if self.buffer.text.is_empty() {
+            return px(0.);
+        }
+        if self.multiline {
+            if let Some(pos) = self.position_for_with_affinity(self.buffer.cursor, self.wrap_end)
+                && let Some(bounds) = self.viewport_bounds
+            {
+                return (pos.x - bounds.left()).max(px(0.));
+            }
+            return px(0.);
+        }
+        self.layout
+            .as_ref()
+            .map(|(_, line)| line.x_for_index(self.buffer.cursor))
+            .unwrap_or(px(0.))
     }
 
     fn reset_caret(&self, cx: &mut App) {
@@ -190,6 +661,8 @@ impl TextInput {
     }
 
     fn changed(&mut self, accepted: bool, cx: &mut Context<Self>) {
+        self.wrap_end = false;
+        self.preferred_x = None;
         self.reset_caret(cx);
         self.reveal = true;
         cx.emit(if accepted {
@@ -205,12 +678,76 @@ impl TextInput {
             return;
         }
         let modifiers = event.keystroke.modifiers;
+        let plain = !modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
+        if self.breadcrumb && plain {
+            match event.keystroke.key.as_str() {
+                "tab" if dispatch_title_to_editor(window, TitleToEditorAction::FocusStart, cx) => {
+                    cx.stop_propagation();
+                    return;
+                }
+                "up" if has_registered_editor_bridge(window, cx) => {
+                    cx.stop_propagation();
+                    return;
+                }
+                "down" if has_registered_editor_bridge(window, cx) => {
+                    let pixel_x = self.cursor_pixel_x();
+                    if dispatch_title_to_editor(
+                        window,
+                        TitleToEditorAction::FocusPixelWidth(pixel_x),
+                        cx,
+                    ) {
+                        cx.stop_propagation();
+                        return;
+                    }
+                }
+                "right"
+                    if self.buffer.selection().is_empty()
+                        && self.buffer.cursor == self.buffer.text.len()
+                        && dispatch_title_to_editor(
+                            window,
+                            TitleToEditorAction::FocusStart,
+                            cx,
+                        ) =>
+                {
+                    cx.stop_propagation();
+                    return;
+                }
+                "enter" if has_registered_editor_bridge(window, cx) => {
+                    let sel = self.buffer.selection();
+                    let after = self.buffer.text[sel.end..].to_owned();
+                    if !after.is_empty() && !self.read_only {
+                        if dispatch_title_to_editor(
+                            window,
+                            TitleToEditorAction::TransferContent(after),
+                            cx,
+                        ) {
+                            let start_utf16 = self.buffer.utf16(sel.start);
+                            let end_utf16 = self.buffer.utf16(self.buffer.text.len());
+                            self.buffer.replace(Some(start_utf16..end_utf16), "", None);
+                            cx.emit(InputEvent::Changed);
+                            cx.notify();
+                            dispatch_title_to_editor(window, TitleToEditorAction::FocusStart, cx);
+                        }
+                    } else {
+                        dispatch_title_to_editor(window, TitleToEditorAction::FocusStart, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
         let word = if cfg!(target_os = "macos") {
             modifiers.alt
         } else {
             modifiers.control
         };
         let line = cfg!(target_os = "macos") && modifiers.platform;
+        let keep_preferred_x =
+            self.multiline && matches!(event.keystroke.key.as_str(), "up" | "down") && !line;
+        if !keep_preferred_x {
+            self.preferred_x = None;
+        }
         match event.keystroke.key.as_str() {
             "enter" if self.multiline && !modifiers.secondary(cx) => {
                 self.replace_text_in_range(None, "\n", window, cx)
@@ -235,6 +772,7 @@ impl TextInput {
             "a" if modifiers.secondary(cx) => {
                 self.buffer.anchor = 0;
                 self.buffer.cursor = self.buffer.text.len();
+                self.wrap_end = false;
             }
             "c" | "x" if modifiers.secondary(cx) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(
@@ -249,46 +787,68 @@ impl TextInput {
                     self.replace_text_in_range(None, &text, window, cx);
                 }
             }
-            "left" => self.buffer.move_to(
-                if line {
-                    self.buffer.line_start()
-                } else if word {
-                    self.buffer.previous_word()
-                } else if !modifiers.shift && !self.buffer.selection().is_empty() {
-                    self.buffer.selection().start
+            "left" => {
+                if line && self.multiline {
+                    let (target, wrap_end) = self.visual_line_boundary(false);
+                    self.buffer.move_to(target, modifiers.shift);
+                    self.wrap_end = wrap_end;
                 } else {
-                    self.buffer.previous()
-                },
-                modifiers.shift,
-            ),
-            "right" => self.buffer.move_to(
-                if line {
-                    self.buffer.line_end()
-                } else if word {
-                    self.buffer.next_word()
-                } else if !modifiers.shift && !self.buffer.selection().is_empty() {
-                    self.buffer.selection().end
+                    self.buffer.move_to(
+                        if line {
+                            self.buffer.line_start()
+                        } else if word {
+                            self.buffer.previous_word()
+                        } else if !modifiers.shift && !self.buffer.selection().is_empty() {
+                            self.buffer.selection().start
+                        } else {
+                            self.buffer.previous()
+                        },
+                        modifiers.shift,
+                    );
+                    self.wrap_end = false;
+                }
+            }
+            "right" => {
+                if line && self.multiline {
+                    let (target, wrap_end) = self.visual_line_boundary(true);
+                    self.buffer.move_to(target, modifiers.shift);
+                    self.wrap_end = wrap_end;
                 } else {
-                    self.buffer.next()
-                },
-                modifiers.shift,
-            ),
-            "home" => self.buffer.move_to(
+                    self.buffer.move_to(
+                        if line {
+                            self.buffer.line_end()
+                        } else if word {
+                            self.buffer.next_word()
+                        } else if !modifiers.shift && !self.buffer.selection().is_empty() {
+                            self.buffer.selection().end
+                        } else {
+                            self.buffer.next()
+                        },
+                        modifiers.shift,
+                    );
+                    self.wrap_end = false;
+                }
+            }
+            "home" => {
                 if self.multiline && !modifiers.secondary(cx) {
-                    self.buffer.line_start()
+                    let (target, wrap_end) = self.visual_line_boundary(false);
+                    self.buffer.move_to(target, modifiers.shift);
+                    self.wrap_end = wrap_end;
                 } else {
-                    0
-                },
-                modifiers.shift,
-            ),
-            "end" => self.buffer.move_to(
+                    self.buffer.move_to(0, modifiers.shift);
+                    self.wrap_end = false;
+                }
+            }
+            "end" => {
                 if self.multiline && !modifiers.secondary(cx) {
-                    self.buffer.line_end()
+                    let (target, wrap_end) = self.visual_line_boundary(true);
+                    self.buffer.move_to(target, modifiers.shift);
+                    self.wrap_end = wrap_end;
                 } else {
-                    self.buffer.text.len()
-                },
-                modifiers.shift,
-            ),
+                    self.buffer.move_to(self.buffer.text.len(), modifiers.shift);
+                    self.wrap_end = false;
+                }
+            }
             "up" | "down" if self.multiline => {
                 if line {
                     self.buffer.move_to(
@@ -299,16 +859,18 @@ impl TextInput {
                         },
                         modifiers.shift,
                     );
+                    self.wrap_end = false;
                     self.reveal = true;
                     cx.stop_propagation();
                     cx.notify();
                     return;
                 }
                 let up = event.keystroke.key == "up";
-                let target = self
+                let (target, wrap_end) = self
                     .vertical_target(up)
-                    .unwrap_or_else(|| self.logical_vertical_target(up));
+                    .unwrap_or_else(|| (self.logical_vertical_target(up), false));
                 self.buffer.move_to(target, modifiers.shift);
+                self.wrap_end = wrap_end;
             }
             "backspace" | "delete" => {
                 let mut range = self.buffer.selection();
@@ -346,20 +908,187 @@ impl TextInput {
         cx.notify();
     }
 
+    fn stop_drag(&mut self) {
+        self.dragging = false;
+        self.drag_position = None;
+        self.drag_scroll = None;
+    }
+
+    fn apply_drag_hit(&mut self, byte: usize, wrap_end: bool, cx: &mut Context<Self>) {
+        match self.drag_mode {
+            DragMode::Character => {
+                self.buffer.move_to(byte, true);
+                self.wrap_end = wrap_end;
+            }
+            DragMode::Word(w_start, w_end) => {
+                let target = self.buffer.word_range(byte);
+                if target.start < w_start {
+                    self.buffer.anchor = w_end;
+                    self.buffer.cursor = target.start;
+                } else {
+                    self.buffer.anchor = w_start;
+                    self.buffer.cursor = target.end;
+                }
+                self.wrap_end = false;
+            }
+            DragMode::Line(l_start, l_end) => {
+                let target_start = self.buffer.text[..byte].rfind('\n').map_or(0, |i| i + 1);
+                let target_end = self.buffer.text[byte..]
+                    .find('\n')
+                    .map_or(self.buffer.text.len(), |i| {
+                        (byte + i + 1).min(self.buffer.text.len())
+                    });
+                if target_start < l_start {
+                    self.buffer.anchor = l_end;
+                    self.buffer.cursor = target_start;
+                } else {
+                    self.buffer.anchor = l_start;
+                    self.buffer.cursor = target_end;
+                }
+                self.wrap_end = false;
+            }
+        }
+        self.preferred_x = None;
+        self.reset_caret(cx);
+        cx.notify();
+    }
+
+    fn step_multiline_drag_scroll(&mut self, position: Point<Pixels>) -> bool {
+        let Some(bounds) = self.viewport_bounds else {
+            return false;
+        };
+        let content = self.multiline_content_height();
+        let max_scroll = (content - bounds.size.height).max(px(0.));
+        if max_scroll <= px(0.) {
+            return false;
+        }
+        let delta = if position.y < bounds.top() {
+            -px(16.)
+        } else if position.y > bounds.bottom() {
+            px(16.)
+        } else {
+            return false;
+        };
+        let next = (self.scroll_y + delta).clamp(px(0.), max_scroll);
+        let applied = next - self.scroll_y;
+        if applied == px(0.) {
+            return false;
+        }
+        self.scroll_y = next;
+        for (_, origin, _) in &mut self.rows {
+            origin.y -= applied;
+        }
+        true
+    }
+
+    fn start_drag_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag_scroll.is_some() {
+            return;
+        }
+        self.drag_scroll = Some(cx.spawn_in(window, async move |entity, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(30))
+                    .await;
+                let keep_running = entity
+                    .update_in(cx, |this, window, cx| {
+                        if !this.dragging || !this.focus.is_focused(window) {
+                            this.stop_drag();
+                            return false;
+                        }
+                        let Some(position) = this.drag_position else {
+                            this.drag_scroll = None;
+                            return false;
+                        };
+                        if !this.step_multiline_drag_scroll(position) {
+                            this.drag_scroll = None;
+                            return false;
+                        }
+                        if let Some((byte, wrap_end)) = this.hit_test_multiline(position) {
+                            this.apply_drag_hit(byte, wrap_end, cx);
+                        } else {
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) || !self.focus.is_focused(window) {
-            self.dragging = false;
+            self.stop_drag();
+            return;
         }
-        if self.dragging
-            && let Some(index) = self.character_index_for_point(event.position, window, cx)
-        {
-            self.buffer.move_to(self.buffer.utf8(index), true);
-            self.reset_caret(cx);
-            self.reveal = true;
+        if !self.dragging {
+            return;
+        }
+        self.drag_position = Some(event.position);
+        let scrolled_outside = if self.multiline {
+            if self.step_multiline_drag_scroll(event.position) {
+                self.start_drag_scroll(window, cx);
+                true
+            } else {
+                self.drag_scroll = None;
+                false
+            }
+        } else {
+            false
+        };
+        let hit = if self.multiline {
+            self.hit_test_multiline(event.position)
+        } else {
+            self.character_index_for_point(event.position, window, cx)
+                .map(|utf16| (self.buffer.utf8(utf16), false))
+        };
+        if let Some((byte, wrap_end)) = hit {
+            self.apply_drag_hit(byte, wrap_end, cx);
+            if !scrolled_outside {
+                self.reveal = true;
+            }
+            cx.stop_propagation();
+        } else if scrolled_outside {
             cx.stop_propagation();
             cx.notify();
         }
     }
+
+    fn apply_a11y_selection(
+        &mut self,
+        selection: accesskit::TextSelection,
+        cx: &mut Context<Self>,
+    ) {
+        let spans = self.a11y_runs.borrow();
+        let Some((anchor, _)) = resolve_a11y_position_with_affinity(&spans, selection.anchor)
+        else {
+            return;
+        };
+        let Some((focus, focus_wrap_end)) =
+            resolve_a11y_position_with_affinity(&spans, selection.focus)
+        else {
+            return;
+        };
+        let len = self.buffer.text.len();
+        self.buffer.anchor = clamp_char_boundary(&self.buffer.text, anchor.min(len));
+        self.buffer.cursor = clamp_char_boundary(&self.buffer.text, focus.min(len));
+        self.wrap_end = focus_wrap_end && focus <= len;
+        self.preferred_x = None;
+        self.reveal = true;
+        self.reset_caret(cx);
+        cx.notify();
+    }
+}
+
+fn clamp_char_boundary(text: &str, mut byte: usize) -> usize {
+    byte = byte.min(text.len());
+    while byte > 0 && !text.is_char_boundary(byte) {
+        byte -= 1;
+    }
+    byte
 }
 
 impl Focusable for TextInput {
@@ -403,6 +1132,8 @@ impl EntityInputHandler for TextInput {
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.buffer.unmark();
+        self.wrap_end = false;
+        self.preferred_x = None;
         self.reset_caret(cx);
         cx.emit(InputEvent::Changed);
         cx.notify();
@@ -463,12 +1194,14 @@ impl EntityInputHandler for TextInput {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         if self.multiline {
-            let start = self.position_for(self.buffer.utf8(range.start))?;
-            let end = self.position_for(self.buffer.utf8(range.end))?;
-            let end = if end.y == start.y { end.x } else { start.x };
+            let start_byte = self.buffer.utf8(range.start);
+            let end_byte = self.buffer.utf8(range.end);
+            let start = self.position_for_with_affinity(start_byte, false)?;
+            let end = self.position_for_with_affinity(end_byte, end_byte > start_byte)?;
+            let end_x = if end.y == start.y { end.x } else { start.x };
             return Some(Bounds::from_corners(
                 start,
-                point(end, start.y + self.line_height),
+                point(end_x, start.y + self.line_height),
             ));
         }
         let (bounds, line) = self.layout.as_ref()?;
@@ -492,8 +1225,8 @@ impl EntityInputHandler for TextInput {
     ) -> Option<usize> {
         if self.multiline {
             return self
-                .index_for_point(position)
-                .map(|index| self.buffer.utf16(index));
+                .hit_test_multiline(position)
+                .map(|(index, _)| self.buffer.utf16(index));
         }
         let (bounds, line) = self.layout.as_ref()?;
         Some(
@@ -507,6 +1240,12 @@ impl EntityInputHandler for TextInput {
 
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.breadcrumb {
+            register_title_bridge(window, cx.weak_entity(), cx);
+        }
+        if self.dragging && !self.focus.is_focused(window) {
+            self.stop_drag();
+        }
         let caret = self
             .caret
             .get_or_insert_with(|| Caret::new(&self.focus, window, cx));
@@ -515,9 +1254,17 @@ impl Render for TextInput {
         });
         let colors = theme(window);
         let input = cx.entity();
+        let weak_focus = cx.weak_entity();
+        let weak_select = cx.weak_entity();
+        let weak_replace = cx.weak_entity();
+        let weak_set = cx.weak_entity();
+        let a11y_layout = self.a11y_layout.clone();
+        let a11y_runs = self.a11y_runs.clone();
+        let read_only = self.read_only;
         div()
             .id("text-input")
             .w_full()
+            .min_w_0()
             .when(self.fill, |view| view.h_full())
             .overflow_hidden()
             .when(!self.inline, |view| {
@@ -543,6 +1290,46 @@ impl Render for TextInput {
             .when(!self.placeholder.is_empty(), |view| {
                 view.aria_placeholder(self.placeholder.clone())
             })
+            .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| {
+                let _ = weak_focus.update(cx, |this, cx| {
+                    this.focus.focus(window, cx);
+                    this.reset_caret(cx);
+                    cx.notify();
+                });
+            })
+            .on_a11y_action(accesskit::Action::SetTextSelection, move |data, _, cx| {
+                if let Some(accesskit::ActionData::SetTextSelection(selection)) = data {
+                    let selection = *selection;
+                    let _ = weak_select.update(cx, |this, cx| {
+                        this.apply_a11y_selection(selection, cx);
+                    });
+                }
+            })
+            .when(!read_only, |view| {
+                view.on_a11y_action(
+                    accesskit::Action::ReplaceSelectedText,
+                    move |data, window, cx| {
+                        if let Some(accesskit::ActionData::Value(text)) = data {
+                            let text = text.to_string();
+                            let _ = weak_replace.update(cx, |this, cx| {
+                                this.replace_text_in_range(None, &text, window, cx);
+                            });
+                        }
+                    },
+                )
+                .on_a11y_action(
+                    accesskit::Action::SetValue,
+                    move |data, window, cx| {
+                        if let Some(accesskit::ActionData::Value(text)) = data {
+                            let text = text.to_string();
+                            let _ = weak_set.update(cx, |this, cx| {
+                                let end = this.buffer.utf16(this.buffer.text.len());
+                                this.replace_text_in_range(Some(0..end), &text, window, cx);
+                            });
+                        }
+                    },
+                )
+            })
             .when(window.is_a11y_active(), |view| {
                 // A secret field is ASCII only, so its mask keeps the byte offsets.
                 let text = if self.secret {
@@ -551,9 +1338,23 @@ impl Render for TextInput {
                     self.buffer.text.clone()
                 };
                 let selection = (self.buffer.anchor, self.buffer.cursor);
+                let focus_wrap_end = self.wrap_end;
+                let multiline = self.multiline;
                 view.aria_value(text.clone())
                     .a11y_synthetic_children(move |builder| {
-                        crate::ui::a11y::text_runs(builder, &text, Some(selection))
+                        if read_only {
+                            builder.parent_node().set_read_only();
+                        }
+                        let geometry = a11y_layout.borrow();
+                        let spans = emit_input_a11y_runs(
+                            builder,
+                            &text,
+                            Some(selection),
+                            focus_wrap_end,
+                            multiline,
+                            &geometry,
+                        );
+                        *a11y_runs.borrow_mut() = spans;
                     })
             })
             .on_key_down(cx.listener(Self::key))
@@ -565,18 +1366,32 @@ impl Render for TextInput {
                     if this.buffer.marked.is_some() {
                         return;
                     }
-                    if let Some(index) = this.character_index_for_point(event.position, window, cx)
-                    {
-                        let index = this.buffer.utf8(index);
-                        this.buffer.move_to(index, event.modifiers.shift);
+                    let hit = if this.multiline {
+                        this.hit_test_multiline(event.position)
+                    } else {
+                        this.character_index_for_point(event.position, window, cx)
+                            .map(|utf16| (this.buffer.utf8(utf16), false))
+                    };
+                    if let Some((index, wrap_end)) = hit {
+                        this.preferred_x = None;
                         if event.click_count == 2 {
                             let word = this.buffer.word_range(index);
                             this.buffer.anchor = word.start;
                             this.buffer.cursor = word.end;
+                            this.wrap_end = false;
+                            this.drag_mode = DragMode::Word(word.start, word.end);
                         } else if event.click_count >= 3 {
-                            this.buffer.anchor = this.buffer.line_start();
-                            this.buffer.cursor =
-                                (this.buffer.line_end() + 1).min(this.buffer.text.len());
+                            this.buffer.move_to(index, false);
+                            let start = this.buffer.line_start();
+                            let end = (this.buffer.line_end() + 1).min(this.buffer.text.len());
+                            this.buffer.anchor = start;
+                            this.buffer.cursor = end;
+                            this.wrap_end = false;
+                            this.drag_mode = DragMode::Line(start, end);
+                        } else {
+                            this.buffer.move_to(index, event.modifiers.shift);
+                            this.wrap_end = wrap_end;
+                            this.drag_mode = DragMode::Character;
                         }
                         this.dragging = true;
                     }
@@ -586,11 +1401,11 @@ impl Render for TextInput {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.dragging = false),
+                cx.listener(|this, _, _, _| this.stop_drag()),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.dragging = false),
+                cx.listener(|this, _, _, _| this.stop_drag()),
             )
             .when(self.multiline, |view| {
                 view.on_scroll(cx.listener(Self::scroll_wheel))
@@ -599,10 +1414,15 @@ impl Render for TextInput {
                     })
             })
             .when(!self.multiline, |view| {
+                let input_prepaint = input.clone();
                 view.child(
                     canvas(
-                        move |_, _, _| (),
-                        move |bounds, (), window, cx| {
+                        move |bounds, window, cx| {
+                            input_prepaint.update(cx, |this, cx| {
+                                this.prepaint_single_line(bounds, window, cx)
+                            })
+                        },
+                        move |bounds, origin, window, cx| {
                             let input_for_drag = input.clone();
                             window.on_mouse_event(
                                 move |event: &MouseMoveEvent, phase, window, cx| {
@@ -614,133 +1434,12 @@ impl Render for TextInput {
                                 },
                             );
                             input.update(cx, |this, cx| {
-                                let style = window.text_style();
-                                let text = if this.buffer.text.is_empty() {
-                                    this.placeholder.clone()
-                                } else if this.secret {
-                                    "*".repeat(this.buffer.text.len())
-                                } else {
-                                    this.buffer.text.clone()
-                                };
-                                let text_color = if this.breadcrumb && !is_dark(window) {
-                                    rgb(0x404040).into()
-                                } else if this.muted {
-                                    colors.muted_foreground
-                                } else {
-                                    colors.foreground
-                                };
-                                let underline = (this.breadcrumb
-                                    && !this.buffer.text.is_empty()
-                                    && this.focus.is_focused(window))
-                                .then_some(UnderlineStyle {
-                                    color: Some(text_color),
-                                    thickness: px(1.),
-                                    wavy: false,
-                                });
-                                let run = TextRun {
-                                    len: text.len(),
-                                    font: style.font(),
-                                    color: if this.buffer.text.is_empty() {
-                                        colors.muted_foreground
-                                    } else {
-                                        text_color
-                                    },
-                                    background_color: None,
-                                    underline,
-                                    strikethrough: None,
-                                };
-                                let runs = if let Some(marked) = &this.buffer.marked {
-                                    vec![
-                                        TextRun {
-                                            len: marked.start,
-                                            ..run.clone()
-                                        },
-                                        TextRun {
-                                            len: marked.len(),
-                                            underline: Some(UnderlineStyle {
-                                                color: Some(colors.foreground),
-                                                thickness: px(1.),
-                                                wavy: false,
-                                            }),
-                                            ..run.clone()
-                                        },
-                                        TextRun {
-                                            len: text.len() - marked.end,
-                                            ..run
-                                        },
-                                    ]
-                                    .into_iter()
-                                    .filter(|run| run.len > 0)
-                                    .collect()
-                                } else {
-                                    vec![run]
-                                };
-                                let line = window.text_system().shape_line(
-                                    text.into(),
-                                    this.text_size,
-                                    &runs,
-                                    None,
-                                );
-                                let selected = this.buffer.selection();
-                                let cursor_x = line.x_for_index(this.buffer.cursor);
-                                let available = (bounds.size.width - px(2.)).max(px(1.));
-                                this.scroll = if this.focus.is_focused(window) {
-                                    horizontal_scroll(this.scroll, cursor_x, line.width, available)
-                                } else {
-                                    px(0.)
-                                };
-                                let origin = point(bounds.left() - this.scroll, bounds.top());
-                                if this.focus.is_focused(window)
-                                    && (!selected.is_empty()
-                                        || this
-                                            .caret
-                                            .as_ref()
-                                            .is_some_and(|caret| caret.read(cx).visible(window)))
-                                {
-                                    let left = line.x_for_index(selected.start);
-                                    let right = line.x_for_index(selected.end);
-                                    window.paint_quad(fill(
-                                        Bounds::new(
-                                            point(origin.x + left, bounds.top()),
-                                            size(
-                                                if selected.is_empty() {
-                                                    px(1.)
-                                                } else {
-                                                    right - left
-                                                },
-                                                bounds.size.height,
-                                            ),
-                                        ),
-                                        if selected.is_empty() {
-                                            colors.foreground
-                                        } else {
-                                            colors.sidebar_accent
-                                        },
-                                    ));
-                                }
-                                if let Err(error) = line.paint(
-                                    origin,
-                                    bounds.size.height,
-                                    TextAlign::Left,
-                                    None,
-                                    window,
-                                    cx,
-                                ) {
-                                    tracing::error!(%error, "input text paint failed");
-                                }
-                                window.handle_input(
-                                    &this.focus,
-                                    crate::zoom::ZoomedInput(ElementInputHandler::new(
-                                        bounds,
-                                        cx.entity(),
-                                    )),
-                                    cx,
-                                );
-                                this.layout = Some((Bounds::new(origin, bounds.size), line));
+                                this.paint_single_line(bounds, origin, window, cx)
                             });
                         },
                     )
                     .w_full()
+                    .min_w_0()
                     .h(px(24.)),
                 )
             })
@@ -761,19 +1460,174 @@ impl TextInput {
         }
     }
 
+    fn multiline_content_height(&self) -> Pixels {
+        let (Some((_, first_origin, _)), Some((_, last_origin, last_line))) =
+            (self.rows.first(), self.rows.last())
+        else {
+            return self.line_height;
+        };
+        (last_origin.y + last_line.size(self.line_height).height - first_origin.y)
+            .max(self.line_height)
+    }
+
+    fn prepaint_single_line(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Point<Pixels> {
+        let colors = theme(window);
+        let style = window.text_style();
+        let showing_placeholder = self.buffer.text.is_empty();
+        let text = if showing_placeholder {
+            self.placeholder.clone()
+        } else if self.secret {
+            "*".repeat(self.buffer.text.len())
+        } else {
+            self.buffer.text.clone()
+        };
+        let text_color = if self.breadcrumb && !is_dark(window) {
+            rgb(0x404040).into()
+        } else if self.muted {
+            colors.muted_foreground
+        } else {
+            colors.foreground
+        };
+        let underline = (self.breadcrumb && !showing_placeholder && self.focus.is_focused(window))
+            .then_some(UnderlineStyle {
+                color: Some(text_color),
+                thickness: px(1.),
+                wavy: false,
+            });
+        let run = TextRun {
+            len: text.len(),
+            font: style.font(),
+            color: if showing_placeholder {
+                colors.muted_foreground
+            } else {
+                text_color
+            },
+            background_color: None,
+            underline,
+            strikethrough: None,
+        };
+        let runs = build_marked_runs(
+            text.len(),
+            if showing_placeholder {
+                None
+            } else {
+                self.buffer.marked.clone()
+            },
+            run,
+            colors.foreground,
+        );
+        let line = window
+            .text_system()
+            .shape_line(text.into(), self.text_size, &runs, None);
+        let cursor_x = if showing_placeholder {
+            px(0.)
+        } else {
+            line.x_for_index(self.buffer.cursor)
+        };
+        let available = (bounds.size.width - px(2.)).max(px(1.));
+        self.scroll = if self.focus.is_focused(window) {
+            horizontal_scroll(self.scroll, cursor_x, line.width, available)
+        } else {
+            px(0.)
+        };
+        let origin = point(bounds.left() - self.scroll, bounds.top());
+        let line_bounds = Bounds::new(origin, bounds.size);
+        {
+            let mut a11y = self.a11y_layout.borrow_mut();
+            a11y.scale = window.scale_factor();
+            a11y.line_height = bounds.size.height;
+            a11y.showing_placeholder = showing_placeholder;
+            a11y.fallback_origin = Some(origin);
+            a11y.multiline.clear();
+            a11y.single_line = Some((line_bounds, line.clone()));
+        }
+        self.layout = Some((line_bounds, line));
+        origin
+    }
+
+    fn paint_single_line(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        origin: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let colors = theme(window);
+        let Some((_, line)) = self.layout.clone() else {
+            return;
+        };
+        let selected = self.buffer.selection();
+        if self.focus.is_focused(window)
+            && (!selected.is_empty()
+                || self
+                    .caret
+                    .as_ref()
+                    .is_some_and(|caret| caret.read(cx).visible(window)))
+        {
+            let (left, right) = if self.buffer.text.is_empty() {
+                (px(0.), px(0.))
+            } else {
+                (
+                    line.x_for_index(selected.start),
+                    line.x_for_index(selected.end),
+                )
+            };
+            window.paint_quad(fill(
+                Bounds::new(
+                    point(origin.x + left, bounds.top()),
+                    size(
+                        if selected.is_empty() {
+                            px(1.)
+                        } else {
+                            (right - left).max(px(1.))
+                        },
+                        bounds.size.height,
+                    ),
+                ),
+                if selected.is_empty() {
+                    colors.foreground
+                } else {
+                    colors.sidebar_accent
+                },
+            ));
+        }
+        if let Err(error) = line.paint(
+            origin,
+            bounds.size.height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        ) {
+            tracing::error!(%error, "input text paint failed");
+        }
+        window.handle_input(
+            &self.focus,
+            crate::zoom::ZoomedInput(ElementInputHandler::new(bounds, cx.entity())),
+            cx,
+        );
+    }
+
     /// The caret's top-left corner for a byte offset in the last multi-line layout.
-    fn position_for(&self, index: usize) -> Option<Point<Pixels>> {
+    fn position_for_with_affinity(&self, index: usize, wrap_end: bool) -> Option<Point<Pixels>> {
         let (range, origin, line) = self
             .rows
             .iter()
             .find(|(range, _, _)| index <= range.end)
             .or(self.rows.last())?;
         let local = index.saturating_sub(range.start).min(line.len());
-        line.position_for_index(local, self.line_height)
-            .map(|position| *origin + position)
+        Some(*origin + position_in_wrapped_line(line, local, self.line_height, wrap_end))
     }
 
-    fn index_for_point(&self, position: Point<Pixels>) -> Option<usize> {
+    fn hit_test_multiline(&self, position: Point<Pixels>) -> Option<(usize, bool)> {
+        if self.buffer.text.is_empty() {
+            return Some((0, false));
+        }
         let (range, origin, line) = self
             .rows
             .iter()
@@ -781,34 +1635,116 @@ impl TextInput {
             .find(|(_, origin, _)| position.y >= origin.y)
             .or(self.rows.first())?;
         let local = position - *origin;
-        let height = line.size(self.line_height).height;
-        let local = point(
-            local.x,
-            local.y.clamp(px(0.), (height - px(1.)).max(px(0.))),
-        );
-        let index = match line.closest_index_for_position(local, self.line_height) {
-            Ok(index) | Err(index) => index,
-        };
-        Some((range.start + index.min(range.len())).min(self.buffer.text.len()))
+        let (local_byte, wrap_end) = hit_test_wrapped_line(line, local, self.line_height);
+        Some((
+            (range.start + local_byte.min(range.len())).min(self.buffer.text.len()),
+            wrap_end,
+        ))
     }
 
-    /// Up/down through wrapped rows, as a textarea moves.
-    fn vertical_target(&self, up: bool) -> Option<usize> {
-        let caret = self.position_for(self.buffer.cursor)?;
-        let first = self.rows.first()?.1.y;
-        let (range, origin, line) = self.rows.last()?;
-        let bottom = origin.y + line.size(self.line_height).height;
-        let y = if up {
-            caret.y - self.line_height / 2.
-        } else {
-            caret.y + self.line_height * 1.5
+    fn visual_line_boundary(&self, end: bool) -> (usize, bool) {
+        if self.rows.is_empty() || self.buffer.text.is_empty() {
+            return (
+                if end {
+                    self.buffer.line_end()
+                } else {
+                    self.buffer.line_start()
+                },
+                false,
+            );
+        }
+        let Some((range, _, line)) = self
+            .rows
+            .iter()
+            .find(|(range, _, _)| self.buffer.cursor <= range.end)
+            .or(self.rows.last())
+        else {
+            return (
+                if end {
+                    self.buffer.line_end()
+                } else {
+                    self.buffer.line_start()
+                },
+                false,
+            );
         };
-        if y < first {
-            Some(0)
-        } else if y >= bottom {
-            Some(range.end.min(self.buffer.text.len()))
+        let local = self
+            .buffer
+            .cursor
+            .saturating_sub(range.start)
+            .min(line.len());
+        let vrows = wrapped_visual_rows(line);
+        let row_ix = visual_row_for_index(&vrows, local, self.wrap_end);
+        let vrow = &vrows[row_ix];
+        if end {
+            let is_soft_wrap = row_ix + 1 < vrows.len();
+            (
+                (range.start + vrow.bytes.end).min(self.buffer.text.len()),
+                is_soft_wrap,
+            )
         } else {
-            self.index_for_point(point(caret.x, y))
+            (
+                (range.start + vrow.bytes.start).min(self.buffer.text.len()),
+                false,
+            )
+        }
+    }
+
+    /// Up/down through exact visual rows (immune to `paragraph_gap`), preserving `preferred_x`.
+    fn vertical_target(&mut self, up: bool) -> Option<(usize, bool)> {
+        if self.rows.is_empty() || self.buffer.text.is_empty() {
+            return None;
+        }
+        let mut flat: Vec<(usize, usize, VisualRow)> = Vec::new();
+        for (source_ix, (_, _, line)) in self.rows.iter().enumerate() {
+            let vrows = wrapped_visual_rows(line);
+            let count = vrows.len();
+            for vrow in vrows {
+                flat.push((source_ix, count, vrow));
+            }
+        }
+        let source_ix = self
+            .rows
+            .iter()
+            .position(|(range, _, _)| self.buffer.cursor <= range.end)
+            .unwrap_or(self.rows.len() - 1);
+        let (cur_range, _, cur_line) = &self.rows[source_ix];
+        let local = self
+            .buffer
+            .cursor
+            .saturating_sub(cur_range.start)
+            .min(cur_line.len());
+        let cur_vrows = wrapped_visual_rows(cur_line);
+        let cur_vrow_ix = visual_row_for_index(&cur_vrows, local, self.wrap_end);
+        let cur_flat_ix = flat
+            .iter()
+            .position(|(s, _, v)| *s == source_ix && v.row_ix == cur_vrow_ix)?;
+        let cur_x = visual_row_x(cur_line, &cur_vrows[cur_vrow_ix], local);
+        let target_x = *self.preferred_x.get_or_insert(cur_x);
+        if up {
+            if cur_flat_ix == 0 {
+                return Some((0, false));
+            }
+            let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix - 1];
+            let (range, _, line) = &self.rows[target_source_ix];
+            let (local_byte, wrap_end) =
+                hit_test_visual_row(line, target_vrow, row_count, target_x);
+            Some((
+                (range.start + local_byte.min(range.len())).min(self.buffer.text.len()),
+                wrap_end,
+            ))
+        } else {
+            if cur_flat_ix + 1 >= flat.len() {
+                return Some((self.buffer.text.len(), false));
+            }
+            let (target_source_ix, row_count, ref target_vrow) = flat[cur_flat_ix + 1];
+            let (range, _, line) = &self.rows[target_source_ix];
+            let (local_byte, wrap_end) =
+                hit_test_visual_row(line, target_vrow, row_count, target_x);
+            Some((
+                (range.start + local_byte.min(range.len())).min(self.buffer.text.len()),
+                wrap_end,
+            ))
         }
     }
 
@@ -840,17 +1776,10 @@ impl TextInput {
     }
 
     fn scroll_wheel(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let Some((_, origin, line)) = self.rows.last() else {
+        if self.rows.is_empty() {
             return;
-        };
-        let Some(top) = self
-            .rows
-            .first()
-            .map(|(_, origin, _)| origin.y + self.scroll_y)
-        else {
-            return;
-        };
-        let content = origin.y + self.scroll_y + line.size(self.line_height).height - top;
+        }
+        let content = self.multiline_content_height();
         let viewport = self.viewport_height;
         if content <= viewport {
             return;
@@ -864,21 +1793,22 @@ impl TextInput {
         }
     }
 
-    fn paint_multiline(
+    fn prepaint_multiline(
         &mut self,
         bounds: Bounds<Pixels>,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        _: &mut Context<Self>,
     ) {
         let colors = theme(window);
         let style = window.text_style();
         let font_size = style.font_size.to_pixels(window.rem_size());
         let line_height = style.line_height_in_pixels(window.rem_size());
+        let showing_placeholder = self.buffer.text.is_empty();
         let text = self.display_text();
         let base = TextRun {
             len: text.len(),
             font: style.font(),
-            color: if self.buffer.text.is_empty() || self.muted {
+            color: if showing_placeholder || self.muted {
                 colors.muted_foreground
             } else {
                 colors.foreground
@@ -887,55 +1817,43 @@ impl TextInput {
             underline: None,
             strikethrough: None,
         };
-        let runs = match &self.buffer.marked {
-            Some(marked) if !self.buffer.text.is_empty() => vec![
-                TextRun {
-                    len: marked.start,
-                    ..base.clone()
-                },
-                TextRun {
-                    len: marked.len(),
-                    underline: Some(UnderlineStyle {
-                        thickness: px(1.),
-                        color: Some(colors.foreground),
-                        wavy: false,
-                    }),
-                    ..base.clone()
-                },
-                TextRun {
-                    len: text.len() - marked.end,
-                    ..base
-                },
-            ],
-            _ => vec![base],
-        };
+        let runs = build_marked_runs(
+            text.len(),
+            if showing_placeholder {
+                None
+            } else {
+                self.buffer.marked.clone()
+            },
+            base,
+            colors.foreground,
+        );
+        let wrap_width = (bounds.size.width > px(0.)).then_some(bounds.size.width);
         let lines = window
             .text_system()
-            .shape_text(
-                text.clone().into(),
-                font_size,
-                &runs,
-                Some(bounds.size.width),
-                None,
-            )
+            .shape_text(text.into(), font_size, &runs, wrap_width, None)
             .unwrap_or_default();
         self.line_height = line_height;
         self.viewport_height = bounds.size.height;
+        self.viewport_bounds = Some(bounds);
         let mut start = 0;
         let mut top = px(0.);
         let mut rows = Vec::with_capacity(lines.len());
         for line in lines {
             let range = start..start + line.len();
             start = range.end + 1;
-            let height = line.size(line_height).height;
+            let height = line.size(line_height).height.max(line_height);
             rows.push((range, point(px(0.), top), line));
             top += height + self.paragraph_gap;
         }
-        let content = top - self.paragraph_gap;
+        let content = if rows.is_empty() {
+            line_height
+        } else {
+            (top - self.paragraph_gap).max(line_height)
+        };
         self.rows = rows;
         if std::mem::take(&mut self.reveal)
             && self.focus.is_focused(window)
-            && let Some(caret) = self.position_for(self.buffer.cursor)
+            && let Some(caret) = self.position_for_with_affinity(self.buffer.cursor, self.wrap_end)
         {
             self.scroll_y = reveal_scroll(self.scroll_y, caret.y, line_height, bounds.size.height);
         }
@@ -946,6 +1864,27 @@ impl TextInput {
         for (_, origin, _) in &mut self.rows {
             *origin += offset;
         }
+        let mut a11y = self.a11y_layout.borrow_mut();
+        a11y.scale = window.scale_factor();
+        a11y.line_height = line_height;
+        a11y.showing_placeholder = showing_placeholder;
+        a11y.fallback_origin = Some(offset);
+        a11y.single_line = None;
+        a11y.multiline.clear();
+        for (range, origin, line) in &self.rows {
+            a11y.multiline
+                .push((range.clone(), *origin, Arc::clone(line)));
+        }
+    }
+
+    fn paint_multiline(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let colors = theme(window);
+        let line_height = self.line_height;
         let focused = self.focus.is_focused(window);
         let caret_visible = self
             .caret
@@ -958,41 +1897,27 @@ impl TextInput {
                     if selected.start > range.end || selected.end < range.start {
                         continue;
                     }
-                    for row in visual_rows(line) {
-                        let row = row.start + range.start..row.end + range.start;
-                        let from = selected.start.max(row.start);
-                        let to = selected.end.min(row.end);
-                        if from > to || (from == to && to != row.end) {
-                            continue;
-                        }
-                        let x = |index: usize| {
-                            line.unwrapped_layout.x_for_index(index - range.start)
-                                - line.unwrapped_layout.x_for_index(row.start - range.start)
-                        };
-                        let row_top = line
-                            .position_for_index(row.start - range.start, line_height)
-                            .map_or(px(0.), |position| position.y);
-                        let left = x(from);
-                        // A selected line break shows as a sliver, like a browser textarea.
-                        let width = (x(to) - left).max(if to == row.end && selected.end > to {
-                            px(4.)
-                        } else {
-                            px(0.)
-                        });
-                        window.paint_quad(fill(
-                            Bounds::new(
-                                point(origin.x + left, origin.y + row_top),
-                                size(width, line_height),
-                            ),
-                            colors.sidebar_accent,
-                        ));
+                    let local_start = selected.start.saturating_sub(range.start).min(line.len());
+                    let local_end = selected.end.saturating_sub(range.start).min(line.len());
+                    let trailing_nl = selected.end > range.end;
+                    for rect in range_rects_in_wrapped_line(
+                        line,
+                        *origin,
+                        line_height,
+                        local_start..local_end,
+                        trailing_nl,
+                    ) {
+                        window.paint_quad(fill(rect, colors.sidebar_accent));
                     }
                 }
             } else if focused && caret_visible && selected.is_empty() {
                 let caret = if self.buffer.text.is_empty() {
-                    self.rows.first().map(|(_, origin, _)| *origin)
+                    self.rows
+                        .first()
+                        .map(|(_, origin, _)| *origin)
+                        .or(Some(bounds.origin))
                 } else {
-                    self.position_for(self.buffer.cursor)
+                    self.position_for_with_affinity(self.buffer.cursor, self.wrap_end)
                 };
                 if let Some(caret) = caret {
                     window.paint_quad(fill(
@@ -1004,6 +1929,9 @@ impl TextInput {
             for (_, origin, line) in &self.rows {
                 if origin.y > bounds.bottom() {
                     break;
+                }
+                if origin.y + line.size(line_height).height < bounds.top() {
+                    continue;
                 }
                 if let Err(error) =
                     line.paint(*origin, line_height, TextAlign::Left, None, window, cx)
@@ -1018,6 +1946,340 @@ impl TextInput {
             cx,
         );
     }
+}
+
+fn build_marked_runs(
+    text_len: usize,
+    marked: Option<Range<usize>>,
+    base: TextRun,
+    underline_color: gpui::Hsla,
+) -> Vec<TextRun> {
+    let Some(marked) = marked else {
+        return vec![base];
+    };
+    let start = marked.start.min(text_len);
+    let end = marked.end.min(text_len).max(start);
+    if start == end {
+        return vec![base];
+    }
+    let runs: Vec<TextRun> = [
+        TextRun {
+            len: start,
+            ..base.clone()
+        },
+        TextRun {
+            len: end - start,
+            underline: Some(UnderlineStyle {
+                thickness: px(1.),
+                color: Some(underline_color),
+                wavy: false,
+            }),
+            ..base.clone()
+        },
+        TextRun {
+            len: text_len - end,
+            ..base.clone()
+        },
+    ]
+    .into_iter()
+    .filter(|run| run.len > 0)
+    .collect();
+    if runs.is_empty() { vec![base] } else { runs }
+}
+
+struct TextRunGeometry<'a> {
+    row_top: Pixels,
+    row_origin_x: Pixels,
+    line_height: Pixels,
+    scale: f32,
+    soft_wrap_end: bool,
+    measure_x: Option<&'a dyn Fn(usize) -> Pixels>,
+}
+
+type PendingA11yRun = (accesskit::NodeId, accesskit::Node, usize, Vec<usize>, bool);
+
+fn push_text_run_chunks<B: super::a11y::A11yTreeSink>(
+    builder: &mut B,
+    runs: &mut Vec<PendingA11yRun>,
+    slice: &str,
+    global_byte_start: usize,
+    geometry: TextRunGeometry<'_>,
+) {
+    let TextRunGeometry {
+        row_top,
+        row_origin_x,
+        line_height,
+        scale,
+        soft_wrap_end,
+        measure_x,
+    } = geometry;
+    let graphemes: Vec<(usize, &str)> = slice.grapheme_indices(true).collect();
+    let chunks: Vec<&[(usize, &str)]> = if graphemes.is_empty() {
+        vec![&graphemes[..]]
+    } else {
+        graphemes.chunks(u8::MAX as usize).collect()
+    };
+    let first = runs.len();
+    let chunk_count = chunks.len();
+    for (chunk_ix, chunk) in chunks.into_iter().enumerate() {
+        let start = chunk.first().map_or(0, |(offset, _)| *offset);
+        let end = chunk.last().map_or(0, |(offset, g)| offset + g.len());
+        let mut run = accesskit::Node::new(Role::TextRun);
+        run.set_value(&slice[start..end]);
+        run.set_text_direction(accesskit::TextDirection::LeftToRight);
+        run.set_character_lengths(
+            chunk
+                .iter()
+                .map(|(_, g)| g.len().min(u8::MAX as usize) as u8)
+                .collect::<Vec<_>>(),
+        );
+        let mut previous_space = true;
+        let mut word_starts = Vec::new();
+        for (index, (_, grapheme)) in chunk.iter().enumerate() {
+            let space = grapheme.chars().all(char::is_whitespace);
+            if previous_space && !space {
+                word_starts.push(index as u8);
+            }
+            previous_space = space;
+        }
+        run.set_word_starts(word_starts);
+        if scale > 0.0 && line_height > px(0.) {
+            if let Some(x_at) = measure_x {
+                let run_start_x = x_at(start);
+                let mut positions = Vec::with_capacity(chunk.len());
+                let mut widths = Vec::with_capacity(chunk.len());
+                let mut max_end_x = run_start_x;
+                for (offset, grapheme) in chunk {
+                    if *grapheme == "\n" || *grapheme == "\r\n" {
+                        let rel = (f32::from(max_end_x - run_start_x) * scale).max(0.0);
+                        positions.push(rel);
+                        widths.push(0.0);
+                    } else {
+                        let gx0 = x_at(*offset);
+                        let gx1 = x_at(*offset + grapheme.len());
+                        max_end_x = max_end_x.max(gx1);
+                        positions.push((f32::from(gx0 - run_start_x) * scale).max(0.0));
+                        widths.push((f32::from(gx1 - gx0) * scale).max(0.0));
+                    }
+                }
+                let run_width = (max_end_x - run_start_x).max(px(0.));
+                run.set_bounds(to_accesskit_rect(
+                    Bounds::new(
+                        point(row_origin_x + run_start_x, row_top),
+                        size(run_width, line_height),
+                    ),
+                    scale,
+                ));
+                run.set_character_positions(positions);
+                run.set_character_widths(widths);
+            } else {
+                run.set_bounds(to_accesskit_rect(
+                    Bounds::new(point(row_origin_x, row_top), size(px(0.), line_height)),
+                    scale,
+                ));
+                run.set_character_positions(vec![0.0; chunk.len()]);
+                run.set_character_widths(vec![0.0; chunk.len()]);
+            }
+        }
+        let id = builder.synthetic_node_id(("text-run", runs.len()));
+        if runs.len() > first {
+            let previous = runs.last_mut().expect("run");
+            previous.1.set_next_on_line(id);
+            run.set_previous_on_line(previous.0);
+        }
+        let lengths = chunk.iter().map(|(_, g)| g.len()).collect();
+        let is_soft_wrap_end = soft_wrap_end && chunk_ix + 1 == chunk_count;
+        runs.push((
+            id,
+            run,
+            global_byte_start + start,
+            lengths,
+            is_soft_wrap_end,
+        ));
+    }
+}
+
+fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
+    builder: &mut B,
+    text: &str,
+    selection: Option<(usize, usize)>,
+    focus_wrap_end: bool,
+    multiline: bool,
+    geometry: &A11yInputLayout,
+) -> Vec<A11yRunSpan> {
+    let mut runs: Vec<PendingA11yRun> = Vec::new();
+    let scale = geometry.scale;
+    let line_height = geometry.line_height;
+
+    if !multiline
+        && !geometry.showing_placeholder
+        && let Some((bounds, line)) = &geometry.single_line
+        && line.len() == text.len()
+    {
+        let x_lookup = LineXLookup::new(line);
+        let measure = |offset: usize| x_lookup.x_for_index(offset);
+        push_text_run_chunks(
+            builder,
+            &mut runs,
+            text,
+            0,
+            TextRunGeometry {
+                row_top: bounds.top(),
+                row_origin_x: bounds.left(),
+                line_height: bounds.size.height,
+                scale,
+                soft_wrap_end: false,
+                measure_x: Some(&measure),
+            },
+        );
+    } else if multiline
+        && !geometry.showing_placeholder
+        && !geometry.multiline.is_empty()
+        && geometry
+            .multiline
+            .last()
+            .is_some_and(|(range, _, _)| range.end <= text.len())
+    {
+        let mut covered = 0usize;
+        for (source_ix, (range, origin, line)) in geometry.multiline.iter().enumerate() {
+            if range.start != covered || range.end > text.len() {
+                break;
+            }
+            let has_newline =
+                range.end < text.len() && text.as_bytes().get(range.end) == Some(&b'\n');
+            let x_lookup = LineXLookup::new(&line.unwrapped_layout);
+            let vrows = wrapped_visual_rows(line);
+            let last_vrow_ix = vrows.len().saturating_sub(1);
+            for vrow in &vrows {
+                let row_global_start = range.start + vrow.bytes.start;
+                let mut row_global_end = range.start + vrow.bytes.end;
+                if has_newline && vrow.row_ix == last_vrow_ix {
+                    row_global_end += 1;
+                }
+                if !text.is_char_boundary(row_global_start)
+                    || !text.is_char_boundary(row_global_end)
+                {
+                    continue;
+                }
+                let slice = &text[row_global_start..row_global_end];
+                let measure = |offset_in_slice: usize| {
+                    let local_in_line = (vrow.bytes.start + offset_in_slice).min(vrow.bytes.end);
+                    x_lookup.visual_row_x(vrow, local_in_line)
+                };
+                push_text_run_chunks(
+                    builder,
+                    &mut runs,
+                    slice,
+                    row_global_start,
+                    TextRunGeometry {
+                        row_top: origin.y + line_height * vrow.row_ix as f32,
+                        row_origin_x: origin.x,
+                        line_height,
+                        scale,
+                        soft_wrap_end: vrow.row_ix < last_vrow_ix,
+                        measure_x: Some(&measure),
+                    },
+                );
+            }
+            covered = range.end + usize::from(has_newline);
+            if source_ix + 1 == geometry.multiline.len()
+                && has_newline
+                && text.ends_with('\n')
+                && covered == text.len()
+            {
+                let trailing_y = origin.y + line.size(line_height).height;
+                push_text_run_chunks(
+                    builder,
+                    &mut runs,
+                    "",
+                    text.len(),
+                    TextRunGeometry {
+                        row_top: trailing_y,
+                        row_origin_x: origin.x,
+                        line_height,
+                        scale,
+                        soft_wrap_end: false,
+                        measure_x: None,
+                    },
+                );
+            }
+        }
+    }
+
+    if runs.is_empty() {
+        let origin = geometry.fallback_origin.unwrap_or_default();
+        let mut line_start = 0;
+        let trailing = (text.is_empty() || text.ends_with('\n')).then_some("");
+        for (line_ix, line) in text.split_inclusive('\n').chain(trailing).enumerate() {
+            push_text_run_chunks(
+                builder,
+                &mut runs,
+                line,
+                line_start,
+                TextRunGeometry {
+                    row_top: origin.y + line_height * line_ix as f32,
+                    row_origin_x: origin.x,
+                    line_height,
+                    scale,
+                    soft_wrap_end: false,
+                    measure_x: None,
+                },
+            );
+            line_start += line.len();
+        }
+    }
+
+    let position = |offset: usize, prefer_wrap_end: bool| {
+        if prefer_wrap_end
+            && let Some((id, _, _, lengths, _)) =
+                runs.iter().find(|(_, _, start, lengths, wrap)| {
+                    *wrap && *start + lengths.iter().sum::<usize>() == offset
+                })
+        {
+            return Some(accesskit::TextPosition {
+                node: *id,
+                character_index: lengths.len(),
+            });
+        }
+        let (id, _, start, lengths, _) = runs
+            .iter()
+            .rev()
+            .find(|(_, _, start, _, _)| *start <= offset)
+            .or(runs.first())?;
+        let mut byte = *start;
+        let character_index = lengths
+            .iter()
+            .take_while(|length| {
+                let before = byte < offset;
+                byte += **length;
+                before
+            })
+            .count();
+        Some(accesskit::TextPosition {
+            node: *id,
+            character_index,
+        })
+    };
+    let selection = selection.and_then(|(anchor, focus)| {
+        Some(accesskit::TextSelection {
+            anchor: position(anchor, false)?,
+            focus: position(focus, focus_wrap_end)?,
+        })
+    });
+    if let Some(selection) = selection {
+        builder.parent_node().set_text_selection(selection);
+    }
+    let mut spans = Vec::with_capacity(runs.len());
+    for (id, run, byte_start, char_lengths, soft_wrap_end) in runs {
+        builder.push_child(id, run);
+        spans.push(A11yRunSpan {
+            id,
+            byte_start,
+            char_lengths,
+            soft_wrap_end,
+        });
+    }
+    spans
 }
 
 fn visible_height(content: Pixels, line_height: Pixels, min: usize, max: Option<usize>) -> Pixels {
@@ -1036,19 +2298,6 @@ fn reveal_scroll(
         .min(caret_top)
         .max(caret_top + line_height - viewport)
         .max(px(0.))
-}
-
-/// Byte ranges of a wrapped line's visual rows.
-fn visual_rows(line: &WrappedLine) -> Vec<Range<usize>> {
-    let mut starts = vec![0];
-    for boundary in line.wrap_boundaries() {
-        starts.push(line.runs()[boundary.run_ix].glyphs[boundary.glyph_ix].index);
-    }
-    starts
-        .iter()
-        .enumerate()
-        .map(|(index, start)| *start..starts.get(index + 1).copied().unwrap_or(line.len()))
-        .collect()
 }
 
 /// The multi-line input's text area. Its height comes from wrapping at the width layout
@@ -1084,38 +2333,50 @@ impl Element for MultilineText {
         let line_height = style.line_height_in_pixels(window.rem_size());
         let mut layout = Style::default();
         layout.size.width = relative(1.).into();
+        layout.min_size.width = px(0.).into();
         if fill {
             layout.size.height = relative(1.).into();
         }
         let layout_id =
             window.request_measured_layout(layout, move |known, available, window, cx| {
-                let width = known.width.or(match available.width {
-                    AvailableSpace::Definite(width) => Some(width),
+                let wrap_width = known.width.or(match available.width {
+                    AvailableSpace::Definite(width) if width > px(0.) => Some(width),
                     _ => None,
                 });
+                let input = input.read(cx);
+                let text = input.display_text();
+                let run = TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: gpui::black(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let shaped = window
+                    .text_system()
+                    .shape_text(text.into(), font_size, &[run], wrap_width, None)
+                    .ok();
+                let measured_width = wrap_width.unwrap_or_else(|| {
+                    shaped
+                        .as_ref()
+                        .map(|lines| lines.iter().map(|l| l.width()).fold(px(0.), Pixels::max))
+                        .unwrap_or(px(0.))
+                });
                 let height = known.height.unwrap_or_else(|| {
-                    let input = input.read(cx);
-                    let text = input.display_text();
-                    let run = TextRun {
-                        len: text.len(),
-                        font: font.clone(),
-                        color: gpui::black(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    };
-                    let content = window
-                        .text_system()
-                        .shape_text(text.into(), font_size, &[run], width, None)
+                    let content = shaped
+                        .as_ref()
+                        .filter(|lines| !lines.is_empty())
                         .map(|lines| {
-                            lines.iter().fold(-gap, |height, line| {
-                                height + line.size(line_height).height + gap
-                            })
+                            let total = lines.iter().fold(px(0.), |acc, line| {
+                                acc + line.size(line_height).height.max(line_height)
+                            });
+                            total + gap * lines.len().saturating_sub(1) as f32
                         })
                         .unwrap_or(line_height);
                     input.visible_height(content, line_height)
                 });
-                size(width.unwrap_or_default(), height)
+                size(measured_width, height)
             });
         (layout_id, ())
     }
@@ -1124,11 +2385,13 @@ impl Element for MultilineText {
         &mut self,
         _: Option<&GlobalElementId>,
         _: Option<&InspectorElementId>,
-        _: Bounds<Pixels>,
+        bounds: Bounds<Pixels>,
         _: &mut (),
-        _: &mut Window,
-        _: &mut App,
+        window: &mut Window,
+        cx: &mut App,
     ) {
+        self.input
+            .update(cx, |this, cx| this.prepaint_multiline(bounds, window, cx));
     }
 
     fn paint(
@@ -1157,6 +2420,54 @@ impl Element for MultilineText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::{LineLayout, ShapedGlyph, ShapedRun, WrapBoundary};
+    use std::sync::Arc;
+
+    fn synthetic_wrapped_layout(
+        text: &str,
+        glyph_width: f32,
+        wrap_at_bytes: &[usize],
+    ) -> WrappedLineLayout {
+        let mut glyphs = Vec::new();
+        let mut x = 0.0f32;
+        for (byte_ix, _) in text.char_indices() {
+            glyphs.push(ShapedGlyph {
+                id: gpui::GlyphId(byte_ix as u32),
+                position: point(px(x), px(0.)),
+                index: byte_ix,
+                is_emoji: false,
+            });
+            x += glyph_width;
+        }
+        let wrap_boundaries = wrap_at_bytes
+            .iter()
+            .map(|&byte| {
+                let glyph_ix = glyphs
+                    .iter()
+                    .position(|g| g.index == byte)
+                    .expect("wrap boundary at glyph start");
+                WrapBoundary {
+                    run_ix: 0,
+                    glyph_ix,
+                }
+            })
+            .collect();
+        WrappedLineLayout {
+            unwrapped_layout: Arc::new(LineLayout {
+                font_size: px(14.),
+                width: px(x),
+                ascent: px(12.),
+                descent: px(-4.),
+                runs: vec![ShapedRun {
+                    font_id: gpui::FontId(0),
+                    glyphs,
+                }],
+                len: text.len(),
+            }),
+            wrap_boundaries,
+            wrap_width: Some(px(glyph_width * 6.)),
+        }
+    }
 
     #[test]
     fn horizontal_scroll_resets_after_text_shrinks_or_input_widens() {
@@ -1208,5 +2519,445 @@ mod tests {
             horizontal_scroll(px(100.), px(200.), px(1024.), px(226.)),
             px(100.)
         );
+    }
+
+    #[test]
+    fn wrapped_visual_row_hit_testing_selection_rects_and_affinity() {
+        // "hello world" wrapped at 'w' (byte 6), 10px per glyph, 20px line height.
+        let layout = synthetic_wrapped_layout("hello world", 10.0, &[6]);
+        let line_height = px(20.);
+        let origin = point(px(10.), px(50.));
+
+        // Wrap-boundary caret affinity: leading (wrap_end=false) lands on row 1 x=0,
+        // trailing (wrap_end=true) lands on row 0 end x=60.
+        assert_eq!(
+            position_in_wrapped_line(&layout, 6, line_height, false),
+            point(px(0.), px(20.))
+        );
+        assert_eq!(
+            position_in_wrapped_line(&layout, 6, line_height, true),
+            point(px(60.), px(0.))
+        );
+
+        // Selection strictly on wrapped row 1 ("world", bytes 6..11) must paint at y = origin.y + 20,
+        // NOT on row 0 (regression for position_for_index wrap-boundary bug).
+        let rects = range_rects_in_wrapped_line(&layout, origin, line_height, 6..11, false);
+        assert_eq!(rects.len(), 1);
+        assert_eq!(rects[0].origin, point(px(10.), px(70.)));
+        assert_eq!(rects[0].size, size(px(50.), px(20.)));
+
+        // Hit-testing exact bottom edge (y = 40.0 == 2 * line_height) clamps to last row
+        // rather than returning byte 0.
+        assert_eq!(
+            hit_test_wrapped_line(&layout, point(px(26.), px(40.)), line_height),
+            (9, false)
+        );
+        // Clicking past right edge of row 0 lands at wrap boundary with trailing affinity.
+        assert_eq!(
+            hit_test_wrapped_line(&layout, point(px(200.), px(5.)), line_height),
+            (6, true)
+        );
+        // Clicking past right edge of row 1 lands at end of line without soft-wrap affinity.
+        assert_eq!(
+            hit_test_wrapped_line(&layout, point(px(200.), px(25.)), line_height),
+            (11, false)
+        );
+    }
+
+    #[test]
+    fn build_marked_runs_filters_empty_slices_and_clamps_bounds() {
+        let base = TextRun {
+            len: 5,
+            font: gpui::Font {
+                family: "sans".into(),
+                features: gpui::FontFeatures::default(),
+                fallbacks: None,
+                weight: gpui::FontWeight::NORMAL,
+                style: gpui::FontStyle::Normal,
+            },
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let runs = build_marked_runs(5, Some(0..10), base.clone(), gpui::black());
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].len, 5);
+        assert!(runs[0].underline.is_some());
+
+        let runs = build_marked_runs(5, Some(2..4), base, gpui::black());
+        assert_eq!(
+            runs.iter()
+                .map(|r| (r.len, r.underline.is_some()))
+                .collect::<Vec<_>>(),
+            vec![(2, false), (2, true), (1, false)]
+        );
+    }
+
+    #[gpui::test]
+    fn multiline_vertical_navigation_crosses_paragraph_gap_and_preserves_preferred_x(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline().paragraph_gap(px(16.));
+            field.set_text("hello world\nx\nhello world".into(), cx);
+            field
+        });
+        input.update_in(cx, |this, window, cx| {
+            let style = window.text_style();
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let line_height = px(20.);
+            let text = this.buffer.text.clone();
+            let run = TextRun {
+                len: text.len(),
+                font: style.font(),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let single = window.text_system().shape_line(
+                "hello ".into(),
+                font_size,
+                &[TextRun {
+                    len: 6,
+                    ..run.clone()
+                }],
+                None,
+            );
+            let wrap_width = (single.width + px(2.)).max(px(20.));
+            let lines = window
+                .text_system()
+                .shape_text(text.into(), font_size, &[run], Some(wrap_width), None)
+                .unwrap();
+            assert_eq!(lines.len(), 3);
+            assert!(
+                wrapped_visual_rows(&lines[0]).len() >= 2,
+                "first paragraph should wrap into at least two visual rows"
+            );
+            this.line_height = line_height;
+            let mut start = 0usize;
+            let mut top = px(0.);
+            this.rows = lines
+                .into_iter()
+                .map(|line| {
+                    let range = start..start + line.len();
+                    start = range.end + 1;
+                    let height = line.size(line_height).height.max(line_height);
+                    let entry = (range, point(px(0.), top), line);
+                    top += height + this.paragraph_gap;
+                    entry
+                })
+                .collect();
+
+            // Place caret inside first visual row of paragraph 1 at byte 4 ("hell|o world").
+            this.buffer.move_to(4, false);
+            let (row1_next, wrap_end) = this.vertical_target(false).unwrap();
+            assert!(
+                row1_next > 4 && row1_next <= 11,
+                "expected step to wrapped row 1, got {row1_next}"
+            );
+            this.buffer.move_to(row1_next, false);
+            this.wrap_end = wrap_end;
+
+            // Step down across the 16px paragraph_gap onto short paragraph 2 ("x", bytes 12..13).
+            let (para2_pos, wrap_end) = this.vertical_target(false).unwrap();
+            assert!(
+                (12..=13).contains(&para2_pos),
+                "expected caret in short paragraph 2, got {para2_pos}"
+            );
+            this.buffer.move_to(para2_pos, false);
+            this.wrap_end = wrap_end;
+
+            // Step down again across paragraph_gap to paragraph 3 ("hello world", starts at 14):
+            // preferred_x must survive the short middle line and land near column 4 (byte 18).
+            let (para3_pos, _) = this.vertical_target(false).unwrap();
+            assert_eq!(para3_pos, 18);
+            this.buffer.move_to(para3_pos, false);
+
+            // Step back up to short paragraph 2 and then back to paragraph 1.
+            let (up1, _) = this.vertical_target(true).unwrap();
+            assert!((12..=13).contains(&up1));
+            this.buffer.move_to(up1, false);
+            let (up2, _) = this.vertical_target(true).unwrap();
+            assert!(up2 <= 11);
+            cx.notify();
+        });
+    }
+
+    #[gpui::test]
+    fn accesskit_selection_and_value_actions_update_input_buffer(cx: &mut gpui::TestAppContext) {
+        use crate::ui::a11y::TestA11ySink;
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).label("Notes");
+            field.set_text("hello world".into(), cx);
+            field
+        });
+        cx.refresh().unwrap();
+
+        let rect = to_accesskit_rect(
+            Bounds::new(point(px(10.), px(20.)), size(px(50.), px(15.))),
+            2.0,
+        );
+        assert_eq!(
+            (rect.x0, rect.y0, rect.x1, rect.y1),
+            (20.0, 40.0, 120.0, 70.0)
+        );
+
+        // Emit real AccessKit TextRuns from the field's layout instead of fabricating node IDs.
+        input.update_in(cx, |this, window, cx| {
+            let mut sink = TestA11ySink::new(Role::TextInput);
+            let spans = emit_input_a11y_runs(
+                &mut sink,
+                &this.buffer.text,
+                Some((0, 0)),
+                false,
+                false,
+                &this.a11y_layout.borrow(),
+            );
+            sink.assert_valid_tree();
+            assert_eq!(spans.len(), 1);
+            let emitted_run_id = spans[0].id;
+            assert_eq!(sink.parent.children(), &[emitted_run_id]);
+            assert_eq!(
+                resolve_a11y_position(
+                    &spans,
+                    accesskit::TextPosition {
+                        node: emitted_run_id,
+                        character_index: 6,
+                    }
+                ),
+                Some(6)
+            );
+            *this.a11y_runs.borrow_mut() = spans;
+            this.apply_a11y_selection(
+                accesskit::TextSelection {
+                    anchor: accesskit::TextPosition {
+                        node: emitted_run_id,
+                        character_index: 6,
+                    },
+                    focus: accesskit::TextPosition {
+                        node: emitted_run_id,
+                        character_index: 11,
+                    },
+                },
+                cx,
+            );
+            assert_eq!(this.buffer.selection(), 6..11);
+            this.replace_text_in_range(None, "GPUI", window, cx);
+            assert_eq!(this.buffer.text, "hello GPUI");
+            let end = this.buffer.utf16(this.buffer.text.len());
+            this.replace_text_in_range(Some(0..end), "replaced", window, cx);
+            assert_eq!(this.buffer.text, "replaced");
+        });
+
+        // Multiline trailing newline uses GPUI's existing empty row instead of emitting a duplicate.
+        let (multi, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline().rows(3, Some(5));
+            field.set_text("a\n".into(), cx);
+            field
+        });
+        cx.refresh().unwrap();
+        multi.update(cx, |this, _| {
+            let mut sink = TestA11ySink::new(Role::MultilineTextInput);
+            let spans = emit_input_a11y_runs(
+                &mut sink,
+                &this.buffer.text,
+                Some((2, 2)),
+                false,
+                true,
+                &this.a11y_layout.borrow(),
+            );
+            sink.assert_valid_tree();
+            let empty_at_end: Vec<_> = spans
+                .iter()
+                .filter(|span| span.byte_start == 2 && span.char_lengths.is_empty())
+                .collect();
+            assert_eq!(
+                empty_at_end.len(),
+                1,
+                "trailing newline must emit exactly one empty run, got {spans:?}"
+            );
+            assert_eq!(
+                sink.parent.text_selection().unwrap().focus.node,
+                empty_at_end[0].id
+            );
+        });
+
+        // Soft-wrap boundary preserves trailing affinity at end of first visual row vs leading
+        // affinity at start of the next visual row even though both share the same byte offset.
+        multi.update(cx, |this, cx| {
+            this.set_text("hello world".into(), cx);
+            let row0 = accesskit::NodeId(10);
+            let row1 = accesskit::NodeId(11);
+            *this.a11y_runs.borrow_mut() = vec![
+                A11yRunSpan {
+                    id: row0,
+                    byte_start: 0,
+                    char_lengths: vec![1; 6],
+                    soft_wrap_end: true,
+                },
+                A11yRunSpan {
+                    id: row1,
+                    byte_start: 6,
+                    char_lengths: vec![1; 5],
+                    soft_wrap_end: false,
+                },
+            ];
+            let end_of_row0 = accesskit::TextPosition {
+                node: row0,
+                character_index: 6,
+            };
+            this.apply_a11y_selection(
+                accesskit::TextSelection {
+                    anchor: end_of_row0,
+                    focus: end_of_row0,
+                },
+                cx,
+            );
+            assert_eq!(this.buffer.cursor, 6);
+            assert!(this.wrap_end);
+            let start_of_row1 = accesskit::TextPosition {
+                node: row1,
+                character_index: 0,
+            };
+            this.apply_a11y_selection(
+                accesskit::TextSelection {
+                    anchor: start_of_row1,
+                    focus: start_of_row1,
+                },
+                cx,
+            );
+            assert_eq!(this.buffer.cursor, 6);
+            assert!(!this.wrap_end);
+        });
+    }
+
+    #[gpui::test]
+    fn multiline_drag_scroll_continues_outside_bounds_until_release(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let text = (1..=20)
+            .map(|i| format!("line {i:02}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline().rows(3, Some(3));
+            field.set_text(text.clone(), cx);
+            field
+        });
+        cx.refresh().unwrap();
+
+        let (start_pt, below_pt) = input.read_with(cx, |this, _| {
+            let bounds = this.viewport_bounds.expect("viewport bounds");
+            (
+                point(bounds.left() + px(8.), bounds.top() + px(8.)),
+                point(bounds.left() + px(8.), bounds.bottom() + px(30.)),
+            )
+        });
+        cx.simulate_mouse_down(start_pt, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(below_pt, MouseButton::Left, gpui::Modifiers::none());
+        let after_first_move = input.read_with(cx, |this, _| this.scroll_y);
+        assert!(after_first_move > px(0.));
+
+        // Holding mouse stationary outside bounds continues advancing scroll and selection.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(120));
+        cx.run_until_parked();
+        let after_hold = input.read_with(cx, |this, _| (this.scroll_y, this.buffer.cursor));
+        assert!(
+            after_hold.0 > after_first_move,
+            "expected scroll_y to keep advancing while held outside bounds: {after_hold:?} vs {after_first_move:?}"
+        );
+
+        // Mouse release stops drag scrolling.
+        cx.simulate_mouse_up(below_pt, MouseButton::Left, gpui::Modifiers::none());
+        let at_release = input.read_with(cx, |this, _| this.scroll_y);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(120));
+        cx.run_until_parked();
+        assert_eq!(input.read_with(cx, |this, _| this.scroll_y), at_release);
+    }
+
+    #[test]
+    fn line_x_lookup_matches_x_for_index_across_multibyte_ligatures_and_wrapped_rows() {
+        // Multi-byte UTF-8 text ("a界😀 fix 世🌍") wrapped at "fix" and "世":
+        // include a ligature-like byte skip ("fi" -> single glyph at byte 9, next at 11)
+        // and duplicate glyph index (combining glyph at same byte offset).
+        let text = "a界😀 fix 世🌍";
+        let bytes_fix = text.find("fix").unwrap();
+        let bytes_world = text.find('世').unwrap();
+        let mut glyphs = Vec::new();
+        let mut x = 0.0f32;
+        for (byte_ix, ch) in text.char_indices() {
+            if byte_ix == bytes_fix + 1 {
+                // Simulate a 2-byte "fi" ligature with no glyph at 'i'.
+                continue;
+            }
+            glyphs.push(ShapedGlyph {
+                id: gpui::GlyphId(byte_ix as u32),
+                position: point(px(x), px(0.)),
+                index: byte_ix,
+                is_emoji: ch == '😀' || ch == '🌍',
+            });
+            if ch == '界' {
+                // Duplicate glyph at same byte index (e.g. combining mark in same cluster).
+                glyphs.push(ShapedGlyph {
+                    id: gpui::GlyphId(999),
+                    position: point(px(x + 2.0), px(0.)),
+                    index: byte_ix,
+                    is_emoji: false,
+                });
+            }
+            x += if ch.is_ascii() { 8.0 } else { 14.0 };
+        }
+        let wrap_boundaries = [bytes_fix, bytes_world]
+            .into_iter()
+            .map(|byte| WrapBoundary {
+                run_ix: 0,
+                glyph_ix: glyphs
+                    .iter()
+                    .position(|g| g.index == byte)
+                    .expect("wrap boundary glyph"),
+            })
+            .collect();
+        let layout = WrappedLineLayout {
+            unwrapped_layout: Arc::new(LineLayout {
+                font_size: px(14.),
+                width: px(x),
+                ascent: px(12.),
+                descent: px(-4.),
+                runs: vec![ShapedRun {
+                    font_id: gpui::FontId(0),
+                    glyphs,
+                }],
+                len: text.len(),
+            }),
+            wrap_boundaries,
+            wrap_width: Some(px(50.)),
+        };
+
+        let lookup = LineXLookup::new(&layout.unwrapped_layout);
+        for byte in 0..=text.len() + 2 {
+            assert_eq!(
+                lookup.x_for_index(byte),
+                layout.unwrapped_layout.x_for_index(byte),
+                "mismatch at byte {byte}"
+            );
+        }
+        let rows = wrapped_visual_rows(&layout);
+        assert_eq!(rows.len(), 3);
+        for row in &rows {
+            for byte in row.bytes.start..=row.bytes.end {
+                assert_eq!(
+                    lookup.visual_row_x(row, byte),
+                    visual_row_x(&layout, row, byte),
+                    "visual_row_x mismatch on row {} at byte {byte}",
+                    row.row_ix
+                );
+            }
+        }
     }
 }

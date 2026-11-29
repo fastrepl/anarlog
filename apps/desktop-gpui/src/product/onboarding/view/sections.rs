@@ -15,9 +15,9 @@ use super::OnboardingView;
 use crate::ui::a11y::Accessible;
 use crate::{
     product::{
-        controls::{HAND_FONT, dropdown, icon, menu_panel},
+        controls::{dropdown, icon, menu_panel},
         onboarding::{
-            Access, Permission, Section, Step, TrialPhase, WORK_EMAIL_TRIAL_DAYS,
+            Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, WORK_EMAIL_TRIAL_DAYS,
             login_completed_title, section,
         },
     },
@@ -34,6 +34,7 @@ const AMBER_800: u32 = 0x973c00;
 const AMBER_900: u32 = 0x7b3306;
 const RED_400: u32 = 0xff6467;
 const RED_500: u32 = 0xfb2c36;
+const RED_600: u32 = 0xe7000b;
 /// Shipping's warm shadow tint, `rgba(87,83,78,…)`.
 const SHADOW: u32 = 0x57534e;
 /// `onboarding-video.mp4`'s frame size.
@@ -201,8 +202,7 @@ fn offer_card(
                         .items_center()
                         .justify_center()
                         .child(
-                            text(44., 44.)
-                                .font_family(HAND_FONT)
+                            text(36., 40.)
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(amber)
                                 .child(days.to_string()),
@@ -511,9 +511,16 @@ impl OnboardingView {
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in(cx)))
                         .child("Get started"),
                 )
+                .when(self.state.switch_failed, |column| {
+                    column.child(
+                        text(12., 16.)
+                            .text_color(rgb(RED_600))
+                            .child("Couldn't switch accounts. Please try again."),
+                    )
+                })
                 .into_any_element();
         }
-        let Some(phase) = self.state.trial else {
+        let Some(phase) = self.state.trial.as_ref() else {
             return div()
                 .flex()
                 .items_center()
@@ -530,7 +537,68 @@ impl OnboardingView {
                 )
                 .into_any_element();
         };
-        if let TrialPhase::Started { days: Some(days) } = phase {
+        if let TrialPhase::Choose { email } = phase {
+            let switching = self.state.switching_account;
+            let keep_label = SharedString::from(format!("Keep {PRO_TRIAL_DAYS} days"));
+            return div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap_4()
+                .child(offer_card(
+                    PRO_TRIAL_DAYS,
+                    None,
+                    "Personal email",
+                    email.clone().map(SharedString::from),
+                    colors,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            primary_button("onboarding-use-work-email", colors)
+                                .a11y_button("Use work email")
+                                .a11y_disabled(switching)
+                                .py_2()
+                                .when(switching, |button| {
+                                    button.opacity(0.7).child(spinner(
+                                        "onboarding-switch-work-spinner",
+                                        14.,
+                                        colors.primary_foreground,
+                                    ))
+                                })
+                                .when(!switching, |button| {
+                                    button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.switch_to_work_email(cx)
+                                    }))
+                                })
+                                .child("Use work email"),
+                        )
+                        .child(
+                            secondary_button("onboarding-keep-personal-trial", colors)
+                                .a11y_button(keep_label.clone())
+                                .a11y_disabled(switching)
+                                .when(switching, |button| button.opacity(0.7))
+                                .when(!switching, |button| {
+                                    button.on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                        this.keep_personal_trial(cx)
+                                    }))
+                                })
+                                .child(keep_label),
+                        ),
+                )
+                .when(self.state.switch_failed, |column| {
+                    column.child(
+                        text(12., 16.)
+                            .text_color(rgb(RED_600))
+                            .child("Couldn't switch accounts. Please try again."),
+                    )
+                })
+                .into_any_element();
+        }
+        if let TrialPhase::Started { days: Some(days) } = *phase {
             let ends = chrono::Local::now() + chrono::Duration::days(days.into());
             return offer_card(
                 days,
@@ -546,6 +614,7 @@ impl OnboardingView {
             TrialPhase::Starting => (StepStatus::Active, "Starting your trial..."),
             TrialPhase::AlreadyPaid => (StepStatus::Done, "You have an active plan"),
             TrialPhase::AlreadyTrialing => (StepStatus::Done, "You're on a Pro trial"),
+            TrialPhase::Choose { .. } => unreachable!(),
             TrialPhase::Started { .. } => (StepStatus::Done, "Pro trial started"),
             TrialPhase::NotEligible => (StepStatus::Done, "Continuing without trial"),
             TrialPhase::Failed => (StepStatus::Failed, "Could not start trial"),
@@ -1400,8 +1469,7 @@ impl Render for OnboardingView {
                     .pt_4()
                     .pb_8()
                     .child(
-                        text(36., 36.)
-                            .font_family(HAND_FONT)
+                        text(30., 36.)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(colors.foreground)
                             .child("Welcome to Anarlog"),

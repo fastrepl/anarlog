@@ -259,6 +259,16 @@ impl Playback {
             .unwrap_or_else(|poison| poison.into_inner())
             .clone()
     }
+
+    #[cfg(test)]
+    pub(crate) fn test_channel() -> (Self, mpsc::Receiver<Command>) {
+        let (commands, receiver) = mpsc::sync_channel(16);
+        let state = Arc::new(Mutex::new(Snapshot {
+            rate: 1.,
+            ..Snapshot::default()
+        }));
+        (Self { commands, state }, receiver)
+    }
 }
 
 pub fn decode_waveform(path: &std::path::Path) -> Result<(Arc<[[f32; 2]]>, Duration)> {

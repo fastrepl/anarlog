@@ -14,7 +14,10 @@ import { useNoteFileHandlerConfig } from "../file-handler";
 
 import { AppLinkView } from "~/editor-bridge/app-link-view";
 import { useMentionConfig } from "~/editor-bridge/mention-config";
-import { openEditorLink } from "~/editor-bridge/open-editor-link";
+import {
+  openEditorAttachment,
+  openEditorLink,
+} from "~/editor-bridge/open-editor-link";
 import { sessionMentionDropConfig } from "~/editor-bridge/session-mention-drop";
 import { SessionNodeView } from "~/editor-bridge/session-view";
 import {
@@ -161,6 +164,7 @@ const EnhancedEditorInner = forwardRef<
             sessionMentionDropConfig={sessionMentionDropConfig}
             onNavigateToTitle={onNavigateToTitle}
             onLinkOpen={openEditorLink}
+            onOpenAttachment={openEditorAttachment}
             fileHandlerConfig={fileHandlerConfig}
             taskSource={taskSource}
             extraNodeViews={extraNodeViews}

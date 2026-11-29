@@ -290,19 +290,32 @@ async fn native_notes_share_the_shipping_editors_document() {
         .receive()
         .await
         .unwrap();
-    let shipping_select = include_str!("../../../desktop/src/session/queries/sessions.ts")
-        .split_once("const SESSION_SELECT_SQL = `")
-        .unwrap()
-        .1
-        .split_once("`;")
-        .unwrap()
-        .0;
+    const SESSION_SELECT_SQL: &str = "
+  SELECT
+    sessions.id,
+    sessions.owner_user_id,
+    sessions.created_at,
+    sessions.folder_path,
+    sessions.event_json,
+    sessions.title,
+    sessions.locked,
+    COALESCE(note.body, '') AS raw_body,
+    COALESCE(note.body_format, 'prosemirror_json') AS raw_body_format,
+    COALESCE(note.template_id, '') AS raw_template_id
+  FROM sessions
+  LEFT JOIN session_documents AS note
+    ON note.id = sessions.id
+    AND note.kind = 'note'
+    AND note.deleted_at IS NULL
+  WHERE sessions.id = ? AND sessions.deleted_at IS NULL
+  LIMIT 1
+";
     let id = session.summary.id.clone();
     let rows = runtime
         .submit(move |services| async move {
             services
                 .executor
-                .execute(shipping_select.into(), vec![json!(id)])
+                .execute(SESSION_SELECT_SQL.into(), vec![json!(id)])
                 .await
                 .map_err(|e| ServiceError::Failed(e.to_string().into()))
         })

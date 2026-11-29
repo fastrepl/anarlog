@@ -6,6 +6,7 @@ mod list;
 pub mod meeting_automation;
 mod meeting_ax;
 pub mod meeting_chat;
+pub mod meeting_notice;
 #[cfg(feature = "mic")]
 mod mic;
 #[cfg(feature = "screen")]
@@ -18,6 +19,7 @@ mod utils;
 pub mod meeting_camera;
 
 pub use error::Error;
+pub use meeting_notice::NoticeDispatcher;
 
 pub use utils::BackgroundTask;
 

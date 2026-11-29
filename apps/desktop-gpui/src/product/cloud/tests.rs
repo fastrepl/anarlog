@@ -80,7 +80,7 @@ async fn shared_note_links_refresh_the_cache_or_claim_an_anonymous_preview() {
     assert_eq!(cached().receive().await.unwrap(), None);
     Mock::given(method("POST"))
         .and(path("/shared-notes/handoffs/claim"))
-        .and(body_partial_json(json!({"request_id":SHARE})))
+        .and(body_partial_json(json!({"requestId":SHARE})))
         .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, body.clone())))
         .expect(1)
         .mount(&server)
@@ -339,6 +339,20 @@ async fn publication_conflicts_preserve_drafts_and_require_explicit_review_after
             .await,
         Err(ServiceError::Conflict)
     ));
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 5
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 5,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount(&server)
+        .await;
     restored
         .resolve_conflict(scope.clone(), 5, ConflictDecision::KeepRemote)
         .await
@@ -1433,6 +1447,177 @@ async fn account_counts_a_paid_workspace_seat_as_pro_without_offering_a_trial() 
 }
 
 #[tokio::test]
+async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
+    use crate::product::onboarding::{TrialEligibility, TrialOffer, TrialStartOutcome};
+
+    #[derive(Default)]
+    struct RecordingHost {
+        opened: Arc<std::sync::Mutex<Vec<reqwest::Url>>>,
+    }
+
+    impl CloudHost for RecordingHost {
+        fn open_url(&self, url: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.opened.lock().unwrap().push(url);
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("onboarding-trial.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store,
+        Arc::new(RecordingHost {
+            opened: opened.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+    Mock::given(method("GET"))
+        .and(path("/rest/v1/workspace_memberships"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/subscription/can-start-trial"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "canStartTrial": true,
+            "reason": "eligible",
+            "offer": "personal_email",
+            "trialDays": 7
+        })))
+        .mount(&server)
+        .await;
+
+    // While an onboarding auto-trial hold is active, publish_account's background path publishes
+    // the eligible account without calling /subscription/start-trial.
+    {
+        let _no_start = Mock::given(method("POST"))
+            .and(path("/subscription/start-trial"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount_as_scoped(&server)
+            .await;
+        let hold = super::account::hold_auto_trial();
+        let mut published = Vec::new();
+        cloud
+            .sync_account_and_maybe_start_trial(|account| published.push(account))
+            .await;
+        assert_eq!(published.len(), 1);
+        assert!(published[0].trial_eligible);
+        drop(hold);
+    }
+
+    // Mismatched expected account ID must cancel before hitting /subscription/start-trial.
+    {
+        let _no_start = Mock::given(method("POST"))
+            .and(path("/subscription/start-trial"))
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount_as_scoped(&server)
+            .await;
+        let mismatch = cloud
+            .start_onboarding_trial("00000000-0000-0000-0000-000000000000".into())
+            .await;
+        assert!(matches!(mismatch, Err(ServiceError::Cancelled)));
+    }
+
+    let check = cloud.trial_check().await.unwrap();
+    assert_eq!(
+        check.eligibility,
+        TrialEligibility {
+            can_start_trial: true,
+            offer: Some(TrialOffer::PersonalEmail),
+            trial_days: Some(7),
+        }
+    );
+    assert_eq!(check.email.as_deref(), Some("fixture@example.invalid"));
+
+    {
+        let _start = Mock::given(method("POST"))
+            .and(path("/subscription/start-trial"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "started": true,
+                "reason": "started",
+                "offer": "work_email",
+                "trialDays": 30
+            })))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let _renew = Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(session(now() + 7200, "token-next")),
+            )
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        let outcome = cloud
+            .start_onboarding_trial(check.account_id.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            outcome,
+            TrialStartOutcome::Started {
+                offer: Some(TrialOffer::WorkEmail),
+                trial_days: Some(30),
+            }
+        );
+    }
+
+    // Exercise both normal sign-in (omits account=switch) and switch_to_work_email (signs out
+    // personal account and hands off browser sign-in with account=switch).
+    let normal = cloud.core.auth.begin_sign_in().await.unwrap();
+    assert!(normal.query_pairs().all(|(key, _)| key != "account"));
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    cloud.switch_to_work_email().await.unwrap();
+    assert!(cloud.auth_provider().identity().account_id.is_none());
+    let urls = opened.lock().unwrap().clone();
+    assert_eq!(urls.len(), 1);
+    assert!(
+        urls[0]
+            .query_pairs()
+            .any(|(key, value)| key == "account" && value == "switch")
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn returning_from_checkout_renews_the_session_so_the_new_plan_shows() {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     let server = MockServer::start().await;
@@ -1718,7 +1903,7 @@ async fn folder_shares_treat_underscore_and_percent_in_folder_names_literally() 
     })
     .unwrap();
     ready.receive().await.unwrap();
-    let titles = |folder: &'static str| {
+    let notes = |folder: &'static str| {
         runtime
             .service(move |services| async move {
                 let payload = super::resources::folder_payload(&services, folder).await?;
@@ -1726,20 +1911,46 @@ async fn folder_shares_treat_underscore_and_percent_in_folder_names_literally() 
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|note| note["title"].as_str().unwrap().to_owned())
+                    .map(|note| {
+                        (
+                            note["title"].as_str().unwrap().to_owned(),
+                            note["relativeFolderPath"].as_str().unwrap().to_owned(),
+                        )
+                    })
                     .collect::<Vec<_>>())
             })
             .unwrap()
             .receive()
     };
+    let long_relative = ["a", "b", "c"]
+        .into_iter()
+        .map(|c| c.repeat(64))
+        .collect::<Vec<_>>()
+        .join("/");
+    let long_folder = format!("Archived/{long_relative}");
+    let overlong_parent = format!(
+        "{}/{}/{}/Leaf",
+        "p".repeat(70),
+        "q".repeat(70),
+        "r".repeat(70)
+    );
+    let overlong_parent_clone = overlong_parent.clone();
     runtime
-        .service(|services| async move {
+        .service(move |services| async move {
             sqlx::query(
                 "INSERT INTO sessions (id, title, folder_path, created_at) VALUES
             ('1', 'Shared', 'Client_', '2026-01-01'), ('2', 'Nested', 'Client_/Sub', '2026-01-02'),
-            ('3', 'Private', 'ClientA/private', '2026-01-03'), ('4', 'Quota', '100%', '2026-01-04'),
-            ('5', 'Hidden', '100 days/plan', '2026-01-05')",
+            ('3', 'Backslash', 'Client_\\Win', '2026-01-03'),
+            ('4', 'Private', 'ClientA/private', '2026-01-04'),
+            ('5', 'Lower', 'client_/Sub', '2026-01-05'),
+            ('6', 'Quota', '100%', '2026-01-06'), ('7', 'Hidden', '100 days/plan', '2026-01-07'),
+            ('8', 'Deep', ?1, '2026-01-08'),
+            ('9', 'Spaced', 'Clients/ Planning', '2026-01-09'),
+            ('10', 'Plain', 'Clients/Planning', '2026-01-10'),
+            ('11', 'OverlongLeaf', ?2, '2026-01-11')",
             )
+            .bind(&long_folder)
+            .bind(&overlong_parent_clone)
             .execute(services.db.pool())
             .await
             .unwrap();
@@ -1749,8 +1960,37 @@ async fn folder_shares_treat_underscore_and_percent_in_folder_names_literally() 
         .receive()
         .await
         .unwrap();
-    assert_eq!(titles("Client_").await.unwrap(), ["Shared", "Nested"]);
-    assert_eq!(titles("100%").await.unwrap(), ["Quota"]);
+    assert_eq!(
+        notes("Client_").await.unwrap(),
+        [
+            ("Shared".into(), "".into()),
+            ("Nested".into(), "Sub".into()),
+            ("Backslash".into(), "Win".into()),
+        ]
+    );
+    assert_eq!(notes("100%").await.unwrap(), [("Quota".into(), "".into())]);
+    assert_eq!(
+        notes("Archived").await.unwrap(),
+        [("Deep".into(), long_relative)]
+    );
+    assert_eq!(
+        notes("Clients").await.unwrap(),
+        [
+            ("Spaced".into(), " Planning".into()),
+            ("Plain".into(), "Planning".into()),
+        ]
+    );
+    let overlong_payload = runtime
+        .service(move |services| async move {
+            super::resources::folder_payload(&services, &overlong_parent).await
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(overlong_payload["path"], "Leaf");
+    assert_eq!(overlong_payload["notes"][0]["title"], "OverlongLeaf");
+    assert_eq!(overlong_payload["notes"][0]["relativeFolderPath"], "");
     runtime.shutdown().await.unwrap();
 }
 

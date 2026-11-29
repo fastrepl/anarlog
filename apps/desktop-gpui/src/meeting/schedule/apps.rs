@@ -31,11 +31,31 @@ pub struct ScreenShare {
 
 pub type Reply<T> = BoxFuture<'static, Result<T, String>>;
 
+/// Failure returned by [`MeetingApps::send_chat`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChatSendError {
+    /// Failed before invoking the chat sender (for example, queueing or microphone recheck
+    /// failed), so the message was definitely not sent.
+    BeforeSend(String),
+    /// The worker reply was lost after dispatch may have started, so delivery is uncertain.
+    Lost(String),
+}
+
+impl std::fmt::Display for ChatSendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BeforeSend(message) | Self::Lost(message) => f.write_str(message),
+        }
+    }
+}
+
+pub type ChatSendReply = BoxFuture<'static, Result<ChatSend, ChatSendError>>;
+
 pub trait MeetingApps: Send + Sync {
     fn mic_apps(&self) -> Reply<Vec<MicApp>>;
     fn inspect(&self) -> Reply<Vec<Inspection>>;
     /// Posts into the meeting chat of an app that still holds the microphone.
-    fn send_chat(&self, message: String, mic_app_ids: Vec<String>) -> Reply<ChatSend>;
+    fn send_chat(&self, message: String, mic_app_ids: Vec<String>) -> ChatSendReply;
     fn capture_chat(&self) -> Reply<ChatCapture>;
     fn capture_screen(&self, reset: bool) -> Reply<ScreenShare>;
     fn screen_recording_denied(&self) -> bool;
@@ -260,19 +280,47 @@ impl MeetingApps for DetectMeetingApps {
         self.run(|| Ok(anlg_detect::inspect_meeting_accessibility()))
     }
 
-    fn send_chat(&self, message: String, mic_app_ids: Vec<String>) -> Reply<ChatSend> {
+    fn send_chat(&self, message: String, mic_app_ids: Vec<String>) -> ChatSendReply {
         // Only apps still on the microphone may receive the message (`intersect_mic_active_bundle_ids`).
-        self.run(move || {
-            let current = mic_apps()?;
-            let mut verified: Vec<String> = current
-                .into_iter()
-                .map(|app| app.id.trim().to_owned())
-                .filter(|id| mic_app_ids.iter().any(|requested| requested.trim() == id))
-                .collect();
-            verified.sort();
-            verified.dedup();
-            Ok(anlg_detect::send_meeting_chat_message(message, verified))
-        })
+        let (send, receive) = oneshot::channel();
+        let queued = self
+            .jobs
+            .lock()
+            .map_err(|_| ChatSendError::BeforeSend("meeting accessibility worker stopped".into()))
+            .and_then(|jobs| {
+                jobs.send(Box::new(move || {
+                    let result = mic_apps()
+                        .map_err(ChatSendError::BeforeSend)
+                        .map(|current| {
+                            let mut verified: Vec<String> = current
+                                .into_iter()
+                                .map(|app| app.id.trim().to_owned())
+                                .filter(|id| {
+                                    mic_app_ids.iter().any(|requested| requested.trim() == id)
+                                })
+                                .collect();
+                            verified.sort();
+                            verified.dedup();
+                            anlg_detect::send_meeting_chat_message(message, verified)
+                        });
+                    let _ = send.send(result);
+                }))
+                .map_err(|_| {
+                    ChatSendError::BeforeSend("meeting accessibility worker stopped".into())
+                })
+            });
+        match queued {
+            Ok(()) => receive
+                .map(|result| {
+                    result.unwrap_or_else(|_| {
+                        Err(ChatSendError::Lost(
+                            "meeting accessibility worker stopped".into(),
+                        ))
+                    })
+                })
+                .boxed(),
+            Err(error) => ready(Err(error)).boxed(),
+        }
     }
 
     fn capture_chat(&self) -> Reply<ChatCapture> {

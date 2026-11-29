@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     rc::Rc,
     sync::Arc,
     time::Duration,
@@ -25,6 +25,7 @@ use super::{
     mutations::{statement, transaction},
     resource_list::{dialog_button, glass_dialog, modal},
 };
+use crate::product::local::calendar::CalendarSyncIssue;
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{Theme, theme};
 
@@ -89,31 +90,53 @@ pub struct CalendarGroup {
     /// The account the group's calendars came from, when known.
     pub connection: Arc<str>,
     pub calendars: Vec<CalendarRow>,
+    pub issue: Option<CalendarSyncIssue>,
 }
 
 const SUBSCRIBED: &str = "Subscribed Calendars";
 
 /// Groups a provider's calendars by account/source like the shipping sidebar.
 pub fn groups(provider: Provider, rows: &[CalendarRow]) -> Vec<CalendarGroup> {
+    groups_with_issues(provider, rows, &[], &BTreeMap::new())
+}
+
+/// Groups a provider's calendars by account/source and attaches per-connection sync issues,
+/// matching shipping's `useOAuthCalendarSelection`.
+pub fn groups_with_issues(
+    provider: Provider,
+    rows: &[CalendarRow],
+    connections: &[Connection],
+    issues: &BTreeMap<String, CalendarSyncIssue>,
+) -> Vec<CalendarGroup> {
     let rows = rows
         .iter()
         .filter(|row| &*row.provider == provider.id())
         .collect::<Vec<_>>();
-    let sources = rows
-        .iter()
-        .filter(|row| !row.source.is_empty() && !row.connection.is_empty())
-        .map(|row| (row.connection.clone(), row.source.clone()))
-        .collect::<HashMap<_, _>>();
-    let named = rows
-        .iter()
-        .filter_map(|row| {
-            (!row.source.is_empty())
-                .then(|| row.source.clone())
-                .or_else(|| sources.get(&row.connection).cloned())
-        })
-        .collect::<HashSet<_>>();
-    let single = (named.len() == 1)
-        .then(|| named.iter().next().cloned())
+    let mut source_by_connection = HashMap::<Arc<str>, Arc<str>>::new();
+    let mut owner_by_source = HashMap::<Arc<str>, Option<Arc<str>>>::new();
+    let mut named_sources = HashSet::<Arc<str>>::new();
+    for row in &rows {
+        if row.source.is_empty() {
+            continue;
+        }
+        named_sources.insert(row.source.clone());
+        if row.connection.is_empty() {
+            continue;
+        }
+        source_by_connection.insert(row.connection.clone(), row.source.clone());
+        match owner_by_source.entry(row.source.clone()) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(Some(row.connection.clone()));
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                if entry.get().as_ref() != Some(&row.connection) {
+                    entry.insert(None);
+                }
+            }
+        }
+    }
+    let single = (named_sources.len() == 1)
+        .then(|| named_sources.iter().next().cloned())
         .flatten();
     let mut groups = Vec::<CalendarGroup>::new();
     for row in rows {
@@ -122,30 +145,86 @@ pub fn groups(provider: Provider, rows: &[CalendarRow]) -> Vec<CalendarGroup> {
         } else if !provider.cloud() {
             "Apple Calendar".into()
         } else {
-            sources
+            source_by_connection
                 .get(&row.connection)
                 .cloned()
                 .or_else(|| single.clone())
                 .unwrap_or_else(|| provider.name().into())
         };
-        let index = match groups.iter().position(|group| group.source == source) {
+        let connection = if !provider.cloud() || !row.connection.is_empty() {
+            row.connection.clone()
+        } else {
+            owner_by_source
+                .get(&source)
+                .and_then(|owner| owner.clone())
+                .unwrap_or_else(|| "".into())
+        };
+        let index = match groups
+            .iter()
+            .position(|group| group.connection == connection && group.source == source)
+        {
             Some(index) => index,
             None => {
                 groups.push(CalendarGroup {
                     source,
-                    connection: "".into(),
+                    connection,
                     calendars: vec![],
+                    issue: None,
                 });
                 groups.len() - 1
             }
         };
-        if groups[index].connection.is_empty() {
-            groups[index].connection = row.connection.clone();
-        }
         groups[index].calendars.push(row.clone());
     }
     if !provider.cloud() {
         groups.sort_by_key(|group| &*group.source == SUBSCRIBED);
+        if let Some(&issue) = issues.get("apple:apple") {
+            if let Some(group) = groups.first_mut() {
+                group.issue = Some(issue);
+            } else {
+                groups.push(CalendarGroup {
+                    source: "Apple Calendar".into(),
+                    connection: "apple".into(),
+                    calendars: vec![],
+                    issue: Some(issue),
+                });
+            }
+        }
+    } else {
+        for connection in connections {
+            if connection.provider != provider {
+                continue;
+            }
+            let key = format!("{}:{}", provider.id(), connection.id);
+            let Some(&issue) = issues.get(&key) else {
+                continue;
+            };
+            let account = connection.account_identity.as_deref();
+            let matching: Vec<usize> = groups
+                .iter()
+                .enumerate()
+                .filter(|(_, item)| item.connection == connection.id)
+                .map(|(index, _)| index)
+                .collect();
+            let target = matching
+                .iter()
+                .copied()
+                .find(|&index| account == Some(&*groups[index].source))
+                .or_else(|| (matching.len() == 1).then(|| matching[0]));
+            if let Some(index) = target {
+                groups[index].issue = Some(issue);
+            } else {
+                groups.push(CalendarGroup {
+                    source: connection
+                        .account_identity
+                        .clone()
+                        .unwrap_or_else(|| provider.name().into()),
+                    connection: connection.id.clone(),
+                    calendars: vec![],
+                    issue: Some(issue),
+                });
+            }
+        }
     }
     groups
 }
@@ -888,8 +967,9 @@ impl CalendarSidebar {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let content = div().pb_3().text_sm();
+        let issues = self.sync.read(cx).sync_issues();
         if !provider.cloud() {
-            let groups = groups(provider, &self.calendars);
+            let groups = groups_with_issues(provider, &self.calendars, &[], &issues);
             return content.child(self.selection(provider, groups, &[], colors, cx));
         }
         let label = format!("Connect {} Calendar", provider.name());
@@ -923,7 +1003,7 @@ impl CalendarSidebar {
         }
         let connections = self.connections(provider, cx);
         if let Some(connections) = connections.clone().filter(|list| !list.is_empty()) {
-            let groups = groups(provider, &self.calendars);
+            let groups = groups_with_issues(provider, &self.calendars, &connections, &issues);
             return content.child(
                 div()
                     .flex()
@@ -1121,13 +1201,7 @@ impl CalendarSidebar {
                         }),
                 );
         }
-        // The account behind each group, matched like shipping's `ConnectedContent`.
-        let sources = self
-            .calendars
-            .iter()
-            .filter(|row| !row.source.is_empty() && !row.connection.is_empty())
-            .map(|row| (row.connection.clone(), row.source.clone()))
-            .collect::<HashMap<_, _>>();
+        let loading = self.sync.read(cx).status() == SyncStatus::Syncing;
         let multiple = groups.len() > 1;
         div()
             .flex()
@@ -1136,17 +1210,58 @@ impl CalendarSidebar {
             .children(groups.into_iter().enumerate().map(|(index, group)| {
                 let account = connections
                     .iter()
-                    .find(|connection| {
-                        connection.id == group.connection
-                            || sources.get(&connection.id) == Some(&group.source)
-                    })
+                    .find(|connection| connection.id == group.connection)
                     .map(|connection| connection.id.clone());
+                let issue = group.issue;
                 div()
                     .flex()
                     .flex_col()
                     .gap_1()
-                    .when(multiple || account.is_some(), |view| {
+                    .when(issue.is_some() || multiple || account.is_some(), |view| {
                         view.child(self.group_header(provider, index, &group, account, colors, cx))
+                    })
+                    .when_some(issue, |view, issue| {
+                        view.child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .line_height(px(16.))
+                                        .text_color(rgb(AMBER_700))
+                                        .child(issue.message()),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!(
+                                            "calendar-issue-refresh:{}:{index}",
+                                            provider.id()
+                                        )))
+                                        .a11y_button("Refresh calendars")
+                                        .a11y_disabled(loading)
+                                        .p_1()
+                                        .flex_shrink_0()
+                                        .when(loading, |button| button.opacity(0.5))
+                                        .when(!loading, |button| {
+                                            button
+                                                .cursor_pointer()
+                                                .hover(move |style| style.bg(colors.accent))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.refresh_calendars(cx)
+                                                }))
+                                        })
+                                        .child(
+                                            svg()
+                                                .path("workspace/RefreshIcon.svg")
+                                                .size(px(12.))
+                                                .text_color(colors.muted_foreground),
+                                        ),
+                                ),
+                        )
                     })
                     .children(
                         group
@@ -1523,5 +1638,104 @@ mod tests {
         assert_eq!(&*groups[0].source, "me@example.com");
         assert_eq!(groups[0].calendars.len(), 3);
         assert_eq!(&*groups[0].connection, "c1");
+    }
+
+    #[test]
+    fn sync_issues_attach_to_unambiguous_groups_and_split_ambiguous_ones() {
+        let connection = |id: &str, identity: Option<&str>| Connection {
+            provider: Provider::Outlook,
+            id: id.into(),
+            account_identity: identity.map(Into::into),
+            reconnect_required: false,
+            error: None,
+        };
+        let issues = BTreeMap::from([(
+            "outlook:conn-1".into(),
+            CalendarSyncIssue::OutlookMailboxUnavailable,
+        )]);
+
+        // Before discovery: creates an account group showing the issue.
+        let before_discovery = groups_with_issues(
+            Provider::Outlook,
+            &[],
+            &[connection("conn-1", Some("Work account"))],
+            &issues,
+        );
+        assert_eq!(before_discovery.len(), 1);
+        assert_eq!(&*before_discovery[0].source, "Work account");
+        assert_eq!(
+            before_discovery[0].issue,
+            Some(CalendarSyncIssue::OutlookMailboxUnavailable)
+        );
+
+        // Single existing group for the connection attaches the issue even if source differs.
+        let single = groups_with_issues(
+            Provider::Outlook,
+            &[row("cal-1", "outlook", "Alex Rivera", "conn-1")],
+            &[connection("conn-1", Some("alex@example.com"))],
+            &issues,
+        );
+        assert_eq!(single.len(), 1);
+        assert_eq!(&*single[0].source, "Alex Rivera");
+        assert_eq!(
+            single[0].issue,
+            Some(CalendarSyncIssue::OutlookMailboxUnavailable)
+        );
+
+        // Multiple owner groups sharing a connection with no identity match split out the warning.
+        let ambiguous = groups_with_issues(
+            Provider::Outlook,
+            &[
+                row("cal-shared", "outlook", "Jordan Lee", "conn-1"),
+                row("cal-own", "outlook", "Alex Rivera", "conn-1"),
+            ],
+            &[connection("conn-1", Some("alex@example.com"))],
+            &issues,
+        );
+        assert_eq!(
+            ambiguous
+                .iter()
+                .map(|group| (&*group.connection, &*group.source, group.issue))
+                .collect::<Vec<_>>(),
+            [
+                ("conn-1", "Jordan Lee", None),
+                ("conn-1", "Alex Rivera", None),
+                (
+                    "conn-1",
+                    "alex@example.com",
+                    Some(CalendarSyncIssue::OutlookMailboxUnavailable)
+                ),
+            ]
+        );
+
+        // Two connections sharing a source name do not claim an orphan calendar.
+        let shared_source = groups_with_issues(
+            Provider::Outlook,
+            &[
+                row("a", "outlook", "Team", "conn-1"),
+                row("b", "outlook", "Team", "conn-2"),
+                row("orphan", "outlook", "Team", ""),
+            ],
+            &[
+                connection("conn-1", Some("a@example.com")),
+                connection("conn-2", Some("b@example.com")),
+            ],
+            &issues,
+        );
+        assert_eq!(
+            shared_source
+                .iter()
+                .map(|group| (&*group.connection, &*group.source, group.issue))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    "conn-1",
+                    "Team",
+                    Some(CalendarSyncIssue::OutlookMailboxUnavailable)
+                ),
+                ("conn-2", "Team", None),
+                ("", "Team", None),
+            ]
+        );
     }
 }

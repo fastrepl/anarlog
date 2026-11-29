@@ -324,6 +324,7 @@ fn side_effect_preferences_never_claim_persistence_without_platform_services() {
                 Err(ServiceError::Unsupported(_))
             ));
         }
+        assert_eq!(write_gate("theme"), None);
         assert_eq!(fixture.snapshot().await, snapshot);
     });
 }
@@ -514,5 +515,55 @@ fn apply_stored_preferences_waits_for_starting_runtime(cx: &mut gpui::TestAppCon
         )),
         "stored dark theme did not configure dark dock icon: {effects:?}"
     );
+    block_on(runtime.shutdown()).unwrap();
+}
+
+#[gpui::test]
+fn apply_stored_preferences_updates_locale_state(cx: &mut gpui::TestAppContext) {
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().unwrap();
+    let profile = Profile {
+        database: directory.path().join("library.sqlite"),
+    };
+    let (runtime, ready) = RuntimeHandle::start(profile).unwrap();
+    block_on(async {
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO app_settings (id, value_json, updated_at) VALUES ('ai_language', '\"ko-KR\"', 'fixture')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    });
+
+    cx.update(|cx| {
+        cx.set_global(crate::i18n::LocaleState::default());
+        apply_stored_preferences(&runtime, cx);
+    });
+
+    for _ in 0..400 {
+        cx.run_until_parked();
+        if cx.update(|cx| crate::i18n::current_locale(cx)) == "ko" {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(cx.update(|cx| crate::i18n::current_locale(cx)), "ko");
+    assert_eq!(
+        cx.update(|cx| crate::i18n::t("Main language", cx)),
+        "기본 언어"
+    );
+    cx.update(|cx| crate::i18n::set_locale("en", cx));
     block_on(runtime.shutdown()).unwrap();
 }

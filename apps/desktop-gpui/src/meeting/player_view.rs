@@ -189,6 +189,11 @@ impl PlayerView {
         self.command(Command::Open(path), cx);
     }
 
+    #[cfg(test)]
+    pub(crate) fn loaded_playback_path(&self) -> Option<PathBuf> {
+        self.playback.snapshot().path
+    }
+
     fn command(&mut self, command: Command, cx: &mut Context<Self>) {
         if let Err(error) = self.playback.send(command) {
             self.snapshot.error = Some(error);

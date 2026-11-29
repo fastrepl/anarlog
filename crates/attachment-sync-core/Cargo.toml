@@ -3,19 +3,31 @@ name = "attachment-sync-core"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = []
+specta = ["dep:specta"]
+
 [dependencies]
+anlg-db-app = { workspace = true }
 anlg-e2ee = { workspace = true }
 
+base64 = { workspace = true }
+chrono = { workspace = true }
 futures-util = { workspace = true }
 reqwest = { workspace = true, features = ["stream"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 sha2 = { workspace = true }
+specta = { workspace = true, features = ["derive"], optional = true }
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite"] }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["fs", "io-util", "macros"] }
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "time"] }
 tokio-util = { workspace = true }
+tracing = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+anlg-db-core = { workspace = true }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }

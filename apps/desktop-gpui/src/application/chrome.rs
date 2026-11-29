@@ -22,6 +22,7 @@ enum Command {
     Settings,
     Close,
     Edit(&'static str),
+    Zoom(crate::zoom::Step),
     Sidebar,
     Fullscreen,
     Link(&'static str),
@@ -94,6 +95,22 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
     (
         "View",
         &[
+            Some(Entry {
+                label: "Actual Size",
+                shortcut: "Ctrl+0",
+                command: Command::Zoom(crate::zoom::Step::Reset),
+            }),
+            Some(Entry {
+                label: "Zoom In",
+                shortcut: "Ctrl++",
+                command: Command::Zoom(crate::zoom::Step::In),
+            }),
+            Some(Entry {
+                label: "Zoom Out",
+                shortcut: "Ctrl+-",
+                command: Command::Zoom(crate::zoom::Step::Out),
+            }),
+            None,
             Some(Entry {
                 label: "Hide Sidebar",
                 shortcut: "Ctrl+\\",
@@ -169,6 +186,7 @@ impl ApplicationView {
             Command::Edit(key) => window.defer(cx, move |window, cx| {
                 window.dispatch_keystroke(Keystroke::parse(key).expect("menu shortcut"), cx);
             }),
+            Command::Zoom(step) => crate::zoom::apply(step, cx),
             Command::Sidebar => self
                 .workspace
                 .update(cx, |view, cx| view.toggle_sidebar(cx)),

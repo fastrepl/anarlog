@@ -198,12 +198,32 @@ fn convert(
                     node_attrs.insert(name.into(), json!(id));
                 }
             }
-            if let Some(width) =
-                attr("data-editor-width").and_then(|width| width.parse::<u64>().ok())
-            {
-                node_attrs.insert("editorWidth".into(), json!(width.clamp(10, 100)));
+            let raw_title = attr("title").filter(|title| !title.is_empty());
+            let (title_width, _) = super::document::parse_image_title_metadata(raw_title);
+            let explicit_width = attr("data-editor-width")
+                .and_then(|width| width.parse::<f64>().ok())
+                .filter(|width| width.is_finite())
+                .map(|width| {
+                    width.round().clamp(
+                        super::document::MIN_IMAGE_WIDTH,
+                        super::document::MAX_IMAGE_WIDTH,
+                    )
+                });
+            if let Some(width) = explicit_width.or(title_width) {
+                node_attrs.insert("editorWidth".into(), json!(width as u64));
             }
-            for key in ["src", "alt", "title"] {
+            for dim in ["width", "height"] {
+                if let Some(value) = attr(dim)
+                    .and_then(|raw| raw.trim().parse::<u32>().ok())
+                    .filter(|&value| value > 0)
+                {
+                    node_attrs.insert(dim.into(), json!(value));
+                }
+            }
+            if let Some(title) = raw_title {
+                node_attrs.insert("title".into(), json!(title));
+            }
+            for key in ["src", "alt"] {
                 if let Some(value) = attr(key) {
                     if key == "src"
                         && (node_attrs.contains_key("attachmentId")

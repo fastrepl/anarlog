@@ -30,18 +30,36 @@ pub struct GpuiPicker;
 
 pub struct NativePicker;
 
+fn normalize_extensions(extensions: &[String]) -> Vec<String> {
+    extensions
+        .iter()
+        .map(|ext| ext.trim().trim_start_matches('.'))
+        .filter(|ext| !ext.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 impl DialogAdapter for NativePicker {
     fn pick(
         &self,
         request: Picker,
         _: &mut App,
     ) -> LocalBoxFuture<'static, Result<Option<PathBuf>>> {
-        let mut dialog = rfd::AsyncFileDialog::new().set_title(request.prompt);
-        if let Some(directory) = request.initial_directory {
+        let mut dialog = super::os::file_dialog().set_title(request.prompt);
+        if let Some(directory) = request
+            .initial_directory
+            .as_deref()
+            .and_then(super::os::resolve_dialog_directory)
+        {
             dialog = dialog.set_directory(directory);
         }
-        for filter in request.filters {
-            dialog = dialog.add_filter(filter.label, &filter.extensions);
+        if !request.directory {
+            for filter in request.filters {
+                let extensions = normalize_extensions(&filter.extensions);
+                if !extensions.is_empty() {
+                    dialog = dialog.add_filter(filter.label, &extensions);
+                }
+            }
         }
         Box::pin(async move {
             let selected = if request.directory {
@@ -123,5 +141,24 @@ impl Confirmation {
         }
         self.state = ConfirmationState::Closed;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picker_filter_extensions_strip_leading_dots_and_blank_entries() {
+        assert_eq!(
+            normalize_extensions(&[
+                ".mp3".into(),
+                " wav ".into(),
+                ".".into(),
+                "".into(),
+                "m4a".into(),
+            ]),
+            ["mp3", "wav", "m4a"]
+        );
     }
 }

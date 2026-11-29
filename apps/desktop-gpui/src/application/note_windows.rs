@@ -106,10 +106,12 @@ impl ApplicationView {
         let (main, view) = (self.window, cx.entity());
         cx.defer(move |cx| {
             let _ = main.update(cx, |_, window, cx| {
-                if activate {
-                    window.activate_window();
-                }
-                view.update(cx, |this, cx| action(this, window, cx))
+                view.update(cx, |this, cx| {
+                    if activate {
+                        this.show_main(window, cx);
+                    }
+                    action(this, window, cx)
+                })
             });
         });
     }

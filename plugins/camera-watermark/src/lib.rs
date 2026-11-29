@@ -3,33 +3,23 @@
 //! to it in Zoom, Teams and Webex. macOS direct distribution only; other builds report
 //! `unavailable`.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use tauri::Manager;
 use tauri_specta::Event;
 
-mod camera;
 mod commands;
-mod error;
 mod ext;
-mod helper;
-mod prefs;
-mod receipt;
-mod switch;
 
-pub use camera::{
-    AutomationSupport, CameraAvailability, CameraWatermark, CameraWatermarkState, ExtensionSetup,
-    UnavailableReason,
+pub use anlg_camera_watermark_core::{
+    AgentRegistration, AutomationSupport, CAMERA_NAME, CameraAccess, CameraApp, CameraAvailability,
+    CameraBackground, CameraGuidance, CameraGuidanceKind, CameraPrefs, CameraScene,
+    CameraWatermark, CameraWatermarkState, Error, ExtensionSetup, MeetCameraOutcome, PREFS_FILE,
+    Result, UnavailableReason, helper_executable,
 };
-pub use error::{Error, Result};
 pub use ext::*;
-pub use helper::{AgentRegistration, CameraAccess};
-pub use prefs::{CameraBackground, CameraPrefs, CameraScene};
-pub use switch::{CAMERA_NAME, CameraApp, CameraGuidance, CameraGuidanceKind, MeetCameraOutcome};
 
 const PLUGIN_NAME: &str = "camera-watermark";
-const PREFS_FILE: &str = "camera-watermark.json";
 
 /// One notice for the person, rendered by the UI in its own words.
 #[derive(Debug, Clone, serde::Serialize, specta::Type, tauri_specta::Event)]
@@ -51,25 +41,6 @@ fn make_specta_builder<R: tauri::Runtime>() -> tauri_specta::Builder<R> {
         .error_handling(tauri_specta::ErrorHandlingMode::Result)
 }
 
-/// `Anarlog.app/Contents/Helpers/Anarlog Camera.app/Contents/MacOS/anarlog-camera`. A debug build
-/// may point `ANARLOG_CAMERA_HELPER` at a dev bundle instead
-/// (`tools/camera-watermark/bundle.noindex/...`).
-fn helper_executable() -> Option<PathBuf> {
-    if !cfg!(target_os = "macos") {
-        return None;
-    }
-    #[cfg(debug_assertions)]
-    if let Some(path) = std::env::var_os("ANARLOG_CAMERA_HELPER") {
-        return Some(PathBuf::from(path));
-    }
-    let contents = std::env::current_exe()
-        .ok()?
-        .parent()?
-        .parent()?
-        .to_path_buf();
-    Some(contents.join("Helpers/Anarlog Camera.app/Contents/MacOS/anarlog-camera"))
-}
-
 pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
     let specta_builder = make_specta_builder();
 
@@ -89,7 +60,7 @@ pub fn init<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 .app_data_dir()
                 .ok()
                 .map(|dir| dir.join(PREFS_FILE));
-            let agent_directory = helper::agent_directory()
+            let agent_directory = anlg_camera_watermark_core::agent_directory()
                 .unwrap_or_else(|| std::env::temp_dir().join("so.anarlog.camera"));
             let camera =
                 CameraWatermark::new(prefs_path, helper_executable(), agent_directory, guide);

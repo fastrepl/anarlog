@@ -202,7 +202,8 @@ mod transport {
             }
             match ClientOptions::new().open(&name) {
                 Ok(client) => {
-                    same_user(&client)?;
+                    let server = same_user(&client)?;
+                    allow_foreground(server);
                     super::forward(client, urls).await?;
                     return Ok(None);
                 }
@@ -230,7 +231,15 @@ mod transport {
         }
     }
 
-    fn same_user(pipe: &impl AsRawHandle) -> io::Result<()> {
+    fn allow_foreground(server_pid: u32) {
+        // SAFETY: Grants the already-running instance permission to bring its main window to
+        // the foreground before this forwarding process exits.
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(server_pid)
+        };
+    }
+
+    fn same_user(pipe: &impl AsRawHandle) -> io::Result<u32> {
         use windows::Win32::{
             Foundation::{CloseHandle, HANDLE},
             Security::{EqualSid, GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser},
@@ -275,7 +284,7 @@ mod transport {
         });
         let sid = |user: &[usize]| unsafe { (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
         match theirs {
-            Ok(theirs) if unsafe { EqualSid(sid(&ours), sid(&theirs)) }.is_ok() => Ok(()),
+            Ok(theirs) if unsafe { EqualSid(sid(&ours), sid(&theirs)) }.is_ok() => Ok(server),
             _ => Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
                 "the running app belongs to another user",

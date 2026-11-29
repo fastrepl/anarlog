@@ -5,6 +5,7 @@ mod library;
 pub mod localization;
 mod metrics;
 mod queue;
+mod search;
 mod shutdown;
 mod startup;
 mod types;
@@ -25,6 +26,10 @@ use futures::{FutureExt, future::BoxFuture};
 use tokio::sync::{Semaphore, mpsc, oneshot, watch as state};
 pub use tokio_util::sync::CancellationToken;
 
+pub use anlg_search_core::{
+    CreatedAtFilter, HighlightRange, SearchDocument, SearchFilters, SearchHit, SearchOptions,
+    SearchRequest, SearchResult, Snippet, escape_literal_query,
+};
 pub use metrics::RuntimeMetrics;
 pub use shutdown::ShutdownPhase;
 pub use types::*;
@@ -105,10 +110,12 @@ pub struct Services {
     pub vault: Arc<PathBuf>,
     pub shutdown_requested: CancellationToken,
     database: mpsc::Sender<Command>,
+    background_database: mpsc::Sender<Work>,
     watch_slots: Arc<Semaphore>,
     watches: Arc<watch::WatchRegistry>,
     metrics: Arc<metrics::Metrics>,
     library: Arc<tokio::sync::Mutex<library::Cache>>,
+    search: Arc<search::SearchService>,
 }
 
 type Work = Box<dyn FnOnce(Services) -> BoxFuture<'static, ()> + Send>;
@@ -138,6 +145,35 @@ impl Services {
         self.metrics.admit();
         permit.send(Command::Work(work));
         Ok(reply)
+    }
+
+    /// Low-priority database work for internal background tasks (such as search projection).
+    /// Serialized on the same single-connection database loop without consuming user queue slots.
+    pub(crate) fn submit_background<T, F, Fut>(&self, work: F) -> Result<Reply<T>>
+    where
+        T: Send + 'static,
+        F: FnOnce(Services) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        let permit = self
+            .background_database
+            .try_reserve()
+            .map_err(|error| match error {
+                mpsc::error::TrySendError::Full(_) => ServiceError::Busy,
+                mpsc::error::TrySendError::Closed(_) => ServiceError::Closed,
+            })?;
+        let (tx, rx) = oneshot::channel();
+        let work: Work = Box::new(move |services| {
+            Box::pin(async move {
+                let result = AssertUnwindSafe(async move { work(services).await })
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| Err(types::failure("Background database work panicked")));
+                let _ = tx.send(result);
+            })
+        });
+        permit.send(work);
+        Ok(Reply(rx))
     }
 }
 
@@ -178,6 +214,7 @@ impl RuntimeHandle {
 
     pub fn start_with(profile: Profile, startup: Startup) -> std::io::Result<(Self, Reply<()>)> {
         let (sender, receiver) = mpsc::channel(QUEUE_CAPACITY);
+        let (background_database, background_receiver) = mpsc::channel(8);
         let (service_sender, service_receiver) = mpsc::channel(SERVICE_CAPACITY);
         let (ready_tx, ready_rx) = oneshot::channel();
         let (state_tx, state) = state::channel(RuntimeState::Starting);
@@ -234,24 +271,33 @@ impl RuntimeHandle {
                         })
                         .await?;
                         startup::record_takeover(&startup);
-                        let vault = startup.vault.clone().unwrap_or_else(|| {
+                        let vault = Arc::new(startup.vault.clone().unwrap_or_else(|| {
                             let parent = profile.database.parent().unwrap_or(&profile.database);
                             std::fs::canonicalize(parent)
                                 .unwrap_or_else(|_| parent.to_path_buf())
                                 .join("vault")
-                        });
+                        }));
+                        let search = Arc::new(search::SearchService::new(vault.clone()));
+                        if let Err(error) = search.try_register().await {
+                            tracing::warn!(
+                                %error,
+                                "deferred search index registration to background indexer"
+                            );
+                        }
                         Ok::<_, ServiceError>(Some((
                             lease,
                             Services {
                                 executor: DbExecutor::new(db.clone()),
-                                vault: Arc::new(vault),
+                                vault,
                                 watches: Arc::new(watch::WatchRegistry::new(db.clone())),
                                 metrics: worker_metrics,
                                 library: Arc::new(tokio::sync::Mutex::new(
                                     library::Cache::new(&profile.database).await?,
                                 )),
+                                search,
                                 db,
                                 database,
+                                background_database,
                                 watch_slots: Arc::new(Semaphore::new(MAX_WATCHES)),
                                 shutdown_requested,
                             },
@@ -262,8 +308,14 @@ impl RuntimeHandle {
                         Ok(Some((lease, services))) => {
                             state_tx.send_replace(RuntimeState::Ready);
                             let _ = ready_tx.send(Ok(()));
-                            let result =
-                                queue::run(receiver, service_receiver, services, &state_tx).await;
+                            let result = queue::run(
+                                receiver,
+                                background_receiver,
+                                service_receiver,
+                                services,
+                                &state_tx,
+                            )
+                            .await;
                             drop(lease);
                             state_tx.send_replace(RuntimeState::Closed(result));
                         }
@@ -341,6 +393,18 @@ impl RuntimeHandle {
                 result = work(services) => result,
             }
         })
+    }
+
+    pub fn search(
+        &self,
+        req: SearchRequest,
+        cancel: CancellationToken,
+    ) -> Result<Reply<SearchResult>> {
+        self.service(move |services| async move { search::search(&services, req, cancel).await })
+    }
+
+    pub fn sync_search(&self) -> Result<Reply<()>> {
+        self.service(|services| async move { search::sync_now(&services).await })
     }
 
     pub fn register_flush(&self, participant: FlushParticipant) -> Result<Reply<()>> {

@@ -1564,15 +1564,23 @@ dependencies = [
 name = "attachment-sync-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "chrono",
+ "db-app",
+ "db-core",
  "e2ee",
  "futures-util",
  "reqwest 0.13.2",
+ "serde",
+ "serde_json",
  "sha2 0.11.0",
+ "specta",
  "sqlx",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
+ "tracing",
  "url",
  "uuid",
 ]
@@ -2970,6 +2978,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "camera-watermark-core"
+version = "0.1.0"
+dependencies = [
+ "audio",
+ "detect",
+ "serde",
+ "serde_json",
+ "specta",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "camino"
 version = "1.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4082,6 +4106,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ct-codecs"
+version = "1.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fd9f3db6f2cfef61c10613071955154ffdc9e515daebff26de4b54e35038fdd"
+
+[[package]]
 name = "ctor"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4814,9 +4844,12 @@ name = "detect"
 version = "0.1.0"
 dependencies = [
  "atspi",
+ "audio",
  "block2",
  "bundle",
  "cidre",
+ "db-app",
+ "db-core",
  "image",
  "language",
  "libpulse-binding",
@@ -4830,12 +4863,16 @@ dependencies = [
  "plist",
  "serde",
  "specta",
+ "sqlx",
  "sys-locale",
  "sysinfo",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-util",
  "tracing",
  "url",
+ "uuid",
  "wasapi",
  "windows 0.62.2",
  "winreg 0.55.0",
@@ -9458,6 +9495,7 @@ dependencies = [
  "data",
  "embedding",
  "futures-util",
+ "host",
  "hound",
  "language",
  "mp3",
@@ -10031,6 +10069,18 @@ dependencies = [
  "itoa",
  "mini-internal",
  "zmij",
+]
+
+[[package]]
+name = "minisign"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3062dbbf4d8f57899e2252804f7512a4fd89c8211c58fa6c786d38794a0c809d"
+dependencies = [
+ "ct-codecs",
+ "getrandom 0.4.2",
+ "rpassword",
+ "scrypt",
 ]
 
 [[package]]
@@ -13961,6 +14011,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "salsa20"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "97a22f5af31f73a954c10289c93e8a50cc23d971e80ee446f1f6f7137a088213"
+dependencies = [
+ "cipher",
+]
+
+[[package]]
 name = "same-file"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14095,6 +14154,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "scrypt"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0516a385866c09368f0b5bcd1caff3366aace790fcd46e2bb032697bb172fd1f"
+dependencies = [
+ "pbkdf2",
+ "salsa20",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "sct"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -14109,6 +14179,20 @@ name = "sdd"
 version = "3.0.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "490dcfcbfef26be6800d11870ff2df8774fa6e86d047e3e8c8a76b25655e41ca"
+
+[[package]]
+name = "search-core"
+version = "0.1.0"
+dependencies = [
+ "language",
+ "serde",
+ "specta",
+ "tantivy",
+ "tempfile",
+ "thiserror 2.0.18",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "sec1"
@@ -16729,20 +16813,15 @@ dependencies = [
 name = "tauri-plugin-camera-watermark"
 version = "0.1.0"
 dependencies = [
- "audio",
- "detect",
+ "camera-watermark-core",
  "serde",
- "serde_json",
  "specta",
  "specta-typescript",
  "tauri",
  "tauri-plugin",
  "tauri-specta",
  "tempfile",
- "thiserror 2.0.18",
- "tokio",
  "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -17643,7 +17722,7 @@ dependencies = [
 name = "tauri-plugin-tantivy"
 version = "0.1.0"
 dependencies = [
- "language",
+ "search-core",
  "serde",
  "specta",
  "specta-typescript",
@@ -19000,6 +19079,7 @@ name = "transcription-core"
 version = "0.1.0"
 dependencies = [
  "audio",
+ "dirs 6.0.0",
  "futures-util",
  "listener-core",
  "listener2-core",
@@ -20024,6 +20104,7 @@ dependencies = [
  "base64 0.22.1",
  "futures-util",
  "http 1.4.0",
+ "minisign",
  "minisign-verify",
  "percent-encoding",
  "reqwest 0.13.2",

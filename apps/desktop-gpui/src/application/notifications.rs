@@ -434,7 +434,7 @@ impl ApplicationView {
                                     .unwrap_or(false);
                                 let week_start = crate::workspace::calendar::week_start(
                                     choice(&snapshot, "week_start"),
-                                    sys_locale::get_locale().as_deref(),
+                                    crate::product::locale::system_time_locale().as_deref(),
                                 );
                                 this.workspace.update(cx, |workspace, cx| {
                                     workspace.set_timeline_clock(use_24_hour_time, timezone, cx);
@@ -452,6 +452,7 @@ impl ApplicationView {
                                     crate::telemetry::consent_from_settings(&snapshot);
                                 crate::telemetry::set_telemetry_enabled(telemetry);
                                 crate::telemetry::set_crash_reporting_enabled(crash);
+                                crate::telemetry::sync_settings_properties(&snapshot);
                                 this.automation.update(cx, |automation, _| {
                                     automation.set_preferences(snapshot.clone())
                                 });

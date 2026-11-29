@@ -13,7 +13,7 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::{
-    calendar::{AccessToken, CalendarAuth, CalendarService},
+    calendar::{AccessToken, CalendarAuth, CalendarService, CalendarSyncIssue},
     data,
     export::{self, ExportOptions, Format},
     storage::PreparedMove,
@@ -188,6 +188,375 @@ async fn calendar_uses_typed_auth_and_fetches_all_event_pages() {
         service.connections(cancelled).await,
         Err(ServiceError::Cancelled)
     ));
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn calendar_sync_keeps_healthy_calendars_syncing_and_preserves_cached_events_on_failure() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    let range_from = "2026-09-20T00:00:00Z".parse().unwrap();
+    let range_to = "2026-09-25T00:00:00Z".parse().unwrap();
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-1-ok', 'track-ok', 'Healthy', 1, 'google', 'me@example.com', '#4285f4', 'google-1')",
+                "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-2-flaky', 'track-flaky', 'Flaky', 1, 'google', 'me@example.com', '#ea4335', 'google-1')",
+                "INSERT INTO events (id, tracking_id_event, calendar_id, title, started_at, ended_at, provider) VALUES ('evt-cached', 'track-cached', 'cal-2-flaky', 'Cached', '2026-09-21T14:00:00Z', '2026-09-21T15:00:00Z', 'google')",
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let service = CalendarService::new(
+        format!("http://{}", listener.local_addr().unwrap()).into(),
+        Arc::new(FixtureAuth),
+    );
+    let server = thread::spawn(move || {
+        let replies = [
+            // Pass 1: Outlook mailbox unavailable, Google discovers both, cal-1-ok succeeds, cal-2-flaky fails.
+            (
+                "/calendar/outlook/list-calendars",
+                "424 Failed Dependency",
+                json!({"error":{"code":"outlook_mailbox_unavailable","message":"mailbox inactive"}}),
+            ),
+            (
+                "/calendar/google/list-calendars",
+                "200 OK",
+                json!({"items":[
+                    {"id":"track-ok","summary":"Healthy","accessRole":"owner"},
+                    {"id":"track-flaky","summary":"Flaky","accessRole":"owner"}
+                ]}),
+            ),
+            (
+                "/calendar/google/list-events",
+                "200 OK",
+                json!({"items":[
+                    {"id":"track-fresh","summary":"Fresh","start":{"dateTime":"2026-09-21T09:00:00Z"},"end":{"dateTime":"2026-09-21T10:00:00Z"}}
+                ]}),
+            ),
+            (
+                "/calendar/google/list-events",
+                "500 Internal Server Error",
+                json!({"error":"upstream failed"}),
+            ),
+            // Pass 2: Outlook and both Google calendars recover.
+            (
+                "/calendar/outlook/list-calendars",
+                "200 OK",
+                json!({"value":[]}),
+            ),
+            (
+                "/calendar/google/list-calendars",
+                "200 OK",
+                json!({"items":[
+                    {"id":"track-ok","summary":"Healthy","accessRole":"owner"},
+                    {"id":"track-flaky","summary":"Flaky","accessRole":"owner"}
+                ]}),
+            ),
+            (
+                "/calendar/google/list-events",
+                "200 OK",
+                json!({"items":[
+                    {"id":"track-fresh","summary":"Fresh","start":{"dateTime":"2026-09-21T09:00:00Z"},"end":{"dateTime":"2026-09-21T10:00:00Z"}}
+                ]}),
+            ),
+            (
+                "/calendar/google/list-events",
+                "200 OK",
+                json!({"items":[
+                    {"id":"track-recovered","summary":"Recovered","start":{"dateTime":"2026-09-21T16:00:00Z"},"end":{"dateTime":"2026-09-21T17:00:00Z"}}
+                ]}),
+            ),
+        ];
+        for (expected_path, status, response) in replies {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            assert!(
+                first.contains(expected_path),
+                "expected {expected_path}, got {first}"
+            );
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((_, value)) = line
+                    .to_ascii_lowercase()
+                    .strip_prefix("content-length")
+                    .and_then(|line| line.split_once(':'))
+                {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body = response.to_string();
+            write!(
+                socket,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let accounts = vec![
+        (CalendarProviderType::Outlook, "outlook-1".to_owned()),
+        (CalendarProviderType::Google, "google-1".to_owned()),
+    ];
+    service
+        .sync_accounts(
+            &runtime,
+            accounts.clone(),
+            Some((range_from, range_to)),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Outlook, "outlook-1"),
+        Some(CalendarSyncIssue::OutlookMailboxUnavailable)
+    );
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Google, "google-1"),
+        Some(CalendarSyncIssue::SyncFailed)
+    );
+    let live_titles = |runtime: &RuntimeHandle| {
+        let runtime = runtime.clone();
+        async move {
+            let rows = runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "SELECT title FROM events WHERE deleted_at IS NULL ORDER BY title"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(super::failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            rows.into_iter()
+                .map(|row| row["title"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        }
+    };
+    assert_eq!(live_titles(&runtime).await, ["Cached", "Fresh"]);
+
+    service
+        .sync_accounts(
+            &runtime,
+            accounts,
+            Some((range_from, range_to)),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(service.sync_issues().is_empty());
+    assert_eq!(live_titles(&runtime).await, ["Fresh", "Recovered"]);
+
+    // Discovery success clears only connection-level issues and preserves unresolved per-calendar
+    // failures for still-enabled calendars outside page 1 (25th calendar).
+    let mut discovered_page = (1..=25)
+        .map(|i| json!({"id": format!("cal-{i:02}"), "enabled": true}))
+        .collect::<Vec<_>>();
+    discovered_page.push(json!({"id": "cal-disabled", "enabled": false}));
+    service.set_discovery_issue(
+        CalendarProviderType::Google,
+        "google-1",
+        Some(CalendarSyncIssue::ReconnectRequired),
+    );
+    service.set_calendar_issue(
+        CalendarProviderType::Google,
+        "google-1",
+        "cal-25",
+        Some(CalendarSyncIssue::SyncFailed),
+    );
+    service.set_calendar_issue(
+        CalendarProviderType::Google,
+        "google-1",
+        "cal-disabled",
+        Some(CalendarSyncIssue::SyncFailed),
+    );
+    service.record_discovery_success(CalendarProviderType::Google, "google-1", &discovered_page);
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Google, "google-1"),
+        Some(CalendarSyncIssue::SyncFailed)
+    );
+    service.set_calendar_issue(CalendarProviderType::Google, "google-1", "cal-25", None);
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Google, "google-1"),
+        None
+    );
+
+    server.join().unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn calendar_reconcile_distinguishes_total_failure_from_partial_sync() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-1-ok', 'track-ok', 'Primary', 1, 'outlook', 'me@example.com', '#0078d4', 'outlook-1')",
+                "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-2-bad', 'track-bad', 'Shared', 1, 'outlook', 'me@example.com', '#ea4335', 'outlook-1')",
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let service = CalendarService::new(
+        format!("http://{}", listener.local_addr().unwrap()).into(),
+        Arc::new(FixtureAuth),
+    );
+    let server = thread::spawn(move || {
+        let replies = [
+            (
+                "/nango/connections",
+                "200 OK",
+                json!({"connections":[{"integration_id":"outlook","connection_id":"outlook-1"}]}),
+            ),
+            (
+                "/calendar/outlook/list-calendars",
+                "424 Failed Dependency",
+                json!({"error":{"code":"outlook_mailbox_unavailable","message":"mailbox inactive"}}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                "424 Failed Dependency",
+                json!({"error":{"code":"outlook_mailbox_unavailable","message":"mailbox inactive"}}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                "424 Failed Dependency",
+                json!({"error":{"code":"outlook_mailbox_unavailable","message":"mailbox inactive"}}),
+            ),
+            (
+                "/nango/connections",
+                "200 OK",
+                json!({"connections":[{"integration_id":"outlook","connection_id":"outlook-1"}]}),
+            ),
+            (
+                "/calendar/outlook/list-calendars",
+                "200 OK",
+                json!({"value":[
+                    {"id":"track-ok","name":"Primary"},
+                    {"id":"track-bad","name":"Shared"}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                "200 OK",
+                json!({"value":[]}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                "500 Internal Server Error",
+                json!({"error":"shared calendar failed"}),
+            ),
+        ];
+        for (expected_path, status, response) in replies {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            assert!(
+                first.contains(expected_path),
+                "expected {expected_path}, got {first}"
+            );
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((_, value)) = line
+                    .to_ascii_lowercase()
+                    .strip_prefix("content-length")
+                    .and_then(|line| line.split_once(':'))
+                {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body = response.to_string();
+            write!(
+                socket,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let callback = || desktop_runtime::deeplink::IntegrationCallback {
+        integration_id: "outlook".into(),
+        status: "success".into(),
+        return_to: Some("calendar".into()),
+        disconnected_connection_id: None,
+    };
+    let error = service
+        .reconcile(&runtime, callback(), CancellationToken::new())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        CalendarSyncIssue::OutlookMailboxUnavailable.message()
+    );
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Outlook, "outlook-1"),
+        Some(CalendarSyncIssue::OutlookMailboxUnavailable)
+    );
+
+    service
+        .reconcile(&runtime, callback(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Outlook, "outlook-1"),
+        Some(CalendarSyncIssue::SyncFailed)
+    );
+
+    server.join().unwrap();
     runtime.shutdown().await.unwrap();
 }
 

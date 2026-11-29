@@ -7,7 +7,15 @@ use crate::{
     CancellationToken, Generation, Reply, RequestGate, Result, RuntimeHandle, ServiceError,
 };
 
-const SOURCE_LOCALES: &str = include_str!("../../../desktop/src/i18n/locales.ts");
+pub const SUPPORTED_LOCALES: &[&str] = &[
+    "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs", "ca", "cs", "cy", "da",
+    "de", "el", "en", "es", "et", "eu", "fa", "ff", "fi", "fo", "fr", "ga", "gl", "gu", "ha", "he",
+    "hi", "hr", "ht", "hu", "hy", "id", "ig", "is", "it", "ja", "jv", "ka", "kk", "km", "kn", "ko",
+    "ku", "ky", "la", "lb", "lg", "ln", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms",
+    "mt", "my", "ne", "nl", "nn", "no", "ny", "oc", "or", "pa", "pl", "ps", "pt", "ro", "ru", "sa",
+    "sd", "si", "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw", "ta", "te", "tg", "th", "tk",
+    "tl", "tr", "tt", "uk", "ur", "uz", "vi", "wo", "xh", "yi", "yo", "zh", "zu",
+];
 
 pub fn resolve_locale(request: &str) -> Arc<str> {
     let language = request.split('-').next().unwrap_or("").to_ascii_lowercase();
@@ -17,10 +25,9 @@ pub fn resolve_locale(request: &str) -> Arc<str> {
     {
         return "en".into();
     }
-    SOURCE_LOCALES
-        .lines()
-        .map(str::trim)
-        .filter_map(|line| line.strip_prefix('"')?.strip_suffix("\","))
+    SUPPORTED_LOCALES
+        .iter()
+        .copied()
         .find(|locale| *locale == language)
         .unwrap_or("en")
         .into()

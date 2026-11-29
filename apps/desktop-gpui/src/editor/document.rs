@@ -126,6 +126,10 @@ impl Measured for NodeRef {
         }
     }
 
+    fn is_image(&self) -> bool {
+        self.kind() == "image"
+    }
+
     fn units(&self) -> usize {
         if let Some(text) = &self.text {
             text.units()
@@ -462,6 +466,21 @@ impl Document {
         self.root.children.units()
     }
 
+    pub fn top_level_drop_index(&self, position: usize) -> usize {
+        let len = self.root.children.len();
+        if position >= self.units() {
+            len
+        } else if let Some((idx, inner, child)) = self.root.children.locate(position) {
+            if inner > child.units() / 2 {
+                idx + 1
+            } else {
+                idx
+            }
+        } else {
+            len
+        }
+    }
+
     pub fn resolve(&self, position: usize) -> EditResult<Resolved> {
         fn descend(
             node: &NodeRef,
@@ -514,6 +533,25 @@ impl Document {
         Some(start)
     }
 
+    pub fn position_at_id(&self, target: NodeId) -> Option<usize> {
+        fn find(node: &NodeRef, start: usize, target: NodeId) -> Option<usize> {
+            if node.id == target {
+                return Some(start);
+            }
+            let content_start = start + usize::from(node.kind() != "doc");
+            let mut found = None;
+            let mut offset = content_start;
+            node.children.visit(&mut |child| {
+                if found.is_none() {
+                    found = find(child, offset, target);
+                }
+                offset += child.units();
+            });
+            found
+        }
+        find(&self.root, 0, target)
+    }
+
     pub fn replace_node(&mut self, path: &[usize], replacement: NodeRef) {
         fn replace(node: &NodeRef, path: &[usize], replacement: NodeRef) -> NodeRef {
             let Some((&index, rest)) = path.split_first() else {
@@ -534,6 +572,62 @@ impl Document {
 
     pub fn first_caret(&self) -> usize {
         self.edge_caret(false)
+    }
+
+    /// Maps structural boundaries (`0`, `units()`, or non-textblock positions) to the nearest
+    /// valid editable caret so navigation/selection extension after Select All never errors.
+    pub fn normalize_caret(&self, position: usize, prefer_end: bool) -> usize {
+        if self.resolve(position).is_ok() {
+            return position;
+        }
+        if position == 0 {
+            self.first_caret()
+        } else if position >= self.units() || prefer_end {
+            self.edge_caret(true)
+        } else {
+            self.first_caret()
+        }
+    }
+
+    /// Shipping's `ensureImageTrailingParagraphs`: ensures every top-level `image` block is
+    /// followed by a `paragraph` so the user can always place a caret below an image.
+    pub fn ensure_image_trailing_paragraphs(&mut self) -> bool {
+        !self.ensure_image_trailing_paragraphs_offsets().is_empty()
+    }
+
+    /// Inserts trailing empty paragraphs after any top-level `image` not already followed by a
+    /// `paragraph`, returning the pre-repair document offsets where empty paragraphs were inserted.
+    pub fn ensure_image_trailing_paragraphs_offsets(&mut self) -> Vec<usize> {
+        if !self.root.children.has_image() {
+            return Vec::new();
+        }
+        let mut needs_after = Vec::new();
+        self.root.children.visit_images(0, &mut |index, _| {
+            if !self
+                .root
+                .children
+                .get(index + 1)
+                .is_some_and(|node| node.kind() == "paragraph")
+            {
+                needs_after.push(index);
+            }
+        });
+        if needs_after.is_empty() {
+            return Vec::new();
+        }
+        let offsets: Vec<usize> = needs_after
+            .iter()
+            .map(|&index| self.root.children.prefix(index + 1))
+            .collect();
+        let mut children = self.root.children.clone();
+        for &index in needs_after.iter().rev() {
+            children = children.splice(
+                index + 1..index + 1,
+                &Sequence::one(Node::fresh("paragraph", Sequence::default())),
+            );
+        }
+        self.root = self.root.with_children(children);
+        offsets
     }
 
     pub fn edge_caret(&self, end: bool) -> usize {
@@ -624,4 +718,126 @@ pub fn concat_inline(left: &Sequence<NodeRef>, right: &Sequence<NodeRef>) -> Seq
             .concat(&right.split(1).1);
     }
     left.concat(right)
+}
+
+pub const MIN_IMAGE_WIDTH: f64 = 15.0;
+pub const MAX_IMAGE_WIDTH: f64 = 100.0;
+pub const DEFAULT_IMAGE_WIDTH: f64 = 80.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ImageMetadata {
+    pub editor_width: Option<f64>,
+    pub title: Option<String>,
+    pub alt: Option<String>,
+    pub src: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Shipping's `parseImageMetadata` / `parseImageTitleMetadata`:
+/// parses `^char-editor-width=(\d{1,3})(?:\|(.*))?$` (dotall), clamping width to `15..=100`.
+pub fn parse_image_title_metadata(title: Option<&str>) -> (Option<f64>, Option<String>) {
+    let Some(title) = title.filter(|title| !title.is_empty()) else {
+        return (None, None);
+    };
+    const PREFIX: &str = "char-editor-width=";
+    if let Some(rest) = title.strip_prefix(PREFIX) {
+        let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if (1..=3).contains(&digits_len) {
+            let digits = &rest[..digits_len];
+            let remainder = &rest[digits_len..];
+            let caption = if remainder.is_empty() {
+                Some(None)
+            } else {
+                remainder
+                    .strip_prefix('|')
+                    .map(|after_pipe| (!after_pipe.is_empty()).then(|| after_pipe.to_owned()))
+            };
+            if let Some(caption) = caption
+                && let Ok(width) = digits.parse::<f64>()
+            {
+                return (
+                    Some(width.round().clamp(MIN_IMAGE_WIDTH, MAX_IMAGE_WIDTH)),
+                    caption,
+                );
+            }
+        }
+    }
+    (None, Some(title.to_owned()))
+}
+
+fn parse_positive_dimension(value: Option<&Value>) -> Option<u32> {
+    match value? {
+        Value::Number(num) => num
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0),
+        Value::String(raw) => raw.trim().parse::<u32>().ok().filter(|&n| n > 0),
+        _ => None,
+    }
+}
+
+pub fn parse_image_metadata(node: &NodeRef) -> ImageMetadata {
+    let (title_width, title) =
+        parse_image_title_metadata(node.attr("title").and_then(Value::as_str));
+    let explicit_width = node
+        .attr("editorWidth")
+        .and_then(|value| match value {
+            Value::Number(num) => num.as_f64(),
+            Value::String(raw) => raw.trim().parse::<f64>().ok(),
+            _ => None,
+        })
+        .filter(|width| width.is_finite())
+        .map(|width| width.round().clamp(MIN_IMAGE_WIDTH, MAX_IMAGE_WIDTH));
+    let alt = node
+        .attr("alt")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+    let src = node
+        .attr("src")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+    ImageMetadata {
+        editor_width: explicit_width.or(title_width),
+        title,
+        alt,
+        src,
+        width: parse_positive_dimension(node.attr("width")),
+        height: parse_positive_dimension(node.attr("height")),
+    }
+}
+
+pub fn image_width(node: &NodeRef) -> f64 {
+    parse_image_metadata(node)
+        .editor_width
+        .unwrap_or(DEFAULT_IMAGE_WIDTH)
+}
+
+pub fn image_accessible_label(node: &NodeRef) -> String {
+    let meta = parse_image_metadata(node);
+    if let Some(alt) = meta.alt {
+        return alt;
+    }
+    if let Some(title) = meta.title {
+        return title;
+    }
+    if let Some(name) = node
+        .attr("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        return name.to_owned();
+    }
+    if let Some(src) = meta.src
+        && let Some(file) = src
+            .split(['?', '#'])
+            .next()
+            .and_then(|path| path.rsplit('/').next())
+            .filter(|s| !s.trim().is_empty())
+    {
+        return file.to_owned();
+    }
+    "Image".to_owned()
 }

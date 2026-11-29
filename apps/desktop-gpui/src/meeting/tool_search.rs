@@ -4,12 +4,17 @@
 use std::collections::HashSet;
 
 use chrono::{Local, TimeZone};
-use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
+use desktop_runtime::{
+    CancellationToken, CreatedAtFilter, Result, RuntimeHandle, SearchFilters, SearchOptions,
+    SearchRequest, ServiceError,
+};
 use serde_json::{Value, json};
 
 use super::{config::CloudResolver, model::failure};
-use crate::chat::search::{SearchIndex, normalize, session_timestamp};
+use crate::chat::search::{normalize, session_timestamp};
 
+pub(crate) const DEFAULT_MEETINGS_LIMIT: u32 = 5;
+pub(crate) const MAX_MEETINGS_LIMIT: usize = 10;
 const DEFAULT_CONTENT_LIMIT: u32 = 5;
 const MAX_CONTENT_LIMIT: u32 = 10;
 const SNIPPET_RADIUS: usize = 180;
@@ -49,7 +54,7 @@ async fn folder_sessions(
         for row in rows(
             runtime,
             cancellation,
-            "SELECT id, title, created_at, event_json FROM sessions WHERE deleted_at IS NULL AND (folder_path = ?1 OR substr(folder_path, 1, length(?1) + 1) = ?1 || '/') ORDER BY created_at DESC",
+            "SELECT id, title, created_at, event_json, locked FROM sessions WHERE deleted_at IS NULL AND (folder_path = ?1 OR substr(folder_path, 1, length(?1) + 1) = ?1 || '/') ORDER BY created_at DESC",
             vec![json!(folder)],
         )
         .await?
@@ -114,21 +119,34 @@ impl Bounds {
             && self.gt.is_none_or(|gt| at > gt)
             && self.lt.is_none_or(|lt| at < lt)
     }
+
+    fn into_filter(self) -> CreatedAtFilter {
+        CreatedAtFilter {
+            gte: self.gte,
+            lte: self.lte,
+            gt: self.gt,
+            lt: self.lt,
+            eq: self.eq,
+        }
+    }
 }
 
 pub async fn search_meetings(
     runtime: &RuntimeHandle,
-    index: &SearchIndex,
     query: String,
     filters: Option<Value>,
     limit: usize,
     folders: &[String],
     cancellation: CancellationToken,
 ) -> Result<Value> {
+    let limit = limit.min(MAX_MEETINGS_LIMIT);
+    if limit == 0 {
+        return Ok(json!({"results": []}));
+    }
     let bounds = Bounds::parse(filters.as_ref());
-    let matches = |at: i64| bounds.as_ref().is_none_or(|bounds| bounds.matches(at));
     if !folders.is_empty() {
-        let sessions = folder_sessions(runtime, folders, &cancellation)
+        let matches = |at: i64| bounds.as_ref().is_none_or(|bounds| bounds.matches(at));
+        let mut sessions = folder_sessions(runtime, folders, &cancellation)
             .await?
             .into_iter()
             .map(|row| {
@@ -137,6 +155,10 @@ pub async fn search_meetings(
             })
             .filter(|(_, at)| matches(*at))
             .collect::<Vec<_>>();
+        sessions.sort_by(|(row_a, at_a), (row_b, at_b)| {
+            at_b.cmp(at_a)
+                .then_with(|| text(row_a, "id").cmp(&text(row_b, "id")))
+        });
         let mut results = if query.trim().is_empty() {
             sessions
                 .iter()
@@ -144,8 +166,37 @@ pub async fn search_meetings(
                 .map(|(row, at)| json!({"id": row["id"], "title": row["title"], "excerpt": "", "score": 0, "created_at": at}))
                 .collect::<Vec<_>>()
         } else {
-            let ids = sessions.iter().map(|(row, _)| text(row, "id")).collect();
-            let notes = load_notes(runtime, ids, &cancellation).await?;
+            let locked_ids = sessions
+                .iter()
+                .filter(|(row, _)| row["locked"].as_i64().unwrap_or(0) != 0)
+                .map(|(row, _)| text(row, "id"))
+                .collect::<HashSet<_>>();
+            let unlocked_ids = sessions
+                .iter()
+                .filter(|(row, _)| row["locked"].as_i64().unwrap_or(0) == 0)
+                .map(|(row, _)| text(row, "id"))
+                .collect();
+            let mut notes = load_notes(runtime, unlocked_ids, &cancellation).await?;
+            // Locked sessions stay title-searchable without loading or revealing note bodies.
+            for (row, _) in &sessions {
+                let id = text(row, "id");
+                if locked_ids.contains(&id) {
+                    let title = text(row, "title");
+                    notes.push(NoteFile {
+                        session_id: id,
+                        title: if title.trim().is_empty() {
+                            "Untitled".into()
+                        } else {
+                            title.trim().to_owned()
+                        },
+                        date: None,
+                        event_name: None,
+                        event_id: None,
+                        participants: Vec::new(),
+                        sections: Vec::new(),
+                    });
+                }
+            }
             let mut found = notes
                 .iter()
                 .filter_map(|note| search_note(note, query.trim()))
@@ -159,10 +210,19 @@ pub async fn search_meetings(
                         .iter()
                         .find(|(row, _)| row["id"] == found.session_id.as_str())
                         .map_or(0, |(_, at)| *at);
+                    let excerpt = if locked_ids.contains(&found.session_id) {
+                        String::new()
+                    } else {
+                        found
+                            .snippets
+                            .first()
+                            .map(|snippet| snippet.1.clone())
+                            .unwrap_or_default()
+                    };
                     json!({
                         "id": found.session_id,
                         "title": found.title,
-                        "excerpt": found.snippets.first().map(|snippet| snippet.1.clone()).unwrap_or_default(),
+                        "excerpt": excerpt,
                         "score": found.score,
                         "created_at": at,
                     })
@@ -174,25 +234,39 @@ pub async fn search_meetings(
                 .as_i64()
                 .cmp(&a["score"].as_i64())
                 .then(b["created_at"].as_i64().cmp(&a["created_at"].as_i64()))
+                .then_with(|| a["id"].as_str().cmp(&b["id"].as_str()))
         });
         results.truncate(limit);
         return Ok(json!({"results": results}));
     }
-    let hits = index
-        .search(runtime, normalize(&query), Some("session"), cancellation)?
-        .receive()
-        .await?;
+    let normalized = normalize(&query);
+    let hits = crate::chat::search::query(
+        runtime,
+        SearchRequest {
+            query: normalized,
+            collection: None,
+            filters: SearchFilters {
+                created_at: bounds.map(Bounds::into_filter),
+                doc_type: Some("session".into()),
+                facet: None,
+            },
+            limit,
+            options: SearchOptions::default(),
+        },
+        cancellation,
+    )
+    .await?
+    .hits;
     let results = hits
         .into_iter()
-        .filter(|hit| matches(hit.created_at))
         .take(limit)
         .map(|hit| {
             json!({
-                "id": hit.id,
-                "title": hit.title,
-                "excerpt": hit.content.chars().take(180).collect::<String>(),
+                "id": hit.document.id,
+                "title": hit.document.title,
+                "excerpt": hit.document.content.chars().take(180).collect::<String>(),
                 "score": hit.score,
-                "created_at": hit.created_at,
+                "created_at": hit.document.created_at,
             })
         })
         .collect::<Vec<_>>();
@@ -769,6 +843,250 @@ mod tests {
             .map(|row| text(row, "id"))
             .collect::<Vec<_>>();
         assert_eq!(ids, ["in"]);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn search_meetings_filters_by_session_type_and_created_at_in_tantivy() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("search.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let cancellation = CancellationToken::new();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title, created_at) VALUES \
+                         ('old', 'Launch retrospective', '2026-01-01T12:00:00.000Z'), \
+                         ('recent', 'Launch review', '2026-06-15T12:00:00.000Z')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO humans (id, name, memo) VALUES ('h1', 'Launch Bot', 'launch')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        let june_start = chrono::DateTime::parse_from_rfc3339("2026-06-01T00:00:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let filtered = search_meetings(
+            &runtime,
+            "launch".into(),
+            Some(json!({
+                "created_at": {
+                    "kind": "absolute",
+                    "gte": june_start
+                }
+            })),
+            5,
+            &[],
+            cancellation,
+        )
+        .await
+        .unwrap();
+        let results = filtered["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0]["id"], "recent");
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn search_meetings_date_only_returns_newest_above_100_and_caps_limit_and_locks() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("date-only.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                let mut tx = services.db.pool().begin().await.map_err(failure)?;
+                for i in 0..115 {
+                    let day = 1 + (i / 24);
+                    let hour = i % 24;
+                    let created_at = format!("2026-01-{day:02}T{hour:02}:00:00.000Z");
+                    sqlx::query("INSERT INTO sessions (id, title, created_at) VALUES (?, ?, ?)")
+                        .bind(format!("older-{i:03}"))
+                        .bind(format!("Older meeting {i}"))
+                        .bind(created_at)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(failure)?;
+                }
+                for (id, title, created_at, event_json, body) in [
+                    (
+                        "new-1",
+                        "Newest 1",
+                        "2026-06-01T10:00:00.000Z",
+                        "{}",
+                        "Normal notes 1",
+                    ),
+                    (
+                        "new-2",
+                        "Newest 2",
+                        "2026-06-02T10:00:00.000Z",
+                        "{}",
+                        "Normal notes 2",
+                    ),
+                    (
+                        "new-3",
+                        "Newest 3",
+                        "2026-06-03T10:00:00.000Z",
+                        "{}",
+                        "Normal notes 3",
+                    ),
+                    (
+                        "new-4",
+                        "Newest 4",
+                        "2026-06-04T10:00:00.000Z",
+                        "{}",
+                        "Normal notes 4",
+                    ),
+                    (
+                        "new-5",
+                        "Event Backed Newest",
+                        "2025-12-01T00:00:00.000Z",
+                        r#"{"started_at":"2026-06-05T10:00:00Z"}"#,
+                        "Confidential board figure",
+                    ),
+                ] {
+                    sqlx::query(
+                        "INSERT INTO sessions (id, title, created_at, event_json) VALUES (?, ?, ?, ?)",
+                    )
+                    .bind(id)
+                    .bind(title)
+                    .bind(created_at)
+                    .bind(event_json)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failure)?;
+                    sqlx::query(
+                        "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES (?, ?, 'note', 'markdown', ?)",
+                    )
+                    .bind(id)
+                    .bind(id)
+                    .bind(body)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(failure)?;
+                }
+                tx.commit().await.map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        let top_five = search_meetings(
+            &runtime,
+            String::new(),
+            None,
+            5,
+            &[],
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let top_ids: Vec<&str> = top_five["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(top_ids, vec!["new-5", "new-4", "new-3", "new-2", "new-1"]);
+
+        // Large tool limits are capped to MAX_MEETINGS_LIMIT (10) before calling Tantivy.
+        let capped = search_meetings(
+            &runtime,
+            String::new(),
+            None,
+            u32::MAX as usize,
+            &[],
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            capped["results"].as_array().unwrap().len(),
+            MAX_MEETINGS_LIMIT
+        );
+
+        // Zero limit returns empty without querying Tantivy.
+        let zero = search_meetings(
+            &runtime,
+            String::new(),
+            None,
+            0,
+            &[],
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(zero["results"].as_array().unwrap().is_empty());
+
+        // Locking new-5 without syncing hides its body excerpt and body-only matches immediately.
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET locked = 1 WHERE id = 'new-5'".into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let locked_date = search_meetings(
+            &runtime,
+            String::new(),
+            None,
+            1,
+            &[],
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(locked_date["results"][0]["id"], "new-5");
+        assert_eq!(locked_date["results"][0]["excerpt"], "");
+        let locked_body = search_meetings(
+            &runtime,
+            "Confidential".into(),
+            None,
+            5,
+            &[],
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert!(locked_body["results"].as_array().unwrap().is_empty());
+
         runtime.shutdown().await.unwrap();
     }
 }

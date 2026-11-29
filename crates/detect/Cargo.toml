@@ -18,15 +18,24 @@ thiserror = { workspace = true }
 url = { workspace = true }
 
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+tokio-util = { workspace = true }
 tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 
 serde = { workspace = true, features = ["derive"] }
 specta = { workspace = true, features = ["derive"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "sqlite-unbundled"] }
 sys-locale = { workspace = true }
 
+anlg-audio = { workspace = true }
+anlg-db-app = { workspace = true }
 anlg-language = { workspace = true }
 
 image = { workspace = true, features = ["jpeg"], optional = true }
+
+[dev-dependencies]
+anlg-db-core = { workspace = true }
+tempfile = { workspace = true }
 
 [target."cfg(target_os = \"macos\")".dependencies]
 anlg-bundle = { workspace = true }

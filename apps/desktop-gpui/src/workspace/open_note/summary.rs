@@ -462,6 +462,7 @@ impl SummaryJobs {
         session: SessionId,
         target: Option<DocumentId>,
         template: Option<Option<String>>,
+        is_auto: bool,
         cx: &mut Context<Self>,
     ) {
         if self.jobs.get(&session).is_some_and(SummaryJob::running) {
@@ -495,7 +496,27 @@ impl SummaryJobs {
             check_eligible(&runtime, id.clone()).await?;
             let (base, context) =
                 context::load_summary(&runtime, id.clone(), target, template).await?;
-            ai.summarize(base, context, cancellation, observer).await?;
+            let used_template = context.user.template.is_some();
+            let prefs = crate::meeting::config::preferences(&runtime).await.ok();
+            let provider = prefs
+                .as_ref()
+                .map(|p| p.text("current_llm_provider"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "unknown".to_owned());
+            let model = prefs
+                .as_ref()
+                .map(|p| p.text("current_llm_model"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "unknown".to_owned());
+            let result = ai.summarize(base, context, cancellation, observer).await;
+            crate::meeting::ai::record_enhancement_result(
+                is_auto,
+                &provider,
+                &model,
+                used_template,
+                &result,
+            );
+            result?;
             let title = match runtime.read(CancellationToken::new(), move |services| async move {
                 services
                     .executor
@@ -565,7 +586,7 @@ impl SummaryJobs {
             let decision = auto_summary(&runtime, session.clone(), if_empty, pro).await;
             let _ = this.update(cx, |this, cx| match decision {
                 Ok(AutoSummary::Generate) => {
-                    this.generate(runtime, session.clone(), None, None, cx);
+                    this.generate(runtime, session.clone(), None, None, true, cx);
                     cx.emit(SummaryEvent::AutoStarted(session));
                 }
                 Ok(AutoSummary::TooShort(reason)) => crate::application::toasts::show(
@@ -648,7 +669,7 @@ impl NoteView {
         }
         let runtime = self.runtime.clone();
         SummaryJobs::global(cx).update(cx, |jobs, cx| {
-            jobs.generate(runtime, session, target, template, cx);
+            jobs.generate(runtime, session, target, template, false, cx);
         });
     }
 

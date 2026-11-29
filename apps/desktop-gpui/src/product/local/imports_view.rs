@@ -313,7 +313,7 @@ impl ImportsView {
             return;
         }
         let picker = crate::platform::os::dialog(|| {
-            rfd::AsyncFileDialog::new()
+            crate::platform::os::file_dialog()
                 .set_title(format!("Choose {} export files", provider.name))
                 .add_filter("Meeting exports", imports::EXTENSIONS)
                 .pick_files()
@@ -1148,6 +1148,7 @@ mod tests {
                     user: Some(User {
                         id: "user".into(),
                         email: None,
+                        created_at: None,
                     }),
                     ..Default::default()
                 },
