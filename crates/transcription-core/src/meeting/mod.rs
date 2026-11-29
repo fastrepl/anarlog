@@ -89,6 +89,7 @@ struct Reservation {
     request_id: String,
     session_id: String,
     capture_id: String,
+    account_id: Option<String>,
 }
 
 struct Ended {
@@ -266,9 +267,11 @@ impl MeetingRuntime {
 
     /// The signed-in account changed (`None`: signed out). Any change drops a pending extension
     /// reservation, so a start asked for under one account never records under another. Signing
-    /// in from signed out keeps the active capture, so a local-library recording continues.
-    /// Signing out or switching accounts ends it before returning, with `AccountChanged`.
-    /// Returns that capture so the caller stops its recorder.
+    /// in from signed out keeps an already-started local-library recording, while ending any
+    /// unconfirmed start (still preparing before audio opens) and any unlinked extension capture
+    /// bound to the signed-out state. Signing out or switching accounts ends the active capture
+    /// before returning, with `AccountChanged`. Returns that capture so the caller stops its
+    /// recorder.
     pub fn set_account(&self, account_id: Option<String>) -> Option<CaptureIdentity> {
         let ended = {
             let mut state = self.state();
@@ -277,9 +280,16 @@ impl MeetingRuntime {
                 return None;
             }
             state.extension_reservation = None;
-            // Signing in from signed out keeps a local-library recording.
-            previous.as_ref()?;
-            let capture = state.active.as_ref()?.capture.identity.clone();
+            let active = state.active.as_ref()?;
+            // Signing in from signed out keeps an already-started local-library recording,
+            // while ending unconfirmed preparations and unlinked extension captures.
+            if previous.is_none()
+                && active.capture.scope.is_some()
+                && (active.capture.owner == LifecycleOwner::App || active.capture.linked)
+            {
+                return None;
+            }
+            let capture = active.capture.identity.clone();
             state.end(&capture);
             self.queue(MeetingLifecycleEvent::Ended {
                 capture: capture.clone(),
@@ -308,6 +318,39 @@ impl MeetingRuntime {
             request_id: request_id.to_string(),
             session_id: session_id.to_string(),
             capture_id: capture_id.clone(),
+            account_id: None,
+        });
+        Ok(capture_id)
+    }
+
+    /// Like [`Self::reserve_extension_start`], but checks under the same state lock that
+    /// `account_id` matches the runtime's current account (treating a missing or empty account as
+    /// `local_account`) and binds the reservation to that account.
+    pub fn reserve_extension_start_for_account(
+        &self,
+        request_id: &str,
+        session_id: &str,
+        account_id: &str,
+        local_account: &str,
+    ) -> Result<String, MeetingError> {
+        let mut state = self.state();
+        let current_account = state
+            .account_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .unwrap_or(local_account);
+        if current_account != account_id {
+            return Err(MeetingError::AccountMismatch);
+        }
+        if state.active.is_some() || state.extension_reservation.is_some() {
+            return Err(MeetingError::CaptureActive);
+        }
+        let capture_id = uuid::Uuid::new_v4().to_string();
+        state.extension_reservation = Some(Reservation {
+            request_id: request_id.to_string(),
+            session_id: session_id.to_string(),
+            capture_id: capture_id.clone(),
+            account_id: Some(account_id.to_string()),
         });
         Ok(capture_id)
     }
@@ -345,14 +388,17 @@ impl MeetingRuntime {
             return self.begin(account_id, session_id, LifecycleOwner::App);
         };
         let mut state = self.state();
-        let reserved = state
-            .extension_reservation
-            .as_ref()
-            .is_some_and(|reservation| {
-                reservation.request_id == request_id && reservation.session_id == session_id
-            });
-        if !reserved {
+        let Some(reservation) = state.extension_reservation.as_ref().filter(|reservation| {
+            reservation.request_id == request_id && reservation.session_id == session_id
+        }) else {
             return Err(MeetingError::StaleExtensionStart);
+        };
+        if reservation
+            .account_id
+            .as_deref()
+            .is_some_and(|reserved| reserved != account_id)
+        {
+            return Err(MeetingError::AccountMismatch);
         }
         if state.active.is_some() {
             return Err(MeetingError::CaptureActive);
@@ -368,6 +414,65 @@ impl MeetingRuntime {
             LifecycleOwner::Extension,
             Some(reservation.request_id),
         ))
+    }
+
+    /// Like [`Self::begin_recording`], but verifies under the same state lock that `account_id`
+    /// matches the runtime's current account (treating a missing or empty account as
+    /// `local_account`). Refuses a start whose account changed concurrently with
+    /// [`MeetingError::AccountMismatch`].
+    pub fn begin_recording_for_account(
+        &self,
+        account_id: &str,
+        local_account: &str,
+        session_id: &str,
+        extension_start: Option<&str>,
+    ) -> Result<CaptureIdentity, MeetingError> {
+        let mut state = self.state();
+        let current_account = state
+            .account_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .unwrap_or(local_account);
+        if current_account != account_id {
+            return Err(MeetingError::AccountMismatch);
+        }
+        if let Some(request_id) = extension_start {
+            let Some(reservation) = state.extension_reservation.as_ref().filter(|reservation| {
+                reservation.request_id == request_id && reservation.session_id == session_id
+            }) else {
+                return Err(MeetingError::StaleExtensionStart);
+            };
+            if reservation
+                .account_id
+                .as_deref()
+                .is_some_and(|reserved| reserved != account_id)
+            {
+                return Err(MeetingError::AccountMismatch);
+            }
+            if state.active.is_some() {
+                return Err(MeetingError::CaptureActive);
+            }
+            let reservation = state.extension_reservation.take().expect("checked above");
+            let identity = CaptureIdentity {
+                account_id: account_id.to_string(),
+                session_id: session_id.to_string(),
+                capture_id: reservation.capture_id,
+            };
+            return Ok(state.start(
+                identity,
+                LifecycleOwner::Extension,
+                Some(reservation.request_id),
+            ));
+        }
+        if state.active.is_some() {
+            return Err(MeetingError::CaptureActive);
+        }
+        let identity = CaptureIdentity {
+            account_id: account_id.to_string(),
+            session_id: session_id.to_string(),
+            capture_id: uuid::Uuid::new_v4().to_string(),
+        };
+        Ok(state.start(identity, LifecycleOwner::App, None))
     }
 
     /// A capture with exactly this owner. Never takes an extension reservation.

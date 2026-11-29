@@ -147,14 +147,16 @@ pub fn endpoint_dir() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(ENDPOINT_DIR_NAME))
 }
 
-/// Writes the host manifest into each installed browser's folder under `base`; browsers that are
-/// not installed get nothing. Returns the manifests written.
-pub fn register_host(
+/// Writes the host manifest into each installed browser's folder under `base`, recording every
+/// written manifest path in `written` as soon as it is written so callers can roll back partial
+/// registrations without removing pre-existing manifests from other folders.
+pub fn register_host_tracking(
     base: &Path,
     host_name: &str,
     host_path: &Path,
     extension_id: &str,
-) -> std::io::Result<Vec<PathBuf>> {
+    written: &mut Vec<PathBuf>,
+) -> std::io::Result<()> {
     let manifest = serde_json::json!({
         "name": host_name,
         "description": "Anarlog Google Meet bridge",
@@ -162,7 +164,7 @@ pub fn register_host(
         "type": "stdio",
         "allowed_origins": [allowed_origin(extension_id)],
     });
-    let mut written = Vec::new();
+    let payload = serde_json::to_vec_pretty(&manifest)?;
     for folder in BROWSER_FOLDERS {
         let browser = base.join(folder);
         if !browser.is_dir() {
@@ -171,9 +173,22 @@ pub fn register_host(
         let hosts = browser.join("NativeMessagingHosts");
         std::fs::create_dir_all(&hosts)?;
         let path = hosts.join(format!("{host_name}.json"));
-        std::fs::write(&path, serde_json::to_vec_pretty(&manifest)?)?;
+        std::fs::write(&path, &payload)?;
         written.push(path);
     }
+    Ok(())
+}
+
+/// Writes the host manifest into each installed browser's folder under `base`; browsers that are
+/// not installed get nothing. Returns the manifests written.
+pub fn register_host(
+    base: &Path,
+    host_name: &str,
+    host_path: &Path,
+    extension_id: &str,
+) -> std::io::Result<Vec<PathBuf>> {
+    let mut written = Vec::new();
+    register_host_tracking(base, host_name, host_path, extension_id, &mut written)?;
     Ok(written)
 }
 

@@ -35,7 +35,7 @@ use crate::{
     workspace::{WorkspaceView, navigation::Route},
 };
 use composer::{Composer, ComposerEvent, ContextRef};
-use search::{MentionKind, SearchIndex};
+use search::MentionKind;
 use state::{ChatEvent, ChatMode, SentHistory};
 use store::{ChatGroup, ChatMessage, Display, ToolPart};
 pub use view::{overlay, reserved_width, right_panel};
@@ -182,8 +182,7 @@ impl ChatView {
         workspace: WeakEntity<WorkspaceView>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let index = SearchIndex::default();
-        let composer = cx.new(|cx| Composer::new(runtime.clone(), index, cx));
+        let composer = cx.new(|cx| Composer::new(runtime.clone(), cx));
         let subscription = cx.subscribe(&composer, |this, _, event, cx| match event {
             ComposerEvent::Submit => this.submit_draft(cx),
             ComposerEvent::Changed => {

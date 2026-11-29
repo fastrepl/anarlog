@@ -33,7 +33,8 @@ pub use cues::{MeetCueReader, MeetObservation, MeetParticipant, MeetSpeaker};
 pub use host::{
     BROWSER_FOLDERS, DEV_EXTENSION_ID_ENV, NATIVE_HOST_BINARY_NAME, PACKAGED_CONFIG,
     PACKAGED_CONFIG_VERSION, allowed_origin, browsers_base, endpoint_dir, host_name,
-    is_extension_id, packaged_extension_id, register_host, resolve_extension_id, unregister_host,
+    is_extension_id, packaged_extension_id, register_host, register_host_tracking,
+    resolve_extension_id, unregister_host,
 };
 pub use outcome::{CameraOutcome, ChatOutcome, NoticeKind};
 pub use port::{

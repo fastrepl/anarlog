@@ -119,18 +119,14 @@ pub fn executor(
     approvals: Approvals,
     web: Option<WebAccess>,
 ) -> ToolExecutor {
-    // Meeting search uses the chat's full-text index, kept warm across tool calls.
-    let index = crate::chat::search::SearchIndex::default();
     Arc::new(move |tool, context, cancellation| {
         let runtime = runtime.clone();
         let approvals = approvals.clone();
-        let index = index.clone();
         let web = web.clone();
         Box::pin(async move {
             let services = Services {
                 runtime: &runtime,
                 approvals: &approvals,
-                index: &index,
                 web: web.as_ref(),
             };
             execute(services, tool, context, cancellation).await
@@ -141,7 +137,6 @@ pub fn executor(
 struct Services<'a> {
     runtime: &'a RuntimeHandle,
     approvals: &'a Approvals,
-    index: &'a crate::chat::search::SearchIndex,
     web: Option<&'a WebAccess>,
 }
 
@@ -157,7 +152,6 @@ async fn execute(
     let Services {
         runtime,
         approvals,
-        index,
         web,
     } = services;
     if cancellation.is_cancelled() {
@@ -327,10 +321,11 @@ async fn execute(
         } => {
             super::tool_search::search_meetings(
                 runtime,
-                index,
                 query.unwrap_or_default(),
                 filters,
-                limit.unwrap_or(5) as usize,
+                limit
+                    .unwrap_or(super::tool_search::DEFAULT_MEETINGS_LIMIT)
+                    .min(super::tool_search::MAX_MEETINGS_LIMIT as u32) as usize,
                 &context.folders,
                 cancellation,
             )

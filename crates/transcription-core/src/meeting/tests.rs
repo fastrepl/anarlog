@@ -883,3 +883,145 @@ async fn a_reopened_helper_reports_on_the_captures_timeline_not_its_own() {
         observations[1].at
     );
 }
+
+#[test]
+fn begin_recording_for_account_checks_active_account_under_lock() {
+    let (_dir, runtime) = runtime();
+
+    // Signed out maps to the local account and refuses stale signed-in snapshots.
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-1", "local", "s1", None),
+        Err(MeetingError::AccountMismatch)
+    );
+    assert!(runtime.active().is_none());
+
+    let local = runtime
+        .begin_recording_for_account("local", "local", "s1", None)
+        .unwrap();
+    assert_eq!(local.account_id, "local");
+    runtime.finish(&local, CaptureEndReason::UserStopped);
+
+    // Signed-in account must match the active account; switching or signing out rejects stale starts.
+    runtime.set_account(Some("acct-1".into()));
+    assert_eq!(
+        runtime.begin_recording_for_account("local", "local", "s2", None),
+        Err(MeetingError::AccountMismatch)
+    );
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-2", "local", "s2", None),
+        Err(MeetingError::AccountMismatch)
+    );
+    let active = runtime
+        .begin_recording_for_account("acct-1", "local", "s2", None)
+        .unwrap();
+    assert_eq!(active.account_id, "acct-1");
+    runtime.finish(&active, CaptureEndReason::UserStopped);
+
+    runtime.set_account(None);
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-1", "local", "s3", None),
+        Err(MeetingError::AccountMismatch)
+    );
+    assert!(runtime.active().is_none());
+}
+
+#[test]
+fn reserve_extension_start_for_account_binds_reservation_to_active_account() {
+    let (_dir, runtime) = runtime();
+
+    runtime.set_account(Some("acct-a".into()));
+    assert_eq!(
+        runtime.reserve_extension_start_for_account("req-1", "s1", "acct-b", "local"),
+        Err(MeetingError::AccountMismatch)
+    );
+
+    let capture_id = runtime
+        .reserve_extension_start_for_account("req-1", "s1", "acct-a", "local")
+        .unwrap();
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-b", "local", "s1", Some("req-1")),
+        Err(MeetingError::AccountMismatch)
+    );
+    let capture = runtime
+        .begin_recording_for_account("acct-a", "local", "s1", Some("req-1"))
+        .unwrap();
+    assert_eq!(capture.capture_id, capture_id);
+    assert_eq!(capture.account_id, "acct-a");
+    runtime.finish(&capture, CaptureEndReason::UserStopped);
+
+    // Switching accounts drops the reservation and rejects a stale account before reserving.
+    runtime
+        .reserve_extension_start_for_account("req-2", "s2", "acct-a", "local")
+        .unwrap();
+    runtime.set_account(Some("acct-b".into()));
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-a", "local", "s2", Some("req-2")),
+        Err(MeetingError::AccountMismatch)
+    );
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-b", "local", "s2", Some("req-2")),
+        Err(MeetingError::StaleExtensionStart)
+    );
+    assert!(runtime.active().is_none());
+}
+
+#[test]
+fn signing_in_ends_unconfirmed_local_and_extension_starts_before_audio_opens() {
+    let (_dir, runtime) = runtime();
+    let recorded = Arc::new(Recorded::default());
+    runtime.register_observer(recorded.clone());
+
+    // Signed-out extension start still preparing (not yet confirmed) must end on sign-in.
+    runtime
+        .reserve_extension_start_for_account("req-local", "s1", "local", "local")
+        .unwrap();
+    let pending_ext = runtime
+        .begin_recording_for_account("local", "local", "s1", Some("req-local"))
+        .unwrap();
+    assert_eq!(
+        runtime.set_account(Some("acct-1".into())),
+        Some(pending_ext.clone())
+    );
+    assert!(!runtime.is_current(&pending_ext));
+    assert!(runtime.active().is_none());
+    assert!(matches!(
+        recorded.0.lock().unwrap().last(),
+        Some((
+            MeetingLifecycleEvent::Ended {
+                capture,
+                reason: CaptureEndReason::AccountChanged,
+            },
+            false
+        )) if capture == &pending_ext
+    ));
+
+    // Signed-out unconfirmed app capture also ends on sign-in before audio opens.
+    runtime.set_account(None);
+    let pending_app = runtime
+        .begin_recording_for_account("local", "local", "s2", None)
+        .unwrap();
+    assert_eq!(
+        runtime.set_account(Some("acct-2".into())),
+        Some(pending_app.clone())
+    );
+    assert!(!runtime.is_current(&pending_app));
+    assert!(runtime.active().is_none());
+
+    // Signed-out extension capture confirmed but not yet linked also ends on sign-in.
+    runtime.set_account(None);
+    runtime
+        .reserve_extension_start_for_account("req-unlinked", "s3", "local", "local")
+        .unwrap();
+    let unlinked_ext = runtime
+        .begin_recording_for_account("local", "local", "s3", Some("req-unlinked"))
+        .unwrap();
+    runtime
+        .confirm(&unlinked_ext, meet_call(), native())
+        .unwrap();
+    assert_eq!(
+        runtime.set_account(Some("acct-3".into())),
+        Some(unlinked_ext.clone())
+    );
+    assert!(!runtime.is_current(&unlinked_ext));
+    assert!(runtime.active().is_none());
+}

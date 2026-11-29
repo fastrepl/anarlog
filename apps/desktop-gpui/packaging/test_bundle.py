@@ -384,5 +384,231 @@ shutil.copytree({str(payload_dir)!r}, dest)
                     )
 
 
+class MacOsMeetingHelperBundlingTests(unittest.TestCase):
+    TARGET = "aarch64-apple-darwin"
+    EXT_ID = "abcdefghijklmnopabcdefghijklmnop"
+
+    def _stage_helpers(
+        self,
+        root: Path,
+        *,
+        native_host: str = "so.anarlog.staging.browser_meeting",
+        include_capture: bool = True,
+        include_extension: bool = True,
+        include_camera: bool = True,
+    ):
+        tauri_dir = root / "src-tauri"
+        helpers_dir = root / "meeting-helpers"
+        tauri_dir.mkdir(parents=True, exist_ok=True)
+        helpers_dir.mkdir(parents=True, exist_ok=True)
+        if include_capture:
+            sidecar = tauri_dir / f"{bundle.MEETING_CAPTURE_BIN}-{self.TARGET}"
+            sidecar.parent.mkdir(parents=True, exist_ok=True)
+            sidecar.write_bytes(b"capture-bin")
+        if include_extension:
+            ext_dir = helpers_dir / bundle.MEETING_EXTENSION_RESOURCE
+            ext_dir.mkdir(parents=True, exist_ok=True)
+            (ext_dir / "native-host.json").write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "extensionId": self.EXT_ID,
+                        "nativeHost": native_host,
+                    }
+                )
+            )
+        if include_camera:
+            cam_bin = (
+                helpers_dir / bundle.CAMERA_HELPER_SRC / bundle.CAMERA_HELPER_EXECUTABLE
+            )
+            cam_bin.parent.mkdir(parents=True, exist_ok=True)
+            cam_bin.write_bytes(b"camera-bin")
+        return tauri_dir, helpers_dir
+
+    def test_clean_signed_macos_release_succeeds_without_meeting_helpers_opt_in(self):
+        config = make_config()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tauri_dir, helpers_dir = self._stage_helpers(
+                root,
+                include_capture=False,
+                include_extension=False,
+                include_camera=False,
+            )
+            plan = bundle.resolve_meeting_helpers(
+                config,
+                self.TARGET,
+                no_sign=False,
+                include_meeting_helpers=False,
+                tauri_dir=tauri_dir,
+                helpers_dir=helpers_dir,
+            )
+            self.assertEqual(plan["external_bin"], [])
+            self.assertEqual(plan["resources"], {})
+            self.assertEqual(plan["macos_files"], {})
+            self.assertEqual(plan["missing"], [])
+
+            contents = root / "Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            signed_default_args = SimpleNamespace(
+                channel="staging",
+                target=self.TARGET,
+                version="1.5.0",
+                no_sign=False,
+                meeting_helpers=False,
+            )
+            ok = bundle.Checks()
+            bundle.verify_macos_meeting_helpers(
+                config, signed_default_args, contents, ok
+            )
+            self.assertEqual(ok.failures, [])
+
+            # Even without --meeting-helpers, a broken extension directory still fails verification.
+            (contents / "Resources" / bundle.MEETING_EXTENSION_RESOURCE).mkdir(
+                parents=True
+            )
+            bad = bundle.Checks()
+            bundle.verify_macos_meeting_helpers(
+                config, signed_default_args, contents, bad
+            )
+            self.assertEqual(len(bad.failures), 1)
+
+    def test_macos_direct_distribution_resolves_all_helpers_and_fails_closed_when_signed(
+        self,
+    ):
+        config = make_config()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tauri_dir, helpers_dir = self._stage_helpers(root)
+            plan = bundle.resolve_meeting_helpers(
+                config,
+                self.TARGET,
+                no_sign=False,
+                include_meeting_helpers=True,
+                tauri_dir=tauri_dir,
+                helpers_dir=helpers_dir,
+            )
+            self.assertEqual(plan["external_bin"], [bundle.MEETING_CAPTURE_BIN])
+            self.assertEqual(
+                list(plan["resources"].values()), [bundle.MEETING_EXTENSION_RESOURCE]
+            )
+            self.assertIn(bundle.CAMERA_HELPER_DEST, plan["macos_files"])
+            self.assertEqual(plan["missing"], [])
+
+        # Missing camera or mismatched channel config must fail closed in release mode.
+        for label, kwargs in [
+            ("missing_camera", {"include_camera": False}),
+            ("missing_capture", {"include_capture": False}),
+            ("wrong_channel", {"native_host": "so.anarlog.browser_meeting"}),
+        ]:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                tauri_dir, helpers_dir = self._stage_helpers(Path(tmp), **kwargs)
+                with self.assertRaises(SystemExit):
+                    bundle.resolve_meeting_helpers(
+                        config,
+                        self.TARGET,
+                        no_sign=False,
+                        include_meeting_helpers=True,
+                        tauri_dir=tauri_dir,
+                        helpers_dir=helpers_dir,
+                    )
+
+    def test_macos_no_sign_tolerates_missing_dev_helpers_and_skips_app_store(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tauri_dir, helpers_dir = self._stage_helpers(
+                root,
+                include_capture=True,
+                include_extension=False,
+                include_camera=False,
+            )
+            plan = bundle.resolve_meeting_helpers(
+                make_config(),
+                self.TARGET,
+                no_sign=True,
+                include_meeting_helpers=True,
+                tauri_dir=tauri_dir,
+                helpers_dir=helpers_dir,
+            )
+            self.assertEqual(plan["external_bin"], [bundle.MEETING_CAPTURE_BIN])
+            self.assertEqual(plan["resources"], {})
+            self.assertEqual(plan["macos_files"], {})
+
+        # App Store builds skip all meeting helpers even when staged on disk.
+        with tempfile.TemporaryDirectory() as tmp:
+            tauri_dir, helpers_dir = self._stage_helpers(Path(tmp))
+            app_store_config = {
+                **make_config(),
+                "identifier": bundle.APP_STORE_IDENTIFIER,
+            }
+            plan = bundle.resolve_meeting_helpers(
+                app_store_config,
+                self.TARGET,
+                no_sign=False,
+                include_meeting_helpers=True,
+                tauri_dir=tauri_dir,
+                helpers_dir=helpers_dir,
+            )
+            self.assertEqual(plan["external_bin"], [])
+            self.assertEqual(plan["resources"], {})
+            self.assertEqual(plan["macos_files"], {})
+
+    def test_verify_macos_meeting_helpers_enforces_direct_vs_app_store_layout(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            contents = Path(tmp) / "Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            (contents / "MacOS/anarlog-meeting-capture").write_bytes(b"bin")
+            ext_cfg = contents / "Resources" / bundle.MEETING_EXTENSION_CONFIG
+            ext_cfg.parent.mkdir(parents=True)
+            ext_cfg.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "extensionId": self.EXT_ID,
+                        "nativeHost": "so.anarlog.staging.browser_meeting",
+                    }
+                )
+            )
+            cam_bin = (
+                contents / bundle.CAMERA_HELPER_DEST / bundle.CAMERA_HELPER_EXECUTABLE
+            )
+            cam_bin.parent.mkdir(parents=True)
+            cam_bin.write_bytes(b"cam")
+
+            signed_args = SimpleNamespace(
+                channel="staging",
+                target=self.TARGET,
+                version="1.5.0",
+                no_sign=False,
+                meeting_helpers=True,
+            )
+            ok = bundle.Checks()
+            bundle.verify_macos_meeting_helpers(
+                make_config(), signed_args, contents, ok
+            )
+            self.assertEqual(ok.failures, [])
+
+            # App Store verification fails if helpers leaked into the bundle.
+            app_store_checks = bundle.Checks()
+            bundle.verify_macos_meeting_helpers(
+                {**make_config(), "identifier": bundle.APP_STORE_IDENTIFIER},
+                signed_args,
+                contents,
+                app_store_checks,
+            )
+            self.assertEqual(len(app_store_checks.failures), 3)
+
+            # Removing camera helper fails signed direct-distribution verification.
+            cam_bin.unlink()
+            missing = bundle.Checks()
+            bundle.verify_macos_meeting_helpers(
+                make_config(), signed_args, contents, missing
+            )
+            self.assertTrue(
+                any("Anarlog Camera" in failure for failure in missing.failures),
+                missing.failures,
+            )
+
+
 if __name__ == "__main__":
     unittest.main()
