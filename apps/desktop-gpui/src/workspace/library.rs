@@ -50,6 +50,7 @@ pub struct LibraryView {
     /// selected-row ref.
     reveal_active: bool,
     now_hovered: bool,
+    _locale_subscription: gpui::Subscription,
 }
 
 #[derive(Clone)]
@@ -64,25 +65,33 @@ struct NoteMenu {
 }
 
 impl NoteMenu {
-    fn labels(&self) -> Vec<String> {
+    fn labels(&self, cx: &gpui::App) -> Vec<String> {
         if let Some((_, series)) = &self.event {
-            return super::timeline::event_menu_labels(!series.is_empty());
+            return super::timeline::event_menu_labels_for(
+                !series.is_empty(),
+                crate::i18n::current_locale(cx),
+            );
         }
         if self.bulk {
-            vec![format!("Delete Selected ({})", self.ids.len())]
+            let count = self.ids.len().to_string();
+            vec![crate::i18n::tf(
+                "Delete Selected ({sessionCount})",
+                &[("sessionCount", count.as_str())],
+                cx,
+            )]
         } else {
             vec![
-                "Open in New Window".into(),
+                crate::i18n::t("Open in New Window", cx).to_owned(),
                 if cfg!(target_os = "macos") {
-                    "Show in Finder"
+                    crate::i18n::t("Show in Finder", cx)
                 } else {
-                    "Show in folder"
+                    crate::i18n::t("Show in folder", cx)
                 }
-                .into(),
+                .to_owned(),
             ]
             .into_iter()
             .chain(self.lock.map(String::from))
-            .chain(["Delete Note".into()])
+            .chain([crate::i18n::t("Delete Note", cx).to_owned()])
             .collect()
         }
     }
@@ -195,6 +204,8 @@ impl LibraryView {
                 cx.notify();
             });
         });
+        let locale_subscription =
+            cx.observe_global::<crate::i18n::LocaleState>(|this, cx| this.rebuild(true, cx));
         Self {
             page: Arc::new(LibraryPage {
                 items: Arc::from([]),
@@ -220,6 +231,7 @@ impl LibraryView {
             centring: None,
             reveal_active: false,
             now_hovered: false,
+            _locale_subscription: locale_subscription,
         }
     }
 
@@ -293,12 +305,13 @@ impl LibraryView {
 
     fn rebuild(&mut self, remeasure: bool, cx: &mut Context<Self>) {
         let events = self.events.clone();
-        let timeline = timeline::build(
+        let timeline = timeline::build_for_locale(
             &self.page.items,
             &events,
             self.view,
             Utc::now(),
             self.timezone,
+            crate::i18n::current_locale(cx),
         );
         let keys = row_keys(&timeline, &self.page, &events);
         let old = &self.keys;
@@ -725,13 +738,15 @@ impl LibraryView {
         let lock_right = if live { 40. } else { 12. } + if spinner { 22. } else { 0. };
         let extra_rows = usize::from(!folder.is_empty()) + usize::from(!tags.is_empty());
         // Shipping's row is a `<button>` named by its visible text.
+        let untitled = crate::i18n::t("Untitled", cx);
+        let locked_note = crate::i18n::t("Locked note", cx);
         let label = [
             folder.as_str(),
-            if title.is_empty() { "Untitled" } else { &title },
+            if title.is_empty() { untitled } else { &title },
             &time,
             &tags,
             if lock_glyph.is_some() {
-                "Locked note"
+                locked_note
             } else {
                 ""
             },
@@ -807,7 +822,7 @@ impl LibraryView {
             // Shipping's timeline items drag into chat (as context) and into notes (as a mention).
             .when_some(session.clone(), |view, session| {
                 view.on_drag(
-                    crate::editor::drop::SessionDrag::new(session, &title),
+                    crate::editor::drop::SessionDrag::localized(session, &title, cx),
                     |drag, _, _, cx| cx.new(|_| drag.clone()),
                 )
             })
@@ -898,7 +913,7 @@ impl LibraryView {
                     .line_height(px(20.))
                     .truncate()
                     .child(if title.is_empty() {
-                        "Untitled".into()
+                        crate::i18n::t_shared("Untitled", cx)
                     } else {
                         gpui::SharedString::from(title)
                     }),
@@ -963,6 +978,7 @@ impl LibraryView {
             })
             .when(live, |view| {
                 let white = gpui::white();
+                let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
                     div()
                         .absolute()
@@ -974,7 +990,8 @@ impl LibraryView {
                         .child(
                             div()
                                 .id("sidebar-live-stop")
-                                .a11y_button("Stop listening")
+                                .a11y_button(stop_listening.text)
+                                .a11y_language(stop_listening.locale)
                                 .size_5()
                                 .flex()
                                 .items_center()
@@ -1082,6 +1099,7 @@ impl LibraryView {
                 .items_center()
                 .gap_2()
                 .when(open_calendar, |view| {
+                    let open_calendar = crate::i18n::t_resolved("Open calendar", cx);
                     view.child(
                         chip("open-calendar", colors)
                             .text_color(colors.muted_foreground)
@@ -1095,8 +1113,9 @@ impl LibraryView {
                                         style.text_color(colors.foreground)
                                     }),
                             )
-                            .child("Open calendar")
-                            .a11y_button("Open calendar")
+                            .child(open_calendar.text)
+                            .a11y_button(open_calendar.text)
+                            .a11y_language(open_calendar.locale)
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenNote::Calendar))),
                     )
                 })
@@ -1137,6 +1156,8 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let arrow = |path| chip_icon(path, 12.).text_color(colors.foreground);
+        let now = crate::i18n::t("Now", cx);
+        let go_back = crate::i18n::t_resolved("Go back to now", cx);
         chip(if up { "now-up" } else { "now-down" }, colors)
             .text_color(colors.foreground)
             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -1144,11 +1165,12 @@ impl LibraryView {
             .hover(|style| style.bg(colors.accent))
             .when(up, |view| view.child(arrow("workspace/ArrowUp02Icon.svg")))
             .child(chip_icon("workspace/Sun01Icon.svg", 13.).text_color(rgb(0xfac800)))
-            .child("Now")
+            .child(now)
             .when(!up, |view| {
                 view.child(arrow("workspace/ArrowDown02Icon.svg"))
             })
-            .a11y_button("Go back to now")
+            .a11y_button(go_back.text)
+            .a11y_language(go_back.locale)
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.scroll_row_to(row, 0.5);
                 cx.notify();
@@ -1349,7 +1371,7 @@ impl Render for LibraryView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if let Some(menu) = &this.menu {
-                    let count = menu.labels().len();
+                    let count = menu.labels(cx).len();
                     match event.keystroke.key.as_str() {
                         "escape" => this.menu = None,
                         "down" => this.menu_index = (this.menu_index + 1) % count,
@@ -1453,7 +1475,7 @@ impl Render for LibraryView {
                                     this.menu = None;
                                     cx.notify();
                                 }))
-                                .children(menu.labels().into_iter().enumerate().map(
+                                .children(menu.labels(cx).into_iter().enumerate().map(
                                     |(index, label)| {
                                         div()
                                             .id(index)

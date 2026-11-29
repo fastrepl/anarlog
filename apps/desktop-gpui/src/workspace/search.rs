@@ -94,7 +94,18 @@ fn page_route(page: Page) -> Route {
 }
 
 /// The dialog's rows for `query`. `notes` are newest first; `recent` is newest first.
+#[cfg(test)]
 pub fn rows(notes: &[Note], recent: &[SessionId], query: &str) -> Vec<Row> {
+    rows_for_locale(notes, recent, query, crate::i18n::SOURCE_LOCALE)
+}
+
+pub fn rows_for_locale(
+    notes: &[Note],
+    recent: &[SessionId],
+    query: &str,
+    locale: &str,
+) -> Vec<Row> {
+    let locale = crate::i18n::resolve_display_locale(locale);
     let trimmed = query.trim().to_lowercase();
     let empty = trimmed.is_empty();
     let pages = PAGES
@@ -108,13 +119,26 @@ pub fn rows(notes: &[Note], recent: &[SessionId], query: &str) -> Vec<Row> {
                 [Some(page.label), Some(page.group), hint(*page)]
                     .into_iter()
                     .flatten()
-                    .any(|text| text.to_lowercase().contains(&trimmed))
+                    .any(|text| {
+                        text.to_lowercase().contains(&trimmed)
+                            || crate::i18n::t_static(locale, text)
+                                .to_lowercase()
+                                .contains(&trimmed)
+                    })
             }
         })
         .collect::<Vec<_>>();
     // Shipping matches note titles against the untrimmed query.
     let lower = query.to_lowercase();
-    let matches = |note: &&Note| empty || note.title.to_lowercase().contains(&lower);
+    let untitled = crate::i18n::t_static(locale, "Untitled").to_lowercase();
+    let matches = |note: &&Note| {
+        empty
+            || if note.title.is_empty() {
+                untitled.contains(&lower) || "untitled".contains(&lower)
+            } else {
+                note.title.to_lowercase().contains(&lower)
+            }
+    };
     let recent = recent
         .iter()
         .take(MAX_RECENT_DISPLAY)
@@ -346,5 +370,27 @@ mod tests {
         assert_eq!(step(&rows, Some(4), Move::Last), Some(14));
         assert_eq!(step(&rows, Some(14), Move::Next), Some(14));
         assert_eq!(step(&rows, Some(14), Move::First), Some(1));
+    }
+
+    #[test]
+    fn rows_for_locale_matches_translated_page_labels() {
+        assert_eq!(
+            outline(&rows_for_locale(&[], &[], "회의", "ko")),
+            ["Go to", "page:meetings"]
+        );
+        assert_eq!(
+            outline(&rows_for_locale(&[], &[], "알림", "ko")),
+            ["Go to", "page:notifications"]
+        );
+        assert!(
+            outline(&rows_for_locale(&[], &[], "설정", "ko"))
+                .iter()
+                .any(|entry| entry == "page:settings")
+        );
+        assert!(
+            outline(&rows_for_locale(&[], &[], "Ajustes", "es"))
+                .iter()
+                .any(|entry| entry == "page:settings")
+        );
     }
 }

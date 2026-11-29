@@ -128,12 +128,48 @@ struct AutoEditor {
 
 impl TemplatesView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new("Search templates...", cx).inline());
+        let search =
+            cx.new(|cx| TextInput::new(crate::i18n::t("Search templates...", cx), cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
                 cx.notify();
             }
+        });
+        let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            let search_placeholder = crate::i18n::t("Search templates...", cx);
+            this.search.update(cx, |input, cx| {
+                input.set_placeholder(search_placeholder);
+                cx.notify();
+            });
+            if let Some(form) = &this.form {
+                let title_placeholder = crate::i18n::t("Enter template title", cx);
+                let desc_placeholder = crate::i18n::t("Describe the template purpose...", cx);
+                let section_title = crate::i18n::t("Untitled", cx);
+                let section_desc = crate::i18n::t(
+                    "Template content with Jinja2: {{ variable }}, {% if condition %}",
+                    cx,
+                );
+                form.title.update(cx, |input, cx| {
+                    input.set_placeholder(title_placeholder);
+                    cx.notify();
+                });
+                form.description.update(cx, |input, cx| {
+                    input.set_placeholder(desc_placeholder);
+                    cx.notify();
+                });
+                for section in &form.sections {
+                    section.title.update(cx, |input, cx| {
+                        input.set_placeholder(section_title);
+                        cx.notify();
+                    });
+                    section.description.update(cx, |input, cx| {
+                        input.set_placeholder(section_desc);
+                        cx.notify();
+                    });
+                }
+            }
+            cx.notify();
         });
         let shared_library = cx.new(|cx| {
             SharedLibrary::new(runtime.clone(), ResourceKind::Template, search.clone(), cx)
@@ -159,7 +195,7 @@ impl TemplatesView {
             dragged_section: None,
             cancel: CancellationToken::new(),
             focus: cx.focus_handle(),
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, locale_subscription],
         }
     }
 
@@ -207,7 +243,7 @@ impl TemplatesView {
                     .template(&id)
                     .map(|template| template.title.trim().to_owned())
                     .filter(|title| !title.is_empty())
-                    .unwrap_or_else(|| "Untitled template".into());
+                    .unwrap_or_else(|| crate::i18n::t("Untitled template", cx).into());
                 (id.clone(), title.into())
             }
             Selection::Auto => ("auto".into(), "Auto".into()),
@@ -261,9 +297,14 @@ impl TemplatesView {
                 input
             })
         };
-        let title = input("Enter template title", &template.title, false, cx);
+        let title = input(
+            crate::i18n::t("Enter template title", cx),
+            &template.title,
+            false,
+            cx,
+        );
         let description = input(
-            "Describe the template purpose...",
+            crate::i18n::t("Describe the template purpose...", cx),
             &template.description,
             true,
             cx,
@@ -315,13 +356,16 @@ impl TemplatesView {
     fn section_inputs(&self, section: &Section, cx: &mut Context<Self>) -> SectionInputs {
         SectionInputs {
             title: cx.new(|cx| {
-                let mut input = TextInput::new("Untitled", cx).inline();
+                let mut input = TextInput::new(crate::i18n::t("Untitled", cx), cx).inline();
                 input.set_text(section.title.to_string(), cx);
                 input
             }),
             description: cx.new(|cx| {
                 let mut input = TextInput::new(
-                    "Template content with Jinja2: {{ variable }}, {% if condition %}",
+                    crate::i18n::t(
+                        "Template content with Jinja2: {{ variable }}, {% if condition %}",
+                        cx,
+                    ),
                     cx,
                 )
                 .inline()
@@ -441,8 +485,8 @@ impl TemplatesView {
         self.notice = Some((
             id,
             list::WarningToast {
-                message: PRO_REQUIRED,
-                action: "Upgrade",
+                message: crate::i18n::t(PRO_REQUIRED, cx),
+                action: crate::i18n::t("Upgrade", cx),
                 remaining_ms: TOTAL,
                 total_ms: TOTAL,
                 paused: false,
@@ -614,7 +658,11 @@ impl TemplatesView {
             self.notify_pro(cx);
             return;
         }
-        match templates::stored_format(&source, Self::default_format()) {
+        match templates::stored_format_for_locale(
+            &source,
+            Self::default_format(),
+            crate::i18n::current_locale(cx),
+        ) {
             Ok(stored) => {
                 let reply = templates::save_auto_format(&self.runtime, stored.clone());
                 self.run(
@@ -846,6 +894,7 @@ impl TemplatesView {
                     this.search
                         .update(cx, |input, cx| input.set_text(String::new(), cx));
                 }),
+                cx,
             ))
             .child(
                 div()
@@ -861,7 +910,7 @@ impl TemplatesView {
                                     if searching {
                                         "No templates found"
                                     } else {
-                                        "No templates yet"
+                                        crate::i18n::t("No templates yet", cx)
                                     },
                                     colors,
                                 )
@@ -909,7 +958,9 @@ impl TemplatesView {
                     "template-auto".into(),
                     icon("SparkleIcon", 16., rgb(0x8b5cf6).into()).into_any_element(),
                     "Auto".into(),
-                    self.library.auto_customized.then_some("Customized"),
+                    self.library
+                        .auto_customized
+                        .then(|| crate::i18n::t("Customized", cx)),
                 ),
                 Selection::Mine(id) => {
                     let Some(template) = self.template(id) else {
@@ -918,7 +969,7 @@ impl TemplatesView {
                     (
                         format!("template-{id}").into(),
                         template.icon.render(16.),
-                        template.display_title().to_owned().into(),
+                        template.localized_display_title(cx).to_owned().into(),
                         None,
                     )
                 }
@@ -975,13 +1026,19 @@ impl TemplatesView {
 
     fn sort_menu(&self, window: &Window, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let option = |label: &'static str, sort: Sort, cx: &mut Context<Self>| {
-            menu_item(label, label, false, false, window, colors).on_click(cx.listener(
-                move |this, _, _, cx| {
-                    this.sort = sort;
-                    this.menu = None;
-                    cx.notify();
-                },
-            ))
+            menu_item(
+                label,
+                crate::i18n::t(label, cx),
+                false,
+                false,
+                window,
+                colors,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.sort = sort;
+                this.menu = None;
+                cx.notify();
+            }))
         };
         dropdown(
             Anchor::TopRight,
@@ -1024,11 +1081,14 @@ impl TemplatesView {
                         })),
                     )
                     .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
-                    .child(context_item("duplicate", "Duplicate", colors).on_click(
-                        cx.listener(move |this, _, _, cx| this.duplicate(duplicate.clone(), cx)),
-                    ))
                     .child(
-                        context_item("delete", "Delete", colors).on_click(
+                        context_item("duplicate", crate::i18n::t("Duplicate", cx), colors)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.duplicate(duplicate.clone(), cx)
+                            })),
+                    )
+                    .child(
+                        context_item("delete", crate::i18n::t("Delete", cx), colors).on_click(
                             cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
                         ),
                     ),
@@ -1044,15 +1104,22 @@ impl TemplatesView {
         default: bool,
         colors: Theme,
         window: &Window,
+        cx: &gpui::App,
     ) -> gpui::Stateful<gpui::Div> {
         let emerald: gpui::Hsla = if is_dark(window) {
             rgb(0x34d399).into()
         } else {
             rgb(0x059669).into()
         };
+        let resolved = if default {
+            crate::i18n::t_resolved("Current default", cx)
+        } else {
+            crate::i18n::t_resolved(label, cx)
+        };
         div()
             .id(id)
-            .a11y_button(if default { "Current default" } else { label })
+            .a11y_button(resolved.text)
+            .a11y_language(resolved.locale)
             .group(id)
             .h(px(28.))
             .px_2()
@@ -1068,7 +1135,7 @@ impl TemplatesView {
                     button
                         .text_color(emerald)
                         .child(icon("CheckIconBold", 14., emerald))
-                        .child("Current default")
+                        .child(resolved.text)
                 } else {
                     let hover = if is_dark(window) {
                         colors.foreground
@@ -1079,7 +1146,7 @@ impl TemplatesView {
                         .cursor_pointer()
                         .text_color(colors.muted_foreground)
                         .hover(move |style| style.bg(colors.accent).text_color(hover))
-                        .child(label)
+                        .child(resolved.text)
                 }
             })
     }
@@ -1157,7 +1224,7 @@ impl TemplatesView {
                         div()
                             .flex()
                             .items_center()
-                            .child(list::share_button("template-share", colors).on_click(
+                            .child(list::share_button("template-share", colors, cx).on_click(
                                 cx.listener(|this, _, _, cx| {
                                     this.share(cx);
                                 }),
@@ -1169,6 +1236,7 @@ impl TemplatesView {
                                     is_default,
                                     colors,
                                     window,
+                                    cx,
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -1589,8 +1657,15 @@ impl TemplatesView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let item = |id: &'static str, label, destructive, disabled| {
-            menu_item(id, label, destructive, disabled, window, colors)
+        let item = |id: &'static str, label: &'static str, destructive, disabled| {
+            menu_item(
+                id,
+                crate::i18n::t(label, cx),
+                destructive,
+                disabled,
+                window,
+                colors,
+            )
         };
         dropdown(
             Anchor::TopRight,
@@ -1655,16 +1730,30 @@ impl TemplatesView {
             floating_menu(128., colors).child(
                 floating_menu_body(colors)
                     .child(
-                        menu_item("duplicate", "Duplicate", false, false, window, colors).on_click(
+                        menu_item(
+                            "duplicate",
+                            crate::i18n::t("Duplicate", cx),
+                            false,
+                            false,
+                            window,
+                            colors,
+                        )
+                        .on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.duplicate(duplicate.clone(), cx)
                             }),
                         ),
                     )
                     .child(
-                        menu_item("delete", "Delete", true, false, window, colors).on_click(
-                            cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
-                        ),
+                        menu_item(
+                            "delete",
+                            crate::i18n::t("Delete", cx),
+                            true,
+                            false,
+                            window,
+                            colors,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx))),
                     ),
             ),
             cx,
@@ -1672,6 +1761,7 @@ impl TemplatesView {
     }
 
     fn render_empty(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let create = crate::i18n::t_resolved("Create template", cx);
         div()
             .size_full()
             .flex()
@@ -1683,12 +1773,13 @@ impl TemplatesView {
                 div()
                     .text_sm()
                     .text_color(colors.muted_foreground)
-                    .child("No templates yet"),
+                    .child(crate::i18n::t("No templates yet", cx)),
             )
             .child(
                 div()
                     .id("create-template")
-                    .a11y_button("Create template")
+                    .a11y_button(create.text)
+                    .a11y_language(create.locale)
                     .h(px(28.))
                     .px_2()
                     .flex()
@@ -1704,7 +1795,7 @@ impl TemplatesView {
                     .hover(|style| style.bg(colors.accent))
                     .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
                     .child(icon("PlusIcon", 16., colors.foreground))
-                    .child("Create template"),
+                    .child(create.text),
             )
             .into_any_element()
     }
@@ -1755,10 +1846,19 @@ impl TemplatesView {
                             .items_center()
                             .gap_1()
                             .child(
-                                Self::header_button("auto-default", "Set as default", is_default, colors, window)
-                                    .when(!is_default, |button| {
-                                        button.on_click(cx.listener(|this, _, _, cx| this.set_default("".into(), cx)))
-                                    }),
+                                Self::header_button(
+                                    "auto-default",
+                                    "Set as default",
+                                    is_default,
+                                    colors,
+                                    window,
+                                    cx,
+                                )
+                                .when(!is_default, |button| {
+                                    button.on_click(
+                                        cx.listener(|this, _, _, cx| this.set_default("".into(), cx)),
+                                    )
+                                }),
                             )
                             .child(
                                 ghost_icon_button("auto-actions", "MoreHorizontalIcon", colors)
@@ -1774,7 +1874,10 @@ impl TemplatesView {
                                                 floating_menu_body(colors).child(
                                                     menu_item(
                                                         "reset-format",
-                                                        "Reset to default format",
+                                                        crate::i18n::t(
+                                                            "Reset to default format",
+                                                            cx,
+                                                        ),
                                                         false,
                                                         !self.library.auto_customized,
                                                         window,
@@ -1824,7 +1927,7 @@ impl TemplatesView {
                                                     .text_lg()
                                                     .line_height(px(28.))
                                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .child("Summary format"),
+                                                    .child(crate::i18n::t("Summary format", cx)),
                                             )
                                             .child(
                                                 div()
@@ -1832,7 +1935,10 @@ impl TemplatesView {
                                                     .text_sm()
                                                     .line_height(px(20.))
                                                     .text_color(colors.muted_foreground)
-                                                    .child("Choose how Auto structures and styles your summaries."),
+                                                    .child(crate::i18n::t(
+                                                        "Choose how Auto structures and styles your summaries.",
+                                                        cx,
+                                                    )),
                                             ),
                                     )
                                     .child(
@@ -1858,7 +1964,7 @@ impl TemplatesView {
                                                 }
                                             }))
                                             .child(icon("MagicWand01Icon", 16., colors.foreground))
-                                            .child("Improve with examples"),
+                                            .child(crate::i18n::t("Improve with examples", cx)),
                                     ),
                             )
                             .child(
@@ -1916,7 +2022,7 @@ impl TemplatesView {
                                                         },
                                                         |button| button.opacity(0.5),
                                                     )
-                                                    .child("Save"),
+                                                    .child(crate::i18n::t("Save", cx)),
                                             ),
                                         ),
                                     cx,

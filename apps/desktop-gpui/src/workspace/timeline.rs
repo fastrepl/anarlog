@@ -116,14 +116,14 @@ fn event_row(row: &Value) -> Option<TimelineEvent> {
 }
 
 /// Shipping's event menu (`useIgnoredEvents`): hide one occurrence, or its whole series.
-pub fn event_menu_labels(recurring: bool) -> Vec<String> {
+pub fn event_menu_labels_for(recurring: bool, locale: &str) -> Vec<String> {
     if recurring {
         vec![
-            "Delete This Event".into(),
-            "Delete All Recurring Events".into(),
+            crate::i18n::t_for(locale, "Delete This Event").into_owned(),
+            crate::i18n::t_for(locale, "Delete All Recurring Events").into_owned(),
         ]
     } else {
-        vec!["Delete Event".into()]
+        vec![crate::i18n::t_for(locale, "Delete Event").into_owned()]
     }
 }
 
@@ -179,43 +179,83 @@ pub enum Precision {
     Date,
 }
 
+#[cfg(test)]
 pub fn bucket(date: NaiveDate, today: NaiveDate) -> (String, Precision) {
+    let (label, precision, _, _) = bucket_for_locale(date, today, crate::i18n::SOURCE_LOCALE);
+    (label, precision)
+}
+
+fn bucket_for_locale(
+    date: NaiveDate,
+    today: NaiveDate,
+    locale: &str,
+) -> (String, Precision, bool, bool) {
     let days = date.signed_duration_since(today).num_days();
+    let is_today = days == 0;
+    let is_future = days > 0;
     let label = match days {
-        0 => "Today".into(),
-        -1 => "Yesterday".into(),
-        1 => "Tomorrow".into(),
-        -6..=-2 => format!("{} days ago", -days),
-        2..=6 => format!("in {days} days"),
+        0 => crate::i18n::t_for(locale, "Today").into_owned(),
+        -1 => crate::i18n::t_for(locale, "Yesterday").into_owned(),
+        1 => crate::i18n::t_for(locale, "Tomorrow").into_owned(),
+        -6..=-2 => {
+            let abs_days = (-days).to_string();
+            crate::i18n::tf_for(
+                locale,
+                "{absDays} days ago",
+                &[("absDays", abs_days.as_str())],
+            )
+        }
+        2..=6 => {
+            let abs_days = days.to_string();
+            crate::i18n::tf_for(
+                locale,
+                "in {absDays} days",
+                &[("absDays", abs_days.as_str())],
+            )
+        }
         -27..=27 => {
             let weeks = (days.unsigned_abs() + 3) / 7;
+            let weeks_str = weeks.to_string();
             let label = match (days < 0, weeks) {
-                (true, 1) => "a week ago".into(),
-                (true, _) => format!("{weeks} weeks ago"),
-                (false, 1) => "next week".into(),
-                (false, _) => format!("in {weeks} weeks"),
+                (true, 1) => crate::i18n::t_for(locale, "a week ago").into_owned(),
+                (true, _) => crate::i18n::tf_for(
+                    locale,
+                    "{weeks} weeks ago",
+                    &[("weeks", weeks_str.as_str())],
+                ),
+                (false, 1) => crate::i18n::t_for(locale, "next week").into_owned(),
+                (false, _) => crate::i18n::tf_for(
+                    locale,
+                    "in {weeks} weeks",
+                    &[("weeks", weeks_str.as_str())],
+                ),
             };
-            return (label, Precision::Date);
+            return (label, Precision::Date, false, is_future);
         }
         _ => {
             let months = ((date.year() - today.year()) * 12 + date.month() as i32
                 - today.month() as i32)
                 .unsigned_abs()
                 .max(1);
+            let months_str = months.to_string();
             let label = match (days < 0, months) {
-                (true, 1) => "a month ago".into(),
-                (true, _) => format!("{months} months ago"),
-                (false, 1) => "next month".into(),
-                (false, _) => format!("in {months} months"),
+                (true, 1) => crate::i18n::t_for(locale, "a month ago").into_owned(),
+                (true, _) => crate::i18n::tf_for(
+                    locale,
+                    "{months} months ago",
+                    &[("months", months_str.as_str())],
+                ),
+                (false, 1) => crate::i18n::t_for(locale, "next month").into_owned(),
+                (false, _) => crate::i18n::tf_for(
+                    locale,
+                    "in {months} months",
+                    &[("months", months_str.as_str())],
+                ),
             };
-            return (label, Precision::Date);
+            return (label, Precision::Date, false, is_future);
         }
     };
-    (label, Precision::Time)
-}
-
-fn is_future_bucket(label: &str) -> bool {
-    matches!(label, "Tomorrow" | "next week" | "next month") || label.starts_with("in ")
+    (label, Precision::Time, is_today, is_future)
 }
 
 /// The item time; date precision (week and month buckets, folder grouping) adds the date and,
@@ -312,6 +352,7 @@ pub struct Timeline {
     pub later: bool,
     pub upcoming: Option<Upcoming>,
     pub now: Option<DateTime<Utc>>,
+    today_heading: Option<usize>,
 }
 
 impl Timeline {
@@ -356,7 +397,9 @@ impl Timeline {
         let end = (index + 1..self.rows.len())
             .find(|next| matches!(self.rows[*next], Row::Heading(_)))
             .map(|next| {
-                if &**label != "Today" && matches!(self.rows[next - 1], Row::Now { .. }) {
+                if Some(index) != self.today_heading
+                    && matches!(self.rows[next - 1], Row::Now { .. })
+                {
                     next - 1
                 } else {
                     next
@@ -401,15 +444,36 @@ impl Timeline {
 
 struct Bucket {
     label: Arc<str>,
+    is_today: bool,
+    is_future: bool,
     items: Vec<usize>,
 }
 
+#[cfg(test)]
 pub fn build(
     sessions: &[SessionSummary],
     events: &EventWindow,
     view: View,
     now: DateTime<Utc>,
     timezone: Option<Tz>,
+) -> Timeline {
+    build_for_locale(
+        sessions,
+        events,
+        view,
+        now,
+        timezone,
+        crate::i18n::SOURCE_LOCALE,
+    )
+}
+
+pub fn build_for_locale(
+    sessions: &[SessionSummary],
+    events: &EventWindow,
+    view: View,
+    now: DateTime<Utc>,
+    timezone: Option<Tz>,
+    locale: &str,
 ) -> Timeline {
     let today = local_time(now, timezone).date_naive();
     let upper = tomorrow_upper_bound(now, timezone);
@@ -463,15 +527,19 @@ pub fn build(
     match view.grouping {
         Grouping::Date => {
             for (index, item) in items.iter_mut().enumerate() {
-                let (label, precision) = match item.start {
-                    Some(start) => bucket(local_time(start, timezone).date_naive(), today),
-                    None => ("Undated".into(), Precision::Date),
+                let (label, precision, is_today, is_future) = match item.start {
+                    Some(start) => {
+                        bucket_for_locale(local_time(start, timezone).date_naive(), today, locale)
+                    }
+                    None => ("Undated".into(), Precision::Date, false, false),
                 };
                 item.precision = precision;
                 match buckets.last_mut() {
                     Some(bucket) if *bucket.label == *label => bucket.items.push(index),
                     _ => buckets.push(Bucket {
                         label: label.into(),
+                        is_today,
+                        is_future,
                         items: vec![index],
                     }),
                 }
@@ -499,14 +567,17 @@ pub fn build(
                         .then(left.cmp(right)),
                 },
             );
+            let no_folder: Arc<str> = crate::i18n::t_for(locale, "No folder").into_owned().into();
             buckets = folders
                 .into_iter()
                 .map(|(folder, items)| Bucket {
                     label: if folder.is_empty() {
-                        "No folder".into()
+                        no_folder.clone()
                     } else {
                         folder.into()
                     },
+                    is_today: false,
+                    is_future: false,
                     items,
                 })
                 .collect();
@@ -517,7 +588,8 @@ pub fn build(
     if later {
         rows.push(Row::TopSpacer);
     }
-    let today_bucket = buckets.iter().position(|bucket| &*bucket.label == "Today");
+    let today_bucket = buckets.iter().position(|bucket| bucket.is_today);
+    let mut today_heading = None;
     let fallback = (date_grouping && today_bucket.is_none())
         .then(|| fallback_indicator(&buckets, &items, now, view.ordering))
         .flatten();
@@ -527,6 +599,9 @@ pub fn build(
                 above: if index == 0 { 24. } else { 12. },
                 below: 12.,
             });
+        }
+        if today_bucket == Some(index) {
+            today_heading = Some(rows.len());
         }
         rows.push(Row::Heading(bucket.label.clone()));
         let placement = (today_bucket == Some(index))
@@ -561,7 +636,7 @@ pub fn build(
         });
     }
 
-    let upcoming = upcoming(&items, now, |item| match item.source {
+    let upcoming = upcoming(&items, now, locale, |item| match item.source {
         Source::Event(index) => events.events[index].all_day,
         Source::Session(_) => false,
     });
@@ -571,6 +646,7 @@ pub fn build(
         later,
         upcoming: upcoming.filter(|_| date_grouping),
         now: Some(now),
+        today_heading,
     }
 }
 
@@ -637,7 +713,7 @@ fn fallback_indicator(
 ) -> Option<usize> {
     if ordering == Ordering::Oldest {
         return buckets.iter().position(|bucket| {
-            is_future_bucket(&bucket.label)
+            bucket.is_future
                 || bucket
                     .items
                     .last()
@@ -654,7 +730,7 @@ fn fallback_indicator(
             Some(start) if start < now => {}
             _ => continue,
         }
-        if is_future_bucket(&bucket.label) {
+        if bucket.is_future {
             stale_future = Some(index + 1);
             continue;
         }
@@ -666,6 +742,7 @@ fn fallback_indicator(
 fn upcoming(
     items: &[Item],
     now: DateTime<Utc>,
+    locale: &str,
     all_day: impl Fn(&Item) -> bool,
 ) -> Option<Upcoming> {
     let mut active: Option<(usize, DateTime<Utc>)> = None;
@@ -695,7 +772,7 @@ fn upcoming(
     if let Some((item, _)) = active {
         return Some(Upcoming {
             item,
-            label: "Now".into(),
+            label: crate::i18n::t_for(locale, "Now").into_owned(),
             progress: 1.,
         });
     }
@@ -704,9 +781,23 @@ fn upcoming(
     Some(Upcoming {
         item,
         label: if seconds < 60 {
-            format!("In {seconds}s")
+            let total_seconds = seconds.to_string();
+            crate::i18n::tf_for(
+                locale,
+                "In {totalSeconds}s",
+                &[("totalSeconds", total_seconds.as_str())],
+            )
         } else {
-            format!("In {}m {}s", seconds / 60, seconds % 60)
+            let minutes = (seconds / 60).to_string();
+            let rem_seconds = (seconds % 60).to_string();
+            crate::i18n::tf_for(
+                locale,
+                "In {minutes}m {seconds}s",
+                &[
+                    ("minutes", minutes.as_str()),
+                    ("seconds", rem_seconds.as_str()),
+                ],
+            )
         },
         progress: (diff as f32 / UPCOMING_WINDOW_MS as f32).clamp(0., 1.),
     })
@@ -1109,6 +1200,71 @@ mod tests {
             (14, "in 2 weeks"),
         ] {
             assert_eq!(bucket(today + chrono::Duration::days(days), today).0, label);
+        }
+    }
+
+    #[test]
+    fn localized_timeline_preserves_today_and_future_placement_without_english_prefix_matching() {
+        let now = at("2026-11-16T12:00:00Z");
+        let sessions = [
+            session("a", "Morning notes", "2026-11-16T09:00:00Z", ""),
+            session("b", "Last week", "2026-11-09T09:00:00Z", ""),
+        ];
+        let events = EventWindow {
+            events: vec![
+                event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
+                event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
+            ]
+            .into(),
+            later: false,
+        };
+        for (locale, expected_tomorrow, expected_today) in
+            [("ko", "# 내일", "# 오늘"), ("es", "# Mañana", "# Hoy")]
+        {
+            let timeline = build_for_locale(&sessions, &events, View::default(), now, UTC, locale);
+            assert!(timeline.today_heading.is_some());
+            assert_eq!(
+                labels(&timeline, &sessions, &events),
+                [
+                    expected_tomorrow,
+                    "Standup",
+                    expected_today,
+                    "Review",
+                    "now",
+                    "Morning notes",
+                    "# a week ago",
+                    "Last week",
+                ]
+            );
+            // Without a Today bucket, Now still sits between Tomorrow and past buckets.
+            let no_today = build_for_locale(
+                &sessions[1..],
+                &EventWindow {
+                    events: vec![events.events[1].clone()].into(),
+                    later: false,
+                },
+                View::default(),
+                now,
+                UTC,
+                locale,
+            );
+            assert_eq!(
+                labels(
+                    &no_today,
+                    &sessions[1..],
+                    &EventWindow {
+                        events: vec![events.events[1].clone()].into(),
+                        later: false,
+                    }
+                ),
+                [
+                    expected_tomorrow,
+                    "Standup",
+                    "now",
+                    "# a week ago",
+                    "Last week"
+                ]
+            );
         }
     }
 }

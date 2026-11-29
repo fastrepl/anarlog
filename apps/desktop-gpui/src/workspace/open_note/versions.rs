@@ -368,10 +368,16 @@ impl NoteView {
         // A memo save that lost to another revision has no shipping counterpart; nothing was
         // kept yet, so it says so.
         let text = if synced {
-            "This note was edited on another device at the same time. The later edit was kept."
+            crate::i18n::t(
+                "This note was edited on another device at the same time. The later edit was kept.",
+                cx,
+            )
         } else {
             "This note was changed somewhere else while you were editing. Your edits are not saved yet."
         };
+        let keep_label = crate::i18n::t("Keep this version", cx);
+        let use_other_label = crate::i18n::t("Use the other version", cx);
+        let history_label = crate::i18n::t("History", cx);
         Some(
             div()
                 .flex_shrink_0()
@@ -423,21 +429,17 @@ impl NoteView {
                                 .justify_end()
                                 .gap_2()
                                 .child(
-                                    button(
-                                        "conflict-keep",
-                                        "Keep this version",
-                                        true,
-                                        busy,
-                                        colors,
-                                    )
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.keep_this_version(cx)),
-                                    ),
+                                    button("conflict-keep", keep_label, true, busy, colors)
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.keep_this_version(cx)
+                                            }),
+                                        ),
                                 )
                                 .child(
                                     button(
                                         "conflict-use-other",
-                                        "Use the other version",
+                                        use_other_label,
                                         true,
                                         busy,
                                         colors,
@@ -447,7 +449,7 @@ impl NoteView {
                                     ),
                                 )
                                 .child(
-                                    button("conflict-history", "History", false, false, colors)
+                                    button("conflict-history", history_label, false, false, colors)
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.open_history(window, cx)
                                         })),
@@ -468,17 +470,25 @@ impl NoteView {
         let history = self.versions.history.as_ref()?;
         let size = window.viewport_size();
         let now = chrono::Utc::now();
+        let no_earlier = crate::i18n::t_resolved("No earlier versions yet.", cx);
+        let empty_note = crate::i18n::t_shared("Empty note", cx);
+        let restore_label = crate::i18n::t("Restore", cx);
+        let version_history = crate::i18n::t_resolved("Version history", cx);
+        let version_history_desc =
+            crate::i18n::t("Earlier versions of this note, newest first.", cx);
+        let close_label = crate::i18n::t_resolved("Close", cx);
         let list =
             if history.entries.is_empty() {
                 div()
                     .id("version-history-empty")
-                    .a11y_text("No earlier versions yet.")
+                    .a11y_text(no_earlier.text)
+                    .a11y_language(no_earlier.locale)
                     .py_6()
                     .text_center()
                     .text_xs()
                     .line_height(px(16.))
                     .text_color(colors.muted_foreground)
-                    .child("No earlier versions yet.")
+                    .child(no_earlier.text)
                     .into_any_element()
             } else {
                 div()
@@ -492,11 +502,12 @@ impl NoteView {
                     .track_scroll(&history.scroll)
                     .children(history.entries.iter().enumerate().map(
                         |(index, (entry, preview))| {
+                            let entry_label = crate::i18n::t(entry.label, cx);
                             let at = chrono::DateTime::from_timestamp_millis(entry.at_ms)
                                 .filter(|_| entry.at_ms > 0)
                                 .map(|at| distance_to_now(at, now));
                             let preview = if preview.is_empty() {
-                                SharedString::from("Empty note")
+                                empty_note.clone()
                             } else {
                                 preview.clone()
                             };
@@ -504,7 +515,7 @@ impl NoteView {
                                 .id(("version", index))
                                 .role(gpui::Role::ListItem)
                                 .aria_label(
-                                    [Some(entry.label), at.as_deref(), Some(&preview)]
+                                    [Some(entry_label), at.as_deref(), Some(&preview)]
                                         .into_iter()
                                         .flatten()
                                         .collect::<Vec<_>>()
@@ -528,7 +539,7 @@ impl NoteView {
                                                 .text_xs()
                                                 .line_height(px(16.))
                                                 .font_weight(MEDIUM)
-                                                .child(entry.label),
+                                                .child(entry_label),
                                         )
                                         .child(
                                             div()
@@ -551,7 +562,7 @@ impl NoteView {
                                 .child(
                                     button(
                                         ("version-restore", index),
-                                        "Restore",
+                                        restore_label,
                                         true,
                                         history.restoring,
                                         colors,
@@ -566,77 +577,82 @@ impl NoteView {
                     ))
                     .into_any_element()
             };
-        let dialog = div()
-            .id("version-history")
-            .a11y_dialog("Version history")
-            .aria_description("Earlier versions of this note, newest first.")
-            .track_focus(&history.focus)
-            .relative()
-            .w_full()
-            .max_w(px(512.))
-            .max_h(px(560.).min(size.height - px(80.)))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .overflow_hidden()
-            .p_6()
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.background)
-            .shadow_lg()
-            .text_color(colors.foreground)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close_history(window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .text_center()
-                    .child(
-                        // `text-base` overrides the title's `leading-none` in shipping's merge.
-                        div()
-                            .text_base()
-                            .line_height(px(24.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Version history"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .text_color(colors.muted_foreground)
-                            .child("Earlier versions of this note, newest first."),
-                    ),
-            )
-            .child(list)
-            .children(history.error.clone().map(|error| {
-                div()
-                    .id("version-history-error")
-                    .a11y_status(error.clone(), true)
-                    .text_xs()
-                    .line_height(px(16.))
-                    .text_color(rgb(0xef4444))
-                    .child(error)
-            }))
-            .child(
-                div()
-                    .id("version-history-close")
-                    .a11y_button("Close")
-                    .absolute()
-                    .top_4()
-                    .right_4()
-                    .opacity(0.7)
-                    .hover(|style| style.opacity(1.))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, window, cx| this.close_history(window, cx)))
-                    .child(icon("editor/XIcon.svg", 16., colors.foreground)),
-            );
+        let dialog = crate::i18n::locale_scope(
+            "version-history-locale",
+            version_history.locale,
+            div()
+                .id("version-history")
+                .a11y_dialog(version_history.text)
+                .aria_description(version_history_desc)
+                .track_focus(&history.focus)
+                .relative()
+                .w_full()
+                .max_w(px(512.))
+                .max_h(px(560.).min(size.height - px(80.)))
+                .flex()
+                .flex_col()
+                .gap_4()
+                .overflow_hidden()
+                .p_6()
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.background)
+                .shadow_lg()
+                .text_color(colors.foreground)
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.close_history(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .text_center()
+                        .child(
+                            // `text-base` overrides the title's `leading-none` in shipping's merge.
+                            div()
+                                .text_base()
+                                .line_height(px(24.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(version_history.text),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .line_height(px(20.))
+                                .text_color(colors.muted_foreground)
+                                .child(version_history_desc),
+                        ),
+                )
+                .child(list)
+                .children(history.error.clone().map(|error| {
+                    div()
+                        .id("version-history-error")
+                        .a11y_status(error.clone(), true)
+                        .text_xs()
+                        .line_height(px(16.))
+                        .text_color(rgb(0xef4444))
+                        .child(error)
+                }))
+                .child(
+                    div()
+                        .id("version-history-close")
+                        .a11y_button(close_label.text)
+                        .a11y_language(close_label.locale)
+                        .absolute()
+                        .top_4()
+                        .right_4()
+                        .opacity(0.7)
+                        .hover(|style| style.opacity(1.))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| this.close_history(window, cx)))
+                        .child(icon("editor/XIcon.svg", 16., colors.foreground)),
+                ),
+        );
         Some(
             deferred(
                 anchored().position(point(px(0.), px(0.))).child(

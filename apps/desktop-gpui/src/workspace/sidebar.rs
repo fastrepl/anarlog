@@ -175,6 +175,15 @@ impl WorkspaceView {
         let colors = theme(window);
         let view = self.library.read(cx).view();
         let filtered = view != View::default();
+        let hide_sidebar = crate::i18n::t_resolved("Hide sidebar", cx);
+        let search = crate::i18n::t_resolved("Search", cx);
+        let new_note = crate::i18n::t_resolved("New Note", cx);
+        let new_note_label = if new_note.locale == crate::i18n::SOURCE_LOCALE {
+            "New note"
+        } else {
+            new_note.text
+        };
+        let sort_notes = crate::i18n::t_resolved("Sort notes", cx);
         div()
             .min_h(px(36.))
             .flex_shrink_0()
@@ -195,19 +204,22 @@ impl WorkspaceView {
                             false,
                             colors,
                         )
-                        .a11y_button("Hide sidebar")
+                        .a11y_button(hide_sidebar.text)
+                        .a11y_language(hide_sidebar.locale)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                     )
                     .child(
                         chrome_button("open-picker", "Search01Icon.svg", 15., false, colors)
-                            .a11y_button("Search")
+                            .a11y_button(search.text)
+                            .a11y_language(search.locale)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.show_picker(window, cx)),
                             ),
                     )
                     .child(
                         chrome_button("new-note", "NoteEditIcon.svg", 15., false, colors)
-                            .a11y_button("New note")
+                            .a11y_button(new_note_label)
+                            .a11y_language(new_note.locale)
                             .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
                     )
                     .child(
@@ -222,7 +234,8 @@ impl WorkspaceView {
                             filtered,
                             colors,
                         )
-                        .a11y_button("Sort notes")
+                        .a11y_button(sort_notes.text)
+                        .a11y_language(sort_notes.locale)
                         .aria_expanded(self.sort_menu.is_some())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.sort_menu = match this.sort_menu {
@@ -251,8 +264,23 @@ impl WorkspaceView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let row = |index: usize, label: &'static str| {
-            let value = Self::sort_value(index, view);
+        let sort_notes = crate::i18n::t_resolved("Sort notes", cx);
+        let row = |index: usize, label_msgid: &'static str, cx: &mut Context<Self>| {
+            let label = crate::i18n::t_resolved(label_msgid, cx);
+            let value = crate::i18n::t_resolved(Self::sort_value(index, view), cx);
+            let (a11y_label, a11y_locale) = if index == 0 {
+                crate::i18n::tf_resolved(
+                    "Grouping, {groupingLabel}",
+                    &[("groupingLabel", value.text)],
+                    cx,
+                )
+            } else {
+                crate::i18n::tf_resolved(
+                    "Ordering, {orderingLabel}",
+                    &[("orderingLabel", value.text)],
+                    cx,
+                )
+            };
             let open = move |this: &mut Self, cx: &mut Context<Self>| {
                 if let Some(menu) = this.sort_menu.as_mut()
                     && (menu.row, menu.submenu) != (Some(index), true)
@@ -266,7 +294,8 @@ impl WorkspaceView {
                 }
             };
             menu_item(("sort-row", index), menu.row == Some(index), colors)
-                .a11y_menu_item(format!("{label}, {value}"))
+                .a11y_menu_item(a11y_label)
+                .a11y_language(a11y_locale)
                 .aria_expanded(menu.row == Some(index) && menu.submenu)
                 .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                     if *hovered {
@@ -274,8 +303,8 @@ impl WorkspaceView {
                     }
                 }))
                 .on_click(cx.listener(move |this, _, _, cx| open(this, cx)))
-                .child(div().flex_1().child(label))
-                .child(div().text_color(colors.muted_foreground).child(value))
+                .child(div().flex_1().child(label.text))
+                .child(div().text_color(colors.muted_foreground).child(value.text))
                 .child(
                     svg()
                         .path("workspace/ArrowRight01Icon.svg")
@@ -283,10 +312,13 @@ impl WorkspaceView {
                         .text_color(colors.popover_foreground),
                 )
         };
+        let grouping_row = row(0, "Grouping", cx);
+        let ordering_row = row(1, "Ordering", cx);
         // Both panels sit in one row so a click in the submenu is not a click outside the menu.
         div()
             .id("sort-menu")
-            .a11y_group(gpui::Role::Menu, "Sort notes")
+            .a11y_group(gpui::Role::Menu, sort_notes.text)
+            .a11y_language(sort_notes.locale)
             .flex()
             .items_start()
             .occlude()
@@ -297,31 +329,33 @@ impl WorkspaceView {
             .child(
                 floating_panel(MENU_WIDTH, colors).child(
                     floating_panel_body(colors)
-                        .child(row(0, "Grouping"))
-                        .child(row(1, "Ordering")),
+                        .child(grouping_row)
+                        .child(ordering_row),
                 ),
             )
             .when_some(menu.row.filter(|_| menu.submenu), |root, row| {
                 let selected = SortMenu::selected(row, view);
+                let submenu_label =
+                    crate::i18n::t_resolved(if row == 0 { "Grouping" } else { "Ordering" }, cx);
                 root.child(
                     div()
                         .id("sort-submenu")
-                        .a11y_group(
-                            gpui::Role::Menu,
-                            if row == 0 { "Grouping" } else { "Ordering" },
-                        )
+                        .a11y_group(gpui::Role::Menu, submenu_label.text)
+                        .a11y_language(submenu_label.locale)
                         .ml(px(-9.))
                         .mt(px(9. + MENU_ITEM_HEIGHT * row as f32))
                         .child(floating_panel(SUBMENU_WIDTH, colors).child(
                             floating_panel_body(colors).children(
                                 SortMenu::options(row).into_iter().enumerate().map(
-                                    |(option, (label, icon))| {
+                                    |(option, (label_msgid, icon))| {
+                                        let label = crate::i18n::t_resolved(label_msgid, cx);
                                         menu_item(
                                             ("sort-option", option),
                                             menu.option == Some(option),
                                             colors,
                                         )
-                                        .a11y_menu_radio(label, option == selected)
+                                        .a11y_menu_radio(label.text, option == selected)
+                                        .a11y_language(label.locale)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.choose_sort(row, option, cx);
                                         }))
@@ -332,7 +366,7 @@ impl WorkspaceView {
                                                 .flex_shrink_0()
                                                 .text_color(colors.popover_foreground.opacity(0.7)),
                                         )
-                                        .child(div().flex_1().child(label))
+                                        .child(div().flex_1().child(label.text))
                                         .when(
                                             option == selected,
                                             |item| {
@@ -397,6 +431,7 @@ impl WorkspaceView {
     ) -> gpui::Div {
         let colors = theme(window);
         let upcoming = self.library.read(cx).has_upcoming_meeting();
+        let show_sidebar = crate::i18n::t_resolved("Show sidebar", cx);
         div()
             .absolute()
             .top_0()
@@ -412,7 +447,8 @@ impl WorkspaceView {
                     false,
                     colors,
                 )
-                .a11y_button("Show sidebar")
+                .a11y_button(show_sidebar.text)
+                .a11y_language(show_sidebar.locale)
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx)))
                 .when(upcoming, |button| {
                     button.child(

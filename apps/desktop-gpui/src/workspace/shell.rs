@@ -1295,7 +1295,13 @@ impl WorkspaceView {
         if !self.ready || !self.can_navigate(cx) {
             return;
         }
-        let reply = self.runtime.create_note("Untitled note".into());
+        let untitled = crate::i18n::t_resolved("Untitled Note", cx);
+        let title = if untitled.locale == crate::i18n::SOURCE_LOCALE {
+            "Untitled note"
+        } else {
+            untitled.text
+        };
+        let reply = self.runtime.create_note(title.into());
         self.creating = true;
         self.note.update(cx, |note, _| note.cancel_open());
         self.pending = None;

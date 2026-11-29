@@ -251,55 +251,61 @@ fn chat_row(index: usize, record: &ChatRecord, colors: Theme) -> gpui::Div {
 }
 
 impl Render for MeetingRecords {
-    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let gallery = (!self.screens.is_empty()).then(|| {
-            section(colors, "Shared screens").child(div().grid().grid_cols(2).gap_2().children(
-                self.screens.iter().map(|record| {
-                    let time = local_time(&record.captured_at);
-                    let label = match record
-                        .platform
-                        .as_deref()
-                        .and_then(records::platform_from_key)
-                    {
-                        Some(platform) => {
-                            format!("{} · {time}", records::platform_label(&platform))
-                        }
-                        None => time,
-                    };
-                    let ratio = if record.width > 0 && record.height > 0 {
-                        record.width as f32 / record.height as f32
-                    } else {
-                        16. / 9.
-                    };
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(
-                            div()
-                                .w_full()
-                                .aspect_ratio(ratio)
-                                .overflow_hidden()
-                                .bg(colors.muted)
-                                .children(self.sources.get(&record.attachment_id).map(|path| {
-                                    gpui::img(path.as_ref().clone())
-                                        .size_full()
-                                        .object_fit(gpui::ObjectFit::Contain)
-                                })),
-                        )
-                        .child(
-                            div()
-                                .text_xs()
-                                .line_height(px(16.))
-                                .text_color(colors.muted_foreground)
-                                .child(label),
-                        )
-                }),
-            ))
+            section(colors, crate::i18n::t("Shared screens", cx)).child(
+                div()
+                    .grid()
+                    .grid_cols(2)
+                    .gap_2()
+                    .children(self.screens.iter().map(|record| {
+                        let time = local_time(&record.captured_at);
+                        let label = match record
+                            .platform
+                            .as_deref()
+                            .and_then(records::platform_from_key)
+                        {
+                            Some(platform) => {
+                                format!("{} · {time}", records::platform_label(&platform))
+                            }
+                            None => time,
+                        };
+                        let ratio = if record.width > 0 && record.height > 0 {
+                            record.width as f32 / record.height as f32
+                        } else {
+                            16. / 9.
+                        };
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .w_full()
+                                    .aspect_ratio(ratio)
+                                    .overflow_hidden()
+                                    .bg(colors.muted)
+                                    .children(self.sources.get(&record.attachment_id).map(
+                                        |path| {
+                                            gpui::img(path.as_ref().clone())
+                                                .size_full()
+                                                .object_fit(gpui::ObjectFit::Contain)
+                                        },
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .text_color(colors.muted_foreground)
+                                    .child(label),
+                            )
+                    })),
+            )
         });
         let chat = (!self.chat.is_empty()).then(|| {
-            section(colors, "Meeting chat").child(
+            section(colors, crate::i18n::t("Meeting chat", cx)).child(
                 div().flex().flex_col().gap_2().children(
                     self.chat
                         .iter()

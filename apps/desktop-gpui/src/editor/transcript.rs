@@ -892,6 +892,7 @@ fn batching(
     phase: Phase,
     percentage: f64,
     stop: Option<gpui::Stateful<gpui::Div>>,
+    cx: &App,
 ) -> gpui::Div {
     div()
         .size_full()
@@ -918,18 +919,19 @@ fn batching(
                         .font_weight(crate::ui::theme::MEDIUM)
                         .text_color(colors.foreground)
                         .child(match phase {
-                            Phase::Importing => "Importing audio...",
-                            Phase::Transcribing => "Generating transcript...",
+                            Phase::Importing => crate::i18n::t("Importing audio...", cx),
+                            Phase::Transcribing => crate::i18n::t("Generating transcript...", cx),
                         }),
                 )
                 .when(percentage > 0., |view| {
+                    let pct = format!("{}", (percentage * 100.).round());
                     view.child(
                         div()
                             .mt_2()
                             .text_sm()
                             .line_height(px(22.75))
                             .text_color(colors.muted_foreground)
-                            .child(format!("{}% complete", (percentage * 100.).round())),
+                            .child(crate::i18n::tf("{0}% complete", &[("0", &pct)], cx)),
                     )
                 }),
         )
@@ -1115,7 +1117,10 @@ impl TranscriptView {
             let _ = this.update(cx, |this, cx| {
                 this.deleting = false;
                 if failed {
-                    crate::application::toasts::error("Something went wrong", cx);
+                    crate::application::toasts::error(
+                        crate::i18n::t("Something went wrong", cx),
+                        cx,
+                    );
                 } else {
                     this.clear_selection();
                 }
@@ -1162,6 +1167,8 @@ impl TranscriptView {
                 .whitespace_nowrap()
                 .font_weight(crate::ui::theme::MEDIUM)
         };
+        let count_text = count.to_string();
+        let clear_selection = crate::i18n::t_resolved("Clear selection", cx);
         let bar = div()
             .id("transcript-selection-bar")
             .occlude()
@@ -1181,7 +1188,11 @@ impl TranscriptView {
                 div()
                     .whitespace_nowrap()
                     .text_color(colors.muted_foreground)
-                    .child(format!("{count} selected")),
+                    .child(crate::i18n::tf(
+                        "{entryCount} selected",
+                        &[("entryCount", &count_text)],
+                        cx,
+                    )),
             )
             .child(
                 action("transcript-selection-speaker")
@@ -1211,12 +1222,12 @@ impl TranscriptView {
                                 }))
                         },
                     )
-                    .child("Change speaker"),
+                    .child(crate::i18n::t("Change speaker", cx)),
             )
             .child(
                 action("transcript-selection-merge")
                     .child(icon("editor/GitMergeIcon.svg", colors.foreground))
-                    .child("Merge")
+                    .child(crate::i18n::t("Merge", cx))
                     .when_else(
                         can_merge,
                         |button| {
@@ -1233,7 +1244,7 @@ impl TranscriptView {
                     action("transcript-selection-delete")
                         .text_color(colors.destructive)
                         .child(icon("editor/TrashIcon.svg", colors.destructive))
-                        .child("Delete")
+                        .child(crate::i18n::t("Delete", cx))
                         .when_else(
                             busy,
                             |button| button.opacity(0.5),
@@ -1251,7 +1262,8 @@ impl TranscriptView {
             .child(
                 div()
                     .id("transcript-selection-clear")
-                    .a11y_button("Clear selection")
+                    .a11y_button(clear_selection.text)
+                    .a11y_language(clear_selection.locale)
                     .size_7()
                     .flex_shrink_0()
                     .flex()
@@ -1422,9 +1434,11 @@ impl Render for TranscriptView {
             .any(|segment| !segment.words.is_empty());
         let job = self.uploads.read(cx).job(&self.session).cloned();
         let screen = screen(job.as_ref(), live.as_ref(), has_words, self.audio.is_some());
+        let transcript_label = crate::i18n::t_resolved("Transcript", cx);
         let frame = div()
             .id("note-transcript")
-            .a11y_group(gpui::Role::List, "Transcript")
+            .a11y_group(gpui::Role::List, transcript_label.text)
+            .a11y_language(transcript_label.locale)
             .size_full()
             .relative()
             .track_focus(&self.focus)
@@ -1435,7 +1449,7 @@ impl Render for TranscriptView {
                     button(
                         "transcript-stop",
                         colors,
-                        "Stop transcription",
+                        crate::i18n::t("Stop transcription", cx),
                         Some(("meeting/SquareIcon.svg", 12.)),
                         false,
                     )
@@ -1445,7 +1459,7 @@ impl Render for TranscriptView {
                             .update(cx, |uploads, cx| uploads.stop(&session, cx));
                     }))
                 });
-                frame.child(batching(colors, phase, percentage, stop))
+                frame.child(batching(colors, phase, percentage, stop, cx))
             }
             Screen::Listening { finalizing } => frame.child(if finalizing {
                 status(
@@ -1463,10 +1477,16 @@ impl Render for TranscriptView {
                     "Transcript is still being written.",
                 )
             } else {
+                let listening = crate::i18n::t_resolved("Listening…", cx);
+                let title = if listening.locale == crate::i18n::SOURCE_LOCALE {
+                    "Listening..."
+                } else {
+                    crate::i18n::t("Listening…", cx)
+                };
                 status(
                     colors,
                     waveform(colors),
-                    "Listening...",
+                    title,
                     "Transcript will appear here when the first segment arrives.",
                 )
             }),
@@ -1510,7 +1530,7 @@ impl Render for TranscriptView {
                         .size(px(36.))
                         .text_color(colors.muted_foreground)
                         .into_any_element(),
-                    "Transcription failed",
+                    crate::i18n::t("Transcription failed", cx),
                     error,
                 )
                 .child(div().mt_6().child(self.retranscribe_button(colors, cx))),
@@ -1520,14 +1540,17 @@ impl Render for TranscriptView {
                     colors,
                     waveform(colors),
                     if audio {
-                        "Audio available"
+                        crate::i18n::t("Audio available", cx)
                     } else {
-                        "No transcript available"
+                        crate::i18n::t("No transcript available", cx)
                     },
                     if audio {
-                        "Re-transcribe this audio, or upload a transcript file."
+                        crate::i18n::t("Re-transcribe this audio, or upload a transcript file.", cx)
                     } else {
-                        "Upload audio or a transcript file to populate this note."
+                        crate::i18n::t(
+                            "Upload audio or a transcript file to populate this note.",
+                            cx,
+                        )
                     },
                 )
                 .child(
@@ -1544,7 +1567,7 @@ impl Render for TranscriptView {
                                     button(
                                         "transcript-upload-audio",
                                         colors,
-                                        "Upload audio",
+                                        crate::i18n::t("Upload audio", cx),
                                         None,
                                         false,
                                     )
@@ -1564,7 +1587,7 @@ impl Render for TranscriptView {
                             button(
                                 "transcript-upload-transcript",
                                 colors,
-                                "Upload transcript",
+                                crate::i18n::t("Upload transcript", cx),
                                 None,
                                 false,
                             )
@@ -1863,7 +1886,7 @@ impl TranscriptView {
         button(
             "transcript-retranscribe",
             colors,
-            "Re-transcribe",
+            crate::i18n::t("Re-transcribe", cx),
             Some(("meeting/RefreshIcon.svg", 16.)),
             true,
         )
@@ -2018,30 +2041,40 @@ impl TranscriptView {
                         cx.notify();
                     }))
                     .children(items.into_iter().map(|(action, label, disabled)| {
-                        div()
-                            .id(label)
-                            .a11y_menu_item(label)
-                            .a11y_disabled(disabled)
-                            .h(px(30.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .text_sm()
-                            .text_color(colors.foreground)
-                            .when_else(
-                                disabled,
-                                |item| item.opacity(0.5),
-                                |item| {
-                                    item.cursor_pointer()
-                                        .hover(move |style| style.bg(colors.accent))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            cx.stop_propagation();
-                                            this.tab_menu = None;
-                                            this.tab_action(action, cx);
-                                        }))
-                                },
-                            )
-                            .child(label)
+                        let resolved = match action {
+                            TabAction::Copy | TabAction::Retranscribe => {
+                                crate::i18n::t_resolved(label, cx)
+                            }
+                            _ => crate::i18n::LocalizedText::english(label),
+                        };
+                        crate::i18n::locale_scope(
+                            SharedString::from(format!("transcript-tab-menu-locale:{label}")),
+                            resolved.locale,
+                            div()
+                                .id(label)
+                                .a11y_menu_item(resolved.text)
+                                .a11y_disabled(disabled)
+                                .h(px(30.))
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .text_sm()
+                                .text_color(colors.foreground)
+                                .when_else(
+                                    disabled,
+                                    |item| item.opacity(0.5),
+                                    |item| {
+                                        item.cursor_pointer()
+                                            .hover(move |style| style.bg(colors.accent))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.tab_menu = None;
+                                                this.tab_action(action, cx);
+                                            }))
+                                    },
+                                )
+                                .child(resolved.text),
+                        )
                     })),
             ),
         )
@@ -2129,18 +2162,23 @@ impl TranscriptView {
                                 .bg(colors.background.opacity(0.65))
                                 .shadow_sm()
                         })
-                        .child(
-                            button("transcript-scroll-top", "editor/ArrowUp02Icon.svg", at_top)
-                                .a11y_button("Scroll to top")
-                                .a11y_disabled(at_top)
-                                .when(!at_top, |button| {
-                                    button.on_click(cx.listener(|this, _, _, cx| {
-                                        this.user_scrolled_away = true;
-                                        this.scroll.scroll_to_top();
-                                        cx.notify();
-                                    }))
-                                }),
-                        )
+                        .child({
+                            let top = crate::i18n::t_resolved("Scroll to top", cx);
+                            crate::i18n::locale_scope(
+                                "transcript-scroll-top-locale",
+                                top.locale,
+                                button("transcript-scroll-top", "editor/ArrowUp02Icon.svg", at_top)
+                                    .a11y_button(top.text)
+                                    .a11y_disabled(at_top)
+                                    .when(!at_top, |button| {
+                                        button.on_click(cx.listener(|this, _, _, cx| {
+                                            this.user_scrolled_away = true;
+                                            this.scroll.scroll_to_top();
+                                            cx.notify();
+                                        }))
+                                    }),
+                            )
+                        })
                         .child(
                             div()
                                 .h(px(1.))
@@ -2150,22 +2188,27 @@ impl TranscriptView {
                                     style.bg(colors.border.opacity(0.6))
                                 }),
                         )
-                        .child(
-                            button(
-                                "transcript-scroll-bottom",
-                                "editor/ArrowDown02Icon.svg",
-                                at_bottom,
+                        .child({
+                            let bottom = crate::i18n::t_resolved("Scroll to bottom", cx);
+                            crate::i18n::locale_scope(
+                                "transcript-scroll-bottom-locale",
+                                bottom.locale,
+                                button(
+                                    "transcript-scroll-bottom",
+                                    "editor/ArrowDown02Icon.svg",
+                                    at_bottom,
+                                )
+                                .a11y_button(bottom.text)
+                                .a11y_disabled(at_bottom)
+                                .when(!at_bottom, |button| {
+                                    button.on_click(cx.listener(|this, _, _, cx| {
+                                        this.user_scrolled_away = false;
+                                        this.scroll.scroll_to_bottom();
+                                        cx.notify();
+                                    }))
+                                }),
                             )
-                            .a11y_button("Scroll to bottom")
-                            .a11y_disabled(at_bottom)
-                            .when(!at_bottom, |button| {
-                                button.on_click(cx.listener(|this, _, _, cx| {
-                                    this.user_scrolled_away = false;
-                                    this.scroll.scroll_to_bottom();
-                                    cx.notify();
-                                }))
-                            }),
-                        ),
+                        }),
                 ),
         )
     }

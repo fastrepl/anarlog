@@ -67,26 +67,33 @@ pub fn guidance_toast_id(guidance: &CameraGuidance) -> String {
 
 /// Exact guidance copy from `apps/desktop/src/services/camera-guidance.tsx`.
 pub fn guidance_message(guidance: &CameraGuidance) -> String {
+    guidance_message_for_locale(guidance, crate::i18n::SOURCE_LOCALE)
+}
+
+pub fn guidance_message_for_locale(guidance: &CameraGuidance, locale: &str) -> String {
     let app = app_display_name(guidance.app);
-    match guidance.kind {
+    let msgid = match guidance.kind {
         CameraGuidanceKind::PickCamera => {
-            format!("Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}.")
+            "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
         }
-        CameraGuidanceKind::CheckBackgroundFirst => format!(
+        CameraGuidanceKind::CheckBackgroundFirst => {
             "If {app} blurs or replaces your background, that hides the badge. Keep it on until Anarlog Camera hides your room, then check your video before turning off {app}'s background."
-        ),
-        CameraGuidanceKind::TurnOffAppBackground => format!(
+        }
+        CameraGuidanceKind::TurnOffAppBackground => {
             "Anarlog Camera is hiding your room now. Turn off {app}'s blur or background: it hides the badge."
-        ),
-        CameraGuidanceKind::AppBackgroundLeftOn => format!(
+        }
+        CameraGuidanceKind::AppBackgroundLeftOn => {
             "Anarlog left {app}'s blur or background on because it couldn't confirm Anarlog Camera hides your room yet."
-        ),
-    }
+        }
+    };
+    crate::i18n::tf_for(locale, msgid, &[("app", app)])
 }
 
 pub fn show_guidance_toast(guidance: &CameraGuidance, cx: &mut gpui::App) {
+    let locale = crate::i18n::current_locale(cx);
     toasts::show(
-        Toast::warning(guidance_message(guidance)).id(guidance_toast_id(guidance)),
+        Toast::warning(guidance_message_for_locale(guidance, locale))
+            .id(guidance_toast_id(guidance)),
         cx,
     );
 }

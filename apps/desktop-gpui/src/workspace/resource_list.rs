@@ -201,6 +201,7 @@ pub fn sidebar_header(
     actions: impl IntoIterator<Item = AnyElement>,
     cx: &gpui::App,
 ) -> gpui::Div {
+    let go_home = crate::i18n::t_resolved("Go home", cx);
     div()
         .h(px(48.))
         .flex_shrink_0()
@@ -212,7 +213,8 @@ pub fn sidebar_header(
         .child(
             div().flex_1().min_w_0().flex().items_center().child(
                 ghost_icon_button(id, "ArrowLeft02Icon", colors)
-                    .a11y_button("Go home")
+                    .a11y_button(go_home.text)
+                    .a11y_language(go_home.locale)
                     .on_click(on_back),
             ),
         )
@@ -256,7 +258,9 @@ pub fn search_field(
     has_text: bool,
     colors: Theme,
     on_clear: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
+    cx: &gpui::App,
 ) -> gpui::Div {
+    let clear = crate::i18n::t_resolved("Clear search", cx);
     div().pb_2().child(
         div()
             .h(px(32.))
@@ -279,7 +283,8 @@ pub fn search_field(
                 view.child(
                     div()
                         .id("clear-search")
-                        .a11y_button("Clear search")
+                        .a11y_button(clear.text)
+                        .a11y_language(clear.locale)
                         .size(px(16.))
                         .flex_shrink_0()
                         .cursor_pointer()
@@ -572,10 +577,12 @@ pub fn dialog_button(
 }
 
 /// `ResourceShareButton`'s trigger.
-pub fn share_button(id: &'static str, colors: Theme) -> Stateful<gpui::Div> {
+pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful<gpui::Div> {
+    let share = crate::i18n::t_resolved("Share", cx);
     div()
         .id(id)
-        .a11y_button("Share")
+        .a11y_button(share.text)
+        .a11y_language(share.locale)
         .group(id)
         .h(px(28.))
         .px_2()
@@ -593,7 +600,7 @@ pub fn share_button(id: &'static str, colors: Theme) -> Stateful<gpui::Div> {
             icon("Share08Icon", 16., colors.muted_foreground)
                 .group_hover(id, |style| style.text_color(colors.foreground)),
         )
-        .child("Share")
+        .child(share.text)
 }
 
 /// A `toast.warning` with an action, as the app toaster shows it: the action, Dismiss, and the
@@ -703,7 +710,14 @@ impl WarningToast {
                         .items_center()
                         .gap_2()
                         .child(button("toast-action", self.action, true).on_click(on_action))
-                        .child(button("toast-dismiss", "Dismiss", false).on_click(on_dismiss)),
+                        .child(
+                            button(
+                                "toast-dismiss",
+                                crate::i18n::t_static(crate::i18n::active_locale(), "Dismiss"),
+                                false,
+                            )
+                            .on_click(on_dismiss),
+                        ),
                 )
                 .child(
                     div()
@@ -750,7 +764,11 @@ impl WarningToast {
                             div()
                                 .text_color(colors.foreground)
                                 .font_weight(crate::ui::theme::MEDIUM)
-                                .child(if self.paused { "Resume" } else { "Pause" }),
+                                .child(if self.paused {
+                                    crate::i18n::t_static(crate::i18n::active_locale(), "Resume")
+                                } else {
+                                    crate::i18n::t_static(crate::i18n::active_locale(), "Pause")
+                                }),
                         )
                         .child(
                             div()

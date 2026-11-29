@@ -1041,10 +1041,12 @@ impl NoteView {
         if !self.brief_available(cx) {
             return None;
         }
+        let label = crate::i18n::t_resolved("Create a brief to prepare this meeting", cx);
         Some(
             div()
                 .id("create-brief")
-                .a11y_button("Create a brief to prepare this meeting")
+                .a11y_button(label.text)
+                .a11y_language(label.locale)
                 .mb_6()
                 .ml(px(-8.))
                 .h_8()
@@ -1065,7 +1067,7 @@ impl NoteView {
                         .text_sm()
                         .line_height(px(20.))
                         .font_weight(crate::ui::theme::MEDIUM)
-                        .child(SharedString::from("Create a brief to prepare this meeting")),
+                        .child(SharedString::new_static(label.text)),
                 )
                 .into_any_element(),
         )
@@ -1226,7 +1228,8 @@ impl NoteView {
                     Ok(Some(markdown)) => this.show_brief(&markdown, true, cx),
                     Err(ServiceError::Cancelled) => {}
                     Ok(None) | Err(_) => toasts::show(
-                        toasts::Toast::error(ERROR).id("pre-meeting-brief-error"),
+                        toasts::Toast::error(crate::i18n::t(ERROR, cx))
+                            .id("pre-meeting-brief-error"),
                         cx,
                     ),
                 }

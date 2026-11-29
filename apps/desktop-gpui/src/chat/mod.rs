@@ -656,7 +656,10 @@ impl ChatView {
             .filter(|entry| entry.message.id != user.id)
             .map(|entry| entry.message.to_request())
             .collect::<Vec<_>>();
-        let title = state::fallback_title(&message_text(&request));
+        let title = state::fallback_title_for_locale(
+            &message_text(&request),
+            crate::i18n::current_locale(cx),
+        );
         let runtime = self.runtime.clone();
         let context = self.context.clone();
         let refs = self.chat_refs();
@@ -1024,13 +1027,20 @@ impl ChatView {
         if recording {
             self.show_toast(
                 voice::Tone::Warning,
-                "Voice input is unavailable while Anarlog is recording a meeting.",
+                crate::i18n::t(
+                    "Voice input is unavailable while Anarlog is recording a meeting.",
+                    cx,
+                ),
                 cx,
             );
             return;
         }
         let Some(backend) = cx.try_global::<voice::Voice>().cloned() else {
-            self.show_toast(voice::Tone::Error, "Could not start voice input", cx);
+            self.show_toast(
+                voice::Tone::Error,
+                crate::i18n::t("Could not start voice input", cx),
+                cx,
+            );
             return;
         };
         self.voice = voice::VoicePhase::Starting;
@@ -1052,7 +1062,11 @@ impl ChatView {
                     Err(_) => {
                         this.recording = None;
                         this.voice = voice::VoicePhase::Idle;
-                        this.show_toast(voice::Tone::Error, "Could not start voice input", cx);
+                        this.show_toast(
+                            voice::Tone::Error,
+                            crate::i18n::t("Could not start voice input", cx),
+                            cx,
+                        );
                     }
                 }
                 cx.notify();
@@ -1132,10 +1146,16 @@ impl ChatView {
                             ],
                         );
                     }
-                    Ok(_) => this.show_toast(voice::Tone::Warning, "No speech detected", cx),
-                    Err(_) => {
-                        this.show_toast(voice::Tone::Error, "Could not transcribe voice input", cx)
-                    }
+                    Ok(_) => this.show_toast(
+                        voice::Tone::Warning,
+                        crate::i18n::t("No speech detected", cx),
+                        cx,
+                    ),
+                    Err(_) => this.show_toast(
+                        voice::Tone::Error,
+                        crate::i18n::t("Could not transcribe voice input", cx),
+                        cx,
+                    ),
                 }
                 this.focus_composer = true;
                 cx.notify();
@@ -1755,6 +1775,41 @@ mod tests {
         chat.read_with(cx, |chat, _| {
             assert!(chat.scroll.is_pinned());
             assert!(chat.scroll.is_at_bottom());
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn chat_composer_and_timestamps_track_locale_switches(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let (_directory, runtime) = start_runtime();
+        let chat = cx.new(|cx| ChatView::new(runtime.clone(), WeakEntity::new_invalid(), cx));
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(chat.composer.read(cx).placeholder.as_ref(), "Ask anything");
+        });
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("ko")));
+        cx.run_until_parked();
+        chat.read_with(cx, |chat, cx| {
+            assert_eq!(crate::i18n::current_locale(cx), "ko");
+            let now = chrono::Utc::now();
+            assert!(
+                state::local_timestamp_for_locale(now, true, crate::i18n::current_locale(cx))
+                    .starts_with("오늘 ")
+            );
+            assert_eq!(
+                chat.composer.read(cx).placeholder.as_ref(),
+                crate::i18n::t("Ask anything", cx)
+            );
+        });
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("es")));
+        cx.run_until_parked();
+        chat.read_with(cx, |_, cx| {
+            let now = chrono::Utc::now();
+            assert!(
+                state::local_timestamp_for_locale(now, true, crate::i18n::current_locale(cx))
+                    .starts_with("Hoy ")
+            );
+            assert_eq!(crate::i18n::t("Transcribing…", cx), "Transcribiendo…");
         });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

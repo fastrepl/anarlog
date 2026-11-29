@@ -215,7 +215,17 @@ pub(super) async fn auto_summary(
 }
 
 /// Shipping's `getEnhancedNoteTitle`: the template's title, else a meaningful stored title.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn tab_title(raw: &str, template: Option<&Template>, template_id: &str) -> SharedString {
+    tab_title_for_locale(raw, template, template_id, crate::i18n::SOURCE_LOCALE)
+}
+
+pub(super) fn tab_title_for_locale(
+    raw: &str,
+    template: Option<&Template>,
+    template_id: &str,
+    locale: &str,
+) -> SharedString {
     if let Some(title) = template
         .map(|template| template.title.trim())
         .filter(|title| !title.is_empty())
@@ -229,7 +239,7 @@ pub(super) fn tab_title(raw: &str, template: Option<&Template>, template_id: &st
         || uuid::Uuid::parse_str(title).is_ok()
         || chrono::DateTime::parse_from_rfc3339(title).is_ok();
     if generated {
-        "Summary".into()
+        crate::i18n::t_for_shared(locale, "Summary")
     } else {
         title.to_owned().into()
     }
@@ -246,8 +256,18 @@ pub(super) struct PickerItem {
 
 /// Shipping's picker order: Auto, favorites by pin order, then the rest by title; a search
 /// filters templates by title, description, category and tags.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn picker_items(library: &Library, query: &str) -> Vec<PickerItem> {
+    picker_items_for_locale(library, query, crate::i18n::SOURCE_LOCALE)
+}
+
+pub(super) fn picker_items_for_locale(
+    library: &Library,
+    query: &str,
+    locale: &str,
+) -> Vec<PickerItem> {
     let query = query.trim().to_lowercase();
+    let untitled: Arc<str> = crate::i18n::t_static(locale, "Untitled").into();
     let matches = |template: &Template| {
         query.is_empty()
             || [&template.title, &template.description, &template.category]
@@ -261,7 +281,7 @@ pub(super) fn picker_items(library: &Library, query: &str) -> Vec<PickerItem> {
     let item = |template: &Template| PickerItem {
         id: Some(template.id.clone()),
         title: if template.title.is_empty() {
-            "Untitled".into()
+            untitled.clone()
         } else {
             template.title.clone()
         },
@@ -612,11 +632,19 @@ impl NoteView {
     }
 
     pub(super) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let search = cx.new(|cx| TextInput::new("Search templates...", cx).inline());
+        let placeholder = crate::i18n::t("Search templates...", cx);
+        let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| match event {
             InputEvent::Submitted => {
                 let query = this.picker_query(cx);
-                if let Some(item) = picker_items(&this.templates, &query).into_iter().next() {
+                if let Some(item) = picker_items_for_locale(
+                    &this.templates,
+                    &query,
+                    crate::i18n::current_locale(cx),
+                )
+                .into_iter()
+                .next()
+                {
                     this.choose_template(item.id, cx);
                 }
             }
@@ -689,7 +717,7 @@ impl NoteView {
         if let Some(job) = job {
             return Some(match &job.error {
                 Some(error) => self.enhance_error(error.clone(), colors, cx),
-                None => self.streaming(job, title, colors),
+                None => self.streaming(job, title, colors, cx),
             });
         }
         // Shipping's `shouldShowEmptySummaryConfigError`.
@@ -707,6 +735,7 @@ impl NoteView {
 
     /// Shipping's `EmptySummary`.
     fn generate_screen(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let label = crate::i18n::t_resolved("Generate summary", cx);
         centered()
             .flex()
             .flex_col()
@@ -715,7 +744,8 @@ impl NoteView {
             .gap_4()
             .px_6()
             .child(
-                button("generate-summary", "Generate summary", true, false, colors)
+                button("generate-summary", label.text, true, false, colors)
+                    .a11y_language(label.locale)
                     .on_click(cx.listener(|this, _, _, cx| this.generate_summary(None, None, cx))),
             )
             .into_any_element()
@@ -723,6 +753,13 @@ impl NoteView {
 
     /// Shipping's `ConfigError`.
     fn config_error(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let heading = crate::i18n::t_resolved("Set up AI summaries", cx);
+        let description = crate::i18n::t_resolved(
+            "Start a Pro trial or add your own LLM API key to generate a summary from this transcript.",
+            cx,
+        );
+        let get_pro = crate::i18n::t_resolved("Get Pro", cx);
+        let add_key = crate::i18n::t_resolved("Add API key", cx);
         centered()
             // `min-h-[400px]` inside the padded scroll box.
             .min_h(px(504.))
@@ -742,21 +779,23 @@ impl NoteView {
                     .child(
                         div()
                             .id("summary-setup-title")
-                            .a11y_heading("Set up AI summaries", 2)
+                            .a11y_heading(heading.text, 2)
+                            .a11y_language(heading.locale)
                             .text_base()
                             .line_height(px(24.))
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(colors.foreground)
-                            .child("Set up AI summaries"),
+                            .child(heading.text),
                     )
                     .child(
                         div()
                             .id("summary-setup-description")
-                            .a11y_text("Start a Pro trial or add your own LLM API key to generate a summary from this transcript.")
+                            .a11y_text(description.text)
+                            .a11y_language(description.locale)
                             .text_sm()
                             .line_height(px(22.75))
                             .text_color(colors.muted_foreground)
-                            .child("Start a Pro trial or add your own LLM API key to generate a summary from this transcript."),
+                            .child(description.text),
                     ),
             )
             .child(
@@ -765,14 +804,16 @@ impl NoteView {
                     .items_center()
                     .gap_2()
                     .child(
-                        button("summary-get-pro", "Get Pro", true, false, colors)
+                        button("summary-get-pro", get_pro.text, true, false, colors)
+                            .a11y_language(get_pro.locale)
                             .shadow_none()
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(WorkspaceEvent::Product(ProductRoute::Billing))
                             })),
                     )
                     .child(
-                        button("summary-api-key", "Add API key", false, false, colors)
+                        button("summary-api-key", add_key.text, false, false, colors)
+                            .a11y_language(add_key.locale)
                             .shadow_none()
                             .on_click(cx.listener(|_, _, _, cx| {
                                 cx.emit(WorkspaceEvent::Product(ProductRoute::Intelligence))
@@ -784,6 +825,8 @@ impl NoteView {
 
     /// Shipping's `EnhanceError`.
     fn enhance_error(&self, error: String, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let failed = crate::i18n::t_resolved("Summary generation failed", cx);
+        let retry = crate::i18n::t_resolved("Retry", cx);
         centered()
             // `min-h-[400px]` inside the padded scroll box.
             .min_h(px(504.))
@@ -805,17 +848,19 @@ impl NoteView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(
+                    .child(crate::i18n::locale_scope(
+                        "summary-failed-locale",
+                        failed.locale,
                         div()
                             .id("summary-failed")
-                            .a11y_status("Summary generation failed", true)
+                            .a11y_status(failed.text, true)
                             .aria_description(error.clone())
                             .text_base()
                             .line_height(px(24.))
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(colors.foreground)
-                            .child("Summary generation failed"),
-                    )
+                            .child(failed.text),
+                    ))
                     .child(
                         div()
                             .text_sm()
@@ -825,7 +870,8 @@ impl NoteView {
                     ),
             )
             .child(
-                button("summary-retry", "Retry", true, true, colors)
+                button("summary-retry", retry.text, true, true, colors)
+                    .a11y_language(retry.locale)
                     .child(icon(
                         "editor/RefreshIcon.svg",
                         16.,
@@ -848,24 +894,36 @@ impl NoteView {
     }
 
     /// Shipping's `StreamingView`.
-    fn streaming(&self, job: &SummaryJob, title: &str, colors: Theme) -> AnyElement {
+    fn streaming(
+        &self,
+        job: &SummaryJob,
+        title: &str,
+        colors: Theme,
+        cx: &gpui::App,
+    ) -> AnyElement {
         let local = self.model.is_some_and(|model| model.local);
         let frame = div().px_3().pt_2().pb_2();
         if job.text.trim().is_empty() {
             let (status, tip) = if job.reasoning {
                 (
-                    "Model is thinking...",
-                    "Reasoning models think through the transcript before writing.",
+                    crate::i18n::t("Model is thinking...", cx),
+                    crate::i18n::t(
+                        "Reasoning models think through the transcript before writing.",
+                        cx,
+                    ),
                 )
             } else if local {
                 (
-                    "Analyzing structure...",
-                    "On-device models can take a few minutes to warm up before text appears.",
+                    crate::i18n::t("Analyzing structure...", cx),
+                    crate::i18n::t(
+                        "On-device models can take a few minutes to warm up before text appears.",
+                        cx,
+                    ),
                 )
             } else {
                 (
-                    "Analyzing structure...",
-                    "Tip: The Anarlog team loves our users!",
+                    crate::i18n::t("Analyzing structure...", cx),
+                    crate::i18n::t("Tip: The Anarlog team loves our users!", cx),
                 )
             };
             return frame
@@ -912,7 +970,7 @@ impl NoteView {
                             view.child(pulse(
                                 div()
                                     .text_color(colors.muted_foreground.opacity(0.6))
-                                    .child("Generating title..."),
+                                    .child(crate::i18n::t("Generating title...", cx)),
                                 "summary-title",
                             ))
                         } else {
@@ -965,9 +1023,11 @@ impl NoteView {
     ) -> Option<AnyElement> {
         let picker = self.picker.as_ref()?;
         let query = picker.search.read(cx).buffer.text.clone();
-        let items = picker_items(&self.templates, &query);
+        let items =
+            picker_items_for_locale(&self.templates, &query, crate::i18n::current_locale(cx));
         let searching = !query.trim().is_empty();
         let (auto, templates) = items.split_at(1);
+        let regenerate = crate::i18n::t_resolved("Regenerate", cx);
         let row = |item: &PickerItem, index: usize, cx: &mut Context<Self>| {
             let id = item.id.clone();
             let is_used = item.id == used;
@@ -1000,10 +1060,12 @@ impl NoteView {
                 })
                 .child(div().flex_1())
                 .when(is_used, |row| {
-                    row.child(
+                    row.child(crate::i18n::locale_scope(
+                        "summary-regenerate-locale",
+                        regenerate.locale,
                         div()
                             .id("summary-regenerate")
-                            .a11y_button("Regenerate")
+                            .a11y_button(regenerate.text)
                             .a11y_disabled(generating)
                             .flex_shrink_0()
                             .flex()
@@ -1033,8 +1095,8 @@ impl NoteView {
                                 12.,
                                 colors.muted_foreground,
                             ))
-                            .child("Regenerate"),
-                    )
+                            .child(regenerate.text),
+                    ))
                 })
                 .into_any_element()
         };
@@ -1091,15 +1153,17 @@ impl NoteView {
             );
         }
         if templates.is_empty() && !searching {
+            let no_templates = crate::i18n::t_resolved("No templates yet", cx);
             rows.push(
                 div()
                     .id("summary-no-templates")
-                    .a11y_text("No templates yet")
+                    .a11y_text(no_templates.text)
+                    .a11y_language(no_templates.locale)
                     .px_2()
                     .py_3()
                     .text_sm()
                     .text_color(colors.muted_foreground)
-                    .child("No templates yet")
+                    .child(no_templates.text)
                     .into_any_element(),
             );
         }
@@ -1107,10 +1171,14 @@ impl NoteView {
             rows.push(row(item, index + 1, cx));
         }
         let has_search = !query.is_empty();
+        let templates_label = crate::i18n::t_resolved("Templates", cx);
+        let clear_search = crate::i18n::t_resolved("Clear search", cx);
+        let see_all = crate::i18n::t_resolved("See all templates", cx);
         Some(
             div()
                 .id("summary-template-picker")
-                .a11y_group(gpui::Role::Menu, "Templates")
+                .a11y_group(gpui::Role::Menu, templates_label.text)
+                .a11y_language(templates_label.locale)
                 .w(px(320.))
                 .occlude()
                 .p(px(2.))
@@ -1164,7 +1232,8 @@ impl NoteView {
                                         view.child(
                                             div()
                                                 .id("summary-template-clear")
-                                                .a11y_button("Clear search")
+                                                .a11y_button(clear_search.text)
+                                                .a11y_language(clear_search.locale)
                                                 .p(px(2.))
                                                 .cursor_pointer()
                                                 .hover(move |style| style.bg(colors.accent))
@@ -1198,7 +1267,8 @@ impl NoteView {
                 .child(
                     div()
                         .id("summary-see-all")
-                        .a11y_button("See all templates")
+                        .a11y_button(see_all.text)
+                        .a11y_language(see_all.locale)
                         .w_full()
                         .flex()
                         .items_center()
@@ -1216,7 +1286,7 @@ impl NoteView {
                             this.picker = None;
                             cx.emit(NoteEvent::OpenTemplates);
                         }))
-                        .child("See all templates")
+                        .child(see_all.text)
                         .child(icon(
                             "editor/ArrowRight01Icon.svg",
                             14.,

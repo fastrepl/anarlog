@@ -169,41 +169,69 @@ pub fn mic_detected(
 }
 
 pub fn summary_ready(session: &SessionId, title: &str, nonce: &str) -> Notification {
+    summary_ready_for_locale(session, title, nonce, crate::i18n::active_locale())
+}
+
+pub fn summary_ready_for_locale(
+    session: &SessionId,
+    title: &str,
+    nonce: &str,
+    locale: &str,
+) -> Notification {
     let title = title.trim();
     Notification::builder()
         .key(format!("summary-ready:{}:{nonce}", session.0))
-        .title("Summary ready")
+        .title(crate::i18n::t_static(locale, "Summary ready"))
         .message(if title.is_empty() {
-            "Your summary is ready.".to_owned()
+            crate::i18n::t_static(locale, "Your summary is ready.").to_owned()
         } else {
-            format!("\"{title}\" is ready to read.")
+            crate::i18n::tf_for(locale, "\"{title}\" is ready to read.", &[("title", title)])
         })
         .timeout(BRIEF)
         .source(NotificationSource::Session {
             session_id: session.0.to_string(),
         })
-        .action_label("Open Anarlog")
+        .action_label(crate::i18n::t_static(locale, "Open Anarlog"))
         .build()
 }
 
 pub fn cloudsync_complete(user: &str) -> Notification {
+    cloudsync_complete_for_locale(user, crate::i18n::active_locale())
+}
+
+pub fn cloudsync_complete_for_locale(user: &str, locale: &str) -> Notification {
     Notification::builder()
         .key(format!("cloudsync-initial-sync-complete-{user}"))
-        .title("Cloud sync complete")
+        .title(crate::i18n::t_static(locale, "Cloud sync complete"))
         .message("Your Anarlog data is ready on this device.")
-        .action_label("Open Anarlog")
+        .action_label(crate::i18n::t_static(locale, "Open Anarlog"))
         .build()
 }
 
 pub const TEAM_INVITATION: &str = "team-invitation:";
 
 pub fn team_invitation(id: &str, workspace: &str, invited_by: Option<&str>) -> Notification {
+    team_invitation_for_locale(id, workspace, invited_by, crate::i18n::active_locale())
+}
+
+pub fn team_invitation_for_locale(
+    id: &str,
+    workspace: &str,
+    invited_by: Option<&str>,
+    locale: &str,
+) -> Notification {
     Notification::builder()
         .key(format!("{TEAM_INVITATION}{id}"))
-        .title(format!("You've been invited to join {workspace}"))
-        .message(invited_by.map_or_else(String::new, |email| format!("Invited by {email}")))
+        .title(crate::i18n::tf_for(
+            locale,
+            "You've been invited to join {0}",
+            &[("0", workspace)],
+        ))
+        .message(invited_by.map_or_else(String::new, |email| {
+            crate::i18n::tf_for(locale, "Invited by {0}", &[("0", email)])
+        }))
         .timeout(BRIEF)
-        .action_label("View")
+        .action_label(crate::i18n::t_static(locale, "View"))
         .build()
 }
 
@@ -223,6 +251,15 @@ pub struct Reminders {
 
 impl Reminders {
     pub fn due(&mut self, events: &[ReminderEvent], now: DateTime<Utc>) -> Vec<Notification> {
+        self.due_for_locale(events, now, crate::i18n::active_locale())
+    }
+
+    pub fn due_for_locale(
+        &mut self,
+        events: &[ReminderEvent],
+        now: DateTime<Utc>,
+        locale: &str,
+    ) -> Vec<Notification> {
         self.notified.retain(|_, at| now - *at <= REMINDER_TTL);
         let mut due = Vec::new();
         for event in events {
@@ -241,28 +278,33 @@ impl Reminders {
             let mut notification = Notification::builder()
                 .key(key)
                 .title(if event.title.is_empty() {
-                    "Upcoming Event"
+                    crate::i18n::t_static(locale, "Upcoming Event")
                 } else {
                     event.title.as_str()
                 })
                 .message(if minutes == 1 {
-                    "Starting in 1 minute".to_owned()
+                    crate::i18n::t_static(locale, "Starting in 1 minute").to_owned()
                 } else {
-                    format!("Starting in {minutes} minutes")
+                    let minutes = minutes.to_string();
+                    crate::i18n::tf_for(
+                        locale,
+                        "Starting in {minutesUntil} minutes",
+                        &[("minutesUntil", &minutes)],
+                    )
                 })
                 .source(NotificationSource::CalendarEvent {
                     event_id: event.id.clone(),
                 })
                 .start_time(event.start.timestamp())
                 .action_label(if link {
-                    "Join & record"
+                    crate::i18n::t_static(locale, "Join & record")
                 } else {
-                    "Start recording"
+                    crate::i18n::t_static(locale, "Start recording")
                 })
                 .action(NotificationAction::JoinAndRecord)
                 .build();
             notification.action_menu = link.then(|| NotificationActionMenu {
-                label: "Open meeting".into(),
+                label: crate::i18n::t_static(locale, "Open meeting").into(),
                 action: NotificationAction::OpenMeeting,
             });
             due.push(notification);
@@ -484,5 +526,19 @@ mod tests {
             respond(Action::Timeout, &context("auto-stop-ended:s", None, None)),
             (false, Step::Nothing)
         );
+    }
+
+    #[test]
+    fn notifications_format_placeholders_and_localize_actions() {
+        let invite_ko = team_invitation_for_locale("1", "Acme", Some("a@b.co"), "ko");
+        assert_eq!(invite_ko.title, "You've been invited to join Acme");
+        assert_eq!(invite_ko.message, "Invited by a@b.co");
+        assert_eq!(invite_ko.action_label.as_deref(), Some("보기"));
+
+        let invite_es = team_invitation_for_locale("1", "Acme", Some("a@b.co"), "es");
+        assert_eq!(invite_es.action_label.as_deref(), Some("Ver"));
+
+        let summary = summary_ready_for_locale(&SessionId("s1".into()), "Weekly Sync", "n1", "en");
+        assert_eq!(summary.message, "\"Weekly Sync\" is ready to read.");
     }
 }

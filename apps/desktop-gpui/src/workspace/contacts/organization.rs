@@ -19,15 +19,14 @@ use crate::ui::{
 pub(super) struct OrganizationPage {
     pub id: SharedString,
     name: Entity<TextInput>,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl OrganizationPage {
     pub fn new(organization: &Organization, cx: &mut Context<Contacts>) -> Self {
         let name = cx.new(|cx| {
-            let mut input = TextInput::new("Organization name", cx)
-                .inline()
-                .label("Organization name");
+            let label = crate::i18n::t("Organization name", cx);
+            let mut input = TextInput::new(label, cx).inline().label(label);
             input.set_text(organization.name.to_string(), cx);
             input
         });
@@ -44,10 +43,19 @@ impl OrganizationPage {
                 );
             }
         });
+        let name_for_locale = name.clone();
+        let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(move |_, cx| {
+            let label = crate::i18n::t("Organization name", cx);
+            name_for_locale.update(cx, |input, cx| {
+                input.set_placeholder(label);
+                cx.notify();
+            });
+            cx.notify();
+        });
         Self {
             id: organization.id.clone(),
             name,
-            _subscription: subscription,
+            _subscriptions: [subscription, locale_subscription],
         }
     }
 }
@@ -89,7 +97,7 @@ impl Contacts {
             colors,
         );
         let title = if organization.name.is_empty() {
-            SharedString::from("Unnamed")
+            crate::i18n::t_shared("Unnamed", cx)
         } else {
             organization.name.clone()
         };
@@ -145,7 +153,7 @@ impl Contacts {
                                     .w(px(112.))
                                     .flex_shrink_0()
                                     .text_color(colors.muted_foreground)
-                                    .child("Name"),
+                                    .child(crate::i18n::t("Name", cx)),
                             )
                             .child(
                                 div()
@@ -166,7 +174,7 @@ impl Contacts {
                                     .flex()
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .text_color(colors.muted_foreground)
-                                    .child("People")
+                                    .child(crate::i18n::t("People", cx))
                                     .child(
                                         div()
                                             .font_weight(gpui::FontWeight::NORMAL)
@@ -182,7 +190,10 @@ impl Contacts {
                                     view.child(
                                         text_sm(div())
                                             .text_color(colors.muted_foreground)
-                                            .child("No people in this organization"),
+                                            .child(crate::i18n::t(
+                                                "No people in this organization",
+                                                cx,
+                                            )),
                                     )
                                 } else {
                                     view.child(div().grid().grid_cols(3).gap_4().children(
@@ -229,11 +240,11 @@ impl Contacts {
                                                                         .max_w_full()
                                                                         .truncate()
                                                                         .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                                        .child(if human.name.is_empty() && human.email.is_empty() {
-                                                                            SharedString::from("Unnamed")
-                                                                        } else {
-                                                                            human.display_name()
-                                                                        }),
+                                                                        .child(
+                                                                            human.localized_display_name(
+                                                                                cx,
+                                                                            ),
+                                                                        ),
                                                                 )
                                                                 .when(!human.job_title.is_empty(), |view| {
                                                                     view.child(

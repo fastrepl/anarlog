@@ -148,13 +148,15 @@ pub struct FolderPicker {
     highlighted: Option<Row>,
     error: Option<String>,
     _search: Subscription,
+    _locale_subscription: Subscription,
 }
 
 impl EventEmitter<FolderPickerEvent> for FolderPicker {}
 
 impl FolderPicker {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextInput::new("Search or create folder", cx).inline());
+        let placeholder = crate::i18n::t("Search or create folder", cx);
+        let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if let InputEvent::Submitted = event {
                 if let Some(row) = this.selected(cx) {
@@ -165,6 +167,14 @@ impl FolderPicker {
                 cx.notify();
             }
         });
+        let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            let placeholder = crate::i18n::t("Search or create folder", cx);
+            this.search.update(cx, |input, cx| {
+                input.set_placeholder(placeholder);
+                cx.notify();
+            });
+            cx.notify();
+        });
         Self {
             runtime,
             search,
@@ -173,6 +183,7 @@ impl FolderPicker {
             highlighted: None,
             error: None,
             _search: subscription,
+            _locale_subscription: locale_subscription,
         }
     }
 
@@ -307,7 +318,11 @@ impl FolderPicker {
             Row::Create(name) => (
                 SharedString::from("folder-picker-create"),
                 icon("workspace/PlusIcon.svg", 16., colors.foreground).into_any_element(),
-                SharedString::from(format!("Create \"{name}\"")),
+                SharedString::from(crate::i18n::tf(
+                    "Create \"{folderName}\"",
+                    &[("folderName", name.as_ref())],
+                    cx,
+                )),
                 false,
             ),
         };
@@ -403,7 +418,7 @@ impl Render for FolderPicker {
                                         .py_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
-                                        .child(empty),
+                                        .child(crate::i18n::t(empty, cx)),
                                 )
                             })
                             .children(
@@ -415,10 +430,12 @@ impl Render for FolderPicker {
                             ),
                     ),
             )
-            .child(
+            .child({
+                let see_all = crate::i18n::t_resolved("See all folders", cx);
                 div()
                     .id("folder-picker-all")
-                    .a11y_button("See all folders")
+                    .a11y_button(see_all.text)
+                    .a11y_language(see_all.locale)
                     .w_full()
                     .flex()
                     .items_center()
@@ -432,14 +449,14 @@ impl Render for FolderPicker {
                     .text_color(colors.muted_foreground)
                     .cursor_pointer()
                     .hover(move |style| style.bg(colors.accent).text_color(colors.foreground))
-                    .child("See all folders")
+                    .child(see_all.text)
                     .child(icon(
                         "workspace/ArrowRight01Icon.svg",
                         14.,
                         colors.muted_foreground,
                     ))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FolderPickerEvent::SeeAll))),
-            )
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FolderPickerEvent::SeeAll)))
+            })
     }
 }
 

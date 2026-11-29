@@ -234,6 +234,7 @@ pub struct Style {
     pub texts: Rc<RefCell<Vec<Painted>>>,
     /// Streamdown disables block controls while a reply streams.
     pub streaming: bool,
+    pub locale: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -872,8 +873,10 @@ fn control(id: String, path: &'static str, style: &Style) -> gpui::Stateful<gpui
     div()
         .id(SharedString::from(id))
         .a11y_button(match path {
-            "chat/CopyIcon.svg" | "chat/CheckIcon.svg" => "Copy",
-            "chat/Download01Icon.svg" => "Download",
+            "chat/CopyIcon.svg" | "chat/CheckIcon.svg" => {
+                crate::i18n::t_static(style.locale, "Copy")
+            }
+            "chat/Download01Icon.svg" => crate::i18n::t_static(style.locale, "Download"),
             _ => "Open fullscreen",
         })
         .a11y_disabled(style.streaming)
