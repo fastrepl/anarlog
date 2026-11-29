@@ -38,6 +38,7 @@ pub async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<AiConte
         SummaryRequest::Prepare {
             target: None,
             template: None,
+            if_empty: false,
         },
     )
     .await
@@ -46,20 +47,29 @@ pub async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<AiConte
 /// The summary document to write and its context. `target` regenerates that summary;
 /// `template` is an explicit choice (`Some(None)` is Auto), otherwise shipping's enhancer
 /// order applies: the summary's template, the memo's, then the default template.
+/// When `if_empty` is set and a summary already has content, returns `Ok(None)` without
+/// mutating or creating summary metadata.
 pub async fn load_summary(
     runtime: &RuntimeHandle,
     session: SessionId,
     target: Option<DocumentId>,
     template: Option<Option<String>>,
-) -> Result<(DocumentSnapshot, SummaryContext)> {
-    load_context(
+    if_empty: bool,
+) -> Result<Option<(DocumentSnapshot, SummaryContext)>> {
+    let Some(context) = load_context_opt(
         runtime,
         session,
-        SummaryRequest::Prepare { target, template },
+        SummaryRequest::Prepare {
+            target,
+            template,
+            if_empty,
+        },
     )
     .await?
-    .summary
-    .ok_or(ServiceError::Conflict)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(context.summary.ok_or(ServiceError::Conflict)?))
 }
 
 enum SummaryRequest {
@@ -67,6 +77,7 @@ enum SummaryRequest {
     Prepare {
         target: Option<DocumentId>,
         template: Option<Option<String>>,
+        if_empty: bool,
     },
 }
 
@@ -93,9 +104,21 @@ async fn load_context(
     session: SessionId,
     request: SummaryRequest,
 ) -> Result<AiContext> {
+    load_context_opt(runtime, session, request)
+        .await?
+        .ok_or(ServiceError::Conflict)
+}
+
+async fn load_context_opt(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    request: SummaryRequest,
+) -> Result<Option<AiContext>> {
     let settings = preferences(runtime).await?;
     let template_id = settings.text("selected_template_id");
-    let content = snapshot(runtime, session.clone(), template_id, request).await?;
+    let Some(content) = snapshot(runtime, session.clone(), template_id, request).await? else {
+        return Ok(None);
+    };
     let transcripts = TranscriptStore(runtime.clone())
         .load(session.clone(), CancellationToken::new())?
         .receive()
@@ -171,11 +194,11 @@ async fn load_context(
             post_meeting_memo: content.memo,
         },
     };
-    Ok(AiContext {
+    Ok(Some(AiContext {
         group: session.0,
         history,
         summary: content.summary.map(|base| (base, summary)),
-    })
+    }))
 }
 
 struct Snapshot {
@@ -194,7 +217,7 @@ async fn snapshot(
     session: SessionId,
     default_template: String,
     request: SummaryRequest,
-) -> Result<Snapshot> {
+) -> Result<Option<Snapshot>> {
     runtime.submit(move |services| async move {
         let rows = services.executor.execute("SELECT title, created_at, event_json, owner_user_id, workspace_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))".into(), vec![json!(session), super::access::param()]).await.map_err(failure)?;
         let row = rows.first().ok_or(ServiceError::Conflict)?;
@@ -204,14 +227,30 @@ async fn snapshot(
         let docs = services.executor.execute("SELECT id, session_id, body_format, body, updated_at, kind, template_id FROM session_documents WHERE session_id = ? AND deleted_at IS NULL AND kind NOT IN ('meeting_chat', 'meeting_screen') ORDER BY sort_order, created_at, id LIMIT 101".into(), vec![json!(session)]).await.map_err(failure)?;
         if docs.len() > 100 { return Err(failure("Meeting contains too many documents for AI context.")); }
         let is_summary = |document: &Value| document["kind"] == "summary" || document["kind"] == "template_output";
-        let (target, explicit) = match request {
-            SummaryRequest::Preview => (None, None),
-            SummaryRequest::Prepare { target, template } => (target, Some(template)),
+        let (target, explicit, if_empty) = match request {
+            SummaryRequest::Preview => (None, None, false),
+            SummaryRequest::Prepare {
+                target,
+                template,
+                if_empty,
+            } => (target, Some(template), if_empty),
         };
         let chosen = match &target {
             Some(id) => Some(docs.iter().find(|document| document["id"] == json!(id) && is_summary(document)).ok_or(ServiceError::Conflict)?),
             None => docs.iter().find(|document| is_summary(document)),
         };
+        if if_empty {
+            for document in docs.iter().filter(|document| {
+                is_summary(document)
+                    && target
+                        .as_ref()
+                        .is_none_or(|id| document["id"] == json!(id))
+            }) {
+                if crate::workspace::summary_has_content(string(document, "body")?, &title) {
+                    return Ok(None);
+                }
+            }
+        }
         let memo_template = docs.iter().find(|document| document["kind"] == "note").and_then(|document| document["template_id"].as_str()).unwrap_or_default();
         let chosen_template = chosen.and_then(|document| document["template_id"].as_str()).unwrap_or_default();
         let template_id = match &explicit {
@@ -273,10 +312,10 @@ async fn snapshot(
             if parts.is_empty() { parts.push(Part::Text { text: string(&row, "content")?.into() }); }
             history.push(Message { id: string(&row, "id")?.into(), role: serde_json::from_value(row["role"].clone()).map_err(failure)?, parts });
         }
-        Ok(Snapshot {
+        Ok(Some(Snapshot {
             session: Session { title: Some(title), started_at: Some(string(row, "created_at")?.into()), ended_at: None, event: event_name.map(|name| anlg_template_app::Event { name }) },
             memo, pre_memo, participants, template, summary, history, meeting_chat,
-        })
+        }))
     })?.receive().await
 }
 

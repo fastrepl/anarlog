@@ -8,6 +8,7 @@ mod summary;
 mod versions;
 
 pub use meeting_info::Clock;
+pub(crate) use summary::{SummaryEvent, SummaryJobs};
 
 use std::{
     collections::{HashMap, HashSet},
@@ -116,6 +117,9 @@ pub struct NoteView {
     view: Option<NoteTab>,
     /// Every summary editor opened for the shown note, kept until another note shows.
     summary_editors: HashMap<DocumentId, SummaryEditor>,
+    /// Held true between `flush_summaries(true)` and `resume_summaries`, so editors recreated
+    /// while writers are paused also start read-only.
+    summaries_read_only: bool,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
     compact_folder: bool,
@@ -127,9 +131,6 @@ pub struct NoteView {
     comments_open: bool,
     comments_popover: Option<(Entity<CommentsPopover>, Subscription)>,
     share_lookup_cancel: CancellationToken,
-    /// Summary generations by session; they outlive switching notes, as shipping's tasks do.
-    jobs: HashMap<SessionId, summary::SummaryJob>,
-    job_poll: Option<Task<()>>,
     model: Option<summary::ModelState>,
     picker: Option<summary::TemplatePicker>,
     templates: Arc<Library>,
@@ -306,36 +307,81 @@ fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) ->
     }
 }
 
-/// Shipping's `hasSummaryContent`: text beyond a leading heading that only repeats the title.
-fn summary_has_content(body: &str, title: &str) -> bool {
-    fn text(node: &Value) -> String {
-        node["text"].as_str().map(str::to_owned).unwrap_or_else(|| {
-            node["content"]
-                .as_array()
-                .map(|children| children.iter().map(text).collect())
-                .unwrap_or_default()
-        })
+/// Shipping's `hasSummaryContent`: text or non-text content beyond a synthesized title heading.
+pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
+    const TEXT_CONTAINER_TYPES: &[&str] = &[
+        "doc",
+        "heading",
+        "paragraph",
+        "text",
+        "codeBlock",
+        "blockquote",
+        "bulletList",
+        "orderedList",
+        "listItem",
+    ];
+    fn collect_text(node: &Value) -> String {
+        let own = node["text"].as_str().unwrap_or_default();
+        let children = node["content"]
+            .as_array()
+            .map(|children| children.iter().map(collect_text).collect::<String>())
+            .unwrap_or_default();
+        format!("{own}{children}")
+    }
+    fn has_meaningful_content(node: &Value) -> bool {
+        if node["text"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty())
+        {
+            return true;
+        }
+        let Some(node_type) = node["type"].as_str() else {
+            return true;
+        };
+        if !TEXT_CONTAINER_TYPES.contains(&node_type) {
+            return true;
+        }
+        node["content"]
+            .as_array()
+            .is_some_and(|children| children.iter().any(has_meaningful_content))
     }
     let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if !trimmed.starts_with('{') {
+        return true;
+    }
     let Ok(doc) = serde_json::from_str::<Value>(trimmed) else {
-        return !trimmed.is_empty();
+        return true;
     };
-    if !trimmed.starts_with('{') || doc["type"] != "doc" {
+    if !doc.is_object() || doc["type"] != "doc" {
         return true;
     }
     let blocks = doc["content"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
-    let title_block = blocks.first().is_some_and(|block| {
+    let synthesized_title = blocks.first().is_some_and(|first| {
         !title.trim().is_empty()
-            && block["type"] == "heading"
-            && block["attrs"]["level"] == 1
-            && text(block).trim() == title.trim()
+            && first["type"] == "heading"
+            && first["attrs"].as_object().is_some_and(|attrs| {
+                attrs.len() == 1 && attrs.get("level").and_then(Value::as_i64) == Some(1)
+            })
+            && collect_text(first).trim() == title.trim()
+            && !first["content"].as_array().is_some_and(|children| {
+                children.iter().any(|child| {
+                    child["type"] != "text"
+                        || child["text"].as_str().is_none_or(|t| t.trim().is_empty())
+                        || child["marks"]
+                            .as_array()
+                            .is_some_and(|marks| !marks.is_empty())
+                })
+            })
     });
-    blocks[usize::from(title_block)..]
+    blocks[usize::from(synthesized_title)..]
         .iter()
-        .any(|block| !text(block).trim().is_empty() || block["type"] == "image")
+        .any(has_meaningful_content)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -543,6 +589,7 @@ impl NoteView {
             this.rename(cx);
         });
         let uploads = Uploads::global(cx);
+        let summary_jobs = summary::SummaryJobs::global(cx);
         let mut subscriptions = vec![
             input,
             blur,
@@ -558,6 +605,30 @@ impl NoteView {
                     }
                 }
                 UploadEvent::Transcribed(session) => this.transcribed(session.clone(), cx),
+            }),
+            cx.observe(&summary_jobs, |_, _, cx| cx.notify()),
+            cx.subscribe(&summary_jobs, |this, _, event, cx| match event {
+                summary::SummaryEvent::AutoStarted(session) => {
+                    if this.session_id() == Some(session) && this.view != Some(NoteTab::Transcript)
+                    {
+                        this.view = None;
+                        cx.notify();
+                    }
+                }
+                summary::SummaryEvent::Completed {
+                    session, document, ..
+                } => {
+                    if this.session_id() == Some(session) {
+                        if this
+                            .summary_editors
+                            .get(document)
+                            .is_some_and(|summary| !summary.editor.read(cx).is_dirty())
+                        {
+                            this.summary_editors.remove(document);
+                        }
+                        cx.notify();
+                    }
+                }
             }),
         ];
         if let Some(live) = LiveState::global(cx) {
@@ -616,6 +687,7 @@ impl NoteView {
             details: Details::default(),
             view: None,
             summary_editors: HashMap::new(),
+            summaries_read_only: false,
             transcript: None,
             details_task: None,
             compact_folder: false,
@@ -627,8 +699,6 @@ impl NoteView {
             comments_open: false,
             comments_popover: None,
             share_lookup_cancel: CancellationToken::new(),
-            jobs: HashMap::new(),
-            job_poll: None,
             model: None,
             picker: None,
             templates: Arc::default(),
@@ -2052,7 +2122,7 @@ impl NoteView {
         cx.notify();
     }
 
-    fn tab_menu_items(&self, menu: &TabMenu) -> Vec<(&'static str, bool, bool)> {
+    fn tab_menu_items(&self, menu: &TabMenu, cx: &gpui::App) -> Vec<(&'static str, bool, bool)> {
         match menu {
             TabMenu::Memo => {
                 let (body, format) = &self.details.memo;
@@ -2062,8 +2132,13 @@ impl NoteView {
                 let generating = self
                     .current
                     .as_ref()
-                    .and_then(|session| self.jobs.get(&session.summary.id))
-                    .is_some_and(|job| job.shows(id) && job.running());
+                    .zip(summary::SummaryJobs::try_global(cx))
+                    .and_then(|(session, jobs)| {
+                        jobs.read(cx)
+                            .job(&session.summary.id)
+                            .map(|job| (job.shows(id), job.running()))
+                    })
+                    .is_some_and(|(shows, running)| shows && running);
                 let empty = self
                     .details
                     .summaries
@@ -2454,6 +2529,7 @@ impl NoteView {
         let attachments = self
             .memo()
             .and_then(|memo| memo.read(cx).attachment_service());
+        let read_only = self.summaries_read_only;
         // Shipping's summary editor leads with the note title and shows no other placeholder.
         let editor = cx.new(|cx| {
             let mut editor = EditorPane::titled(
@@ -2464,6 +2540,9 @@ impl NoteView {
                 cx,
             );
             editor.set_placeholder(None);
+            if read_only {
+                editor.set_read_only(true, cx);
+            }
             if let Some(service) = attachments {
                 editor.set_attachment_service(service, cx);
             }
@@ -2536,6 +2615,9 @@ impl NoteView {
     /// Saves the summary editors' edits, as quitting and closing a window do the memo's;
     /// `read_only` holds the editors until `resume_summaries`.
     pub fn flush_summaries(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
+        if read_only {
+            self.summaries_read_only = true;
+        }
         self.summary_editors
             .values()
             .filter_map(|summary| {
@@ -2550,6 +2632,7 @@ impl NoteView {
     }
 
     pub fn resume_summaries(&mut self, cx: &mut Context<Self>) {
+        self.summaries_read_only = false;
         for summary in self.summary_editors.values() {
             summary
                 .editor
@@ -2736,17 +2819,23 @@ impl NoteView {
                             .map(|(_, template_id)| template_id.clone())
                             .unwrap_or_default();
                         let template = self.summary_template(&template_id).cloned();
-                        let job = self
+                        let (running, failed) = self
                             .current
                             .as_ref()
-                            .and_then(|session| self.jobs.get(&session.summary.id))
-                            .filter(|job| job.shows(id));
+                            .zip(summary::SummaryJobs::try_global(cx))
+                            .and_then(|(session, jobs)| {
+                                jobs.read(cx)
+                                    .job(&session.summary.id)
+                                    .filter(|job| job.shows(id))
+                                    .map(|job| (job.running(), !job.running()))
+                            })
+                            .unwrap_or((false, false));
                         Some((
                             self.summary_title(id),
                             template,
                             (!template_id.is_empty()).then_some(template_id),
-                            job.is_some_and(|job| job.running()),
-                            job.is_some_and(|job| !job.running()),
+                            running,
+                            failed,
                         ))
                     }
                     _ => None,
@@ -3487,7 +3576,7 @@ impl NoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let items = self.tab_menu_items(&menu);
+        let items = self.tab_menu_items(&menu, cx);
         gpui::deferred(
             gpui::anchored().position(position).snap_to_window().child(
                 resource_list::context_menu(colors)
@@ -4989,5 +5078,121 @@ mod tests {
             ),
             Some(DocumentId("sum-1".into()))
         );
+    }
+
+    #[gpui::test]
+    fn summary_completion_invalidates_only_completed_clean_editor_and_preserves_locks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Sync", &["first", "second"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let first_doc = DocumentId("first".into());
+        let second_doc = DocumentId("second".into());
+
+        let first_editor = summary_editor(&note, "first", cx);
+        let first_id = first_editor.entity_id();
+
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&second_doc))
+        });
+        let second_editor = summary_editor(&note, "second", cx);
+        let second_id = second_editor.entity_id();
+
+        // Edit and autosave the second summary so it is clean with live undo history.
+        edit_summary(&second_editor, summary_body("Sync", "Saved decision"), cx);
+        settle(cx, |cx| {
+            stored_body(&runtime, "second").contains("Saved decision")
+                && !second_editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+
+        // Pause writers as `pause_writers` does while displaying the clean second summary.
+        note.update(cx, |note, cx| {
+            let _ = note.flush_summaries(true, cx);
+        });
+        assert!(first_editor.read_with(cx, |editor, _| editor.is_read_only()));
+        assert!(second_editor.read_with(cx, |editor, _| editor.is_read_only()));
+
+        // Completing the first summary evicts only its clean editor, leaving the second intact.
+        let session = fixture.open.summary.id.clone();
+        cx.update(|_, cx| {
+            SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(SummaryEvent::Completed {
+                    session: session.clone(),
+                    document: first_doc.clone(),
+                    title: "Sync".into(),
+                });
+            });
+        });
+        cx.run_until_parked();
+
+        assert!(
+            !note.read_with(cx, |note, _| note.summary_editors.contains_key(&first_doc)),
+            "completed clean summary editor should be evicted so it reloads fresh"
+        );
+        let kept_second = summary_editor(&note, "second", cx);
+        assert_eq!(
+            kept_second.entity_id(),
+            second_id,
+            "unrelated clean summary editor must stay intact"
+        );
+        assert!(
+            kept_second.read_with(cx, |editor, _| editor.is_read_only()),
+            "unrelated clean summary editor must remain locked while writers are paused"
+        );
+
+        // Recreating the completed summary while writers remain paused also starts read-only.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("first".into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&first_doc))
+        });
+        let reopened_first = summary_editor(&note, "first", cx);
+        assert_ne!(reopened_first.entity_id(), first_id);
+        assert!(
+            reopened_first.read_with(cx, |editor, _| editor.is_read_only()),
+            "recreated summary editor must inherit active pause lock"
+        );
+
+        // Resuming unlocks both editors and undo still reverses the saved edit on the second tab.
+        note.update(cx, |note, cx| {
+            note.resume_summaries(cx);
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+        });
+        cx.run_until_parked();
+        assert!(!reopened_first.read_with(cx, |editor, _| editor.is_read_only()));
+        assert!(!kept_second.read_with(cx, |editor, _| editor.is_read_only()));
+
+        cx.update(|window, cx| {
+            kept_second.focus_handle(cx).focus(window, cx);
+        });
+        cx.simulate_keystrokes("secondary-z");
+        settle(cx, |cx| {
+            stored_body(&runtime, "second").contains("Body")
+                && !kept_second.read_with(cx, |editor, _| editor.is_dirty())
+        });
+
+        // A dirty editor for the completed document is preserved instead of discarded.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("first".into()), cx)
+        });
+        edit_summary(&reopened_first, summary_body("Sync", "Local draft"), cx);
+        let dirty_first_id = reopened_first.entity_id();
+        cx.update(|_, cx| {
+            SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(SummaryEvent::Completed {
+                    session,
+                    document: first_doc.clone(),
+                    title: "Sync".into(),
+                });
+            });
+        });
+        cx.run_until_parked();
+        let kept_first = summary_editor(&note, "first", cx);
+        assert_eq!(kept_first.entity_id(), dirty_first_id);
+        assert!(kept_first.read_with(cx, |editor, _| editor.is_dirty()));
     }
 }
