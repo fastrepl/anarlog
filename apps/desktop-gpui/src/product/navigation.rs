@@ -328,19 +328,23 @@ pub fn page(id: &str) -> Page {
         .unwrap_or(PAGES[0])
 }
 
-/// Every whitespace-separated query term must appear in the group, label, or search terms.
-pub fn matches(page: Page, query: &str) -> bool {
+/// Every whitespace-separated query term must appear in the English or localized
+/// group, label, or search terms for `locale`.
+pub fn matches(page: Page, query: &str, locale: &str) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return true;
     }
-    let text = [page.group, page.label]
-        .iter()
-        .chain(page.terms)
-        .copied()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
+    let locale = crate::i18n::resolve_display_locale(locale);
+    let mut parts: Vec<&str> = Vec::with_capacity((2 + page.terms.len()) * 2);
+    for &entry in [page.group, page.label].iter().chain(page.terms) {
+        parts.push(entry);
+        let translated = crate::i18n::t_static(locale, entry);
+        if translated != entry {
+            parts.push(translated);
+        }
+    }
+    let text = parts.join(" ").to_lowercase();
     query.split_whitespace().all(|term| text.contains(term))
 }
 
@@ -348,12 +352,16 @@ pub fn matches(page: Page, query: &str) -> bool {
 mod tests {
     use super::*;
 
-    fn found(query: &str) -> Vec<&'static str> {
+    fn found_in(query: &str, locale: &str) -> Vec<&'static str> {
         PAGES
             .iter()
-            .filter(|page| matches(**page, query))
+            .filter(|page| matches(**page, query, locale))
             .map(|page| page.id)
             .collect()
+    }
+
+    fn found(query: &str) -> Vec<&'static str> {
+        found_in(query, crate::i18n::SOURCE_LOCALE)
     }
 
     #[test]
@@ -384,5 +392,15 @@ mod tests {
         );
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
+    }
+
+    #[test]
+    fn search_matches_translated_controls_and_keeps_english_terms_searchable() {
+        assert_eq!(found_in("기본 언어", "ko"), ["app"]);
+        assert_eq!(found_in("Main language", "ko"), ["app"]);
+        assert_eq!(found_in("앱 기본 언어", "ko"), ["app"]);
+        assert_eq!(found_in("회의 시작", "ko"), ["meetings"]);
+        assert_eq!(found_in("メイン言語", "ja"), ["app"]);
+        assert!(found_in("기본 언어", "en").is_empty());
     }
 }

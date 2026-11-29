@@ -776,12 +776,12 @@ async fn reconcile_managed_share_snapshot_flags_conflict_without_clobbering_loca
     assert!(body.contains("Local diverged summary edit"));
     assert_eq!(sync_status, "conflict");
 
-    // Owner auto-publish refuses to overwrite while status == 'conflict'.
+    // Owner auto-publish refuses to overwrite while status == 'conflict' and conflict journal is open.
     let auto = cloud
         .publish_managed_share_if_changed(session_id)
         .await
         .unwrap();
-    assert_eq!(auto, AutoPublishOutcome::Skipped);
+    assert_eq!(auto, AutoPublishOutcome::Conflict);
 
     runtime.shutdown().await.unwrap();
 }
@@ -1420,10 +1420,26 @@ async fn owner_auto_publish_resumes_after_keep_desktop_and_keep_web_copy() {
     );
     drop(conflict_7);
 
+    let ack_7 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 7
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 7,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
     cloud
         .resolve_conflict(scope, 7, ConflictDecision::KeepRemote)
         .await
         .unwrap();
+    drop(ack_7);
 
     // Without further edits, KeepRemote counts current local content as baseline -> Unchanged.
     assert_eq!(
@@ -2156,14 +2172,21 @@ async fn keep_web_copy_fails_closed_when_desktop_baseline_capture_fails() {
         ..Scope::default()
     };
 
-    // KeepRemote while flush fails MUST fail closed and preserve conflict across journal, cache,
-    // and sync state so auto-publish cannot overwrite the web copy.
+    // KeepRemote while flush fails MUST fail closed before acknowledging remotely and preserve
+    // conflict across journal, cache, and sync state so auto-publish cannot overwrite the web copy.
+    let no_ack = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
     assert!(
         cloud
             .resolve_conflict(scope.clone(), 4, ConflictDecision::KeepRemote)
             .await
             .is_err()
     );
+    drop(no_ack);
     let sid = session_id.0.to_string();
     let (sync_status, base_rev, has_conflict): (String, Option<i64>, bool) = runtime
         .service(move |services| async move {
@@ -2211,10 +2234,25 @@ async fn keep_web_copy_fails_closed_when_desktop_baseline_capture_fails() {
     // Once flush recovers, retrying KeepRemote captures the desktop baseline for both sync-state
     // and publication fingerprint and marks the desktop copy clean without a spurious publish.
     fail_flush.store(false, Ordering::SeqCst);
+    let ack_4 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 4
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 4,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
     cloud
         .resolve_conflict(scope, 4, ConflictDecision::KeepRemote)
         .await
         .unwrap();
+    drop(ack_4);
     assert_eq!(
         cloud
             .publish_managed_share_if_changed(session_id)
@@ -3621,13 +3659,21 @@ async fn keep_web_copy_keeps_conflict_open_when_attachment_metadata_read_fails()
         ..Scope::default()
     };
 
-    // Metadata read failure must keep the conflict open instead of recording untranslated markers.
+    // Metadata read failure must keep the conflict open (and not acknowledge remotely) instead of
+    // recording untranslated markers.
+    let no_ack = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
     assert!(
         cloud
             .resolve_conflict(scope.clone(), 4, ConflictDecision::KeepRemote)
             .await
             .is_err()
     );
+    drop(no_ack);
     let sid = session_id.0.to_string();
     let (status, base_rev, has_conflict): (String, Option<i64>, bool) = runtime
         .service(move |services| async move {
@@ -3689,10 +3735,25 @@ async fn keep_web_copy_keeps_conflict_open_when_attachment_metadata_read_fails()
         .await
         .unwrap();
 
+    let ack_4 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 4
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 4,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
     cloud
         .resolve_conflict(scope, 4, ConflictDecision::KeepRemote)
         .await
         .unwrap();
+    drop(ack_4);
     assert_eq!(
         cloud
             .publish_managed_share_if_changed(session_id)
@@ -3765,9 +3826,14 @@ async fn reconcile_discards_stale_conflict_when_newer_revision_commits_first() {
     .unwrap();
 
     let rev1_doc = doc("Base rev 1");
+    let local_diverged_doc = doc("Desktop diverged edit from rev 1");
     let rev2_doc = doc("Stale rev 2 edit");
     let rev3_doc = doc("Fresh rev 3 edit");
-    let session_id = seed_owner_summary(&runtime, "Base Title", &rev1_doc, "sum-race").await;
+    // Seed the local desktop copy with content that ALREADY diverged from `rev1_doc` so stale
+    // rev 2 fails `local_matches_base || sync_matches_base` and actually enters
+    // `record_reconciliation_conflict_if_current` (not the import transaction).
+    let session_id =
+        seed_owner_summary(&runtime, "Base Title", &local_diverged_doc, "sum-race").await;
     let sid = session_id.0.to_string();
     let hash1 = hash_share_projection("Base Title", &rev1_doc);
     let journal_v1 = json!({
@@ -3980,6 +4046,8 @@ async fn reconcile_discards_stale_conflict_when_newer_revision_commits_first() {
 #[tokio::test]
 async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_overwriting_fallback()
  {
+    use wiremock::matchers::body_partial_json;
+
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -3991,7 +4059,8 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
 
     let base_doc = doc("Identical summary base");
     let rev2_doc = doc("Web edit rev 2");
-    let rev3_doc = doc("Web edit rev 3");
+    let rev3_doc = doc("Owner edit in A after import");
+    let rev5_doc = doc("Web edit rev 5");
     let session_id = seed_owner_summary(&runtime, "Multi Summary", &base_doc, "sum-a").await;
     let sid = session_id.0.to_string();
     let base_str = base_doc.to_string();
@@ -4106,13 +4175,98 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
     assert!(body_a.contains("Web edit rev 2"));
     assert!(body_b.contains("Identical summary base"));
 
-    // 2. Delete recorded summary A while fallback B matches rev 2's base text: reconciliation
-    //    MUST NOT overwrite B and MUST retain rev 3 as a conflict for review.
-    let rev2_str = rev2_doc.to_string();
+    // 2. Saving a local edit in A while B still sorts earlier MUST auto-publish A's body (not B).
+    let rev3_str = rev3_doc.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("UPDATE session_documents SET body = ? WHERE id = 'sum-a'")
+                .bind(rev3_str)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let put_rev3 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(body_partial_json(json!({
+            "baseRevision": 2,
+            "title": "Multi Summary",
+            "body": rev3_doc
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                3,
+                "Multi Summary",
+                rev3_doc.clone(),
+                json!([]),
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Published
+    );
+    drop(put_rev3);
+
+    // 3. Renaming only the note title while B sorts earlier MUST still publish A's body (not B).
+    let sid = session_id.0.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("UPDATE sessions SET title = 'Renamed Multi Summary' WHERE id = ?")
+                .bind(&sid)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let put_rev4 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(body_partial_json(json!({
+            "baseRevision": 3,
+            "title": "Renamed Multi Summary",
+            "body": rev3_doc
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                4,
+                "Renamed Multi Summary",
+                rev3_doc.clone(),
+                json!([]),
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Published
+    );
+    drop(put_rev4);
+
+    // 4. Delete recorded summary A while fallback B matches rev 4's text: auto-publish MUST NOT
+    //    silently publish B, and reconciliation MUST NOT overwrite B and MUST retain rev 5 as a
+    //    conflict for review.
+    let rev3_str = rev3_doc.to_string();
     runtime
         .service(move |services| async move {
             sqlx::query("UPDATE session_documents SET body = ? WHERE id = 'sum-b'")
-                .bind(rev2_str)
+                .bind(rev3_str)
                 .execute(services.db.pool())
                 .await
                 .unwrap();
@@ -4129,6 +4283,21 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
         .await
         .unwrap();
 
+    let forbid_put_fallback = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .is_err(),
+        "deleting the recorded summary must not silently fall back to publishing summary B"
+    );
+    drop(forbid_put_fallback);
+
     assert_eq!(
         cloud
             .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
@@ -4136,14 +4305,14 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
                 share_id: SHARE.into(),
                 session_id: session_id.0.to_string(),
                 workspace_id: ACCOUNT.into(),
-                content_revision: 3,
-                title: "Multi Summary".into(),
-                body: rev3_doc,
+                content_revision: 5,
+                title: "Renamed Multi Summary".into(),
+                body: rev5_doc,
                 attachments: vec![],
                 web_edit_base: Some(WebEditBase {
-                    content_revision: 2,
-                    title: "Multi Summary".into(),
-                    body: rev2_doc,
+                    content_revision: 4,
+                    title: "Renamed Multi Summary".into(),
+                    body: rev3_doc,
                 }),
             })
             .await
@@ -4191,12 +4360,274 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
         .await
         .unwrap();
     assert!(
-        body_b_after.contains("Web edit rev 2") && !body_b_after.contains("Web edit rev 3"),
+        body_b_after.contains("Owner edit in A after import")
+            && !body_b_after.contains("Web edit rev 5"),
         "fallback summary B must not be overwritten when recorded summary A is gone"
     );
     assert_eq!(status, "conflict");
     assert_eq!(summary_id_after.as_deref(), Some("sum-a"));
-    assert_eq!(conflict_rev, Some(3));
+    assert_eq!(conflict_rev, Some(5));
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn second_device_reconcile_conflict_without_journal_is_reviewable_and_resolvable() {
+    use wiremock::matchers::body_partial_json;
+
+    use crate::product::{cloud::ConflictDecision, services::Scope};
+
+    const SHARE_B: &str = "44444444-4444-4444-8444-444444444444";
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("second_device_conflict.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let base_doc = doc("Shared base rev 1");
+    let local_doc = doc("Second device offline edit");
+    let web_doc = doc("Collaborator web edit rev 2");
+
+    // Case A: Second device has NO publication journal and NO sync state, reconciles conflict,
+    // reviews it, and resolves via KeepRemote (Keep Web Copy).
+    let session_a =
+        seed_owner_summary(&runtime, "Second Device Note A", &local_doc, "sum-dev2-a").await;
+    let sid_a = session_a.0.to_string();
+    let web_str = web_doc.to_string();
+    let base_str = base_doc.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json, published_at)
+                 VALUES (?, ?, ?, ?, 1, 2, 'Web Title A', ?, '[]', 'editor', 1, 3, 1,
+                         1, 'Second Device Note A', ?, '2026-07-21T12:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid_a)
+            .bind(web_str)
+            .bind(base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        cloud
+            .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+                account_id: ACCOUNT.into(),
+                share_id: SHARE.into(),
+                session_id: session_a.0.to_string(),
+                workspace_id: ACCOUNT.into(),
+                content_revision: 2,
+                title: "Web Title A".into(),
+                body: web_doc.clone(),
+                attachments: vec![],
+                web_edit_base: Some(WebEditBase {
+                    content_revision: 1,
+                    title: "Second Device Note A".into(),
+                    body: base_doc.clone(),
+                }),
+            })
+            .await
+            .unwrap(),
+        ReconciliationOutcome::Conflict
+    );
+
+    let sid_a = session_a.0.to_string();
+    let (sync_status, sync_ack_rev, journal_rev, journal_conflict_rev, journal_access_ver): (
+        String,
+        i64,
+        u64,
+        Option<u64>,
+        Option<u64>,
+    ) = runtime
+        .service(move |services| async move {
+            let (status, ack_rev): (String, i64) = sqlx::query_as(
+                "SELECT status, acknowledged_content_revision FROM session_share_sync_state
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let raw: String =
+                sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                    .bind(format!("gpui.share.{ACCOUNT}.{sid_a}"))
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let parsed: Value = serde_json::from_str(&raw).unwrap();
+            Ok((
+                status,
+                ack_rev,
+                parsed["revision"].as_u64().unwrap(),
+                parsed["conflict"]["contentRevision"].as_u64(),
+                parsed["conflict"]["accessVersion"].as_u64(),
+            ))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(sync_status, "conflict");
+    assert_eq!(sync_ack_rev, 1, "acknowledged revision must stay at base 1");
+    assert_eq!(
+        journal_rev, 1,
+        "journal acknowledged revision must stay distinct from conflicting revision"
+    );
+    assert_eq!(journal_conflict_rev, Some(2));
+    assert_eq!(journal_access_ver, Some(3));
+
+    let scope_a = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session_a.clone()),
+        ..Scope::default()
+    };
+    let review_a = cloud
+        .conflict_review(scope_a.clone())
+        .await
+        .unwrap()
+        .expect("second-device conflict must be reviewable without a pre-existing journal");
+    assert_eq!(review_a.remote_revision, 2);
+    assert_eq!(review_a.remote_title, "Web Title A");
+    assert_eq!(review_a.local_title, "Second Device Note A");
+
+    let ack_a = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 2
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 2,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .resolve_conflict(scope_a.clone(), 2, ConflictDecision::KeepRemote)
+        .await
+        .unwrap();
+    drop(ack_a);
+    assert!(cloud.conflict_review(scope_a).await.unwrap().is_none());
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_a)
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Unchanged
+    );
+
+    // Case B: Second device with no journal resolves the conflict via PublishLocal (Keep Desktop).
+    let session_b =
+        seed_owner_summary(&runtime, "Second Device Note B", &local_doc, "sum-dev2-b").await;
+    let sid_b = session_b.0.to_string();
+    let web_str = web_doc.to_string();
+    let base_str = base_doc.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json, published_at)
+                 VALUES (?, ?, ?, ?, 1, 2, 'Web Title B', ?, '[]', 'editor', 1, 2, 1,
+                         1, 'Second Device Note B', ?, '2026-07-21T12:00:00Z')",
+            )
+            .bind(SHARE_B)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid_b)
+            .bind(web_str)
+            .bind(base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        cloud
+            .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+                account_id: ACCOUNT.into(),
+                share_id: SHARE_B.into(),
+                session_id: session_b.0.to_string(),
+                workspace_id: ACCOUNT.into(),
+                content_revision: 2,
+                title: "Web Title B".into(),
+                body: web_doc,
+                attachments: vec![],
+                web_edit_base: Some(WebEditBase {
+                    content_revision: 1,
+                    title: "Second Device Note B".into(),
+                    body: base_doc,
+                }),
+            })
+            .await
+            .unwrap(),
+        ReconciliationOutcome::Conflict
+    );
+
+    let scope_b = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session_b.clone()),
+        ..Scope::default()
+    };
+    let put_b = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_B}/snapshot")))
+        .and(body_partial_json(json!({
+            "baseRevision": 2,
+            "title": "Second Device Note B",
+            "body": local_doc
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "shareId": SHARE_B,
+            "schemaVersion": 1,
+            "contentRevision": 3,
+            "accessVersion": 2,
+            "publishedAt": "2026-07-21T12:05:00Z",
+            "title": "Second Device Note B",
+            "body": local_doc,
+            "attachments": [],
+            "webEditable": true
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .resolve_conflict(scope_b.clone(), 2, ConflictDecision::PublishLocal)
+        .await
+        .unwrap();
+    drop(put_b);
+    assert!(cloud.conflict_review(scope_b).await.unwrap().is_none());
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_b)
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Unchanged
+    );
 
     runtime.shutdown().await.unwrap();
 }

@@ -110,6 +110,16 @@ pub fn apply_stored_preferences(runtime: &RuntimeHandle, cx: &mut gpui::App) {
             return;
         };
         let snapshot = decode(&watch.snapshots.borrow().rows).ok();
+        if let Some(snapshot) = snapshot.as_ref() {
+            let language = snapshot
+                .get("ai_language")
+                .and_then(|setting| setting.value.as_str())
+                .unwrap_or_default()
+                .to_owned();
+            cx.update(|cx| {
+                crate::i18n::set_locale(&language, cx);
+            });
+        }
         let _ = watch.unsubscribe().await;
         let Some(snapshot) = snapshot else {
             return;

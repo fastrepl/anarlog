@@ -434,7 +434,7 @@ impl ApplicationView {
                                     .unwrap_or(false);
                                 let week_start = crate::workspace::calendar::week_start(
                                     choice(&snapshot, "week_start"),
-                                    sys_locale::get_locale().as_deref(),
+                                    crate::product::locale::system_time_locale().as_deref(),
                                 );
                                 this.workspace.update(cx, |workspace, cx| {
                                     workspace.set_timeline_clock(use_24_hour_time, timezone, cx);

@@ -4,6 +4,7 @@
 mod schedule;
 
 use std::{
+    borrow::Cow,
     cell::Cell,
     sync::{
         Arc,
@@ -56,12 +57,17 @@ pub enum UpdateMenu {
 }
 
 impl UpdateMenu {
-    pub fn label(&self) -> &'static str {
-        match self {
+    pub fn label(&self) -> Cow<'static, str> {
+        self.label_for(crate::i18n::active_locale())
+    }
+
+    pub fn label_for(&self, locale: &str) -> Cow<'static, str> {
+        let msgid = match self {
             Self::CheckForUpdate | Self::Available(_) | Self::Failed(..) => "Check for Updates",
             Self::Downloading(..) => "Downloading...",
             Self::RestartToApply(_) => "Restart to Apply Update",
-        }
+        };
+        crate::i18n::t_for(locale, msgid)
     }
 
     pub fn enabled(&self) -> bool {
@@ -140,9 +146,14 @@ fn item(id: &str, label: impl Into<String>, enabled: bool) -> TrayItem {
 
 impl TrayModel {
     pub fn new(state: &TrayState, now_ms: f64) -> Self {
+        Self::new_for_locale(state, now_ms, crate::i18n::active_locale())
+    }
+
+    pub fn new_for_locale(state: &TrayState, now_ms: f64, locale: &str) -> Self {
+        let tr = |msgid: &str| crate::i18n::t_for(locale, msgid);
         let mut items = Vec::new();
         for section in agenda_sections(&state.schedule, now_ms, state.show_events) {
-            items.push(TrayItem::Heading(section.label.into()));
+            items.push(TrayItem::Heading(tr(section.label).into_owned()));
             items.extend(
                 section
                     .events
@@ -153,23 +164,27 @@ impl TrayModel {
         items.extend([
             TrayItem::Check {
                 id: "anlg_tray_show_events".into(),
-                label: "Show events in menu bar".into(),
+                label: tr("Show events in menu bar").into_owned(),
                 checked: state.show_events,
             },
             TrayItem::Separator,
-            item("anlg_tray_open", "Open Anarlog", true),
-            item("anlg_tray_start", "Start a new meeting", !state.recording),
-            item("anlg_tray_settings", "Settings", true),
+            item("anlg_tray_open", tr("Open Anarlog"), true),
+            item(
+                "anlg_tray_start",
+                tr("Start a new meeting"),
+                !state.recording,
+            ),
+            item("anlg_tray_settings", tr("Settings"), true),
             TrayItem::Separator,
             item("anlg_tray_version", version_label(), false),
             item(
                 "anlg_tray_check_update",
-                state.update.label(),
+                state.update.label_for(locale),
                 state.update.enabled(),
             ),
             TrayItem::Separator,
-            item("anlg_tray_hide", "Hide", true),
-            item("anlg_tray_quit_completely", "Quit Completely…", true),
+            item("anlg_tray_hide", tr("Hide"), true),
+            item("anlg_tray_quit_completely", tr("Quit Completely…"), true),
         ]);
         let icon = if state.recording && !state.degraded {
             TrayIcon::Recording((now_ms / RECORDING_FRAME_MS) as usize % RECORDING_FRAMES.len())
@@ -587,5 +602,64 @@ mod tests {
         assert!(has_linux_tray_backend(|name| {
             name == "libappindicator3.so.1"
         }));
+    }
+
+    #[test]
+    fn tray_and_update_menu_build_localized_labels_for_locale() {
+        let state = TrayState {
+            update: UpdateMenu::RestartToApply("2.0.4".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            UpdateMenu::CheckForUpdate.label_for("en"),
+            "Check for Updates"
+        );
+        assert_eq!(UpdateMenu::CheckForUpdate.label_for("ko"), "업데이트 확인");
+        assert_eq!(
+            UpdateMenu::Downloading("2.0.4".into(), Some(50)).label_for("ko"),
+            "다운로드 중..."
+        );
+        assert_eq!(
+            UpdateMenu::RestartToApply("2.0.4".into()).label_for("ko"),
+            "재시작하여 업데이트 적용"
+        );
+        assert_eq!(
+            UpdateMenu::CheckForUpdate.label_for("ja"),
+            "アップデートを確認"
+        );
+        let en = TrayModel::new_for_locale(&state, 0., "en");
+        let ko = TrayModel::new_for_locale(&state, 0., "ko");
+        fn label<'a>(model: &'a TrayModel, target_id: &str) -> Option<&'a str> {
+            model.items.iter().find_map(|item| match item {
+                TrayItem::Item { id, label, .. } if id == target_id => Some(label.as_str()),
+                TrayItem::Check { id, label, .. } if id == target_id => Some(label.as_str()),
+                _ => None,
+            })
+        }
+        assert_eq!(label(&en, "anlg_tray_settings"), Some("Settings"));
+        assert_eq!(
+            label(&en, "anlg_tray_check_update"),
+            Some("Restart to Apply Update")
+        );
+        assert_eq!(label(&ko, "anlg_tray_settings"), Some("설정"));
+        assert_eq!(
+            label(&ko, "anlg_tray_show_events"),
+            Some("메뉴 막대에 일정 표시")
+        );
+        assert_eq!(label(&ko, "anlg_tray_open"), Some("Anarlog 열기"));
+        assert_eq!(label(&ko, "anlg_tray_start"), Some("새 회의 시작"));
+        assert_eq!(
+            label(&ko, "anlg_tray_check_update"),
+            Some("재시작하여 업데이트 적용")
+        );
+        assert_eq!(label(&ko, "anlg_tray_hide"), Some("가리기"));
+        assert_eq!(
+            label(&ko, "anlg_tray_quit_completely"),
+            Some("완전히 종료…")
+        );
+        assert_ne!(
+            label(&ko, "anlg_tray_settings"),
+            label(&en, "anlg_tray_settings")
+        );
     }
 }

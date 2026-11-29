@@ -38,11 +38,42 @@ use crate::{
 };
 
 #[derive(Clone, Serialize, Deserialize)]
+pub(super) struct LocalSourceBaseline {
+    pub title: String,
+    pub body: Value,
+    pub participants: Vec<String>,
+    pub meeting_at: String,
+}
+
+impl From<&ShareSource> for LocalSourceBaseline {
+    fn from(source: &ShareSource) -> Self {
+        Self {
+            title: source.title.clone(),
+            body: source.body.clone(),
+            participants: source.participants.clone(),
+            meeting_at: source.meeting_at.clone(),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct KeptWebSnapshot {
+    pub revision: u64,
+    pub title: String,
+    pub body: Value,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Publication {
     pub share_id: String,
     pub workspace_id: String,
     pub revision: u64,
     pub pending: Option<Value>,
+    /// Local desktop draft baseline captured when `pending` carries a kept web snapshot
+    /// (such as an audio toggle after Keep Web), so both replay paths preserve the
+    /// unchanged-draft fingerprint instead of fingerprinting the web payload.
+    #[serde(default)]
+    pub pending_local_baseline: Option<LocalSourceBaseline>,
     pub conflict: Option<Value>,
     #[serde(default)]
     pub attachments: Vec<Value>,
@@ -56,6 +87,10 @@ pub(super) struct Publication {
     /// Local summary document ID captured when constructing `pending`.
     #[serde(default)]
     pub pending_summary_id: Option<String>,
+    /// Durable copy of the accepted web snapshot at `revision` when Keep Web diverged from the
+    /// local desktop draft, surviving ephemeral shared-cache eviction across account switches.
+    #[serde(default)]
+    pub kept_web_snapshot: Option<KeptWebSnapshot>,
 }
 
 pub(super) struct ShareSource {
@@ -141,25 +176,52 @@ impl Core {
         lease: &AuthLease,
         scope: &Scope,
     ) -> Result<ShareSource> {
+        self.share_source_for_summary(services, lease, scope, None)
+            .await
+    }
+
+    pub(super) async fn share_source_for_summary(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        scope: &Scope,
+        preferred_summary_id: Option<&str>,
+    ) -> Result<ShareSource> {
         let session = scope
             .session_id
             .as_ref()
             .ok_or_else(|| failure("Open a meeting to share"))?;
         self.host.flush_editor(session.clone()).await?;
         lease.check()?;
-        let row = sqlx::query(
-            "SELECT s.workspace_id, s.owner_user_id, s.title, d.id AS summary_id, d.body, d.body_format,
-              CASE WHEN datetime(s.started_at) IS NOT NULL THEN s.started_at ELSE s.created_at END AS meeting_at
-             FROM sessions s JOIN session_documents d ON d.id = (
-               SELECT id FROM session_documents WHERE session_id = s.id AND deleted_at IS NULL
-                 AND kind IN ('summary', 'template_output') ORDER BY sort_order, id LIMIT 1)
-             WHERE s.id = ? AND s.deleted_at IS NULL",
-        )
-        .bind(session.0.as_ref())
-        .fetch_optional(services.db.pool())
-        .await
-        .map_err(|_| failure("Cannot read meeting"))?
-        .ok_or_else(|| failure("This meeting has no summary to share"))?;
+        let row = match preferred_summary_id {
+            Some(target_summary_id) => sqlx::query(
+                "SELECT s.workspace_id, s.owner_user_id, s.title, d.id AS summary_id, d.body, d.body_format,
+                  CASE WHEN datetime(s.started_at) IS NOT NULL THEN s.started_at ELSE s.created_at END AS meeting_at
+                 FROM sessions s
+                 JOIN session_documents d ON d.id = ? AND d.session_id = s.id AND d.deleted_at IS NULL
+                   AND d.kind IN ('summary', 'template_output')
+                 WHERE s.id = ? AND s.deleted_at IS NULL",
+            )
+            .bind(target_summary_id)
+            .bind(session.0.as_ref())
+            .fetch_optional(services.db.pool())
+            .await
+            .map_err(|_| failure("Cannot read meeting"))?
+            .ok_or_else(|| failure("The summary backing this shared note is no longer available"))?,
+            None => sqlx::query(
+                "SELECT s.workspace_id, s.owner_user_id, s.title, d.id AS summary_id, d.body, d.body_format,
+                  CASE WHEN datetime(s.started_at) IS NOT NULL THEN s.started_at ELSE s.created_at END AS meeting_at
+                 FROM sessions s JOIN session_documents d ON d.id = (
+                   SELECT id FROM session_documents WHERE session_id = s.id AND deleted_at IS NULL
+                     AND kind IN ('summary', 'template_output') ORDER BY sort_order, id LIMIT 1)
+                 WHERE s.id = ? AND s.deleted_at IS NULL",
+            )
+            .bind(session.0.as_ref())
+            .fetch_optional(services.db.pool())
+            .await
+            .map_err(|_| failure("Cannot read meeting"))?
+            .ok_or_else(|| failure("This meeting has no summary to share"))?,
+        };
         let workspace: String = row
             .try_get("workspace_id")
             .map_err(|_| failure("Invalid meeting workspace"))?;
@@ -266,7 +328,15 @@ impl Core {
             .ok_or_else(|| failure("Open a meeting to share"))?;
         let existing = self.share_state(services, lease, session).await?;
         if mutation.operation.action == Action::CreateShare {
-            let workspace = self.share_source(services, lease, scope).await?.workspace;
+            let workspace = self
+                .share_source_for_summary(
+                    services,
+                    lease,
+                    scope,
+                    existing.as_ref().and_then(|p| p.summary_id.as_deref()),
+                )
+                .await?
+                .workspace;
             let value = self
                 .rpc(
                     lease,
@@ -288,11 +358,13 @@ impl Core {
                 workspace_id: workspace,
                 revision: 0,
                 pending: None,
+                pending_local_baseline: None,
                 conflict: None,
                 attachments: Vec::new(),
                 source: None,
                 summary_id: None,
                 pending_summary_id: None,
+                kept_web_snapshot: None,
             });
             self.save_share_state(services, lease, session, &publication)
                 .await?;
@@ -385,7 +457,14 @@ impl Core {
             }
             Action::InviteToShare | Action::ResendInvitation => {
                 return self
-                    .invite_to_share(services, lease, scope, share, mutation)
+                    .invite_to_share(
+                        services,
+                        lease,
+                        scope,
+                        share,
+                        publication.summary_id.as_deref(),
+                        mutation,
+                    )
                     .await
                     .map(|_| ());
             }
@@ -401,6 +480,7 @@ impl Core {
         lease: &AuthLease,
         scope: &Scope,
         share: &str,
+        summary_id: Option<&str>,
         mutation: &Mutation,
     ) -> Result<&'static str> {
         let id = || uuid(target(mutation)?);
@@ -433,7 +513,10 @@ impl Core {
         }
         let token = text(first(&response)?, "invite_token")?;
         let url = self.capability_url(&format!("/share/invite/{invitation}/"), token)?;
-        let title = self.share_source(services, lease, scope).await?.title;
+        let title = self
+            .share_source_for_summary(services, lease, scope, summary_id)
+            .await?
+            .title;
         let sent = self.api(lease, Method::POST, &format!("/shared-notes/invitations/{invitation}/email"),
             Some(&json!({"shareId":share,"inviteToken":token,"noteTitle":title,"fromName":lease.identity.email.as_deref().unwrap_or_default()}))).await;
         if sent.is_err() {
@@ -500,25 +583,43 @@ impl Core {
         }))
     }
 
-    /// The snapshot `publish` would send for the note's current local content, paired with the
-    /// primary summary document ID it came from.
-    async fn draft_with_source(
+    fn legacy_raw_fingerprint(source: &ShareSource, state: &Publication) -> Result<String> {
+        let ids = state
+            .attachments
+            .iter()
+            .map(|attachment| text(attachment, "id").and_then(uuid))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(fingerprint(&json!({
+            "title": source.title,
+            "body": source.body,
+            "attachmentIds": ids,
+            "participants": source.participants,
+            "meetingAt": source.meeting_at,
+        })))
+    }
+
+    /// The snapshot `publish` would send for the note's current local content, paired with its
+    /// legacy raw-body fingerprint and the summary document ID it came from.
+    async fn draft_with_legacy_fingerprint(
         &self,
         services: &Services,
         lease: &AuthLease,
         scope: &Scope,
         state: &Publication,
-    ) -> Result<(Value, String)> {
+    ) -> Result<(Value, String, String)> {
         let session = scope
             .session_id
             .as_ref()
             .ok_or_else(|| failure("Select a meeting"))?;
-        let source = self.share_source(services, lease, scope).await?;
+        let source = self
+            .share_source_for_summary(services, lease, scope, state.summary_id.as_deref())
+            .await?;
+        let legacy_raw_fingerprint = Self::legacy_raw_fingerprint(&source, state)?;
         let projected_body = self
             .project_local_body(services, session, &source.body, &state.attachments)
             .await?;
         let draft = Self::draft_from_projected_body(&source, projected_body, state)?;
-        Ok((draft, source.summary_id))
+        Ok((draft, legacy_raw_fingerprint, source.summary_id))
     }
 
     pub(super) async fn publish(
@@ -559,16 +660,19 @@ impl Core {
                 // Re-read the local source after an HTTP retry so edits made in flight are not missed.
                 initial_source = None;
             } else {
-                let (pending, summary_id) = if let Some((source, projected_body)) =
-                    initial_source.take()
+                let (pending, legacy_raw_fingerprint, summary_id) =
+                    if let Some((source, projected_body)) = initial_source.take() {
+                        let legacy_fp = Self::legacy_raw_fingerprint(&source, &state)?;
+                        let draft =
+                            Self::draft_from_projected_body(&source, projected_body, &state)?;
+                        (draft, legacy_fp, source.summary_id)
+                    } else {
+                        self.draft_with_legacy_fingerprint(services, lease, scope, &state)
+                            .await?
+                    };
+                if state.source.as_deref() == Some(fingerprint(&pending).as_str())
+                    || state.source.as_deref() == Some(legacy_raw_fingerprint.as_str())
                 {
-                    let draft = Self::draft_from_projected_body(&source, projected_body, &state)?;
-                    (draft, source.summary_id)
-                } else {
-                    self.draft_with_source(services, lease, scope, &state)
-                        .await?
-                };
-                if state.source.as_deref() == Some(fingerprint(&pending).as_str()) {
                     return Ok(if sent_any {
                         PublishTrackOutcome::Published
                     } else {
@@ -580,6 +684,7 @@ impl Core {
                     });
                 }
                 state.pending = Some(pending);
+                state.pending_local_baseline = None;
                 state.pending_summary_id = Some(summary_id);
                 self.save_share_state(services, lease, session, &state)
                     .await?;
@@ -617,10 +722,11 @@ impl Core {
             let mut draft_state = state.clone();
             draft_state.revision = reviewed_revision;
             draft_state.attachments = remote_attachments;
-            let (pending, summary_id) = self
-                .draft_with_source(services, lease, scope, &draft_state)
+            let (pending, _legacy_fp, summary_id) = self
+                .draft_with_legacy_fingerprint(services, lease, scope, &draft_state)
                 .await?;
             state.pending = Some(pending);
+            state.pending_local_baseline = None;
             state.pending_summary_id = Some(summary_id);
             self.save_share_state(services, lease, session, &state)
                 .await?;
@@ -676,9 +782,9 @@ impl Core {
             .as_u64()
             .ok_or_else(|| failure("Invalid published revision"))?;
         let sent_pending = next_state.pending.take();
+        let pending_local_baseline = next_state.pending_local_baseline.take();
         let sent_summary_id = next_state.pending_summary_id.take();
         next_state.conflict = None;
-        next_state.source = sent_pending.as_ref().map(fingerprint);
         next_state.attachments = snapshot["attachments"]
             .as_array()
             .cloned()
@@ -686,25 +792,55 @@ impl Core {
         if let Some(summary_id) = sent_summary_id {
             next_state.summary_id = Some(summary_id);
         }
-        let (baseline_title, baseline_body) = match sent_pending.as_ref() {
-            Some(pending) => (
-                pending["title"].as_str().unwrap_or_default(),
-                &pending["body"],
-            ),
-            None => (
-                snapshot["title"].as_str().unwrap_or_default(),
-                &snapshot["body"],
-            ),
+        next_state.source = super::shared_attachments::published_source_fingerprint(
+            services.db.pool(),
+            session.0.as_ref(),
+            sent_pending.as_ref(),
+            pending_local_baseline.as_ref(),
+            &next_state.attachments,
+        )
+        .await?;
+        next_state.kept_web_snapshot = if pending_local_baseline.is_some() {
+            Some(KeptWebSnapshot {
+                revision: next_state.revision,
+                title: snapshot["title"].as_str().unwrap_or_default().to_owned(),
+                body: snapshot["body"].clone(),
+            })
+        } else {
+            None
         };
-        let baseline_hash = self
-            .projected_local_hash(
-                services,
-                session,
-                baseline_title,
-                baseline_body,
-                &next_state.attachments,
-            )
-            .await?;
+        let baseline_hash = match pending_local_baseline.as_ref() {
+            Some(baseline) => {
+                self.projected_local_hash(
+                    services,
+                    session,
+                    &baseline.title,
+                    &baseline.body,
+                    &next_state.attachments,
+                )
+                .await?
+            }
+            None => {
+                let (baseline_title, baseline_body) = match sent_pending.as_ref() {
+                    Some(pending) => (
+                        pending["title"].as_str().unwrap_or_default(),
+                        &pending["body"],
+                    ),
+                    None => (
+                        snapshot["title"].as_str().unwrap_or_default(),
+                        &snapshot["body"],
+                    ),
+                };
+                self.projected_local_hash(
+                    services,
+                    session,
+                    baseline_title,
+                    baseline_body,
+                    &next_state.attachments,
+                )
+                .await?
+            }
+        };
         self.commit_publication_receipt(
             services,
             lease,
@@ -715,6 +851,15 @@ impl Core {
             false,
         )
         .await?;
+        if let Ok(account_id) = account(lease) {
+            super::shared_attachments::sync_audio_marker_best_effort(
+                services.db.pool(),
+                account_id,
+                session.0.as_ref(),
+                &next_state.attachments,
+            )
+            .await;
+        }
         *state = next_state;
         Ok(())
     }
@@ -932,6 +1077,17 @@ async fn persist_snapshot_tx(
     value: &Value,
     allow_overwrite_pending_at_same_revision: bool,
 ) -> Result<()> {
+    let share_id = text(value, "shareId")?;
+    let content_revision = value["contentRevision"]
+        .as_i64()
+        .filter(|rev| *rev > 0)
+        .ok_or_else(|| failure("Invalid published revision"))?;
+    let access_version = value["accessVersion"]
+        .as_i64()
+        .filter(|ver| *ver > 0)
+        .ok_or_else(|| failure("Invalid published snapshot"))?;
+    let parsed_attachments = super::shared_view::parse_attachments(&value["attachments"]).ok();
+
     // A strictly newer desktop publish clears server-side pending web edits; an explicit conflict
     // review may also persist the reviewed remote revision while clearing its pending web-edit base.
     let sql = if allow_overwrite_pending_at_same_revision {
@@ -955,17 +1111,17 @@ async fn persist_snapshot_tx(
              OR (shared_session_cache.content_revision = excluded.content_revision AND shared_session_cache.web_edit_base_content_revision IS NULL)"
     };
     let written = sqlx::query(sql)
-        .bind(text(value, "shareId")?)
+        .bind(share_id)
         .bind(account)
         .bind(workspace)
         .bind(session.0.as_ref())
-        .bind(value["contentRevision"].as_i64())
+        .bind(content_revision)
         .bind(value["title"].as_str().unwrap_or_default())
         .bind(
             serde_json::to_string(&value["body"])
                 .map_err(|_| failure("Cannot persist snapshot"))?,
         )
-        .bind(value["accessVersion"].as_i64())
+        .bind(access_version)
         .bind(text(value, "publishedAt")?)
         .bind(value["attachments"].to_string())
         .bind(value["webEditable"].as_bool().unwrap_or(false))
@@ -978,6 +1134,19 @@ async fn persist_snapshot_tx(
         return Err(failure(
             "A newer or edited shared cache exists. Its draft was retained; reconcile it before publishing again",
         ));
+    }
+    if let Some(attachments) = parsed_attachments.as_deref() {
+        super::shared_view::reconcile_attachment_cache_tx(
+            &mut *tx,
+            account,
+            share_id,
+            access_version,
+            attachments,
+        )
+        .await
+        .map_err(|_| {
+            failure("Share published but local receipt could not be saved. Retry to reconcile")
+        })?;
     }
     Ok(())
 }
@@ -1268,6 +1437,7 @@ impl Core {
                             lease,
                             scope,
                             share,
+                            publication.summary_id.as_deref(),
                             &run(
                                 Action::InviteToShare,
                                 None,
@@ -2588,14 +2758,13 @@ impl Core {
         body: &Value,
         attachments: &[Value],
     ) -> Result<Value> {
-        let shared = parse_shared_attachment_meta(attachments);
-        if shared.is_empty() {
-            return Ok(body.clone());
-        }
-        let local = self
-            .read_local_attachment_meta(services, session.0.as_ref())
-            .await?;
-        Ok(translate_local_attachments_to_shared(body, &local, &shared))
+        super::shared_attachments::rewrite_body_for_published_attachments(
+            services.db.pool(),
+            session.0.as_ref(),
+            body,
+            attachments,
+        )
+        .await
     }
 
     pub(super) async fn projected_local_hash(
@@ -2831,6 +3000,7 @@ impl Core {
             }
             pub_state.revision = snapshot.content_revision;
             pub_state.conflict = None;
+            pub_state.kept_web_snapshot = None;
             pub_state.attachments = snapshot.attachments.clone();
             pub_state.summary_id = Some(doc_id.to_owned());
             save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
@@ -2853,6 +3023,7 @@ impl Core {
         observed_sync_state: Option<&SyncStateRow>,
         base: &WebEditBase,
         base_hash: &str,
+        matched_summary_id: Option<&str>,
     ) -> Result<ReconciliationOutcome> {
         let mut tx = services
             .db
@@ -2904,30 +3075,79 @@ impl Core {
         )
         .await?;
 
-        if let Some(mut pub_state) = read_share_state_tx(&mut tx, viewer, session).await?
-            && pub_state.share_id == snapshot.share_id
-        {
-            let existing_conflict_rev = pub_state
-                .conflict
-                .as_ref()
-                .and_then(|c| c["contentRevision"].as_u64())
-                .unwrap_or(0);
-            if existing_conflict_rev < snapshot.content_revision
-                && pub_state.revision < snapshot.content_revision
-            {
-                pub_state.conflict = Some(json!({
-                    "shareId": snapshot.share_id,
-                    "schemaVersion": 1,
-                    "contentRevision": snapshot.content_revision,
-                    "title": snapshot.title,
-                    "body": snapshot.body,
-                    "attachments": snapshot.attachments,
-                    "webEditable": true,
-                    "accessVersion": 1,
-                    "publishedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-                }));
+        let cached_meta: Option<(i64, String, i64)> = sqlx::query_as(
+            "SELECT access_version, published_at, web_editable
+             FROM shared_session_cache
+             WHERE viewer_user_id = ? AND share_id = ?
+             LIMIT 1",
+        )
+        .bind(viewer)
+        .bind(&snapshot.share_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|_| failure("Cannot read shared note cache"))?;
+        let access_version = cached_meta
+            .as_ref()
+            .map(|(v, _, _)| (*v).max(1) as u64)
+            .unwrap_or(1);
+        let published_at = cached_meta
+            .as_ref()
+            .map(|(_, ts, _)| ts.clone())
+            .filter(|ts| !ts.trim().is_empty())
+            .unwrap_or_else(|| {
+                chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            });
+        let web_editable = cached_meta
+            .as_ref()
+            .map(|(_, _, editable)| *editable != 0)
+            .unwrap_or(true);
+
+        let conflict_snapshot = json!({
+            "shareId": snapshot.share_id,
+            "schemaVersion": 1,
+            "contentRevision": snapshot.content_revision,
+            "title": snapshot.title,
+            "body": snapshot.body,
+            "attachments": snapshot.attachments,
+            "webEditable": web_editable,
+            "accessVersion": access_version,
+            "publishedAt": published_at,
+        });
+
+        match read_share_state_tx(&mut tx, viewer, session).await? {
+            Some(mut pub_state) if pub_state.share_id == snapshot.share_id => {
+                let existing_conflict_rev = pub_state
+                    .conflict
+                    .as_ref()
+                    .and_then(|c| c["contentRevision"].as_u64())
+                    .unwrap_or(0);
+                if existing_conflict_rev < snapshot.content_revision
+                    && pub_state.revision < snapshot.content_revision
+                {
+                    pub_state.conflict = Some(conflict_snapshot);
+                    save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
+                }
+            }
+            None => {
+                // Second device reconciling from synced cache without an existing journal:
+                // persist a reviewable conflict journal entry atomically while keeping the
+                // acknowledged revision distinct from the conflicting revision.
+                let pub_state = Publication {
+                    share_id: snapshot.share_id.clone(),
+                    workspace_id: snapshot.workspace_id.clone(),
+                    revision: ack_rev,
+                    pending: None,
+                    pending_local_baseline: None,
+                    conflict: Some(conflict_snapshot),
+                    attachments: snapshot.attachments.clone(),
+                    source: None,
+                    summary_id: matched_summary_id.map(str::to_owned),
+                    pending_summary_id: None,
+                    kept_web_snapshot: None,
+                };
                 save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
             }
+            Some(_) => {}
         }
 
         tx.commit()
@@ -3048,6 +3268,7 @@ impl Core {
                     sync_state.as_ref(),
                     base,
                     &base_hash,
+                    None,
                 )
                 .await;
         };
@@ -3194,6 +3415,7 @@ impl Core {
                         sync_state.as_ref(),
                         base,
                         &base_hash,
+                        None,
                     )
                     .await;
             }
@@ -3238,6 +3460,7 @@ impl Core {
                         sync_state.as_ref(),
                         base,
                         &base_hash,
+                        Some(&doc_id),
                     )
                     .await;
             }
@@ -3256,6 +3479,7 @@ impl Core {
             if let Some(mut pub_state) = current_journal {
                 pub_state.revision = snapshot.content_revision;
                 pub_state.conflict = None;
+                pub_state.kept_web_snapshot = None;
                 pub_state.attachments = snapshot.attachments.clone();
                 pub_state.source = None;
                 pub_state.summary_id = Some(doc_id.clone());
@@ -3285,6 +3509,7 @@ impl Core {
             sync_state.as_ref(),
             base,
             &base_hash,
+            Some(&doc_id),
         )
         .await
     }
@@ -3454,16 +3679,20 @@ impl Core {
                     workspace_id: row.workspace_id.clone(),
                     revision: row.content_revision,
                     pending: None,
+                    pending_local_baseline: None,
                     conflict: None,
                     attachments: row.attachments.clone(),
                     source: None,
                     summary_id: None,
                     pending_summary_id: None,
+                    kept_web_snapshot: None,
                 }
             }
         };
 
-        let source = self.share_source(services, lease, scope).await?;
+        let source = self
+            .share_source_for_summary(services, lease, scope, publication.summary_id.as_deref())
+            .await?;
         let projected_body = self
             .project_local_body(services, session, &source.body, &publication.attachments)
             .await?;

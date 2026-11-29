@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -37,7 +37,15 @@ use crate::{
         AttachmentPreview, EditorPane, comment_anchors::EditorExternalEvent, document::Document,
     },
     meeting::{playback::Playback, player_view::PlayerView},
-    product::{account, cloud::CloudServices},
+    product::{
+        account,
+        cloud::{
+            CloudServices,
+            attachments::default_transfer_paths,
+            shared_attachments::{SharedAttachmentResolver, SharedAttachmentsUpdated},
+            shared_view::{SharedSnapshot, parse_attachments},
+        },
+    },
     ui::{
         a11y::Accessible,
         input::{InputEvent, TextInput},
@@ -177,6 +185,9 @@ impl Default for WebEditState {
     }
 }
 
+#[cfg(test)]
+type TestAttachmentOpener = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
+
 pub struct SharedNoteView {
     runtime: RuntimeHandle,
     id: String,
@@ -200,6 +211,10 @@ pub struct SharedNoteView {
     comments_popover: Option<(Entity<CommentsPopover>, Subscription)>,
     audio_players: HashMap<String, (PathBuf, Entity<PlayerView>)>,
     attachment_error: Option<SharedString>,
+    preview_snapshot: Option<SharedSnapshot>,
+    preview_resolver: Option<SharedAttachmentResolver>,
+    #[cfg(test)]
+    open_handler: Option<TestAttachmentOpener>,
     cancel: CancellationToken,
     _subscriptions: Vec<Subscription>,
 }
@@ -220,6 +235,11 @@ impl SharedNoteView {
             }
         });
         let sync_sub = cx.observe_global::<SharedNotesSynced>(|this, cx| {
+            if let Some(viewer) = this.viewer.clone().filter(|_| !this.preview) {
+                this.read_cache(viewer, cx);
+            }
+        });
+        let attachments_sub = cx.observe_global::<SharedAttachmentsUpdated>(|this, cx| {
             if let Some(viewer) = this.viewer.clone().filter(|_| !this.preview) {
                 this.read_cache(viewer, cx);
             }
@@ -247,11 +267,24 @@ impl SharedNoteView {
             comments_popover: None,
             audio_players: HashMap::new(),
             attachment_error: None,
+            preview_snapshot: None,
+            preview_resolver: None,
+            #[cfg(test)]
+            open_handler: None,
             cancel: CancellationToken::new(),
-            _subscriptions: vec![title_sub, account_sub, sync_sub],
+            _subscriptions: vec![title_sub, account_sub, sync_sub, attachments_sub],
         };
         this.load(cx);
         this
+    }
+
+    fn attachment_resolver(cx: &gpui::App) -> Option<SharedAttachmentResolver> {
+        cx.try_global::<SharedAttachmentResolver>()
+            .cloned()
+            .or_else(|| {
+                cx.try_global::<SharingCloud>()
+                    .map(|cloud| cloud.0.shared_attachment_resolver())
+            })
     }
 
     fn reset_account_session(&mut self, cx: &mut Context<Self>) {
@@ -276,6 +309,11 @@ impl SharedNoteView {
 
     fn load(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
+        if let (Some(prev_snapshot), Some(prev_resolver)) =
+            (self.preview_snapshot.take(), self.preview_resolver.take())
+        {
+            prev_resolver.clear_preview_detached(prev_snapshot.lease_id);
+        }
         if self.preview {
             self.cancel = CancellationToken::new();
             let cancel = self.cancel.clone();
@@ -297,20 +335,58 @@ impl SharedNoteView {
                                 "shared_note_opened",
                                 &[("access_mode", json!("public_preview"))],
                             );
+                            let resolver = Self::attachment_resolver(cx);
+                            let hydrated_body = SharedAttachmentResolver::hydrate_document_attrs(
+                                &snapshot.body,
+                                &snapshot.attachments,
+                            );
+                            let referenced = referenced_attachments(&hydrated_body);
+                            let initial_availability = if resolver.is_some() {
+                                "downloading"
+                            } else {
+                                "unavailable"
+                            };
+                            let attachment_ids: Vec<String> = snapshot
+                                .attachments
+                                .iter()
+                                .map(|att| att.id.clone())
+                                .collect();
+                            let attachments: Vec<SharedAttachmentItem> = snapshot
+                                .attachments
+                                .iter()
+                                .map(|att| SharedAttachmentItem {
+                                    id: att.id.clone(),
+                                    filename: att.filename.clone().into(),
+                                    content_type: att.content_type.clone(),
+                                    size_bytes: att.size_bytes,
+                                    availability: initial_availability.into(),
+                                    local_path: None,
+                                    referenced_inline: referenced
+                                        .iter()
+                                        .any(|seen| seen == &att.id),
+                                })
+                                .collect();
                             let note = Note {
-                                title: snapshot.title,
+                                title: snapshot.title.clone(),
                                 subtitle: "Shared link · View only",
                                 icon: "sharing/LinkIcon.svg",
-                                body: snapshot.body,
+                                body: hydrated_body,
                                 capability: "viewer".into(),
                                 manage_access: false,
                                 web_editable: false,
                                 content_revision: snapshot.content_revision.max(1),
-                                attachment_ids: Vec::new(),
-                                attachments: Arc::from([]),
+                                attachment_ids,
+                                attachments: attachments.into(),
                                 web_edit_base: None,
                             };
+                            this.preview_snapshot = Some(snapshot.clone());
+                            this.preview_resolver = resolver.clone();
                             this.apply_loaded_note(note, cx);
+                            if let Some(resolver) = resolver
+                                && !snapshot.attachments.is_empty()
+                            {
+                                this.hydrate_preview_attachments(snapshot, resolver, cancel, cx);
+                            }
                         }
                         Err(_) => {
                             this.state = preview_unavailable();
@@ -337,14 +413,111 @@ impl SharedNoteView {
         cx.notify();
     }
 
+    fn hydrate_preview_attachments(
+        &mut self,
+        snapshot: SharedSnapshot,
+        resolver: SharedAttachmentResolver,
+        cancel: CancellationToken,
+        cx: &mut Context<Self>,
+    ) {
+        let worker_count = snapshot.attachments.len().min(4);
+        let snapshot = Arc::new(snapshot);
+        let next_index = Arc::new(AtomicUsize::new(0));
+        for _ in 0..worker_count {
+            let snapshot = snapshot.clone();
+            let resolver = resolver.clone();
+            let cancel = cancel.clone();
+            let next_index = next_index.clone();
+            cx.spawn(async move |this, cx| {
+                loop {
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    let index = next_index.fetch_add(1, Ordering::AcqRel);
+                    let Some(attachment) = snapshot.attachments.get(index) else {
+                        break;
+                    };
+                    let result = resolver
+                        .resolve_preview(&snapshot, &attachment.id, &cancel)
+                        .await;
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    let att_id = attachment.id.clone();
+                    let lease_id = snapshot.lease_id.clone();
+                    let keep_going = this
+                        .update(cx, |this, cx| {
+                            if this
+                                .preview_snapshot
+                                .as_ref()
+                                .is_none_or(|cur| cur.lease_id != lease_id)
+                            {
+                                return false;
+                            }
+                            let (next_availability, next_path) = match result {
+                                Ok(resolved) => ("present".to_owned(), Some(resolved.path)),
+                                Err(_) => ("unavailable".to_owned(), None),
+                            };
+                            this.update_attachment_item(&att_id, next_availability, next_path, cx);
+                            true
+                        })
+                        .unwrap_or(false);
+                    if !keep_going {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+
+    fn update_attachment_item(
+        &mut self,
+        attachment_id: &str,
+        availability: String,
+        local_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let updated_attachments = if let State::Ready(note) = &mut self.state {
+            let mut items = note.attachments.to_vec();
+            let mut changed = false;
+            for item in &mut items {
+                if item.id == attachment_id {
+                    item.availability = availability.clone();
+                    item.local_path = local_path.clone();
+                    changed = true;
+                }
+            }
+            if !changed {
+                return;
+            }
+            let updated: Arc<[SharedAttachmentItem]> = items.into();
+            note.attachments = updated.clone();
+            Some(updated)
+        } else {
+            None
+        };
+        if let Some(attachments) = updated_attachments {
+            self.audio_players.retain(|id, (path, _)| {
+                attachments
+                    .iter()
+                    .any(|item| item.id == *id && item.local_path.as_ref() == Some(path))
+            });
+            self.sync_external_attachment_previews(&attachments, cx);
+            cx.notify();
+        }
+    }
+
     /// Shows `viewer`'s cached copy, keeping the current content until the read finishes.
     fn read_cache(&mut self, viewer: Arc<str>, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
         let cancel = self.cancel.clone();
         let id = self.id.clone();
+        let share_id_for_resolve = id.clone();
         let viewer_for_track = viewer.clone();
         let viewer_for_paths = viewer.clone();
+        let resolver = Self::attachment_resolver(cx);
         let reply = self
             .runtime
             .read(cancel.clone(), move |services| async move {
@@ -358,7 +531,7 @@ impl SharedNoteView {
                     .execute(ATTACHMENTS_SQL.into(), vec![json!(viewer), json!(id)])
                     .await
                     .unwrap_or_default();
-                Ok((rows, attachment_rows))
+                Ok((rows, attachment_rows, (*services.vault).clone()))
             });
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -368,48 +541,107 @@ impl SharedNoteView {
             if cancel.is_cancelled() {
                 return;
             }
-            let _ = this.update(cx, |this, cx| {
-                match result {
-                    Ok((rows, attachment_rows)) => match rows.into_iter().next() {
-                        Some(row) => {
-                            let cache_rows = parse_attachment_cache_rows(
-                                &attachment_rows,
-                                viewer_for_paths.as_ref(),
-                            );
-                            match cached_note(&row, &cache_rows) {
-                                Some(note) => {
-                                    if this.opened_for.as_deref()
-                                        != Some(viewer_for_track.as_ref())
+            let resolved = match result {
+                Ok((rows, attachment_rows, vault)) => match rows.into_iter().next() {
+                    Some(row) => {
+                        let mut cache_rows = parse_attachment_cache_rows(
+                            &attachment_rows,
+                            viewer_for_paths.as_ref(),
+                            &vault,
+                        );
+                        if let Some(resolver) = resolver {
+                            let mut candidate_ids: Vec<String> =
+                                cache_rows.keys().cloned().collect();
+                            if let Some(raw) = row["attachments_json"].as_str()
+                                && let Ok(items) = serde_json::from_str::<Vec<Value>>(raw)
+                            {
+                                for item in items {
+                                    if let Some(att_id) = item["id"].as_str()
+                                        && !candidate_ids.iter().any(|seen| seen == att_id)
                                     {
-                                        this.opened_for = Some(viewer_for_track);
-                                        let access_mode = if note.manage_access {
-                                            "owner"
-                                        } else if matches!(
-                                            note.capability.as_str(),
-                                            "editor" | "commenter"
-                                        ) {
-                                            "collaborator"
-                                        } else {
-                                            "viewer"
-                                        };
-                                        crate::telemetry::track(
-                                            "shared_note_opened",
-                                            &[("access_mode", json!(access_mode))],
+                                        candidate_ids.push(att_id.to_owned());
+                                    }
+                                }
+                            }
+                            for att_id in candidate_ids {
+                                if cancel.is_cancelled() {
+                                    return;
+                                }
+                                match resolver
+                                    .resolve_durable(
+                                        viewer_for_paths.as_ref(),
+                                        &share_id_for_resolve,
+                                        &att_id,
+                                    )
+                                    .await
+                                {
+                                    Ok(Some(found)) => {
+                                        cache_rows.insert(
+                                            att_id,
+                                            CachedAttachmentMeta {
+                                                availability: "present".into(),
+                                                local_path: Some(found.path),
+                                                content_type: found.content_type,
+                                                size_bytes: found.size_bytes,
+                                            },
                                         );
                                     }
-                                    this.apply_loaded_note(note, cx);
+                                    Ok(None) => {
+                                        if let Some(existing) = cache_rows.get_mut(&att_id)
+                                            && existing.availability == "present"
+                                        {
+                                            existing.availability = "pending".into();
+                                            existing.local_path = None;
+                                        }
+                                    }
+                                    Err(_) => {}
                                 }
-                                None => this.state = cache_unreadable(),
                             }
                         }
-                        None => {
-                            this.state = State::Unavailable {
-                                icon: "sharing/UsersIcon.svg",
-                                title: "Access no longer available",
-                                description: "The note may have been unshared or moved out of a workspace you can access.",
-                            };
+                        if cancel.is_cancelled() {
+                            return;
                         }
+                        Ok(Some((row, cache_rows)))
+                    }
+                    None => Ok(None),
+                },
+                Err(error) => Err(error),
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                match resolved {
+                    Ok(Some((row, cache_rows))) => match cached_note(&row, &cache_rows) {
+                        Some(note) => {
+                            if this.opened_for.as_deref() != Some(viewer_for_track.as_ref()) {
+                                this.opened_for = Some(viewer_for_track);
+                                let access_mode = if note.manage_access {
+                                    "owner"
+                                } else if matches!(
+                                    note.capability.as_str(),
+                                    "editor" | "commenter"
+                                ) {
+                                    "collaborator"
+                                } else {
+                                    "viewer"
+                                };
+                                crate::telemetry::track(
+                                    "shared_note_opened",
+                                    &[("access_mode", json!(access_mode))],
+                                );
+                            }
+                            this.apply_loaded_note(note, cx);
+                        }
+                        None => this.state = cache_unreadable(),
                     },
+                    Ok(None) => {
+                        this.state = State::Unavailable {
+                            icon: "sharing/UsersIcon.svg",
+                            title: "Access no longer available",
+                            description: "The note may have been unshared or moved out of a workspace you can access.",
+                        };
+                    }
                     Err(_) => this.state = cache_unreadable(),
                 }
                 cx.notify();
@@ -955,9 +1187,16 @@ impl SharedNoteView {
                 .iter()
                 .filter_map(|item| item["id"].as_str().map(str::to_owned))
                 .collect();
+            let hydrated_body = match parse_attachments(&Value::Array(snapshot.attachments.clone()))
+            {
+                Ok(manifest) if !manifest.is_empty() => {
+                    SharedAttachmentResolver::hydrate_document_attrs(&snapshot.body, &manifest)
+                }
+                _ => snapshot.body.clone(),
+            };
             if let State::Ready(note) = &mut self.state {
                 note.title = snapshot.title.clone();
-                note.body = snapshot.body.clone();
+                note.body = hydrated_body.clone();
                 note.content_revision = snapshot.content_revision;
                 note.web_editable = snapshot.web_editable;
                 note.subtitle =
@@ -969,7 +1208,7 @@ impl SharedNoteView {
             self.title_input
                 .update(cx, |input, cx| input.set_read_only(!controls_editable, cx));
             if let Some(editor) = &self.editor
-                && let Ok(doc) = parse_shared_document(&snapshot.body)
+                && let Ok(doc) = parse_shared_document(&hydrated_body)
             {
                 editor.update(cx, |editor, cx| {
                     editor.replace_external_document(doc, !controls_editable, cx);
@@ -1022,12 +1261,117 @@ impl SharedNoteView {
         cx.notify();
     }
 
-    fn open_local_attachment(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    fn open_shared_attachment(
+        &mut self,
+        attachment_id: String,
+        fallback_path: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         self.attachment_error = None;
-        let job = cx.background_executor().spawn(async move {
-            crate::platform::os::open(&path).map_err(|error| error.to_string())
-        });
+        let resolver = Self::attachment_resolver(cx);
+        let preview = self.preview;
+        let viewer = self.viewer.clone();
+        let share_id = self.id.clone();
+        let preview_snapshot = self.preview_snapshot.clone();
+        let cancel = self.cancel.clone();
+        #[cfg(test)]
+        let open_handler = self.open_handler.clone();
+
         cx.spawn(async move |this, cx| {
+            let resolved_path: Result<PathBuf, Option<String>> = if !preview
+                && let (Some(resolver), Some(viewer)) = (resolver.clone(), viewer)
+            {
+                match resolver
+                    .resolve_durable(viewer.as_ref(), &share_id, &attachment_id)
+                    .await
+                {
+                    Ok(Some(resolved)) => {
+                        let path = resolved.path.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            this.update_attachment_item(
+                                &attachment_id,
+                                "present".into(),
+                                Some(path.clone()),
+                                cx,
+                            );
+                        });
+                        Ok(path)
+                    }
+                    Ok(None) => {
+                        let _ = this.update(cx, |this, cx| {
+                            this.update_attachment_item(&attachment_id, "pending".into(), None, cx);
+                        });
+                        Err(Some("Attachment is downloading again.".into()))
+                    }
+                    Err(error) => Err(Some(error.to_string())),
+                }
+            } else if preview && let (Some(resolver), Some(snapshot)) = (resolver, preview_snapshot)
+            {
+                let lease_id = snapshot.lease_id.clone();
+                match resolver
+                    .resolve_preview(&snapshot, &attachment_id, &cancel)
+                    .await
+                {
+                    Ok(resolved) => {
+                        let path = resolved.path.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            if this
+                                .preview_snapshot
+                                .as_ref()
+                                .is_some_and(|cur| cur.lease_id == lease_id)
+                            {
+                                this.update_attachment_item(
+                                    &attachment_id,
+                                    "present".into(),
+                                    Some(path.clone()),
+                                    cx,
+                                );
+                            }
+                        });
+                        Ok(path)
+                    }
+                    Err(ServiceError::Cancelled) => Err(None),
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| {
+                            if this
+                                .preview_snapshot
+                                .as_ref()
+                                .is_some_and(|cur| cur.lease_id == lease_id)
+                            {
+                                this.update_attachment_item(
+                                    &attachment_id,
+                                    "unavailable".into(),
+                                    None,
+                                    cx,
+                                );
+                            }
+                        });
+                        Err(Some(error.to_string()))
+                    }
+                }
+            } else {
+                fallback_path.ok_or_else(|| Some("Attachment is not available locally.".into()))
+            };
+
+            let path = match resolved_path {
+                Ok(path) => path,
+                Err(Some(error)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.attachment_error = Some(error.into());
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(None) => return,
+            };
+
+            let job = cx.background_executor().spawn(async move {
+                #[cfg(test)]
+                if let Some(handler) = open_handler {
+                    return handler(&path);
+                }
+                crate::platform::os::open(&path).map_err(|error| error.to_string())
+            });
             if let Err(error) = job.await {
                 let _ = this.update(cx, |this, cx| {
                     this.attachment_error = Some(error.into());
@@ -1085,13 +1429,10 @@ impl SharedNoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> Div {
-        let visible: Vec<&SharedAttachmentItem> = attachments
-            .iter()
-            .filter(|item| !item.referenced_inline || item.local_path.is_some())
-            .collect();
         let error = self.attachment_error.clone();
-        let mut rows = Vec::with_capacity(visible.len());
-        for item in visible {
+        let preview = self.preview;
+        let mut rows = Vec::with_capacity(attachments.len());
+        for item in attachments {
             let id = item.id.clone();
             let filename = item.filename.clone();
             let local_path = item.local_path.clone();
@@ -1101,6 +1442,13 @@ impl SharedNoteView {
                 "downloading" => "Downloading…",
                 "pending" => "Pending download",
                 _ => "Unavailable",
+            };
+            let can_open_non_audio = !is_audio
+                && (local_path.is_some() || (preview && item.availability == "unavailable"));
+            let open_label = if local_path.is_some() {
+                "Open"
+            } else {
+                "Retry"
             };
             let audio_player = if is_audio {
                 local_path
@@ -1143,9 +1491,10 @@ impl SharedNoteView {
                                     .child(filename),
                             )
                             .when_else(
-                                !is_audio && local_path.is_some(),
+                                can_open_non_audio,
                                 |row| {
-                                    let open_path = local_path.clone().expect("local path");
+                                    let att_id = id.clone();
+                                    let open_path = local_path.clone();
                                     row.child(
                                         button(
                                             SharedString::from(format!(
@@ -1159,9 +1508,13 @@ impl SharedNoteView {
                                         .px_2()
                                         .text_xs()
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.open_local_attachment(open_path.clone(), cx);
+                                            this.open_shared_attachment(
+                                                att_id.clone(),
+                                                open_path.clone(),
+                                                cx,
+                                            );
                                         }))
-                                        .child("Open"),
+                                        .child(open_label),
                                     )
                                 },
                                 |row| {
@@ -1229,6 +1582,11 @@ impl SharedNoteView {
 impl Drop for SharedNoteView {
     fn drop(&mut self) {
         self.cancel.cancel();
+        if let (Some(snapshot), Some(resolver)) =
+            (self.preview_snapshot.take(), self.preview_resolver.take())
+        {
+            resolver.clear_preview_detached(snapshot.lease_id);
+        }
         if !self.preview
             && self.web_edit.dirty
             && self.web_edit.conflict.is_none()
@@ -1281,7 +1639,11 @@ struct CachedAttachmentMeta {
     size_bytes: u64,
 }
 
-fn resolve_shared_attachment_local_path(viewer: &str, cache_id: &str) -> Option<PathBuf> {
+fn resolve_shared_attachment_local_path(
+    viewer: &str,
+    cache_id: &str,
+    vault: &Path,
+) -> Option<PathBuf> {
     if cache_id.is_empty() {
         return None;
     }
@@ -1289,21 +1651,12 @@ fn resolve_shared_attachment_local_path(viewer: &str, cache_id: &str) -> Option<
     if direct.is_absolute() && direct.is_file() {
         return Some(direct.to_path_buf());
     }
-    let cache_dir = dirs::cache_dir()?;
-    for app_dir in [
-        "com.hyprnote.dev",
-        "com.hyprnote.stable",
-        "com.hyprnote.nightly",
-        "anarlog",
-    ] {
-        let paths =
-            anlg_attachment_sync_core::TransferPaths::new(cache_dir.join(app_dir), PathBuf::new());
-        if let Ok(scope_dir) = paths.shared_scope_path(viewer) {
-            let candidate =
-                anlg_attachment_sync_core::cached_shared_attachment_path(&scope_dir, cache_id);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
+    let paths = default_transfer_paths(vault);
+    if let Ok(scope_dir) = paths.shared_scope_path(viewer) {
+        let candidate =
+            anlg_attachment_sync_core::cached_shared_attachment_path(&scope_dir, cache_id);
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
     None
@@ -1312,6 +1665,7 @@ fn resolve_shared_attachment_local_path(viewer: &str, cache_id: &str) -> Option<
 fn parse_attachment_cache_rows(
     rows: &[Value],
     viewer: &str,
+    vault: &Path,
 ) -> HashMap<String, CachedAttachmentMeta> {
     let mut map = HashMap::new();
     for row in rows {
@@ -1324,7 +1678,7 @@ fn parse_attachment_cache_rows(
             .to_owned();
         let cache_id = row["cache_id"].as_str().unwrap_or_default();
         let local_path = if availability == "present" {
-            resolve_shared_attachment_local_path(viewer, cache_id)
+            resolve_shared_attachment_local_path(viewer, cache_id, vault)
         } else {
             None
         };
@@ -1742,7 +2096,7 @@ fn sanitize_table(node: &Map<String, Value>, allowed: &HashSet<&str>) -> Option<
 
 fn cached_note(row: &Value, cache_rows: &HashMap<String, CachedAttachmentMeta>) -> Option<Note> {
     let title = row["title"].as_str()?.to_owned();
-    let body: Value = serde_json::from_str(row["body_json"].as_str()?).ok()?;
+    let raw_body: Value = serde_json::from_str(row["body_json"].as_str()?).ok()?;
     let capability = row["capability"].as_str()?.to_owned();
     let manage_access = row["manage_access"].as_i64() == Some(1);
     let web_editable =
@@ -1751,6 +2105,12 @@ fn cached_note(row: &Value, cache_rows: &HashMap<String, CachedAttachmentMeta>) 
     let subtitle = note_subtitle(manage_access, &capability, web_editable);
     let raw_attachments: Vec<Value> =
         serde_json::from_str(row["attachments_json"].as_str().unwrap_or("[]")).ok()?;
+    let body = match parse_attachments(&Value::Array(raw_attachments.clone())) {
+        Ok(manifest) if !manifest.is_empty() => {
+            SharedAttachmentResolver::hydrate_document_attrs(&raw_body, &manifest)
+        }
+        _ => raw_body,
+    };
     let referenced = referenced_attachments(&body);
     let mut attachment_ids = Vec::new();
     let mut attachments = Vec::new();
@@ -1892,10 +2252,7 @@ impl Render for SharedNoteView {
                     Some("Saved")
                 };
                 let editor = self.editor.clone();
-                let show_attachments = note
-                    .attachments
-                    .iter()
-                    .any(|item| !item.referenced_inline || item.local_path.is_some());
+                let show_attachments = !note.attachments.is_empty();
                 let attachments_section = show_attachments
                     .then(|| self.render_attachments_section(&note.attachments, colors, cx));
 
@@ -3744,17 +4101,44 @@ mod tests {
             response: ResponseTemplate,
         }
 
+        struct ReleaseOnDrop(Arc<(Mutex<bool>, Condvar)>);
+
+        impl ReleaseOnDrop {
+            fn release(&self) {
+                let (lock, cvar) = &*self.0;
+                *lock.lock().unwrap_or_else(|err| err.into_inner()) = true;
+                cvar.notify_all();
+            }
+        }
+
+        impl Drop for ReleaseOnDrop {
+            fn drop(&mut self) {
+                self.release();
+            }
+        }
+
         impl wiremock::Respond for BlockingOnceResponder {
             fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
                 {
                     let (lock, cvar) = &*self.entered;
-                    *lock.lock().unwrap() = true;
+                    *lock.lock().unwrap_or_else(|err| err.into_inner()) = true;
                     cvar.notify_all();
                 }
                 let (lock, cvar) = &*self.release;
-                let mut released = lock.lock().unwrap();
+                let mut released = lock.lock().unwrap_or_else(|err| err.into_inner());
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
                 while !*released {
-                    released = cvar.wait(released).unwrap();
+                    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    let (next, timeout) = cvar
+                        .wait_timeout(released, remaining)
+                        .unwrap_or_else(|err| err.into_inner());
+                    released = next;
+                    if timeout.timed_out() {
+                        break;
+                    }
                 }
                 self.response.clone()
             }
@@ -3840,6 +4224,8 @@ mod tests {
                 .expect(1)
                 .mount_as_scoped(&server),
         );
+        // Declared after mocks so unwinding signals `BlockingOnceResponder` before mock/server drop.
+        let release_guard = ReleaseOnDrop(release.clone());
 
         let rt_handle = runtime.clone();
         let (host, cx) = cx.add_window_view(|_, cx| CloseableSharedNoteHost {
@@ -3944,11 +4330,7 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
 
-        {
-            let (lock, cvar) = &*release;
-            *lock.lock().unwrap() = true;
-            cvar.notify_all();
-        }
+        release_guard.release();
 
         let deadline = std::time::Instant::now() + Duration::from_secs(3);
         loop {
@@ -3967,5 +4349,634 @@ mod tests {
 
         drop(host);
         futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn durable_shared_note_hydrates_attachments_on_update_and_verifies_on_open(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use anlg_attachment_sync_core::TransferPaths;
+        use sha2::{Digest, Sha256};
+        use uuid::Uuid;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{method, path},
+        };
+
+        use crate::product::cloud::shared_attachments::SharedAttachmentCacheRunner;
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        let sha256_hex = |bytes: &[u8]| -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        };
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("durable_attachments.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let cloud = setup_cloud_fixture(&runtime, &server, ACCOUNT);
+        let paths = TransferPaths::new(
+            directory.path().join("cache"),
+            directory.path().join("data"),
+        );
+        let resolver = SharedAttachmentResolver::with_paths(cloud.clone(), paths.clone());
+        let cache_runner = SharedAttachmentCacheRunner::with_paths(cloud.clone(), paths.clone());
+
+        let img_id = Uuid::new_v4().to_string();
+        let pdf_id = Uuid::new_v4().to_string();
+        let audio_id = Uuid::new_v4().to_string();
+        let img_bytes = b"\x89PNG\r\n\x1a\nshared-image-bytes".to_vec();
+        let pdf_bytes = b"%PDF-1.7 durable shared deck".to_vec();
+        let audio_bytes = b"OggS durable shared recording".to_vec();
+        let img_sha = sha256_hex(&img_bytes);
+        let pdf_sha = sha256_hex(&pdf_bytes);
+        let audio_sha = sha256_hex(&audio_bytes);
+
+        let body = json!({
+            "type": "doc",
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Durable shared body"}]},
+                {"type": "image", "attrs": {"sharedAttachmentId": img_id}},
+                {"type": "fileAttachment", "attrs": {"sharedAttachmentId": pdf_id}}
+            ]
+        });
+        let attachments_json = json!([
+            {
+                "id": img_id,
+                "filename": "whiteboard.png",
+                "contentType": "image/png",
+                "sizeBytes": img_bytes.len(),
+                "sha256": img_sha
+            },
+            {
+                "id": pdf_id,
+                "filename": "slides.pdf",
+                "contentType": "application/pdf",
+                "sizeBytes": pdf_bytes.len(),
+                "sha256": pdf_sha
+            },
+            {
+                "id": audio_id,
+                "filename": "meeting.ogg",
+                "contentType": "audio/ogg",
+                "sizeBytes": audio_bytes.len(),
+                "sha256": audio_sha
+            }
+        ]);
+
+        // Seed durable shared note cache and pending attachment cache rows.
+        {
+            let body_str = body.to_string();
+            let att_str = attachments_json.to_string();
+            let img_id = img_id.clone();
+            let pdf_id = pdf_id.clone();
+            let audio_id = audio_id.clone();
+            let img_sha = img_sha.clone();
+            let pdf_sha = pdf_sha.clone();
+            let audio_sha = audio_sha.clone();
+            let img_len = img_bytes.len() as i64;
+            let pdf_len = pdf_bytes.len() as i64;
+            let audio_len = audio_bytes.len() as i64;
+            futures::executor::block_on(
+                runtime
+                    .service(move |services| async move {
+                        let pool = services.db.pool();
+                        sqlx::query(
+                            "INSERT INTO shared_session_cache
+                              (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                               title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at)
+                             VALUES (?, ?, ?, 'remote-session', 1, 2, 'Shared Deck', ?, ?, 'viewer', 0, 1, 0, '2026-07-21T10:00:00Z')",
+                        )
+                        .bind(SHARE)
+                        .bind(ACCOUNT)
+                        .bind(ACCOUNT)
+                        .bind(body_str)
+                        .bind(att_str)
+                        .execute(pool)
+                        .await
+                        .unwrap();
+                        for (att_id, filename, mime, size, sha) in [
+                            (img_id, "whiteboard.png", "image/png", img_len, img_sha),
+                            (pdf_id, "slides.pdf", "application/pdf", pdf_len, pdf_sha),
+                            (audio_id, "meeting.ogg", "audio/ogg", audio_len, audio_sha),
+                        ] {
+                            sqlx::query(
+                                "INSERT INTO shared_session_attachment_cache
+                                  (viewer_user_id, share_id, attachment_id, filename, content_type,
+                                   size_bytes, sha256, availability, access_version)
+                                 VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', 1)",
+                            )
+                            .bind(ACCOUNT)
+                            .bind(SHARE)
+                            .bind(att_id)
+                            .bind(filename)
+                            .bind(mime)
+                            .bind(size)
+                            .bind(sha)
+                            .execute(pool)
+                            .await
+                            .unwrap();
+                        }
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+
+        // Mount download-grant + signed-storage mocks for all 3 durable attachments.
+        for (att_id, filename, mime, bytes, sha) in [
+            (&img_id, "whiteboard.png", "image/png", &img_bytes, &img_sha),
+            (
+                &pdf_id,
+                "slides.pdf",
+                "application/pdf",
+                &pdf_bytes,
+                &pdf_sha,
+            ),
+            (
+                &audio_id,
+                "meeting.ogg",
+                "audio/ogg",
+                &audio_bytes,
+                &audio_sha,
+            ),
+        ] {
+            let signed_path = format!(
+                "/storage/v1/object/sign/shared-note-attachments/{ACCOUNT}/{SHARE}/{att_id}.sna1"
+            );
+            let signed_url = format!("{}{signed_path}?token=durable-tok", server.uri());
+            rt.block_on(
+                Mock::given(method("POST"))
+                    .and(path(format!(
+                        "/shared-notes/access/{SHARE}/attachments/{att_id}/download"
+                    )))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                        "id": att_id,
+                        "filename": filename,
+                        "contentType": mime,
+                        "sizeBytes": bytes.len(),
+                        "sha256": sha,
+                        "signedUrl": signed_url,
+                        "expiresAt": "2099-01-01T00:00:00Z"
+                    })))
+                    .expect(1)
+                    .mount(&server),
+            );
+            rt.block_on(
+                Mock::given(method("GET"))
+                    .and(path(signed_path))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+                    .expect(1)
+                    .mount(&server),
+            );
+        }
+
+        cx.update(|cx| {
+            set_account(cx, ACCOUNT);
+            cx.set_global(SharingCloud(cloud.clone()));
+            cx.set_global(resolver);
+        });
+
+        let opened_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+        let opened_capture = opened_paths.clone();
+        let rt_handle = runtime.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            let mut view = SharedNoteView::new(rt_handle, SHARE.into(), false, cx);
+            view.open_handler = Some(Arc::new(move |path: &Path| {
+                opened_capture.lock().unwrap().push(path.to_path_buf());
+                Ok(())
+            }));
+            view
+        });
+
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                matches!(v.state, State::Ready(_)) && v.editor.is_some()
+            })
+        });
+
+        // 1. Before downloads finish, document attrs are hydrated from the manifest and
+        //    attachments show as pending with no resolved local path.
+        view.read_with(cx, |v, _| {
+            let State::Ready(note) = &v.state else {
+                panic!("expected Ready state");
+            };
+            assert_eq!(note.body["content"][1]["attrs"]["alt"], "whiteboard.png");
+            assert_eq!(note.body["content"][2]["attrs"]["name"], "slides.pdf");
+            assert_eq!(
+                note.body["content"][2]["attrs"]["mimeType"],
+                "application/pdf"
+            );
+            assert_eq!(
+                note.body["content"][2]["attrs"]["size"],
+                pdf_bytes.len() as u64
+            );
+            assert_eq!(note.attachments.len(), 3);
+            assert!(
+                note.attachments
+                    .iter()
+                    .all(|a| a.availability == "pending" && a.local_path.is_none())
+            );
+        });
+
+        // 2. Run the background durable attachment cache runner and bump `SharedAttachmentsUpdated`:
+        //    SharedNoteView must resolve all 3 attachments and push inline previews to EditorPane.
+        let report = rt
+            .block_on(cache_runner.run_pass(&CancellationToken::new()))
+            .unwrap();
+        assert_eq!(report.updated, 3);
+        cx.update(|_, cx| cx.set_global(SharedAttachmentsUpdated(1)));
+
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                matches!(&v.state, State::Ready(note) if note.attachments.iter().all(|a| a.availability == "present" && a.local_path.is_some()))
+            })
+        });
+
+        let (resolved_img, resolved_pdf, resolved_audio) = view.read_with(cx, |v, cx| {
+            let State::Ready(note) = &v.state else {
+                panic!("expected Ready state");
+            };
+            let editor = v.editor.as_ref().unwrap().read(cx);
+            let img_preview = editor
+                .attachment_preview_path(&img_id)
+                .unwrap()
+                .to_path_buf();
+            let pdf_preview = editor
+                .attachment_preview_path(&pdf_id)
+                .unwrap()
+                .to_path_buf();
+            let audio_path = note
+                .attachments
+                .iter()
+                .find(|a| a.id == audio_id)
+                .and_then(|a| a.local_path.clone())
+                .unwrap();
+            assert!(v.audio_players.contains_key(&audio_id));
+            (img_preview, pdf_preview, audio_path)
+        });
+        assert_eq!(std::fs::read(&resolved_img).unwrap(), img_bytes);
+        assert_eq!(std::fs::read(&resolved_pdf).unwrap(), pdf_bytes);
+        assert_eq!(std::fs::read(&resolved_audio).unwrap(), audio_bytes);
+
+        // 3. Opening the durable PDF verifies via SharedAttachmentResolver::resolve_durable and
+        //    passes the verified cached path to the opener.
+        let pdf_for_open = pdf_id.clone();
+        view.update(cx, |v, cx| {
+            v.open_shared_attachment(pdf_for_open, None, cx);
+        });
+        settle_view(cx, |_| !opened_paths.lock().unwrap().is_empty());
+        assert_eq!(*opened_paths.lock().unwrap(), vec![resolved_pdf.clone()]);
+
+        // 4. Deleting the cached file on disk before opening triggers self-healing: opener is NOT
+        //    called, UI reverts to pending with an error, and SQLite row transitions back to pending.
+        std::fs::remove_file(&resolved_pdf).unwrap();
+        opened_paths.lock().unwrap().clear();
+        let pdf_for_missing = pdf_id.clone();
+        view.update(cx, |v, cx| {
+            v.open_shared_attachment(pdf_for_missing, None, cx);
+        });
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| v.attachment_error.is_some())
+        });
+        assert!(opened_paths.lock().unwrap().is_empty());
+        view.read_with(cx, |v, _| {
+            let State::Ready(note) = &v.state else {
+                panic!("expected Ready state");
+            };
+            let pdf_item = note.attachments.iter().find(|a| a.id == pdf_id).unwrap();
+            assert_eq!(pdf_item.availability, "pending");
+            assert!(pdf_item.local_path.is_none());
+        });
+        let db_availability: String = futures::executor::block_on(
+            runtime
+                .service(move |services| async move {
+                    Ok(sqlx::query_scalar(
+                        "SELECT availability FROM shared_session_attachment_cache
+                         WHERE viewer_user_id = ? AND share_id = ? AND attachment_id = ?",
+                    )
+                    .bind(ACCOUNT)
+                    .bind(SHARE)
+                    .bind(pdf_id)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(db_availability, "pending");
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn handoff_preview_hydrates_attachment_manifest_and_cleans_up_lease_scope(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use anlg_attachment_sync_core::TransferPaths;
+        use sha2::{Digest, Sha256};
+        use uuid::Uuid;
+        use wiremock::{
+            Mock, MockServer, Request as WireRequest, ResponseTemplate,
+            matchers::{method, path},
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        let sha256_hex = |bytes: &[u8]| -> String {
+            Sha256::digest(bytes)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        };
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("preview_attachments.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let cloud = setup_cloud_fixture(&runtime, &server, ACCOUNT);
+        let paths = TransferPaths::new(
+            directory.path().join("cache"),
+            directory.path().join("data"),
+        );
+        let resolver = SharedAttachmentResolver::with_paths(cloud.clone(), paths.clone());
+
+        let request_id = Uuid::new_v4().to_string();
+        let img_id = Uuid::new_v4().to_string();
+        let pdf_id = Uuid::new_v4().to_string();
+        let audio_id = Uuid::new_v4().to_string();
+        let img_bytes = b"\x89PNG\r\n\x1a\npreview-image-bytes".to_vec();
+        let pdf_bytes = b"%PDF-1.7 handoff preview pdf".to_vec();
+        let audio_bytes = b"OggS handoff preview audio".to_vec();
+        let img_sha = sha256_hex(&img_bytes);
+        let pdf_sha = sha256_hex(&pdf_bytes);
+        let audio_sha = sha256_hex(&audio_bytes);
+
+        let captured_lease: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+        {
+            let captured_lease = captured_lease.clone();
+            let img_id = img_id.clone();
+            let pdf_id = pdf_id.clone();
+            let audio_id = audio_id.clone();
+            let img_sha = img_sha.clone();
+            let pdf_sha = pdf_sha.clone();
+            let audio_sha = audio_sha.clone();
+            let img_len = img_bytes.len();
+            let pdf_len = pdf_bytes.len();
+            let audio_len = audio_bytes.len();
+            rt.block_on(
+                Mock::given(method("POST"))
+                    .and(path("/shared-notes/handoffs/claim"))
+                    .respond_with(move |req: &WireRequest| {
+                        let req_json: Value = serde_json::from_slice(&req.body).unwrap();
+                        *captured_lease.lock().unwrap() =
+                            req_json["leaseId"].as_str().map(str::to_owned);
+                        ResponseTemplate::new(200).set_body_json(json!({
+                            "shareId": SHARE,
+                            "schemaVersion": 1,
+                            "contentRevision": 3,
+                            "title": "Handoff Preview Note",
+                            "body": {
+                                "type": "doc",
+                                "content": [
+                                    {"type": "paragraph", "content": [{"type": "text", "text": "Preview text"}]},
+                                    {"type": "image", "attrs": {"sharedAttachmentId": img_id}},
+                                    {"type": "fileAttachment", "attrs": {"sharedAttachmentId": pdf_id}}
+                                ]
+                            },
+                            "attachments": [
+                                {
+                                    "id": img_id,
+                                    "filename": "diagram.png",
+                                    "contentType": "image/png",
+                                    "sizeBytes": img_len,
+                                    "sha256": img_sha
+                                },
+                                {
+                                    "id": pdf_id,
+                                    "filename": "brief.pdf",
+                                    "contentType": "application/pdf",
+                                    "sizeBytes": pdf_len,
+                                    "sha256": pdf_sha
+                                },
+                                {
+                                    "id": audio_id,
+                                    "filename": "recap.ogg",
+                                    "contentType": "audio/ogg",
+                                    "sizeBytes": audio_len,
+                                    "sha256": audio_sha
+                                }
+                            ],
+                            "leaseExpiresAt": "2099-01-01T00:00:00Z",
+                            "publishedAt": "2026-07-21T10:00:00Z"
+                        }))
+                    })
+                    .expect(1)
+                    .mount(&server),
+            );
+        }
+
+        for (att_id, filename, mime, bytes, sha) in [
+            (&img_id, "diagram.png", "image/png", &img_bytes, &img_sha),
+            (
+                &pdf_id,
+                "brief.pdf",
+                "application/pdf",
+                &pdf_bytes,
+                &pdf_sha,
+            ),
+            (
+                &audio_id,
+                "recap.ogg",
+                "audio/ogg",
+                &audio_bytes,
+                &audio_sha,
+            ),
+        ] {
+            let signed_path = format!(
+                "/storage/v1/object/sign/shared-note-attachments/{ACCOUNT}/{SHARE}/{att_id}.sna1"
+            );
+            let signed_url = format!("{}{signed_path}?token=preview-tok", server.uri());
+            let captured_lease = captured_lease.clone();
+            let att_id_owned = att_id.clone();
+            let filename_owned = filename.to_owned();
+            let mime_owned = mime.to_owned();
+            let len = bytes.len();
+            let sha_owned = sha.clone();
+            rt.block_on(
+                Mock::given(method("POST"))
+                    .and(path(format!(
+                        "/shared-notes/handoffs/attachments/{att_id}/download"
+                    )))
+                    .respond_with(move |req: &WireRequest| {
+                        let req_json: Value = serde_json::from_slice(&req.body).unwrap();
+                        let expected_lease = captured_lease.lock().unwrap().clone();
+                        assert_eq!(req_json["leaseId"].as_str(), expected_lease.as_deref());
+                        ResponseTemplate::new(200).set_body_json(json!({
+                            "id": att_id_owned,
+                            "filename": filename_owned,
+                            "contentType": mime_owned,
+                            "sizeBytes": len,
+                            "sha256": sha_owned,
+                            "signedUrl": signed_url,
+                            "expiresAt": "2099-01-01T00:00:00Z"
+                        }))
+                    })
+                    .expect(1)
+                    .mount(&server),
+            );
+            rt.block_on(
+                Mock::given(method("GET"))
+                    .and(path(signed_path))
+                    .respond_with(ResponseTemplate::new(200).set_body_bytes(bytes.clone()))
+                    .expect(1)
+                    .mount(&server),
+            );
+        }
+
+        cx.update(|cx| {
+            cx.set_global(SharingCloud(cloud.clone()));
+            cx.set_global(resolver);
+        });
+
+        let opened_paths: Arc<Mutex<Vec<PathBuf>>> = Arc::new(Mutex::new(Vec::new()));
+        let opened_capture = opened_paths.clone();
+        let rt_handle = runtime.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| {
+            let child = cx.new(|cx| {
+                let mut view = SharedNoteView::new(rt_handle, request_id, true, cx);
+                view.open_handler = Some(Arc::new(move |path: &Path| {
+                    opened_capture.lock().unwrap().push(path.to_path_buf());
+                    Ok(())
+                }));
+                view
+            });
+            CloseableSharedNoteHost { child: Some(child) }
+        });
+
+        settle_view(cx, |cx| {
+            host.read_with(cx, |h, cx| {
+                h.child.as_ref().is_some_and(|v| {
+                    let v = v.read(cx);
+                    v.editor.is_some()
+                        && matches!(&v.state, State::Ready(note)
+                            if note.attachments.len() == 3
+                                && note.attachments.iter().all(|a| a.availability == "present" && a.local_path.is_some()))
+                })
+            })
+        });
+
+        let (lease_id, preview_img_path, preview_pdf_path, preview_audio_path) =
+            host.read_with(cx, |h, cx| {
+                let v = h.child.as_ref().unwrap().read(cx);
+                let State::Ready(note) = &v.state else {
+                    panic!("expected Ready state");
+                };
+                assert_eq!(note.body["content"][1]["attrs"]["alt"], "diagram.png");
+                assert_eq!(note.body["content"][2]["attrs"]["name"], "brief.pdf");
+                assert_eq!(
+                    note.body["content"][2]["attrs"]["mimeType"],
+                    "application/pdf"
+                );
+                assert_eq!(
+                    note.body["content"][2]["attrs"]["size"],
+                    pdf_bytes.len() as u64
+                );
+                let snapshot = v.preview_snapshot.as_ref().unwrap();
+                assert_eq!(
+                    Some(snapshot.lease_id.as_str()),
+                    captured_lease.lock().unwrap().as_deref()
+                );
+                let editor = v.editor.as_ref().unwrap().read(cx);
+                let img_path = editor
+                    .attachment_preview_path(&img_id)
+                    .unwrap()
+                    .to_path_buf();
+                let pdf_path = editor
+                    .attachment_preview_path(&pdf_id)
+                    .unwrap()
+                    .to_path_buf();
+                let audio_path = note
+                    .attachments
+                    .iter()
+                    .find(|a| a.id == audio_id)
+                    .and_then(|a| a.local_path.clone())
+                    .unwrap();
+                assert!(v.audio_players.contains_key(&audio_id));
+                (snapshot.lease_id.clone(), img_path, pdf_path, audio_path)
+            });
+
+        assert!(preview_img_path.starts_with(paths.shared_preview_cache_root()));
+        assert!(preview_pdf_path.starts_with(paths.shared_preview_cache_root()));
+        assert!(preview_audio_path.starts_with(paths.shared_preview_cache_root()));
+        assert_eq!(std::fs::read(&preview_img_path).unwrap(), img_bytes);
+        assert_eq!(std::fs::read(&preview_pdf_path).unwrap(), pdf_bytes);
+        assert_eq!(std::fs::read(&preview_audio_path).unwrap(), audio_bytes);
+
+        // Opening the preview PDF resolves from the cached lease scope without re-fetching.
+        let pdf_for_open = pdf_id.clone();
+        host.update(cx, |h, cx| {
+            h.child
+                .as_ref()
+                .unwrap()
+                .update(cx, |v, cx| v.open_shared_attachment(pdf_for_open, None, cx));
+        });
+        settle_view(cx, |_| !opened_paths.lock().unwrap().is_empty());
+        assert_eq!(
+            *opened_paths.lock().unwrap(),
+            vec![preview_pdf_path.clone()]
+        );
+
+        // Dropping the preview tab cleans up its `preview:{leaseId}` disk cache scope.
+        host.update(cx, |h, cx| {
+            h.child = None;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        drop(host);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+
+        let lease_scope = paths
+            .shared_scope_path(&format!(
+                "{}{lease_id}",
+                anlg_attachment_sync_core::SHARED_PREVIEW_SCOPE_PREFIX
+            ))
+            .unwrap();
+        assert!(
+            !lease_scope.exists() && !preview_pdf_path.exists(),
+            "closing a handoff preview tab must remove its preview lease cache scope"
+        );
     }
 }

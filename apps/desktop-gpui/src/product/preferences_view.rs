@@ -44,6 +44,7 @@ pub struct SelectOption {
     pub value: SharedString,
     pub label: SharedString,
     pub detail: Option<SharedString>,
+    pub locale: &'static str,
 }
 
 impl SelectOption {
@@ -52,6 +53,16 @@ impl SelectOption {
             value: value.into(),
             label: label.into(),
             detail: None,
+            locale: crate::i18n::SOURCE_LOCALE,
+        }
+    }
+
+    pub fn localized(value: impl Into<SharedString>, label: crate::i18n::LocalizedText) -> Self {
+        Self {
+            value: value.into(),
+            label: label.text.into(),
+            detail: None,
+            locale: label.locale,
         }
     }
 }
@@ -395,6 +406,9 @@ impl PreferencesView {
                     }
                     Err(error) => {
                         this.desired.remove(&key);
+                        if key == "ai_language" {
+                            crate::i18n::set_locale(&this.text("ai_language"), cx);
+                        }
                         this.fail(error, cx);
                     }
                 }
@@ -512,7 +526,7 @@ impl PreferencesView {
     pub(super) fn switch_row(
         &self,
         key: &'static str,
-        title: &'static str,
+        title: crate::i18n::LocalizedText,
         detail: Option<&'static str>,
         enabled: bool,
         colors: &Theme,
@@ -527,7 +541,7 @@ impl PreferencesView {
     pub(super) fn gated_switch_row(
         &self,
         key: &'static str,
-        title: &'static str,
+        title: crate::i18n::LocalizedText,
         detail: Option<&'static str>,
         allowed: bool,
         enabled: bool,
@@ -536,7 +550,7 @@ impl PreferencesView {
     ) -> AnyElement {
         let checked = self.flag(key);
         controls::setting_row(
-            title,
+            title.text,
             detail.map(Into::into),
             false,
             controls::switch(
@@ -546,9 +560,10 @@ impl PreferencesView {
                 colors,
                 cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(!checked), cx)),
             )
-            .aria_label(title),
+            .aria_label(title.text),
             colors,
         )
+        .a11y_language(title.locale)
         .into_any_element()
     }
 
@@ -561,7 +576,7 @@ impl PreferencesView {
         id: &'static str,
         options: Vec<SelectOption>,
         selected: &str,
-        placeholder: &'static str,
+        placeholder: crate::i18n::LocalizedText,
         enabled: bool,
         searchable: bool,
         width: f32,
@@ -570,19 +585,24 @@ impl PreferencesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = theme(window);
-        let label = options
+        let selected_option = options
             .iter()
-            .find(|option| option.value.as_ref() == selected)
-            .map(|option| match &option.detail {
-                Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
-                _ => option.label.clone(),
-            });
+            .find(|option| option.value.as_ref() == selected);
+        let trigger_locale = if placeholder.text.is_empty() {
+            crate::i18n::SOURCE_LOCALE
+        } else {
+            placeholder.locale
+        };
+        let label = selected_option.map(|option| match &option.detail {
+            Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
+            _ => option.label.clone(),
+        });
         let open = self.menu == Some(id);
-        let trigger = controls::select_trigger(id, label, placeholder, enabled, &colors)
-            .aria_label(if placeholder.is_empty() {
+        let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
+            .aria_label(if placeholder.text.is_empty() {
                 "Select"
             } else {
-                placeholder
+                placeholder.text
             })
             .aria_expanded(open)
             .when(enabled, |view| {
@@ -597,6 +617,11 @@ impl PreferencesView {
                     cx.notify();
                 }))
             });
+        let trigger = crate::i18n::locale_scope(
+            SharedString::from(format!("locale:{id}-trigger")),
+            trigger_locale,
+            trigger,
+        );
         let on_select: OnSelect = Rc::new(on_select);
         let query = self.menu_search.read(cx).buffer.text.to_lowercase();
         let menu = open.then(|| {
@@ -649,6 +674,7 @@ impl PreferencesView {
                                 div()
                                     .id("no-results")
                                     .a11y_text("No results found.")
+                                    .a11y_language(crate::i18n::SOURCE_LOCALE)
                                     .px_2()
                                     .py(px(6.))
                                     .text_sm()
@@ -658,8 +684,10 @@ impl PreferencesView {
                         })
                         .children(visible.into_iter().map(|option| {
                             let value = option.value.to_string();
+                            let locale = option.locale;
                             let on_select = on_select.clone();
                             let item_id = SharedString::from(format!("{id}-{value}"));
+                            let locale_id = SharedString::from(format!("locale:{id}-{value}"));
                             let item = if searchable {
                                 controls::command_item(
                                     item_id,
@@ -677,11 +705,12 @@ impl PreferencesView {
                                     &colors,
                                 )
                             };
-                            item.on_click(cx.listener(move |this, _, _, cx| {
+                            let item = item.on_click(cx.listener(move |this, _, _, cx| {
                                 this.menu = None;
                                 on_select(this, value.clone(), cx);
                                 cx.notify();
-                            }))
+                            }));
+                            crate::i18n::locale_scope(locale_id, locale, item)
                         })),
                 )
         });

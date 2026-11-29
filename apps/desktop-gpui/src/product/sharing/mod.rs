@@ -2,6 +2,7 @@
 //! the folder and template share dialog (`resource-sharing/*`).
 
 pub mod assets;
+pub mod attachments;
 pub mod comments;
 pub mod folder_access;
 mod model;

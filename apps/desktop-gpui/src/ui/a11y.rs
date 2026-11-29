@@ -139,6 +139,22 @@ pub trait Accessible: StatefulInteractiveElement {
             self
         }
     }
+
+    /// Sets the AccessKit BCP 47 language and text direction on this element's own node.
+    /// This takes the element's synthetic-children slot; don't combine it with another.
+    fn a11y_language(self, locale: &'static str) -> Self {
+        let locale = crate::i18n::resolve_display_locale(locale);
+        let direction = if crate::i18n::is_rtl(locale) {
+            accesskit::TextDirection::RightToLeft
+        } else {
+            accesskit::TextDirection::LeftToRight
+        };
+        self.a11y_synthetic_children(move |builder| {
+            let node = builder.parent_node();
+            node.set_language(locale);
+            node.set_text_direction(direction);
+        })
+    }
 }
 
 impl<E: StatefulInteractiveElement> Accessible for E {}

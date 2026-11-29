@@ -1,6 +1,7 @@
 //! Native cloud services. Construct and call through the desktop runtime worker.
 
 mod account;
+pub mod attachments;
 pub mod auth;
 pub mod calls;
 pub mod cloud_api;
@@ -9,6 +10,7 @@ pub mod host;
 mod integration;
 mod management;
 mod panels;
+pub mod shared_attachments;
 pub mod shared_view;
 pub use account::{AutoTrialHold, ReferralInvite, Referrals, hold_auto_trial};
 pub use management::ManagementCommand;
@@ -26,13 +28,14 @@ pub use review::{ConflictDecision, ConflictReview};
 pub use secrets::{ChannelStore, SecretNames};
 pub use sharing::ShareCommand;
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
+use anlg_attachment_sync_core::DownloadControl;
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, Services, SessionId};
 use futures::future::BoxFuture;
 use reqwest::{Method, Url};
 use serde_json::Value;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 use zeroize::Zeroizing;
 
 use super::services::{Action, Mutation, Outcome, Panel, ProductServices, Request, Scope, Surface};
@@ -55,6 +58,8 @@ struct Core {
     auth: Arc<Auth>,
     host: Arc<dyn CloudHost>,
     sync: sync::Sync,
+    vault: Arc<PathBuf>,
+    download_control: DownloadControl,
     mutations: Mutex<()>,
     notice: Mutex<Option<String>>,
 }
@@ -97,6 +102,8 @@ impl CloudServices {
                     auth,
                     host,
                     sync,
+                    vault: services.vault.clone(),
+                    download_control: DownloadControl::default(),
                     mutations: Mutex::new(()),
                     notice: Mutex::new(None),
                 }))
@@ -110,6 +117,12 @@ impl CloudServices {
                 Box::new(move || {
                     Box::pin(async move {
                         shutdown.sync.stop().await;
+                        let paths = attachments::default_transfer_paths(&shutdown.vault);
+                        let _ = shared_attachments::clear_preview_attachment_scopes(
+                            &shutdown.download_control,
+                            &paths,
+                        )
+                        .await;
                         Ok(())
                     })
                 }),
@@ -122,6 +135,79 @@ impl CloudServices {
     /// The replica's sync progress, for the initial-sync notification.
     pub fn sync_status(&self) -> anlg_db_sync::ReplicaSyncStatus {
         self.core.sync.hook.replica_status()
+    }
+
+    pub fn workspace_key(&self, remote_ws_id: &str) -> Option<anlg_e2ee::WorkspaceKey> {
+        self.core.sync.workspace_key(remote_ws_id)
+    }
+
+    pub fn synced_write_guard(&self) -> Arc<RwLock<()>> {
+        self.core.sync.synced_write_guard()
+    }
+
+    pub fn e2ee_unlocked(&self) -> bool {
+        self.core.sync.is_unlocked()
+    }
+
+    pub fn cloud_sync_enabled(&self) -> BoxFuture<'static, Result<bool>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.runtime
+                .service(move |services| async move { this.core.sync.enabled(&services).await })?
+                .receive()
+                .await
+        })
+    }
+
+    pub fn api_url(&self) -> Url {
+        self.core.auth.transport.config.api.clone()
+    }
+
+    pub fn supabase_url(&self) -> Url {
+        self.core.auth.transport.config.supabase.clone()
+    }
+
+    pub fn runtime(&self) -> &RuntimeHandle {
+        &self.runtime
+    }
+
+    pub fn download_control(&self) -> &DownloadControl {
+        &self.core.download_control
+    }
+
+    pub fn shared_attachment_resolver(&self) -> shared_attachments::SharedAttachmentResolver {
+        shared_attachments::SharedAttachmentResolver::new(self.clone(), &self.core.vault)
+    }
+
+    pub fn clear_preview_attachment_scopes(&self) -> BoxFuture<'static, Result<()>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.runtime
+                .service(move |_| async move {
+                    let paths = attachments::default_transfer_paths(&this.core.vault);
+                    shared_attachments::clear_preview_attachment_scopes(
+                        &this.core.download_control,
+                        &paths,
+                    )
+                    .await
+                    .map_err(|error| failure(&error.to_string()))?;
+                    Ok(())
+                })?
+                .receive()
+                .await
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_test_workspace_key(
+        &self,
+        workspace_id: &str,
+        recovery_key: &anlg_e2ee::RecoveryKey,
+    ) -> std::result::Result<(), anlg_e2ee::Error> {
+        self.core
+            .sync
+            .hook
+            .set_personal_workspace(workspace_id, recovery_key)
     }
 
     pub fn auth_provider(&self) -> Arc<dyn SecureAuthProvider> {
@@ -179,10 +265,25 @@ impl CloudServices {
     }
 
     pub fn shutdown(&self) -> BoxFuture<'static, Result<()>> {
-        let core = self.core.clone();
+        let this = self.clone();
         Box::pin(async move {
-            core.sync.stop().await;
-            Ok(())
+            let core = this.core.clone();
+            match this.runtime.service(move |_| async move {
+                core.sync.stop().await;
+                let paths = attachments::default_transfer_paths(&core.vault);
+                let _ = shared_attachments::clear_preview_attachment_scopes(
+                    &core.download_control,
+                    &paths,
+                )
+                .await;
+                Ok(())
+            }) {
+                Ok(reply) => reply.receive().await,
+                Err(_) => {
+                    this.core.sync.stop().await;
+                    Ok(())
+                }
+            }
         })
     }
 }
@@ -405,6 +506,10 @@ impl Core {
         }
         if matches!(action, Action::SignOut | Action::LogoutLibrary) {
             self.sync.stop().await;
+            let paths = attachments::default_transfer_paths(&self.vault);
+            let _ =
+                shared_attachments::clear_preview_attachment_scopes(&self.download_control, &paths)
+                    .await;
             self.auth.sign_out().await?;
             return Ok(Outcome::IdentityChanged(Scope::default()));
         }
@@ -511,5 +616,7 @@ fn target(mutation: &Mutation) -> Result<&str> {
         .ok_or_else(|| failure("Select a target"))
 }
 
+#[cfg(test)]
+mod attachments_tests;
 #[cfg(test)]
 mod tests;
