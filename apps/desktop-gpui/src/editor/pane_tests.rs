@@ -1120,7 +1120,11 @@ fn select_all_clears_selected_image_and_macos_shifted_list_shortcuts_work(cx: &m
         e.focus.focus(window, cx);
         e.selected_image = Some((0, img_id));
     });
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
     frame(cx);
     assert!(editor.read_with(cx, |e, _| e.selected_image.is_none()));
     cx.simulate_keystrokes("backspace");
@@ -1402,4 +1406,95 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
         editor.read_with(cx, |e, _| e.model.as_ref().unwrap().active_link_href()),
         Some("https://example.com".into())
     );
+}
+
+#[gpui::test]
+fn cut_after_select_all_and_shift_left_removes_leading_image_consistently(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}}),
+            paragraph("abc"),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |e, window, cx| {
+        e.focus.focus(window, cx);
+    });
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    cx.simulate_keystrokes("shift-left");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-x"
+    } else {
+        "ctrl-x"
+    });
+    frame(cx);
+
+    let clip = cx.read_from_clipboard().expect("cut wrote clipboard");
+    let meta = clip.metadata().expect("slice metadata");
+    assert!(meta.contains("\"type\":\"image\""));
+    assert_eq!(
+        clip.text().as_deref(),
+        Some("![](https://example.com/a.png)\n\nab")
+    );
+
+    let doc = body(&editor, cx);
+    let blocks = doc["content"].as_array().unwrap();
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(blocks[0]["type"], "paragraph");
+    assert_eq!(texts(&editor, cx), ["c"]);
+}
+
+#[gpui::test]
+fn dropping_attachment_onto_nested_image_inserts_into_list_item(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![json!({
+            "type": "bulletList",
+            "content": [{
+                "type": "listItem",
+                "content": [
+                    paragraph("before"),
+                    {"type": "image", "attrs": {"src": "https://example.com/nested.png"}},
+                    paragraph("after")
+                ]
+            }]
+        })],
+    );
+    let editor = fixture.editor.clone();
+    let nested_img_end = editor.read_with(cx, |e, _| {
+        use super::sequence::Measured;
+        let doc = &e.model.as_ref().unwrap().document;
+        let img_pos = doc.position_at_path(&[0, 0, 1]).unwrap();
+        let img_units = doc.node(&[0, 0, 1]).unwrap().units();
+        img_pos + img_units
+    });
+    editor.update(cx, |e, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let attrs = json!({
+            "attachmentId": "att-pdf",
+            "name": "report.pdf",
+            "mimeType": "application/pdf",
+            "size": 12
+        })
+        .as_object()
+        .unwrap()
+        .clone();
+        let res = model.insert_block_atom_at_boundary(nested_img_end, "fileAttachment", attrs);
+        assert!(res.is_ok(), "nested image boundary drop failed: {res:?}");
+        e.edited(before, res.map(|_| ()), cx);
+    });
+    let doc = body(&editor, cx);
+    let item_children = doc["content"][0]["content"][0]["content"]
+        .as_array()
+        .unwrap();
+    assert_eq!(item_children.len(), 4);
+    assert_eq!(item_children[1]["type"], "image");
+    assert_eq!(item_children[2]["type"], "fileAttachment");
+    assert_eq!(item_children[2]["attrs"]["attachmentId"], "att-pdf");
 }

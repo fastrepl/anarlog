@@ -649,18 +649,25 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
     }
 
     // Structural Role::List nodes with their Role::ListItem children (including virtualized rows).
-    let mut next_list_id = 0usize;
-    let mut next_item_id = 0usize;
-    for list in &lists {
-        emit_list_subtree(
-            builder,
-            list,
-            layouts,
-            scale,
-            &mut next_list_id,
-            &mut next_item_id,
-            true,
-        );
+    // Snapshot the editor's direct children once so nested list/item nodes pushed into the
+    // builder are detached in a single O(N) pass rather than copying on every item.
+    if !lists.is_empty() {
+        let mut kept_children = builder.parent_node().children().to_vec();
+        let mut next_list_id = 0usize;
+        let mut next_item_id = 0usize;
+        for list in &lists {
+            if let Some(list_id) = emit_list_subtree(
+                builder,
+                list,
+                layouts,
+                scale,
+                &mut next_list_id,
+                &mut next_item_id,
+            ) {
+                kept_children.push(list_id);
+            }
+        }
+        builder.parent_node().set_children(kept_children);
     }
 
     // Structural Role::Link nodes for inline link marks and appLink chips on laid-out rows.
@@ -723,25 +730,6 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
     A11yEditorMap { runs: spans }
 }
 
-fn push_detached_child<B: A11yTreeSink>(
-    builder: &mut B,
-    id: accesskit::NodeId,
-    node: accesskit::Node,
-) -> bool {
-    if !builder.push_child(id, node) {
-        return false;
-    }
-    let parent_children: Vec<accesskit::NodeId> = builder
-        .parent_node()
-        .children()
-        .iter()
-        .copied()
-        .filter(|&child| child != id)
-        .collect();
-    builder.parent_node().set_children(parent_children);
-    true
-}
-
 fn collect_list_item_bounds(
     item: &ListItemRecord,
     layouts: &HashMap<NodeId, VisibleLayout>,
@@ -766,7 +754,6 @@ fn emit_list_subtree<B: A11yTreeSink>(
     scale: f32,
     next_list_id: &mut usize,
     next_item_id: &mut usize,
-    attach_to_editor: bool,
 ) -> Option<accesskit::NodeId> {
     let list_key = *next_list_id;
     *next_list_id += 1;
@@ -795,20 +782,14 @@ fn emit_list_subtree<B: A11yTreeSink>(
             item_node.set_bounds(to_accesskit_rect(union, scale));
         }
         for nested in &item.nested_lists {
-            if let Some(nested_id) = emit_list_subtree(
-                builder,
-                nested,
-                layouts,
-                scale,
-                next_list_id,
-                next_item_id,
-                false,
-            ) {
+            if let Some(nested_id) =
+                emit_list_subtree(builder, nested, layouts, scale, next_list_id, next_item_id)
+            {
                 item_node.push_child(nested_id);
             }
         }
         let item_id = builder.synthetic_node_id(("editor-list-item", item_key));
-        if push_detached_child(builder, item_id, item_node) {
+        if builder.push_child(item_id, item_node) {
             node.push_child(item_id);
         }
     }
@@ -818,12 +799,7 @@ fn emit_list_subtree<B: A11yTreeSink>(
         node.set_bounds(to_accesskit_rect(union, scale));
     }
     let id = builder.synthetic_node_id(("editor-list", list_key));
-    let pushed = if attach_to_editor {
-        builder.push_child(id, node)
-    } else {
-        push_detached_child(builder, id, node)
-    };
-    pushed.then_some(id)
+    builder.push_child(id, node).then_some(id)
 }
 
 fn union_bounds(iter: impl IntoIterator<Item = Bounds<Pixels>>) -> Option<Bounds<Pixels>> {

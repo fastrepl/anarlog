@@ -89,10 +89,11 @@ pub(super) fn adjacent_block(document: &Document, path: &[usize], forward: bool)
     None
 }
 
-pub(super) fn replace_across(
+pub(super) fn replace_across_range(
     document: &Document,
     from: &Resolved,
     to: &Resolved,
+    range: Range<usize>,
     children: Sequence<NodeRef>,
 ) -> EditResult<NodeRef> {
     fn visit(
@@ -116,7 +117,8 @@ pub(super) fn replace_across(
         if !node.known() {
             return Err("This selection contains a future node; original content retained".into());
         }
-        if node.kind() != "doc" && start >= range.start && end <= range.end {
+        let contains_from = start < from.start && end > from.start + from.node.children.units();
+        if node.kind() != "doc" && !contains_from && start >= range.start && end <= range.end {
             removable(node)?;
             return Ok(None);
         }
@@ -154,7 +156,8 @@ pub(super) fn replace_across(
         }
         Ok(Some(node.with_children(content)))
     }
-    let range = from.start - 1..to.start + to.node.children.units() + 1;
+    let range =
+        range.start.min(from.start - 1)..range.end.max(to.start + to.node.children.units() + 1);
     visit(&document.root, 0, &range, from, to, &children)?
         .ok_or_else(|| "Replacement would remove the document root".into())
 }

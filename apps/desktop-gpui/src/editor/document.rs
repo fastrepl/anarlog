@@ -533,6 +533,25 @@ impl Document {
         Some(start)
     }
 
+    pub fn position_at_id(&self, target: NodeId) -> Option<usize> {
+        fn find(node: &NodeRef, start: usize, target: NodeId) -> Option<usize> {
+            if node.id == target {
+                return Some(start);
+            }
+            let content_start = start + usize::from(node.kind() != "doc");
+            let mut found = None;
+            let mut offset = content_start;
+            node.children.visit(&mut |child| {
+                if found.is_none() {
+                    found = find(child, offset, target);
+                }
+                offset += child.units();
+            });
+            found
+        }
+        find(&self.root, 0, target)
+    }
+
     pub fn replace_node(&mut self, path: &[usize], replacement: NodeRef) {
         fn replace(node: &NodeRef, path: &[usize], replacement: NodeRef) -> NodeRef {
             let Some((&index, rest)) = path.split_first() else {

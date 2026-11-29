@@ -301,15 +301,22 @@ impl EditorModel {
             self.record(before, text.len() + range.len() * 4 + 4096);
             return Ok(1);
         }
+        let original_range = range.clone();
+        let original_units = self.document.units();
         if range.start == 0 {
             range.start = self.document.normalize_caret(0, false);
         }
-        if range.end == self.document.units() {
+        if range.end == original_units {
             range.end = self.document.normalize_caret(range.end, true);
         }
         if range.start > range.end {
             range.end = range.start;
         }
+        let remove_leading =
+            !original_range.is_empty() && original_range.start == 0 && range.start > 0;
+        let remove_trailing = !original_range.is_empty()
+            && original_range.end == original_units
+            && range.end < original_units;
         let from = self.document.resolve(range.start)?;
         let to = self.document.resolve(range.end)?;
         super::transform::removable_inline(
@@ -373,20 +380,42 @@ impl EditorModel {
         };
         let children = concat_inline(&concat_inline(&left, &inserted), &right);
         let before = self.checkpoint();
-        if from.path == to.path {
+        if from.path == to.path && !remove_leading && !remove_trailing {
             self.document
                 .replace_node(&from.path, from.node.with_children(children));
         } else {
-            self.document.root =
-                super::transform::replace_across(&self.document, &from, &to, children)?;
+            let delete_start = if remove_leading { 0 } else { from.start - 1 };
+            let delete_end = if remove_trailing {
+                original_units
+            } else {
+                to.start + to.node.children.units() + 1
+            };
+            self.document.root = super::transform::replace_across_range(
+                &self.document,
+                &from,
+                &to,
+                delete_start..delete_end,
+                children,
+            )?;
         }
         let inserted = text.encode_utf16().count();
-        let insert_start = range.start;
+        let insert_start = if remove_leading {
+            self.document
+                .position_at_id(from.node.id)
+                .map_or(1, |pos| pos + 1 + from.offset)
+        } else {
+            range.start
+        };
         self.selection = Selection::caret(insert_start + inserted);
-        let removed = range.len();
+        let mapped_old = (if remove_leading { 0 } else { range.start })..(if remove_trailing {
+            original_units
+        } else {
+            range.end
+        });
+        let removed = mapped_old.len();
         self.last_mapping = Some(Mapping {
-            old: range,
-            inserted,
+            inserted: (insert_start + inserted).saturating_sub(mapped_old.start),
+            old: mapped_old,
         });
         self.record(
             before,
@@ -3171,24 +3200,22 @@ fn block_boundary_path(document: &Document, boundary: usize) -> Option<(Vec<usiz
     let mut offset = boundary;
     let mut path = Vec::new();
     loop {
-        if !matches!(
+        let allows_block_atom = matches!(
             node.kind(),
             "doc" | "blockquote" | "listItem" | "taskItem" | "tableCell" | "tableHeader"
-        ) {
-            return None;
-        }
+        );
         if offset == 0 {
-            return Some((path, 0));
+            return allows_block_atom.then_some((path, 0));
         }
         if offset == node.children.units() {
-            return Some((path, node.children.len()));
+            return allows_block_atom.then_some((path, node.children.len()));
         }
         let (index, inner, child) = node.children.locate(offset)?;
         if inner == 0 {
-            return Some((path, index));
+            return allows_block_atom.then_some((path, index));
         }
         if inner == child.units() {
-            return Some((path, index + 1));
+            return allows_block_atom.then_some((path, index + 1));
         }
         if child.is_textblock() || child.is_atom() || !child.known() {
             return None;
