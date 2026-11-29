@@ -44,7 +44,7 @@ use anlg_transcription_core::{
     },
     meeting::{self as runtime, LinkToken, MeetingError},
 };
-use desktop_runtime::RuntimeHandle;
+use desktop_runtime::{RuntimeHandle, ServiceError};
 use futures::channel::mpsc;
 
 use super::{capture::CaptureService, model::failure};
@@ -53,6 +53,8 @@ const SANDBOX_IDENTIFIER: &str = "com.anarlog.gpui.sandbox";
 const DEV_IDENTIFIER: &str = "com.hyprnote.dev";
 const LOCAL_ACCOUNT: &str = "local";
 const NATIVE_HANDOFF_TIMEOUT: Duration = Duration::from_millis(500);
+const RELEASE_RETRY_ATTEMPTS: usize = 12;
+const RELEASE_RETRY_DELAY: Duration = Duration::from_millis(15);
 pub const NEEDS_CALL_RECORDER: &str = "Only Anarlog's call recorder can confirm a Meet call, and it isn't on. Start the recording in Anarlog instead.";
 
 /// Resolves the same effective microphone device that `CaptureService` and `meeting::config`
@@ -137,8 +139,8 @@ impl NativeNoticeClaim {
     }
 
     /// Releases the durable claim for an actively waiting extension handoff. Returns `Some(self)`
-    /// when no extension is waiting, so the native path keeps ownership and never drops the
-    /// disclosure.
+    /// when no extension is waiting or when the durable claim could not be released, so the native
+    /// path keeps ownership instead of abandoning both senders.
     pub async fn yield_if_requested(
         mut self,
         capture: &CaptureIdentity,
@@ -160,15 +162,25 @@ impl NativeNoticeClaim {
         if !should_yield {
             return Some(self);
         }
-        self.coordinator
-            .settle(
-                capture,
-                NoticeOutcome::CancelledBeforeDispatch,
-                platform,
-                "extension_takeover",
-            )
-            .await;
+        if let Err(error) = self.coordinator.release(capture).await {
+            tracing::warn!(%error, "meeting_notice_handoff_release_failed");
+            {
+                let mut state = self.coordinator.native_claim();
+                if let Some(claim) = state
+                    .as_mut()
+                    .filter(|claim| claim.capture_id == self.capture_id)
+                {
+                    claim.yielding = false;
+                    claim.handoff_requested = false;
+                    claim.released.notify_waiters();
+                }
+            }
+            return Some(self);
+        }
         self.finish();
+        self.coordinator
+            .record_delivery(capture, platform, "cancelled", "extension_takeover")
+            .await;
         None
     }
 
@@ -207,6 +219,63 @@ impl Drop for NativeNoticeClaim {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ClaimOwnership {
+    Pending,
+    CallerAbandoned,
+    Committed,
+}
+
+/// Cancellation-safe owner for an accepted `claim_meeting_notice` DB job. If the caller's future
+/// is dropped before handing off the claim, either the DB job reverts its own commit immediately
+/// or `Drop` schedules a release, preventing 7-day lockouts when a bridge connection closes.
+struct ClaimAttemptGuard {
+    coordinator: NoticeCoordinator,
+    capture: CaptureIdentity,
+    ownership: Arc<Mutex<ClaimOwnership>>,
+    handed_off: bool,
+}
+
+impl ClaimAttemptGuard {
+    fn disarm(&mut self) {
+        self.handed_off = true;
+    }
+}
+
+impl Drop for ClaimAttemptGuard {
+    fn drop(&mut self) {
+        if self.handed_off {
+            return;
+        }
+        let needs_release = {
+            let mut state = self
+                .ownership
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            match *state {
+                ClaimOwnership::Pending => {
+                    *state = ClaimOwnership::CallerAbandoned;
+                    false
+                }
+                ClaimOwnership::Committed => {
+                    *state = ClaimOwnership::CallerAbandoned;
+                    true
+                }
+                ClaimOwnership::CallerAbandoned => false,
+            }
+        };
+        if needs_release {
+            self.coordinator.spawn_release(self.capture.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+type ClaimCommitHook = (
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
 /// Shared durable notice claim & delivery ledger for both GPUI native auto-disclosure and the
 /// Chrome Meet extension, backed by `local_meeting_notice_claims` and
 /// `session_disclosure_deliveries`.
@@ -215,6 +284,8 @@ pub struct NoticeCoordinator {
     runtime: RuntimeHandle,
     enabled: Arc<AtomicBool>,
     native_claim: Arc<Mutex<Option<NativeClaim>>>,
+    #[cfg(test)]
+    after_claim_commit_hook: Arc<Mutex<Option<ClaimCommitHook>>>,
 }
 
 impl NoticeCoordinator {
@@ -223,6 +294,8 @@ impl NoticeCoordinator {
             runtime,
             enabled: Arc::new(AtomicBool::new(false)),
             native_claim: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            after_claim_commit_hook: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -275,15 +348,20 @@ impl NoticeCoordinator {
             capture_id: capture.capture_id.clone(),
             active: true,
         };
-        if !self.try_claim(capture).await {
-            guard.finish();
-            return None;
-        }
+        let mut attempt = match self.try_claim_guard(capture).await {
+            Some(attempt) => attempt,
+            None => {
+                guard.finish();
+                return None;
+            }
+        };
         if !authority.is_current(capture) {
-            self.release(capture).await;
+            let _ = self.release(capture).await;
+            attempt.disarm();
             guard.finish();
             return None;
         }
+        attempt.disarm();
         Some(guard)
     }
 
@@ -301,22 +379,31 @@ impl NoticeCoordinator {
         {
             return None;
         }
-        if !self.try_claim(capture).await {
-            if !self.wait_for_native_handoff(capture).await {
-                return None;
+        let mut attempt = match self.try_claim_guard(capture).await {
+            Some(attempt) => attempt,
+            None => {
+                if !self.wait_for_native_handoff(capture).await {
+                    return None;
+                }
+                if !self.is_enabled() || !authority.is_current(capture) {
+                    return None;
+                }
+                self.try_claim_guard(capture).await?
             }
-            if !self.is_enabled() || !authority.is_current(capture) {
-                return None;
-            }
-            if !self.try_claim(capture).await {
-                return None;
-            }
-        }
+        };
         if !self.is_enabled() || !authority.is_current(capture) {
-            self.release(capture).await;
+            let _ = self.release(capture).await;
+            attempt.disarm();
             return None;
         }
+        attempt.disarm();
         Some(MEETING_DISCLOSURE_MESSAGE.to_string())
+    }
+
+    fn native_claim_released(&self, capture: &CaptureIdentity) -> bool {
+        self.native_claim()
+            .as_ref()
+            .is_none_or(|claim| claim.capture_id != capture.capture_id)
     }
 
     async fn wait_for_native_handoff(&self, capture: &CaptureIdentity) -> bool {
@@ -334,14 +421,8 @@ impl NoticeCoordinator {
         let notified = released.notified();
         tokio::pin!(notified);
         notified.as_mut().enable();
-        {
-            let state = self.native_claim();
-            if state
-                .as_ref()
-                .is_none_or(|claim| claim.capture_id != capture.capture_id)
-            {
-                return true;
-            }
+        if self.native_claim_released(capture) {
+            return true;
         }
         handoff_waiter.notify_one();
 
@@ -349,7 +430,7 @@ impl NoticeCoordinator {
             .await
             .is_ok()
         {
-            return true;
+            return self.native_claim_released(capture);
         }
 
         let yielding = {
@@ -368,7 +449,7 @@ impl NoticeCoordinator {
         };
         if yielding {
             notified.await;
-            return true;
+            return self.native_claim_released(capture);
         }
         false
     }
@@ -392,11 +473,11 @@ impl NoticeCoordinator {
                 "unconfirmed"
             }
             NoticeOutcome::NotSent => {
-                self.release(capture).await;
+                let _ = self.release(capture).await;
                 "not_sent"
             }
             NoticeOutcome::CancelledBeforeDispatch => {
-                self.release(capture).await;
+                let _ = self.release(capture).await;
                 "cancelled"
             }
         };
@@ -404,13 +485,29 @@ impl NoticeCoordinator {
             .await;
     }
 
-    async fn try_claim(&self, capture: &CaptureIdentity) -> bool {
+    async fn try_claim_guard(&self, capture: &CaptureIdentity) -> Option<ClaimAttemptGuard> {
         let account_id = capture.account_id.clone();
         let session_id = capture.session_id.clone();
         let capture_id = capture.capture_id.clone();
         let at = now_ms();
+        let ownership = Arc::new(Mutex::new(ClaimOwnership::Pending));
+        let job_ownership = ownership.clone();
+        #[cfg(test)]
+        let commit_hook = self
+            .after_claim_commit_hook
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take();
         let submitted = self.runtime.submit(move |services| async move {
-            claim_meeting_notice(
+            if matches!(
+                *job_ownership
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()),
+                ClaimOwnership::CallerAbandoned
+            ) {
+                return Ok(false);
+            }
+            let claimed = claim_meeting_notice(
                 services.db.pool(),
                 &account_id,
                 &session_id,
@@ -418,20 +515,107 @@ impl NoticeCoordinator {
                 at,
             )
             .await
-            .map_err(failure)
-        });
-        match submitted {
-            Ok(reply) => match reply.receive().await {
-                Ok(claimed) => claimed,
-                Err(error) => {
-                    tracing::warn!(%error, "meeting_notice_claim_failed");
-                    false
+            .map_err(failure)?;
+            if !claimed {
+                return Ok(false);
+            }
+            #[cfg(test)]
+            if let Some((entered, release)) = commit_hook {
+                let _ = entered.send(());
+                let _ = release.await;
+            }
+            let caller_abandoned = {
+                let mut state = job_ownership
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                match *state {
+                    ClaimOwnership::Pending => {
+                        *state = ClaimOwnership::Committed;
+                        false
+                    }
+                    ClaimOwnership::CallerAbandoned => true,
+                    ClaimOwnership::Committed => false,
                 }
-            },
+            };
+            if caller_abandoned {
+                if let Err(error) = release_meeting_notice(
+                    services.db.pool(),
+                    &account_id,
+                    &session_id,
+                    &capture_id,
+                )
+                .await
+                {
+                    tracing::warn!(%error, "meeting_notice_abandoned_claim_release_failed");
+                }
+                return Ok(false);
+            }
+            Ok(true)
+        });
+        let reply = match submitted {
+            Ok(reply) => reply,
             Err(error) => {
                 tracing::warn!(%error, "meeting_notice_claim_submit_failed");
-                false
+                return None;
             }
+        };
+        let mut guard = ClaimAttemptGuard {
+            coordinator: self.clone(),
+            capture: capture.clone(),
+            ownership,
+            handed_off: false,
+        };
+        match reply.receive().await {
+            Ok(true) => Some(guard),
+            Ok(false) => {
+                guard.disarm();
+                None
+            }
+            Err(error) => {
+                tracing::warn!(%error, "meeting_notice_claim_failed");
+                None
+            }
+        }
+    }
+
+    fn spawn_release(&self, capture: CaptureIdentity) {
+        let account_id = capture.account_id.clone();
+        let session_id = capture.session_id.clone();
+        let capture_id = capture.capture_id.clone();
+        match self.runtime.submit(move |services| async move {
+            release_meeting_notice(services.db.pool(), &account_id, &session_id, &capture_id)
+                .await
+                .map(|_| ())
+                .map_err(failure)
+        }) {
+            Ok(_) | Err(ServiceError::Closed) => return,
+            Err(error) => {
+                tracing::debug!(%error, "meeting_notice_drop_release_retrying");
+            }
+        }
+        let coordinator = self.clone();
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                let _ = coordinator.release(&capture).await;
+            });
+        } else {
+            let _ = self.runtime.service(move |_| async move {
+                let _ = coordinator.release(&capture).await;
+                Ok(())
+            });
+        }
+    }
+
+    async fn retry_sleep(&self, delay: Duration) {
+        if tokio::runtime::Handle::try_current().is_ok() {
+            tokio::time::sleep(delay).await;
+        } else if let Ok(reply) = self.runtime.service(move |_| async move {
+            tokio::time::sleep(delay).await;
+            Ok(())
+        }) {
+            let _ = reply.receive().await;
+        } else {
+            std::thread::sleep(delay);
         }
     }
 
@@ -460,21 +644,33 @@ impl NoticeCoordinator {
         }
     }
 
-    async fn release(&self, capture: &CaptureIdentity) {
-        let account_id = capture.account_id.clone();
-        let session_id = capture.session_id.clone();
-        let capture_id = capture.capture_id.clone();
-        let submitted = self.runtime.submit(move |services| async move {
-            release_meeting_notice(services.db.pool(), &account_id, &session_id, &capture_id)
-                .await
-                .map(|_| ())
-                .map_err(failure)
-        });
-        if let Ok(reply) = submitted
-            && let Err(error) = reply.receive().await
-        {
-            tracing::warn!(%error, "meeting_notice_release_failed");
+    async fn release(&self, capture: &CaptureIdentity) -> desktop_runtime::Result<()> {
+        for attempt in 0..RELEASE_RETRY_ATTEMPTS {
+            let account_id = capture.account_id.clone();
+            let session_id = capture.session_id.clone();
+            let capture_id = capture.capture_id.clone();
+            let submitted = self.runtime.submit(move |services| async move {
+                release_meeting_notice(services.db.pool(), &account_id, &session_id, &capture_id)
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            });
+            let result = match submitted {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            match result {
+                Ok(()) => return Ok(()),
+                Err(ServiceError::Busy) if attempt + 1 < RELEASE_RETRY_ATTEMPTS => {
+                    self.retry_sleep(RELEASE_RETRY_DELAY).await;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "meeting_notice_release_failed");
+                    return Err(error);
+                }
+            }
         }
+        Err(ServiceError::Busy)
     }
 
     async fn record_delivery(
@@ -561,6 +757,23 @@ impl StartHost for GpuiStartHost {
             })
     }
 
+    fn reserve_for_account(
+        &self,
+        request_id: &str,
+        session_id: &str,
+        account_id: &str,
+    ) -> Result<String, String> {
+        self.capture
+            .meeting_runtime()
+            .reserve_extension_start_for_account(request_id, session_id, account_id, LOCAL_ACCOUNT)
+            .map_err(|error| match error {
+                MeetingError::CaptureActive => {
+                    "Anarlog is already recording a meeting. Stop it first.".to_string()
+                }
+                other => other.to_string(),
+            })
+    }
+
     fn cancel(&self, request_id: &str) -> Option<CaptureIdentity> {
         self.capture
             .meeting_runtime()
@@ -568,7 +781,7 @@ impl StartHost for GpuiStartHost {
     }
 
     fn stop(&self, capture: &CaptureIdentity) {
-        let _ = self.capture.stop_capture(capture.clone());
+        self.capture.enqueue_urgent_stop(capture.clone());
     }
 }
 
@@ -717,11 +930,17 @@ impl BrowserMeetingPort for GpuiBrowserPort {
             .map_err(port_error)
     }
 
-    async fn start(&self, _request: ExtensionStart) -> Result<CaptureIdentity, PortError> {
+    async fn start(&self, request: ExtensionStart) -> Result<CaptureIdentity, PortError> {
+        if self.account().as_deref() != Some(request.account_id.as_str()) {
+            return Err(PortError::Stale);
+        }
         check_extension_start_capability(self.notices.runtime(), &self.capture)
             .await
             .map_err(PortError::Failed)?;
-        self.starts.start().await.map_err(PortError::Failed)
+        self.starts
+            .start_for_account(request.account_id)
+            .await
+            .map_err(PortError::Failed)
     }
 
     async fn pause(&self, capture: &CaptureIdentity) -> Result<(), PortError> {
@@ -738,7 +957,7 @@ impl BrowserMeetingPort for GpuiBrowserPort {
         }
         let reply = self
             .capture
-            .stop_capture(capture.clone())
+            .stop_capture_reliable(capture.clone())
             .map_err(|error| PortError::Failed(error.to_string()))?;
         match reply.await {
             Ok(Ok(true)) => Ok(()),
@@ -1711,6 +1930,634 @@ mod tests {
 
         drop(failing_bridge);
         drop(partial_bridge);
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropped_extension_claim_releases_committed_claim_while_handed_off_claim_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("drop-claim.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Dropped claim')".into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture1);
+
+        let coordinator = NoticeCoordinator::new(runtime.clone());
+        coordinator.set_enabled(true);
+
+        // Pause inside the DB job right after `claim_meeting_notice` commits `Ok(true)`, then
+        // abort the caller future (simulating the bridge connection closing mid-wait).
+        let (committed_tx, committed_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        *coordinator.after_claim_commit_hook.lock().unwrap() = Some((committed_tx, release_rx));
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture1.clone();
+        let claim_task = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+
+        committed_rx.await.unwrap();
+        claim_task.abort();
+        let _ = claim_task.await;
+        let _ = release_tx.send(());
+        runtime.flush().unwrap().receive().await.unwrap();
+
+        // The abandoned committed claim must have been released so the next recording can claim.
+        meeting.finish(
+            &capture1,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+        let capture2 = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture2);
+
+        let handed_off = coordinator
+            .claim_extension(&capture2, meeting.as_ref())
+            .await;
+        assert_eq!(handed_off.as_deref(), Some(MEETING_DISCLOSURE_MESSAGE));
+
+        // Once handed off, the claim must remain intact so another attempt cannot double-post.
+        assert_eq!(
+            coordinator
+                .claim_extension(&capture2, meeting.as_ref())
+                .await,
+            None
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn handoff_retries_transient_busy_release_and_keeps_native_claim_when_release_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("handoff-busy.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Transient busy'), ('s2', 'Persistent busy')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let coordinator = NoticeCoordinator::new(runtime.clone());
+        coordinator.set_enabled(true);
+
+        let saturate_db_queue = |runtime: &RuntimeHandle| {
+            let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+            let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+            let blocker = runtime
+                .submit(move |_| async move {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.await;
+                    Ok(())
+                })
+                .unwrap();
+            (entered_rx, release_tx, blocker)
+        };
+
+        // 1. Transient Busy: release retries until queue capacity returns and handoff succeeds.
+        let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture1);
+        let native1 = coordinator
+            .claim_native(&capture1, meeting.as_ref())
+            .await
+            .unwrap();
+        meeting
+            .link(&capture1, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture1.clone();
+        let ext_task = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+        native1.handoff_requested().await;
+
+        let (entered_rx, release_tx, blocker) = saturate_db_queue(&runtime);
+        entered_rx.await.unwrap();
+        let mut fillers = Vec::new();
+        while let Ok(reply) = runtime.submit(|_| async { Ok(()) }) {
+            fillers.push(reply);
+        }
+        assert!(matches!(
+            runtime.submit(|_| async { Ok(()) }),
+            Err(ServiceError::Busy)
+        ));
+
+        let unblock = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            let _ = release_tx.send(());
+            let _ = blocker.receive().await;
+            for filler in fillers {
+                let _ = filler.receive().await;
+            }
+        });
+        assert!(
+            native1
+                .yield_if_requested(&capture1, "google_meet")
+                .await
+                .is_none(),
+            "transient Busy must retry and complete handoff"
+        );
+        unblock.await.unwrap();
+        assert_eq!(
+            ext_task.await.unwrap().as_deref(),
+            Some(MEETING_DISCLOSURE_MESSAGE)
+        );
+        meeting.finish(
+            &capture1,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        // 2. Persistent Busy: release cannot complete, so native keeps ownership and extension
+        // stops waiting instead of abandoning both senders.
+        let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
+        confirm_meet_call(&meeting, &capture2);
+        let native2 = coordinator
+            .claim_native(&capture2, meeting.as_ref())
+            .await
+            .unwrap();
+        meeting
+            .link(&capture2, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture2.clone();
+        let ext_task2 = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+        native2.handoff_requested().await;
+
+        let (entered_rx, release_tx, blocker) = saturate_db_queue(&runtime);
+        entered_rx.await.unwrap();
+        let mut fillers = Vec::new();
+        while let Ok(reply) = runtime.submit(|_| async { Ok(()) }) {
+            fillers.push(reply);
+        }
+
+        let kept = native2
+            .yield_if_requested(&capture2, "google_meet")
+            .await
+            .expect("native must keep claim when DB release cannot be admitted");
+        assert_eq!(ext_task2.await.unwrap(), None);
+
+        let _ = release_tx.send(());
+        blocker.receive().await.unwrap();
+        for filler in fillers {
+            filler.receive().await.unwrap();
+        }
+        kept.settle(&capture2, NoticeOutcome::Sent, "google_meet", "")
+            .await;
+        assert_eq!(
+            coordinator
+                .claim_extension(&capture2, meeting.as_ref())
+                .await,
+            None
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn automatic_extension_stops_deliver_when_command_queue_is_saturated_and_ignore_replacement()
+     {
+        struct BlockingDevicesAudio {
+            inner: anlg_audio_mock::MockAudio,
+            devices_gate:
+                Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+        }
+
+        impl AudioProvider for BlockingDevicesAudio {
+            fn open_capture(&self, config: CaptureConfig) -> Result<CaptureStream, AudioError> {
+                self.inner.open_capture(config)
+            }
+            fn open_speaker_capture(
+                &self,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> Result<CaptureStream, AudioError> {
+                self.inner.open_speaker_capture(sample_rate, chunk_size)
+            }
+            fn open_mic_capture(
+                &self,
+                device: Option<String>,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> Result<CaptureStream, AudioError> {
+                self.inner.open_mic_capture(device, sample_rate, chunk_size)
+            }
+            fn default_device_name(&self) -> String {
+                self.inner.default_device_name()
+            }
+            fn list_mic_devices(&self) -> Vec<String> {
+                let gate = self.devices_gate.lock().unwrap().take();
+                if let Some((entered, release)) = gate {
+                    let _ = entered.send(());
+                    let _ = release.recv();
+                }
+                self.inner.list_mic_devices()
+            }
+            fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+                self.inner.play_silence()
+            }
+            fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+                self.inner.play_bytes(bytes)
+            }
+            fn probe_mic(&self, device: Option<String>) -> Result<(), AudioError> {
+                self.inner.probe_mic(device)
+            }
+            fn probe_speaker(&self) -> Result<(), AudioError> {
+                self.inner.probe_speaker()
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("urgent-stop.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Stop test'), ('s2', 'Replacement')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let audio = Arc::new(BlockingDevicesAudio {
+            inner: anlg_audio_mock::MockAudio::new(1),
+            devices_gate: Mutex::new(None),
+        });
+        let resolver: super::super::capture::StartResolver = Arc::new(|session| {
+            Box::pin(async move {
+                Ok(super::super::capture::CaptureConfig {
+                    params: anlg_listener_core::actors::SessionParams {
+                        session_id: session.0.to_string(),
+                        retain_audio: Some(true),
+                        languages: Vec::new(),
+                        onboarding: false,
+                        transcription_mode: anlg_listener_core::TranscriptionMode::Batch,
+                        model: "fixture-batch".into(),
+                        base_url: "http://127.0.0.1:1".into(),
+                        api_key: String::new(),
+                        keywords: Vec::new(),
+                        mic_device: None,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: None,
+                        speaker_assignments: Vec::new(),
+                    },
+                    provider: "fixture".into(),
+                    retention: super::super::model::Retention::Forever,
+                    memo: String::new(),
+                    recovery: None,
+                })
+            })
+        });
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            audio.clone(),
+            Arc::new(TempStorage(dir.path().to_path_buf())),
+            resolver,
+        )
+        .unwrap();
+        let notices = NoticeCoordinator::new(runtime.clone());
+        let (commands, _rx) = mpsc::unbounded();
+        let host = GpuiStartHost {
+            capture: capture.clone(),
+            commands,
+        };
+        let starts = ExtensionStarts::new(GpuiStartHost {
+            capture: capture.clone(),
+            commands: mpsc::unbounded().0,
+        });
+        let port =
+            GpuiBrowserPort::new(capture.clone(), stub_watermark(dir.path()), notices, starts);
+
+        // Start capture 1 and saturate the bounded command queue while `devices()` holds the worker.
+        capture
+            .start(desktop_runtime::SessionId("s1".into()))
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let capture1 = capture.active_capture().unwrap();
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        *audio.devices_gate.lock().unwrap() = Some((entered_tx, release_rx));
+        let first_devices = capture.devices().unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        let mut queued_devices = Vec::new();
+        while let Ok(reply) = capture.devices() {
+            queued_devices.push(reply);
+        }
+        assert!(matches!(
+            capture.stop_capture(capture1.clone()),
+            Err(ServiceError::Busy)
+        ));
+
+        // Both `GpuiStartHost::stop` and `GpuiBrowserPort::stop` must bypass the full bounded queue.
+        host.stop(&capture1);
+        let port_stop = tokio::spawn({
+            let capture1 = capture1.clone();
+            async move { port.stop(&capture1).await }
+        });
+        tokio::task::yield_now().await;
+        let _ = release_tx.send(());
+        first_devices.await.unwrap().unwrap();
+        for reply in queued_devices {
+            let _ = reply.await;
+        }
+        let port_result = port_stop.await.unwrap();
+        assert!(
+            matches!(port_result, Ok(()) | Err(PortError::Stale)),
+            "unexpected port stop result: {port_result:?}"
+        );
+        assert!(
+            !capture.meeting_runtime().is_current(&capture1),
+            "saturated queue must not prevent stopping capture1"
+        );
+
+        // Start a replacement capture2; a delayed stop for capture1 must not stop capture2.
+        let mut idle = false;
+        for _ in 0..100 {
+            let phase = capture.take_update(u64::MAX).phase;
+            if matches!(
+                phase,
+                super::super::capture::Phase::Idle | super::super::capture::Phase::Failed
+            ) {
+                idle = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(idle, "capture1 should finish before starting replacement");
+        capture
+            .start(desktop_runtime::SessionId("s2".into()))
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let capture2 = capture.active_capture().unwrap();
+        assert_ne!(capture1.capture_id, capture2.capture_id);
+
+        host.stop(&capture1);
+        capture.devices().unwrap().await.unwrap().unwrap();
+        assert!(
+            capture.meeting_runtime().is_current(&capture2),
+            "delayed stop for capture1 must not affect replacement capture2"
+        );
+
+        let _ = capture.stop().unwrap().await;
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn browser_start_carries_request_account_through_reservation_and_start_extension() {
+        use futures::StreamExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("browser-account.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Acct A'), ('s2', 'Acct B')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let resolver: super::super::capture::StartResolver = Arc::new(|session| {
+            Box::pin(async move {
+                Ok(super::super::capture::CaptureConfig {
+                    params: anlg_listener_core::actors::SessionParams {
+                        session_id: session.0.to_string(),
+                        retain_audio: Some(true),
+                        languages: Vec::new(),
+                        onboarding: false,
+                        transcription_mode: anlg_listener_core::TranscriptionMode::Batch,
+                        model: "fixture-batch".into(),
+                        base_url: "http://127.0.0.1:1".into(),
+                        api_key: String::new(),
+                        keywords: Vec::new(),
+                        mic_device: None,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: None,
+                        speaker_assignments: Vec::new(),
+                    },
+                    provider: "fixture".into(),
+                    retention: super::super::model::Retention::Forever,
+                    memo: String::new(),
+                    recovery: None,
+                })
+            })
+        });
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(NativeMockAudio(anlg_audio_mock::MockAudio::new(1))),
+            Arc::new(TempStorage(dir.path().to_path_buf())),
+            resolver,
+        )
+        .unwrap();
+        let notices = NoticeCoordinator::new(runtime.clone());
+        let (bridge, mut start_rx) = MeetingBrowserBridge::new_with(
+            capture.clone(),
+            stub_watermark(dir.path()),
+            notices.clone(),
+            SANDBOX_IDENTIFIER.to_string(),
+            None,
+        );
+        let port = Arc::new(GpuiBrowserPort::new(
+            capture.clone(),
+            stub_watermark(dir.path()),
+            notices,
+            bridge.starts().clone(),
+        ));
+
+        let make_request = |account_id: &str| ExtensionStart {
+            call_url: "https://meet.google.com/abc-defg-hij".into(),
+            browser_pid: Some(42),
+            browser_bundle_id: Some("com.google.Chrome".into()),
+            account_id: account_id.into(),
+        };
+
+        // 1. Account switches A -> B before reservation: reservation rejects and no audio opens.
+        capture.set_account(Some("acct-a".into()));
+        let start_port = port.clone();
+        let start_task =
+            tokio::spawn(async move { start_port.start(make_request("acct-a")).await });
+        let ExtensionStartCommand::Request(req) = start_rx.next().await.unwrap() else {
+            panic!("expected Request command");
+        };
+        capture.set_account(Some("acct-b".into()));
+        bridge.starts().reply(
+            anlg_transcription_core::browser_meeting::StartReply::Session {
+                request_id: req.request_id.clone(),
+                session_id: "s1".into(),
+            },
+        );
+        let ExtensionStartCommand::Go(go) = start_rx.next().await.unwrap() else {
+            panic!("expected Go command");
+        };
+        assert!(!go.go);
+        assert_eq!(go.account_id.as_deref(), Some("acct-a"));
+        assert!(start_task.await.unwrap().is_err());
+        assert!(capture.active_capture().is_none());
+
+        // 2. Account switches A -> B after reservation (before start_extension runs): carrying A
+        // in Go rejects before opening audio under B.
+        capture.set_account(Some("acct-a".into()));
+        let start_port = port.clone();
+        let start_task =
+            tokio::spawn(async move { start_port.start(make_request("acct-a")).await });
+        let ExtensionStartCommand::Request(req) = start_rx.next().await.unwrap() else {
+            panic!("expected Request command");
+        };
+        bridge.starts().reply(
+            anlg_transcription_core::browser_meeting::StartReply::Session {
+                request_id: req.request_id.clone(),
+                session_id: "s1".into(),
+            },
+        );
+        let ExtensionStartCommand::Go(go) = start_rx.next().await.unwrap() else {
+            panic!("expected Go command");
+        };
+        assert!(go.go);
+        assert_eq!(go.account_id.as_deref(), Some("acct-a"));
+
+        capture.set_account(Some("acct-b".into()));
+        let start_err = capture
+            .start_extension(
+                desktop_runtime::SessionId(go.session_id.as_str().into()),
+                go.request_id.clone(),
+                go.account_id.clone().unwrap(),
+            )
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap_err();
+        bridge
+            .starts()
+            .reply(anlg_transcription_core::browser_meeting::StartReply::Done {
+                request_id: go.request_id,
+                session_id: go.session_id,
+                message: Some(start_err.to_string()),
+            });
+        assert!(start_task.await.unwrap().is_err());
+        assert!(capture.active_capture().is_none());
+
+        // 3. Staying under acct-b proceeds and records under acct-b.
+        let start_port = port.clone();
+        let start_task =
+            tokio::spawn(async move { start_port.start(make_request("acct-b")).await });
+        let ExtensionStartCommand::Request(req) = start_rx.next().await.unwrap() else {
+            panic!("expected Request command");
+        };
+        bridge.starts().reply(
+            anlg_transcription_core::browser_meeting::StartReply::Session {
+                request_id: req.request_id.clone(),
+                session_id: "s2".into(),
+            },
+        );
+        let ExtensionStartCommand::Go(go) = start_rx.next().await.unwrap() else {
+            panic!("expected Go command");
+        };
+        assert!(go.go);
+        assert_eq!(go.account_id.as_deref(), Some("acct-b"));
+
+        capture
+            .start_extension(
+                desktop_runtime::SessionId(go.session_id.as_str().into()),
+                go.request_id.clone(),
+                go.account_id.clone().unwrap(),
+            )
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let active = capture
+            .active_capture()
+            .expect("acct-b start should be active");
+        assert_eq!(active.account_id, "acct-b");
+        confirm_meet_call(capture.meeting_runtime(), &active);
+        let started = start_task.await.unwrap().unwrap();
+        assert_eq!(started, active);
+
+        let _ = capture.stop().unwrap().await;
+        drop(port);
+        drop(bridge);
+        drop(start_rx);
         drop(capture);
         runtime.shutdown().await.unwrap();
     }

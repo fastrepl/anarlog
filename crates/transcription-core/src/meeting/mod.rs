@@ -89,6 +89,7 @@ struct Reservation {
     request_id: String,
     session_id: String,
     capture_id: String,
+    account_id: Option<String>,
 }
 
 struct Ended {
@@ -308,6 +309,39 @@ impl MeetingRuntime {
             request_id: request_id.to_string(),
             session_id: session_id.to_string(),
             capture_id: capture_id.clone(),
+            account_id: None,
+        });
+        Ok(capture_id)
+    }
+
+    /// Like [`Self::reserve_extension_start`], but checks under the same state lock that
+    /// `account_id` matches the runtime's current account (treating a missing or empty account as
+    /// `local_account`) and binds the reservation to that account.
+    pub fn reserve_extension_start_for_account(
+        &self,
+        request_id: &str,
+        session_id: &str,
+        account_id: &str,
+        local_account: &str,
+    ) -> Result<String, MeetingError> {
+        let mut state = self.state();
+        let current_account = state
+            .account_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .unwrap_or(local_account);
+        if current_account != account_id {
+            return Err(MeetingError::AccountMismatch);
+        }
+        if state.active.is_some() || state.extension_reservation.is_some() {
+            return Err(MeetingError::CaptureActive);
+        }
+        let capture_id = uuid::Uuid::new_v4().to_string();
+        state.extension_reservation = Some(Reservation {
+            request_id: request_id.to_string(),
+            session_id: session_id.to_string(),
+            capture_id: capture_id.clone(),
+            account_id: Some(account_id.to_string()),
         });
         Ok(capture_id)
     }
@@ -345,14 +379,17 @@ impl MeetingRuntime {
             return self.begin(account_id, session_id, LifecycleOwner::App);
         };
         let mut state = self.state();
-        let reserved = state
-            .extension_reservation
-            .as_ref()
-            .is_some_and(|reservation| {
-                reservation.request_id == request_id && reservation.session_id == session_id
-            });
-        if !reserved {
+        let Some(reservation) = state.extension_reservation.as_ref().filter(|reservation| {
+            reservation.request_id == request_id && reservation.session_id == session_id
+        }) else {
             return Err(MeetingError::StaleExtensionStart);
+        };
+        if reservation
+            .account_id
+            .as_deref()
+            .is_some_and(|reserved| reserved != account_id)
+        {
+            return Err(MeetingError::AccountMismatch);
         }
         if state.active.is_some() {
             return Err(MeetingError::CaptureActive);
@@ -391,14 +428,17 @@ impl MeetingRuntime {
             return Err(MeetingError::AccountMismatch);
         }
         if let Some(request_id) = extension_start {
-            let reserved = state
-                .extension_reservation
-                .as_ref()
-                .is_some_and(|reservation| {
-                    reservation.request_id == request_id && reservation.session_id == session_id
-                });
-            if !reserved {
+            let Some(reservation) = state.extension_reservation.as_ref().filter(|reservation| {
+                reservation.request_id == request_id && reservation.session_id == session_id
+            }) else {
                 return Err(MeetingError::StaleExtensionStart);
+            };
+            if reservation
+                .account_id
+                .as_deref()
+                .is_some_and(|reserved| reserved != account_id)
+            {
+                return Err(MeetingError::AccountMismatch);
             }
             if state.active.is_some() {
                 return Err(MeetingError::CaptureActive);

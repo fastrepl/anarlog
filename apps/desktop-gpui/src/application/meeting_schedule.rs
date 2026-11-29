@@ -380,6 +380,18 @@ impl ApplicationView {
                         if !go.go {
                             continue;
                         }
+                        let Some(account_id) = go.account_id.filter(|account| !account.is_empty())
+                        else {
+                            starts.reply(StartReply::Done {
+                                request_id: go.request_id,
+                                session_id: go.session_id,
+                                message: Some(
+                                    "Anarlog couldn't verify the active account for this recording."
+                                        .into(),
+                                ),
+                            });
+                            continue;
+                        };
                         let starts = starts.clone();
                         let this = this.clone();
                         cx.spawn(async move |cx| {
@@ -391,6 +403,7 @@ impl ApplicationView {
                                 services.capture.start_extension(
                                     SessionId(go.session_id.as_str().into()),
                                     go.request_id.clone(),
+                                    account_id,
                                 )
                             });
                             let outcome = match start_reply {

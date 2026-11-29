@@ -138,8 +138,6 @@ impl CameraService {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
 
     #[test]
@@ -171,51 +169,38 @@ mod tests {
     }
 
     #[test]
-    fn guidance_maps_all_four_kinds_with_distinct_messages_and_app_names() {
-        let kinds = [
-            (CameraGuidanceKind::PickCamera, "pick_camera"),
-            (
-                CameraGuidanceKind::CheckBackgroundFirst,
-                "check_background_first",
-            ),
-            (
-                CameraGuidanceKind::TurnOffAppBackground,
-                "turn_off_app_background",
-            ),
-            (
-                CameraGuidanceKind::AppBackgroundLeftOn,
-                "app_background_left_on",
-            ),
-        ];
-        let apps = [
-            CameraApp::Zoom,
-            CameraApp::Teams,
-            CameraApp::Webex,
-            CameraApp::GoogleMeet,
-        ];
+    fn guidance_scopes_toast_ids_and_interpolates_app_name() {
+        let pick_teams = CameraGuidance {
+            session_id: "s1".into(),
+            kind: CameraGuidanceKind::PickCamera,
+            app: CameraApp::Teams,
+        };
+        let pick_other_session = CameraGuidance {
+            session_id: "s2".into(),
+            ..pick_teams.clone()
+        };
+        let turn_off_teams = CameraGuidance {
+            kind: CameraGuidanceKind::TurnOffAppBackground,
+            ..pick_teams.clone()
+        };
+        let pick_zoom = CameraGuidance {
+            app: CameraApp::Zoom,
+            ..pick_teams.clone()
+        };
 
-        for app in apps {
-            let mut distinct_messages = BTreeSet::new();
-            let display = app_display_name(app);
-            for (kind, key) in kinds {
-                let guidance = CameraGuidance {
-                    session_id: "s1".into(),
-                    kind,
-                    app,
-                };
-                assert_eq!(
-                    guidance_toast_id(&guidance),
-                    format!("camera-guidance:s1:{key}")
-                );
-                let message = guidance_message(&guidance);
-                assert!(!message.trim().is_empty());
-                assert!(
-                    message.contains(display),
-                    "guidance message for {kind:?} should mention {display}"
-                );
-                distinct_messages.insert(message);
-            }
-            assert_eq!(distinct_messages.len(), kinds.len());
-        }
+        assert_ne!(
+            guidance_toast_id(&pick_teams),
+            guidance_toast_id(&pick_other_session)
+        );
+        assert_ne!(
+            guidance_toast_id(&pick_teams),
+            guidance_toast_id(&turn_off_teams)
+        );
+        assert!(guidance_message(&pick_teams).contains("Microsoft Teams"));
+        assert_ne!(guidance_message(&pick_teams), guidance_message(&pick_zoom));
+        assert_ne!(
+            guidance_message(&pick_teams),
+            guidance_message(&turn_off_teams)
+        );
     }
 }

@@ -37,47 +37,23 @@ pub fn is_index_corruption(error: &crate::Error) -> bool {
     )
 }
 
-/// Escapes arbitrary user input so Tantivy's `QueryParser` treats punctuation (such as `:`) and
-/// boolean operators (`AND`, `OR`, `NOT`, `IN`, `TO`) as literal search terms.
+/// Encodes each whitespace-delimited token as a quoted Tantivy literal term so punctuation
+/// (such as `.` or `:`) and boolean operators (`AND`, `OR`, `NOT`, `IN`, `TO`) match literally
+/// without retaining unquoted backslashes in n-gram terms.
 pub fn escape_literal_query(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 8);
     for (index, token) in input.split_whitespace().enumerate() {
         if index > 0 {
             out.push(' ');
         }
-        if matches!(token, "AND" | "OR" | "NOT" | "IN" | "TO") {
-            out.push('"');
-            out.push_str(token);
-            out.push('"');
-            continue;
-        }
+        out.push('"');
         for ch in token.chars() {
-            if matches!(
-                ch,
-                '\\' | ':'
-                    | '+'
-                    | '-'
-                    | '!'
-                    | '('
-                    | ')'
-                    | '{'
-                    | '}'
-                    | '['
-                    | ']'
-                    | '^'
-                    | '"'
-                    | '~'
-                    | '*'
-                    | '?'
-                    | '/'
-                    | '\''
-                    | '`'
-                    | '.'
-            ) {
+            if matches!(ch, '"' | '\\') {
                 out.push('\\');
             }
             out.push(ch);
         }
+        out.push('"');
     }
     out
 }
@@ -1264,7 +1240,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn escape_literal_query_matches_colons_and_operators_literally() {
+    async fn escape_literal_query_matches_dots_colons_quotes_and_operators_literally() {
         let state = IndexState::new();
         state
             .register_collection_in_ram("default", build_schema)
@@ -1276,37 +1252,53 @@ mod tests {
                 vec![
                     sample_doc("s1", "Client:Roadmap", "Q4 goals", 1_000),
                     sample_doc("s2", "AND gate review", "Hardware", 2_000),
+                    sample_doc("s3", "Q4.2026", "Quarterly planning", 3_000),
+                    sample_doc("s4", r#"Quote "Alpha" \ Path"#, "Notes", 4_000),
                 ],
                 Vec::new(),
             )
             .await
             .unwrap();
 
-        let colon = state
-            .search(SearchRequest {
-                query: escape_literal_query("Client:Roadmap"),
-                collection: None,
-                filters: SearchFilters::default(),
-                limit: 10,
-                options: SearchOptions::default(),
-            })
-            .await
-            .unwrap();
-        assert_eq!(colon.count, 1);
-        assert_eq!(colon.hits[0].document.id, "s1");
+        for (query, expected_id) in [
+            ("Client:Roadmap", "s1"),
+            ("AND", "s2"),
+            ("Q4.2026", "s3"),
+            (r#""Alpha""#, "s4"),
+            (r#"\"#, "s4"),
+        ] {
+            let result = state
+                .search(SearchRequest {
+                    query: escape_literal_query(query),
+                    collection: None,
+                    filters: SearchFilters::default(),
+                    limit: 10,
+                    options: SearchOptions::default(),
+                })
+                .await
+                .unwrap();
+            assert_eq!(result.count, 1, "query={query}");
+            assert_eq!(result.hits[0].document.id, expected_id, "query={query}");
+        }
 
-        let keyword = state
-            .search(SearchRequest {
-                query: escape_literal_query("AND"),
-                collection: None,
-                filters: SearchFilters::default(),
-                limit: 10,
-                options: SearchOptions::default(),
-            })
+        // Locked session titles still match dotted literal queries through the title-only branch.
+        let locked = HashSet::from(["s3".to_string()]);
+        let locked_dot = state
+            .search_with_locked_sessions(
+                SearchRequest {
+                    query: escape_literal_query("Q4.2026"),
+                    collection: None,
+                    filters: SearchFilters::default(),
+                    limit: 10,
+                    options: SearchOptions::default(),
+                },
+                &locked,
+            )
             .await
             .unwrap();
-        assert_eq!(keyword.count, 1);
-        assert_eq!(keyword.hits[0].document.id, "s2");
+        assert_eq!(locked_dot.count, 1);
+        assert_eq!(locked_dot.hits[0].document.id, "s3");
+        assert!(locked_dot.hits[0].document.content.is_empty());
     }
 
     #[tokio::test]

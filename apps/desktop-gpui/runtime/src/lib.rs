@@ -400,13 +400,7 @@ impl RuntimeHandle {
         req: SearchRequest,
         cancel: CancellationToken,
     ) -> Result<Reply<SearchResult>> {
-        self.service(move |services| async move {
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => Err(ServiceError::Cancelled),
-                result = search::search(&services, req) => result,
-            }
-        })
+        self.service(move |services| async move { search::search(&services, req, cancel).await })
     }
 
     pub fn sync_search(&self) -> Result<Reply<()>> {

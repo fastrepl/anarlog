@@ -15,7 +15,10 @@ use anlg_search_core::{
 use chrono::DateTime;
 use serde_json::{Map, Value};
 use sqlx::{Connection, Row};
-use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::{
+    Semaphore,
+    broadcast::error::{RecvError, TryRecvError},
+};
 use tokio_util::sync::CancellationToken;
 
 use crate::{Result, ServiceError, Services, types::failure};
@@ -25,6 +28,8 @@ use crate::{Result, ServiceError, Services, types::failure};
 const PROJECTION_VERSION: i64 = 4;
 const BATCH_SIZE: i64 = 64;
 const CHUNK_SIZE: usize = 16;
+const MAX_CONCURRENT_SEARCHES: usize = 2;
+const MAX_LOCK_RETRIES: usize = 3;
 const DIRTY_DEBOUNCE: Duration = Duration::from_millis(250);
 const RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_REGISTER_RETRY: Duration = Duration::from_secs(300);
@@ -49,12 +54,27 @@ enum DrainOutcome {
     Deferred,
 }
 
+#[cfg(test)]
+#[derive(Default)]
+struct TestSearchHooks {
+    after_tantivy: Option<(
+        tokio::sync::oneshot::Sender<()>,
+        tokio::sync::oneshot::Receiver<()>,
+    )>,
+    in_blocking:
+        std::collections::VecDeque<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+    blocking_entries: Option<Arc<std::sync::atomic::AtomicUsize>>,
+}
+
 pub(crate) struct SearchService {
     engine: Arc<SearchEngine>,
     vault: Arc<PathBuf>,
     drain_lock: tokio::sync::Mutex<()>,
+    search_permits: Arc<Semaphore>,
     initialized: AtomicBool,
     needs_rebuild: AtomicBool,
+    #[cfg(test)]
+    test_hooks: std::sync::Mutex<TestSearchHooks>,
 }
 
 impl SearchService {
@@ -63,8 +83,25 @@ impl SearchService {
             engine: Arc::new(SearchEngine::new()),
             vault,
             drain_lock: tokio::sync::Mutex::new(()),
+            search_permits: Arc::new(Semaphore::new(MAX_CONCURRENT_SEARCHES)),
             initialized: AtomicBool::new(false),
             needs_rebuild: AtomicBool::new(false),
+            #[cfg(test)]
+            test_hooks: std::sync::Mutex::new(TestSearchHooks::default()),
+        }
+    }
+
+    #[cfg(test)]
+    async fn pause_after_tantivy_for_test(&self) {
+        let hook = self
+            .test_hooks
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .after_tantivy
+            .take();
+        if let Some((entered, release)) = hook {
+            let _ = entered.send(());
+            let _ = release.await;
         }
     }
 
@@ -148,14 +185,63 @@ impl SearchService {
         &self,
         request: SearchRequest,
         locked_session_ids: HashSet<String>,
+        cancel: &CancellationToken,
     ) -> Result<SearchResult> {
-        self.run_blocking(move |engine| async move {
-            engine
-                .search_with_locked_sessions(request, &locked_session_ids)
-                .await
-        })
-        .await
-        .map_err(failure)
+        if cancel.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
+        // Hold the concurrency permit inside the blocking task until Tantivy actually exits so
+        // rapid typing cancellations cannot pile up unbounded blocking searches after
+        // `service_queue` frees its slot.
+        let permit = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(ServiceError::Cancelled),
+            permit = self.search_permits.clone().acquire_owned() => {
+                permit.map_err(|_| ServiceError::Closed)?
+            }
+        };
+        if cancel.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
+
+        let engine = self.engine.clone();
+        let handle = tokio::runtime::Handle::current();
+        let cancel_blocking = cancel.clone();
+        #[cfg(test)]
+        let (test_blocking_hook, test_blocking_entries) = {
+            let mut hooks = self
+                .test_hooks
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            (
+                hooks.in_blocking.pop_front(),
+                hooks.blocking_entries.clone(),
+            )
+        };
+        let blocking = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if cancel_blocking.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            #[cfg(test)]
+            {
+                if let Some(counter) = test_blocking_entries {
+                    counter.fetch_add(1, Ordering::SeqCst);
+                }
+                if let Some((entered, release)) = test_blocking_hook {
+                    let _ = entered.send(());
+                    let _ = release.recv();
+                }
+            }
+            handle
+                .block_on(engine.search_with_locked_sessions(request, &locked_session_ids))
+                .map_err(failure)
+        });
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => Err(ServiceError::Cancelled),
+            result = blocking => result.map_err(failure)?,
+        }
     }
 
     async fn document_count(&self) -> std::result::Result<usize, anlg_search_core::Error> {
@@ -196,36 +282,99 @@ impl SearchService {
     /// Drops the Tantivy `IndexWriter` and readers so `<vault>/search_index/.tantivy-writer.lock`
     /// is released strictly before `ProfileLease` drops.
     pub(crate) async fn close(&self) {
+        let _permits = self
+            .search_permits
+            .acquire_many(MAX_CONCURRENT_SEARCHES as u32)
+            .await;
         self.engine.inner.write().await.collections.clear();
     }
 }
 
-pub(crate) async fn search(services: &Services, request: SearchRequest) -> Result<SearchResult> {
-    let locked_session_ids = if request
+async fn read_locked_sessions(
+    services: &Services,
+    cancel: &CancellationToken,
+) -> Result<HashSet<String>> {
+    if cancel.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    let cancel_job = cancel.clone();
+    let reply = services.submit(move |services| async move {
+        if cancel_job.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM sessions WHERE locked != 0")
+            .fetch_all(services.db.pool())
+            .await
+            .map_err(failure)?;
+        Ok(ids.into_iter().collect::<HashSet<String>>())
+    })?;
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(ServiceError::Cancelled),
+        result = reply.receive() => result,
+    }
+}
+
+pub(crate) async fn search(
+    services: &Services,
+    request: SearchRequest,
+    cancel: CancellationToken,
+) -> Result<SearchResult> {
+    if cancel.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    let includes_sessions = request
         .filters
         .doc_type
         .as_deref()
-        .is_none_or(|doc_type| doc_type == "session")
-    {
-        services
-            .submit(|services| async move {
-                let ids: Vec<String> =
-                    sqlx::query_scalar("SELECT id FROM sessions WHERE locked != 0")
-                        .fetch_all(services.db.pool())
-                        .await
-                        .map_err(failure)?;
-                Ok(ids.into_iter().collect::<HashSet<String>>())
-            })?
-            .receive()
-            .await?
-    } else {
-        HashSet::new()
-    };
+        .is_none_or(|doc_type| doc_type == "session");
+    if !includes_sessions {
+        return services
+            .search
+            .search_with_locked_sessions(request, HashSet::new(), &cancel)
+            .await;
+    }
 
-    services
-        .search
-        .search_with_locked_sessions(request, locked_session_ids)
-        .await
+    let mut locked_session_ids = read_locked_sessions(services, &cancel).await?;
+    for _ in 0..=MAX_LOCK_RETRIES {
+        let result = services
+            .search
+            .search_with_locked_sessions(request.clone(), locked_session_ids.clone(), &cancel)
+            .await?;
+        #[cfg(test)]
+        services.search.pause_after_tantivy_for_test().await;
+
+        // Re-verify locked sessions on the serialized DB queue after Tantivy finishes so a lock
+        // committed while Tantivy ran cannot leak body hits or excerpts.
+        let current_locked = read_locked_sessions(services, &cancel).await?;
+        if current_locked.is_subset(&locked_session_ids) {
+            return Ok(result);
+        }
+        locked_session_ids = current_locked;
+    }
+
+    // If locks kept changing across every retry, serialize the final lock read and Tantivy query
+    // together on the DB queue so no concurrent lock can slip between read and publication.
+    let cancel_job = cancel.clone();
+    let reply = services.submit(move |services| async move {
+        if cancel_job.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
+        let ids: Vec<String> = sqlx::query_scalar("SELECT id FROM sessions WHERE locked != 0")
+            .fetch_all(services.db.pool())
+            .await
+            .map_err(failure)?;
+        let locked: HashSet<String> = ids.into_iter().collect();
+        services
+            .search
+            .search_with_locked_sessions(request, locked, &cancel_job)
+            .await
+    })?;
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err(ServiceError::Cancelled),
+        result = reply.receive() => result,
+    }
 }
 
 pub(crate) async fn run_indexer(services: Services) {
@@ -1528,5 +1677,222 @@ mod tests {
         assert_eq!(found.hits[0].document.id, "s1");
         assert_eq!(std::fs::read_to_string(&keep_file).unwrap(), "preserve me");
         reopened.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn locking_session_during_tantivy_search_reruns_without_leaking_body_and_preserves_title()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let (runtime, ready) = RuntimeHandle::start_with(
+            Profile {
+                database: dir.path().join("lock-race.sqlite"),
+            },
+            Startup {
+                vault: Some(vault),
+                ..Startup::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        exec(
+            &runtime,
+            "INSERT INTO sessions (id, title, created_at, locked) VALUES \
+             ('s1', 'Board Prep', '2026-04-01T10:00:00.000Z', 0), \
+             ('s2', 'Public Sync', '2026-04-02T10:00:00.000Z', 0)",
+        )
+        .await;
+        exec(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES \
+             ('s1', 's1', 'note', 'prosemirror_json', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Confidential merger figure\"}]}]}'), \
+             ('s2', 's2', 'note', 'prosemirror_json', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Confidential merger figure\"}]}]}')",
+        )
+        .await;
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        // 1. Body-only query: lock s1 after Tantivy finishes with the stale unlocked snapshot.
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        runtime
+            .service(move |services| async move {
+                services.search.test_hooks.lock().unwrap().after_tantivy =
+                    Some((entered_tx, release_rx));
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let body_reply = runtime
+            .search(
+                SearchRequest {
+                    options: SearchOptions {
+                        snippets: Some(true),
+                        ..SearchOptions::default()
+                    },
+                    ..search_req("merger")
+                },
+                CancellationToken::new(),
+            )
+            .unwrap();
+        entered_rx.await.unwrap();
+        exec(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's1'").await;
+        let _ = release_tx.send(());
+
+        let body_result = body_reply.receive().await.unwrap();
+        assert_eq!(body_result.count, 1);
+        assert_eq!(body_result.hits.len(), 1);
+        assert_eq!(body_result.hits[0].document.id, "s2");
+
+        // 2. Title query: unlock s1, then lock it mid-search. The rerun must preserve the title
+        // hit while stripping body content and content snippets.
+        exec(&runtime, "UPDATE sessions SET locked = 0 WHERE id = 's1'").await;
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        runtime
+            .service(move |services| async move {
+                services.search.test_hooks.lock().unwrap().after_tantivy =
+                    Some((entered_tx, release_rx));
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let title_reply = runtime
+            .search(
+                SearchRequest {
+                    options: SearchOptions {
+                        snippets: Some(true),
+                        ..SearchOptions::default()
+                    },
+                    ..search_req("Board")
+                },
+                CancellationToken::new(),
+            )
+            .unwrap();
+        entered_rx.await.unwrap();
+        exec(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's1'").await;
+        let _ = release_tx.send(());
+
+        let title_result = title_reply.receive().await.unwrap();
+        assert_eq!(title_result.count, 1);
+        assert_eq!(title_result.hits[0].document.id, "s1");
+        assert!(title_result.hits[0].document.content.is_empty());
+        assert!(title_result.hits[0].content_snippet.is_none());
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_searches_keep_blocking_concurrency_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let (runtime, ready) = RuntimeHandle::start_with(
+            Profile {
+                database: dir.path().join("cancel-bound.sqlite"),
+            },
+            Startup {
+                vault: Some(vault),
+                ..Startup::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        exec(
+            &runtime,
+            "INSERT INTO sessions (id, title, created_at) VALUES ('s1', 'Search Latency', '2026-04-03T10:00:00.000Z')",
+        )
+        .await;
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        let entries = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut entered = Vec::new();
+        let mut releases = Vec::new();
+        let mut hook_pairs = Vec::new();
+        for _ in 0..MAX_CONCURRENT_SEARCHES {
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            entered.push(entered_rx);
+            releases.push(release_tx);
+            hook_pairs.push((entered_tx, release_rx));
+        }
+
+        let entries_for_service = entries.clone();
+        runtime
+            .service(move |services| async move {
+                let mut hooks = services.search.test_hooks.lock().unwrap();
+                hooks.blocking_entries = Some(entries_for_service);
+                hooks.in_blocking.extend(hook_pairs);
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let mut cancelled_replies = Vec::new();
+        let mut tokens = Vec::new();
+        for _ in 0..MAX_CONCURRENT_SEARCHES {
+            let token = CancellationToken::new();
+            let reply = runtime
+                .search(search_req("Latency"), token.clone())
+                .unwrap();
+            tokens.push(token);
+            cancelled_replies.push(reply);
+        }
+        for rx in entered {
+            rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        }
+        assert_eq!(entries.load(Ordering::SeqCst), MAX_CONCURRENT_SEARCHES);
+
+        // Cancel every in-flight blocking search: callers return Cancelled promptly, while the
+        // blocking tasks keep their permits until they exit.
+        for token in tokens {
+            token.cancel();
+        }
+        for reply in cancelled_replies {
+            assert!(matches!(
+                reply.receive().await,
+                Err(ServiceError::Cancelled)
+            ));
+        }
+
+        // A queued search while all permits are still held must wait without spawning a third
+        // blocking Tantivy task, and cancelling it must exit without ever entering blocking work.
+        let queued_token = CancellationToken::new();
+        let queued_reply = runtime
+            .search(search_req("Latency"), queued_token.clone())
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        assert_eq!(entries.load(Ordering::SeqCst), MAX_CONCURRENT_SEARCHES);
+        queued_token.cancel();
+        assert!(matches!(
+            queued_reply.receive().await,
+            Err(ServiceError::Cancelled)
+        ));
+        assert_eq!(entries.load(Ordering::SeqCst), MAX_CONCURRENT_SEARCHES);
+
+        // Once the older blocking tasks finish, a new search acquires a permit and succeeds.
+        for tx in releases {
+            let _ = tx.send(());
+        }
+        let next = runtime
+            .search(search_req("Latency"), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(next.count, 1);
+        assert_eq!(entries.load(Ordering::SeqCst), MAX_CONCURRENT_SEARCHES + 1);
+
+        runtime.shutdown().await.unwrap();
     }
 }

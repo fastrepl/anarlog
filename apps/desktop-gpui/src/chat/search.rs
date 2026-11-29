@@ -369,8 +369,11 @@ mod tests {
                 .unwrap();
             assert!(after_delete.is_empty());
 
-            // Colon and query-parser punctuation in mention text stay literal and keep folder hits.
-            run("INSERT INTO sessions (id, title, folder_path, created_at, updated_at) VALUES ('s-colon', 'Client:Roadmap', 'Client:Roadmap/Q4', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')").await.unwrap();
+            // Dots, colons, and query-parser operators in mention text stay literal and keep folder hits.
+            run("INSERT INTO sessions (id, title, folder_path, created_at, updated_at) VALUES \
+                 ('s-colon', 'Client:Roadmap', 'Client:Roadmap/Q4', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'), \
+                 ('s-dot', 'Q4.2026', '', '2026-02-02T00:00:00.000Z', '2026-02-02T00:00:00.000Z'), \
+                 ('s-op', 'AND gate review', '', '2026-02-03T00:00:00.000Z', '2026-02-03T00:00:00.000Z')").await.unwrap();
             runtime.sync_search().unwrap().receive().await.unwrap();
             let colon_items = mentions(&runtime, "Client:Roadmap".into(), CancellationToken::new())
                 .await
@@ -384,6 +387,22 @@ mod tests {
                 colon_items
                     .iter()
                     .any(|item| item.kind == MentionKind::Folder && item.id == "Client:Roadmap")
+            );
+            let dot_items = mentions(&runtime, "Q4.2026".into(), CancellationToken::new())
+                .await
+                .unwrap();
+            assert!(
+                dot_items
+                    .iter()
+                    .any(|item| item.kind == MentionKind::Session && item.id == "s-dot")
+            );
+            let op_items = mentions(&runtime, "AND".into(), CancellationToken::new())
+                .await
+                .unwrap();
+            assert!(
+                op_items
+                    .iter()
+                    .any(|item| item.kind == MentionKind::Session && item.id == "s-op")
             );
 
             // Cancellation must not be swallowed into folder-only results.

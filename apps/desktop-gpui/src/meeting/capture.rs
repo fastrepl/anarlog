@@ -120,6 +120,8 @@ struct State {
     live_active: Option<bool>,
     degraded: Option<DegradedError>,
     provider: Arc<str>,
+    #[cfg(test)]
+    post_prepare_hook: Option<Box<dyn FnOnce() + Send>>,
 }
 
 impl Default for State {
@@ -154,6 +156,8 @@ impl Default for State {
             live_active: None,
             degraded: None,
             provider: "".into(),
+            #[cfg(test)]
+            post_prepare_hook: None,
         }
     }
 }
@@ -711,7 +715,7 @@ mod callback_tests {
         let delivered = urgent_rx
             .try_recv()
             .expect("account switch stop must survive bounded queue saturation");
-        assert_eq!(delivered, active);
+        assert_eq!(delivered.capture, active);
         assert!(meeting_runtime.active().is_none());
     }
 
@@ -743,6 +747,137 @@ mod callback_tests {
         );
         assert!(meeting_runtime.active().is_none());
     }
+
+    #[tokio::test]
+    async fn account_change_after_prepare_cleans_up_pending_marker_and_allows_retry() {
+        struct DirStorage(PathBuf);
+        impl StorageRuntime for DirStorage {
+            fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+            fn vault_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.join("vault"))
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("retry.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Retry Note')".into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let resolver: StartResolver = Arc::new(|session| {
+            Box::pin(async move {
+                Ok(CaptureConfig {
+                    params: SessionParams {
+                        session_id: session.0.to_string(),
+                        retain_audio: Some(true),
+                        languages: Vec::new(),
+                        onboarding: false,
+                        transcription_mode: TranscriptionMode::Batch,
+                        model: "fixture-batch".into(),
+                        base_url: "http://127.0.0.1:1".into(),
+                        api_key: String::new(),
+                        keywords: Vec::new(),
+                        mic_device: None,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: None,
+                        speaker_assignments: Vec::new(),
+                    },
+                    provider: "fixture".into(),
+                    retention: Retention::Forever,
+                    memo: String::new(),
+                    recovery: None,
+                })
+            })
+        });
+
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            resolver,
+        )
+        .unwrap();
+        let session = SessionId("s1".into());
+        capture.set_account(Some("acct-1".into()));
+
+        // Switch accounts right after `prepare` commits the transcript & pending marker, before
+        // `RootMsg::StartCapture` is dispatched.
+        let switch_capture = capture.clone();
+        capture.state.lock().unwrap().post_prepare_hook = Some(Box::new(move || {
+            switch_capture.set_account(Some("acct-2".into()));
+        }));
+
+        let err = capture
+            .start(session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("another account"),
+            "unexpected error: {err}"
+        );
+
+        let (markers, transcripts): (i64, i64) = runtime
+            .submit(|services| async move {
+                let markers = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM app_settings WHERE id = 'capture_lifecycle_pending:s1'",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)?;
+                let transcripts =
+                    sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE session_id = 's1'")
+                        .fetch_one(services.db.pool())
+                        .await
+                        .map_err(failure)?;
+                Ok((markers, transcripts))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(markers, 0, "aborted pre-dispatch start must clear marker");
+        assert_eq!(
+            transcripts, 0,
+            "aborted pre-dispatch start must delete unused transcript"
+        );
+
+        // Retrying the same note under acct-2 must succeed cleanly.
+        capture
+            .start(session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let active = capture.active_capture().expect("retry should be active");
+        assert_eq!(active.account_id, "acct-2");
+        assert_eq!(active.session_id, "s1");
+
+        // Stop and shut down cleanly.
+        let _ = capture.stop().unwrap().await;
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
 }
 
 enum Command {
@@ -764,10 +899,15 @@ pub struct Devices {
     pub microphones: Vec<String>,
 }
 
+struct UrgentStop {
+    capture: CaptureIdentity,
+    reply: Option<oneshot::Sender<Result<bool>>>,
+}
+
 #[derive(Clone)]
 pub struct CaptureService {
     sender: mpsc::Sender<Command>,
-    urgent_stops: mpsc::UnboundedSender<CaptureIdentity>,
+    urgent_stops: mpsc::UnboundedSender<UrgentStop>,
     state: Arc<Mutex<State>>,
     selected_microphone: Arc<Mutex<Option<Option<String>>>>,
     pub activities: Activities,
@@ -803,7 +943,10 @@ impl CaptureService {
         meeting_router.on_helper_end(move |capture, reason| {
             tracing::info!(?reason, "meeting_capture_ended_by_helper");
             if let Some(stops) = helper_stops.upgrade() {
-                let _ = stops.send(capture.clone());
+                let _ = stops.send(UrgentStop {
+                    capture: capture.clone(),
+                    reply: None,
+                });
             }
         });
 
@@ -851,8 +994,8 @@ impl CaptureService {
                             }
                         }
                         stop = urgent_stop_rx.recv(), if !urgent_stops_closed => match stop {
-                            Some(capture) => {
-                                let _ = stop_capture_on_worker(
+                            Some(UrgentStop { capture, reply }) => {
+                                let result = stop_capture_on_worker(
                                     &runtime,
                                     &root,
                                     &shared,
@@ -863,6 +1006,9 @@ impl CaptureService {
                                     capture,
                                 )
                                 .await;
+                                if let Some(reply) = reply {
+                                    let _ = reply.send(result);
+                                }
                             }
                             None => urgent_stops_closed = true,
                         },
@@ -1024,8 +1170,38 @@ impl CaptureService {
         let account_id = account_id.filter(|id| !id.is_empty());
         if let Some(capture) = self.meeting_router.set_account(account_id) {
             tracing::info!("meeting_capture_ended_by_account_change");
-            let _ = self.urgent_stops.send(capture);
+            let _ = self.urgent_stops.send(UrgentStop {
+                capture,
+                reply: None,
+            });
         }
+    }
+
+    /// Delivers an automatic capture-specific stop without being dropped by a full bounded
+    /// command queue, preserving the capture-ID check so delayed stops cannot affect a later
+    /// recording.
+    pub fn enqueue_urgent_stop(&self, capture: CaptureIdentity) {
+        let _ = self.urgent_stops.send(UrgentStop {
+            capture,
+            reply: None,
+        });
+    }
+
+    /// Like [`Self::stop_capture`], but routes through the unbounded urgent-stop channel so
+    /// automatic extension stops (such as tab detach or confirmation failure) still land when the
+    /// bounded command queue is saturated.
+    pub fn stop_capture_reliable(
+        &self,
+        capture: CaptureIdentity,
+    ) -> Result<oneshot::Receiver<Result<bool>>> {
+        let (reply, receive) = oneshot::channel();
+        self.urgent_stops
+            .send(UrgentStop {
+                capture,
+                reply: Some(reply),
+            })
+            .map_err(|_| ServiceError::Closed)?;
+        Ok(receive)
     }
 
     pub fn start(&self, session: SessionId) -> Result<oneshot::Receiver<Result<()>>> {
@@ -1046,8 +1222,8 @@ impl CaptureService {
         &self,
         session: SessionId,
         request_id: String,
+        account_id: String,
     ) -> Result<oneshot::Receiver<Result<()>>> {
-        let account_id = self.effective_account();
         let (reply, receive) = oneshot::channel();
         self.sender
             .try_send(Command::Start {
@@ -1383,32 +1559,6 @@ async fn start(
             return Err(error);
         }
     };
-    let (started, has_calendar_event) =
-        match prepare(runtime, &session, transcript.clone(), &config, audio_offset).await {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
-                return Err(error);
-            }
-        };
-    let group = match shared
-        .lock()
-        .map_err(failure)
-        .and_then(|state| state.persistence_group.clone().ok_or(ServiceError::Closed))
-    {
-        Ok(group) => group,
-        Err(error) => {
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
-            return Err(error);
-        }
-    };
-    let persistence = match group.transcript(runtime, transcript.clone()).await {
-        Ok(persistence) => persistence,
-        Err(error) => {
-            report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
-            return Err(error);
-        }
-    };
     let capture_identity = match begin_capture(
         meeting_runtime,
         meeting_router,
@@ -1422,8 +1572,65 @@ async fn start(
             return Err(error);
         }
     };
+    let (started, has_calendar_event) =
+        match prepare(runtime, &session, transcript.clone(), &config, audio_offset).await {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
+                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+                return Err(error);
+            }
+        };
     let _ = meeting_runtime.set_transcript_start(&capture_identity, started as i64);
     let hook_directory = directory.clone();
+    if let Ok(vault_base) = storage.vault_base() {
+        super::hooks::before_listening_started(&vault_base, &hook_directory).await;
+    }
+    #[cfg(test)]
+    if let Some(hook) = shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .post_prepare_hook
+        .take()
+    {
+        hook();
+    }
+    if !meeting_runtime.is_current(&capture_identity) {
+        meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
+        cleanup_prepared_start(runtime, &session, &transcript).await;
+        let error = failure(MeetingError::AccountMismatch);
+        report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+        return Err(error);
+    }
+    let group = match shared
+        .lock()
+        .map_err(failure)
+        .and_then(|state| state.persistence_group.clone().ok_or(ServiceError::Closed))
+    {
+        Ok(group) => group,
+        Err(error) => {
+            meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
+            cleanup_prepared_start(runtime, &session, &transcript).await;
+            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            return Err(error);
+        }
+    };
+    let persistence = match group.transcript(runtime, transcript.clone()).await {
+        Ok(persistence) => persistence,
+        Err(error) => {
+            meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
+            cleanup_prepared_start(runtime, &session, &transcript).await;
+            report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+            return Err(error);
+        }
+    };
+    if !meeting_runtime.is_current(&capture_identity) {
+        meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
+        cleanup_prepared_start(runtime, &session, &transcript).await;
+        let error = failure(MeetingError::AccountMismatch);
+        report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+        return Err(error);
+    }
     {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         state.capture = Some(capture_identity.clone());
@@ -1444,9 +1651,6 @@ async fn start(
         state.history.clear();
         state.last_activity = Instant::now();
         state.last_final = Instant::now();
-    }
-    if let Ok(vault_base) = storage.vault_base() {
-        super::hooks::before_listening_started(&vault_base, &hook_directory).await;
     }
     let background_state = shared.clone();
     let background_runtime = runtime.clone();
@@ -1485,12 +1689,6 @@ async fn start(
         state.capture = None;
         state.activity = None;
     };
-    if !meeting_runtime.is_current(&capture_identity) {
-        abort_start(shared);
-        let error = failure(MeetingError::AccountMismatch);
-        report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
-        return Err(error);
-    }
     let capture_id = capture_identity.capture_id.clone();
     let response = match root
         .call(
@@ -1576,6 +1774,61 @@ async fn prepare(
         ]).await.map_err(failure)?;
         Ok((now as u64, has_event_id))
     })?.receive().await
+}
+
+/// Transactionally removes the pending marker and unused transcript created by `prepare` when a
+/// start is rejected before dispatching `RootMsg::StartCapture` to the recorder.
+async fn cleanup_prepared_start(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: &Arc<str>,
+) {
+    const MAX_ATTEMPTS: usize = 20;
+    for attempt in 0..MAX_ATTEMPTS {
+        let session_id = session.clone();
+        let transcript_id = transcript.clone();
+        let submitted = runtime.submit(move |services| async move {
+            services
+                .executor
+                .execute_transaction(vec![
+                    statement(
+                        "DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
+                        vec![
+                            json!(format!("capture_lifecycle_pending:{}", session_id.0)),
+                            json!(transcript_id),
+                        ],
+                        None,
+                    ),
+                    statement(
+                        "DELETE FROM transcripts WHERE id = ? AND session_id = ?",
+                        vec![json!(transcript_id), json!(session_id)],
+                        None,
+                    ),
+                ])
+                .await
+                .map(|_| ())
+                .map_err(failure)
+        });
+        match submitted {
+            Ok(reply) => match reply.receive().await {
+                Ok(()) => return,
+                Err(ServiceError::Busy) if attempt + 1 < MAX_ATTEMPTS => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "prepared_capture_cleanup_failed");
+                    return;
+                }
+            },
+            Err(ServiceError::Busy) if attempt + 1 < MAX_ATTEMPTS => {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "prepared_capture_cleanup_submit_failed");
+                return;
+            }
+        }
+    }
 }
 
 async fn handle_lifecycle(

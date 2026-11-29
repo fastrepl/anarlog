@@ -924,3 +924,43 @@ fn begin_recording_for_account_checks_active_account_under_lock() {
     );
     assert!(runtime.active().is_none());
 }
+
+#[test]
+fn reserve_extension_start_for_account_binds_reservation_to_active_account() {
+    let (_dir, runtime) = runtime();
+
+    runtime.set_account(Some("acct-a".into()));
+    assert_eq!(
+        runtime.reserve_extension_start_for_account("req-1", "s1", "acct-b", "local"),
+        Err(MeetingError::AccountMismatch)
+    );
+
+    let capture_id = runtime
+        .reserve_extension_start_for_account("req-1", "s1", "acct-a", "local")
+        .unwrap();
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-b", "local", "s1", Some("req-1")),
+        Err(MeetingError::AccountMismatch)
+    );
+    let capture = runtime
+        .begin_recording_for_account("acct-a", "local", "s1", Some("req-1"))
+        .unwrap();
+    assert_eq!(capture.capture_id, capture_id);
+    assert_eq!(capture.account_id, "acct-a");
+    runtime.finish(&capture, CaptureEndReason::UserStopped);
+
+    // Switching accounts drops the reservation and rejects a stale account before reserving.
+    runtime
+        .reserve_extension_start_for_account("req-2", "s2", "acct-a", "local")
+        .unwrap();
+    runtime.set_account(Some("acct-b".into()));
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-a", "local", "s2", Some("req-2")),
+        Err(MeetingError::AccountMismatch)
+    );
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-b", "local", "s2", Some("req-2")),
+        Err(MeetingError::StaleExtensionStart)
+    );
+    assert!(runtime.active().is_none());
+}
