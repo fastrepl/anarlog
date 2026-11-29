@@ -3954,3 +3954,688 @@ async fn audio_toggle_after_keep_remote_preserves_kept_web_content_until_local_e
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn interrupted_keep_remote_audio_toggle_replayed_by_invite_preserves_web_copy_and_survives_cache_eviction()
+ {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("interrupted-keep-remote.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let session = seed_session_with_workspace(&runtime, "Working draft").await;
+
+    let local_audio_id = Uuid::new_v4().to_string();
+    let shared_audio_id = Uuid::new_v4().to_string();
+    let audio_bytes = b"OggS-interrupted-keep-web-audio".to_vec();
+    let audio_sha = sha256_hex(&audio_bytes);
+
+    let local_doc = json!({
+        "type": "doc",
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Working draft"}]}]
+    });
+    let web_doc = json!({
+        "type": "doc",
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Approved summary"}]}]
+    });
+    let conflict_v3 = json!({
+        "shareId": SHARE_ID,
+        "schemaVersion": 1,
+        "contentRevision": 3,
+        "accessVersion": 1,
+        "publishedAt": "2026-01-03T00:00:00Z",
+        "title": "Approved summary",
+        "body": web_doc,
+        "attachments": [],
+        "webEditable": true
+    });
+
+    {
+        let sess = session.clone();
+        let local_doc = local_doc.clone();
+        let web_doc = web_doc.clone();
+        let conflict_v3 = conflict_v3.clone();
+        let audio_id = local_audio_id.clone();
+        let audio_sha = audio_sha.clone();
+        let audio_bytes = audio_bytes.clone();
+        runtime
+            .submit(move |services| async move {
+                let session_dir = FsSyncCore::new((*services.vault).clone())
+                    .resolve_session_dir(sess.0.as_ref())
+                    .unwrap();
+                std::fs::create_dir_all(&session_dir).unwrap();
+                std::fs::write(session_dir.join("audio.ogg"), &audio_bytes).unwrap();
+                sqlx::query("UPDATE sessions SET title = 'Working draft' WHERE id = ?")
+                    .bind(sess.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, body)
+                     VALUES (?, ?, ?, 'summary', ?)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'audio.ogg', 'audio.ogg', 'audio/ogg',
+                               ?, ?, 'local_file', '', 0, 'session_audio', 'primary')",
+                )
+                .bind(&audio_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(audio_bytes.len() as i64)
+                .bind(&audio_sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'audio.ogg', 'present')",
+                )
+                .bind(&audio_id)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO shared_session_cache (
+                       share_id, viewer_user_id, workspace_id, session_id, schema_version,
+                       content_revision, title, body_json, attachments_json, capability,
+                       manage_access, access_version, web_editable,
+                       web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json,
+                       published_at
+                     ) VALUES (?, ?, ?, ?, 1, 3, 'Approved summary', ?, '[]', 'editor', 1, 1, 1,
+                               2, 'Working draft', ?, '2026-01-03T00:00:00Z')",
+                )
+                .bind(SHARE_ID)
+                .bind(ACCOUNT)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(web_doc.to_string())
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                let journal = json!({
+                    "share_id": SHARE_ID,
+                    "workspace_id": ACCOUNT,
+                    "revision": 2,
+                    "pending": null,
+                    "conflict": conflict_v3,
+                    "attachments": [],
+                    "source": null
+                });
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                    .bind(format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref()))
+                    .bind(journal.to_string())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session.clone()),
+        ..Scope::default()
+    };
+
+    // 1. KeepRemote accepts rev 3 ("Approved summary") while desktop remains "Working draft".
+    let ack_v3 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE_ID,
+            "acknowledged_content_revision": 3,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .resolve_conflict(scope.clone(), 3, ConflictDecision::KeepRemote)
+        .await
+        .unwrap();
+    drop(ack_v3);
+
+    // 2. Simulate account switch evicting shared_session_cache while publication journal stays.
+    runtime
+        .submit(|services| async move {
+            sqlx::query("DELETE FROM shared_session_cache WHERE viewer_user_id = ?")
+                .bind(ACCOUNT)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // 3. Reserve audio, then fail the snapshot PUT so the pending kept-web audio toggle remains
+    // in the publication journal with its persisted local baseline.
+    let reserve_audio = Mock::given(method("POST"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/attachments/reserve")))
+        .respond_with({
+            let shared_audio_id = shared_audio_id.clone();
+            let audio_sha = audio_sha.clone();
+            let audio_len = audio_bytes.len();
+            move |_: &WireRequest| {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "attachmentId": shared_audio_id,
+                    "objectKey": format!("{ACCOUNT}/{SHARE_ID}/{shared_audio_id}.sna1"),
+                    "objectState": "ready",
+                    "filename": "audio.ogg",
+                    "contentType": "audio/ogg",
+                    "sizeBytes": audio_len,
+                    "sha256": audio_sha
+                }))
+            }
+        })
+        .mount_as_scoped(&server)
+        .await;
+    let first_put_mutation_id = Arc::new(Mutex::new(None::<String>));
+    let failed_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with({
+            let web_doc = web_doc.clone();
+            let shared_audio_id = shared_audio_id.clone();
+            let first_id = first_put_mutation_id.clone();
+            move |req: &WireRequest| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(body["title"], "Approved summary");
+                assert_eq!(body["body"], web_doc);
+                assert_eq!(body["attachmentIds"], json!([shared_audio_id]));
+                *first_id.lock().unwrap() = body["mutationId"].as_str().map(str::to_owned);
+                ResponseTemplate::new(503).set_body_json(json!({"error": "temporary"}))
+            }
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(
+        cloud
+            .toggle_shared_attachment_with_paths(
+                scope.clone(),
+                local_audio_id.clone(),
+                true,
+                paths.clone(),
+                test_tus_config(),
+                CancellationToken::new(),
+            )
+            .await
+            .is_err()
+    );
+    drop(failed_put);
+    drop(reserve_audio);
+    let original_mutation_id = first_put_mutation_id.lock().unwrap().clone().unwrap();
+
+    // 4. Inviting someone calls Core::publish; it must replay ONLY the pending kept-web audio
+    // snapshot and must NOT send a second PUT overwriting with "Working draft".
+    let replay_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with({
+            let web_doc = web_doc.clone();
+            let shared_audio_id = shared_audio_id.clone();
+            let audio_sha = audio_sha.clone();
+            let audio_len = audio_bytes.len();
+            let original_id = original_mutation_id.clone();
+            move |req: &WireRequest| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(body["mutationId"], original_id);
+                assert_eq!(body["baseRevision"], 3);
+                assert_eq!(body["title"], "Approved summary");
+                assert_eq!(body["body"], web_doc);
+                assert_eq!(body["attachmentIds"], json!([shared_audio_id]));
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE_ID,
+                    "schemaVersion": 1,
+                    "contentRevision": 4,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-01-04T00:00:00Z",
+                    "title": "Approved summary",
+                    "body": web_doc,
+                    "attachments": [{
+                        "id": shared_audio_id,
+                        "filename": "audio.ogg",
+                        "contentType": "audio/ogg",
+                        "sizeBytes": audio_len,
+                        "sha256": audio_sha
+                    }],
+                    "webEditable": true
+                }))
+            }
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let invite_rpc = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "invitation_id": Uuid::new_v4().to_string(),
+            "invite_token": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let _ = cloud
+        .share_command(
+            scope.clone(),
+            super::sharing::ShareCommand::Invite(vec!["teammate@example.com".into()]),
+        )
+        .await
+        .unwrap();
+    drop(replay_put);
+    drop(invite_rpc);
+
+    // 5. Even on a legacy journal without durable `kept_web_snapshot` and with evicted cache,
+    // toggling audio fails closed when snapshot verification RPC is unavailable instead of
+    // sending the rejected desktop draft.
+    {
+        let sess = session.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query("DELETE FROM shared_session_cache WHERE viewer_user_id = ?")
+                    .bind(ACCOUNT)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                let key = format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref());
+                let raw: String =
+                    sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                        .bind(&key)
+                        .fetch_one(services.db.pool())
+                        .await
+                        .unwrap();
+                let mut journal: Value = serde_json::from_str(&raw).unwrap();
+                journal.as_object_mut().unwrap().remove("kept_web_snapshot");
+                sqlx::query("UPDATE app_settings SET value_json = ? WHERE id = ?")
+                    .bind(journal.to_string())
+                    .bind(&key)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let fail_read_rpc = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
+        .respond_with(ResponseTemplate::new(503))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let forbid_overwrite_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(
+        cloud
+            .toggle_shared_attachment_with_paths(
+                scope,
+                local_audio_id,
+                false,
+                paths,
+                test_tus_config(),
+                CancellationToken::new(),
+            )
+            .await
+            .is_err()
+    );
+    drop(fail_read_rpc);
+    drop(forbid_overwrite_put);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn publish_after_shared_image_audio_toggle_preserves_shared_attachment_ids() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("shared-image-audio-toggle.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let session = seed_session_with_workspace(&runtime, "Image Note").await;
+
+    let local_img_id = Uuid::new_v4().to_string();
+    let shared_img_id = Uuid::new_v4().to_string();
+    let img_bytes = b"png-shared-image-bytes".to_vec();
+    let img_sha = sha256_hex(&img_bytes);
+    let local_audio_id = Uuid::new_v4().to_string();
+    let shared_audio_id = Uuid::new_v4().to_string();
+    let audio_bytes = b"OggS-shared-audio-with-image".to_vec();
+    let audio_sha = sha256_hex(&audio_bytes);
+
+    let local_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Before edit"}]},
+            {"type": "image", "attrs": {"attachmentId": local_img_id, "alt": "diagram.png"}}
+        ]
+    });
+    let expected_rewritten_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Before edit"}]},
+            {"type": "image", "attrs": {"sharedAttachmentId": shared_img_id}}
+        ]
+    });
+    let shared_img_json = json!({
+        "id": shared_img_id,
+        "filename": "diagram.png",
+        "contentType": "image/png",
+        "sizeBytes": img_bytes.len(),
+        "sha256": img_sha
+    });
+
+    {
+        let sess = session.clone();
+        let local_doc = local_doc.clone();
+        let local_img_id = local_img_id.clone();
+        let img_sha = img_sha.clone();
+        let img_bytes = img_bytes.clone();
+        let local_audio_id = local_audio_id.clone();
+        let audio_sha = audio_sha.clone();
+        let audio_bytes = audio_bytes.clone();
+        let shared_img_json = shared_img_json.clone();
+        runtime
+            .submit(move |services| async move {
+                let session_dir = FsSyncCore::new((*services.vault).clone())
+                    .resolve_session_dir(sess.0.as_ref())
+                    .unwrap();
+                std::fs::create_dir_all(session_dir.join("attachments")).unwrap();
+                std::fs::write(session_dir.join("attachments/diagram.png"), &img_bytes).unwrap();
+                std::fs::write(session_dir.join("audio.ogg"), &audio_bytes).unwrap();
+                sqlx::query("UPDATE sessions SET title = 'Image Note' WHERE id = ?")
+                    .bind(sess.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, body)
+                     VALUES (?, ?, ?, 'summary', ?)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'diagram.png', 'attachments/diagram.png', 'image/png',
+                               ?, ?, 'local_file', 'cloud/diagram.png', 1, 'attachment', ?)",
+                )
+                .bind(&local_img_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(img_bytes.len() as i64)
+                .bind(&img_sha)
+                .bind(&local_img_id)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'attachments/diagram.png', 'present')",
+                )
+                .bind(&local_img_id)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'audio.ogg', 'audio.ogg', 'audio/ogg',
+                               ?, ?, 'local_file', '', 0, 'session_audio', 'primary')",
+                )
+                .bind(&local_audio_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(audio_bytes.len() as i64)
+                .bind(&audio_sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'audio.ogg', 'present')",
+                )
+                .bind(&local_audio_id)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                let journal = json!({
+                    "share_id": SHARE_ID,
+                    "workspace_id": ACCOUNT,
+                    "revision": 1,
+                    "pending": null,
+                    "conflict": null,
+                    "attachments": [shared_img_json],
+                    "source": null
+                });
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                    .bind(format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref()))
+                    .bind(journal.to_string())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session.clone()),
+        ..Scope::default()
+    };
+
+    // 1. Toggle audio ON; published snapshot contains rewritten sharedAttachmentId for the image.
+    let reserve_audio = Mock::given(method("POST"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/attachments/reserve")))
+        .respond_with({
+            let shared_audio_id = shared_audio_id.clone();
+            let audio_sha = audio_sha.clone();
+            let audio_len = audio_bytes.len();
+            move |_: &WireRequest| {
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "attachmentId": shared_audio_id,
+                    "objectKey": format!("{ACCOUNT}/{SHARE_ID}/{shared_audio_id}.sna1"),
+                    "objectState": "ready",
+                    "filename": "audio.ogg",
+                    "contentType": "audio/ogg",
+                    "sizeBytes": audio_len,
+                    "sha256": audio_sha
+                }))
+            }
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let shared_audio_json = json!({
+        "id": shared_audio_id,
+        "filename": "audio.ogg",
+        "contentType": "audio/ogg",
+        "sizeBytes": audio_bytes.len(),
+        "sha256": audio_sha
+    });
+    let toggle_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with({
+            let expected_body = expected_rewritten_doc.clone();
+            let shared_img_json = shared_img_json.clone();
+            let shared_audio_json = shared_audio_json.clone();
+            move |req: &WireRequest| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(body["body"], expected_body);
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE_ID,
+                    "schemaVersion": 1,
+                    "contentRevision": 2,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-01-02T00:00:00Z",
+                    "title": "Image Note",
+                    "body": expected_body,
+                    "attachments": [shared_img_json, shared_audio_json],
+                    "webEditable": true
+                }))
+            }
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .toggle_shared_attachment_with_paths(
+            scope.clone(),
+            local_audio_id,
+            true,
+            paths,
+            test_tus_config(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    drop(reserve_audio);
+    drop(toggle_put);
+
+    // 2. Subsequent CopyLink (which calls Core::publish) sees the exact same rewritten body form
+    // and must NOT send a redundant PUT or strip sharedAttachmentId.
+    let no_put_when_unchanged = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let copy_link_rpc = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_workspace_slug"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "workspace_share_slug": "team-notes"
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let _ = cloud
+        .share_command(scope.clone(), super::sharing::ShareCommand::CopyLink)
+        .await
+        .unwrap();
+    drop(no_put_when_unchanged);
+    drop(copy_link_rpc);
+
+    // 3. Editing local text and running CopyLink publishes the edited body WITH sharedAttachmentId
+    // preserved.
+    let edited_local_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "After edit"}]},
+            {"type": "image", "attrs": {"attachmentId": local_img_id, "alt": "diagram.png"}}
+        ]
+    });
+    let expected_edited_rewritten = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "After edit"}]},
+            {"type": "image", "attrs": {"sharedAttachmentId": shared_img_id}}
+        ]
+    });
+    {
+        let sess = session.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE session_documents SET body = ?
+                     WHERE session_id = ? AND kind = 'summary'",
+                )
+                .bind(edited_local_doc.to_string())
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let edited_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with({
+            let expected_body = expected_edited_rewritten.clone();
+            let shared_img_json = shared_img_json.clone();
+            let shared_audio_json = shared_audio_json.clone();
+            move |req: &WireRequest| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(body["baseRevision"], 2);
+                assert_eq!(body["body"], expected_body);
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE_ID,
+                    "schemaVersion": 1,
+                    "contentRevision": 3,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-01-03T00:00:00Z",
+                    "title": "Image Note",
+                    "body": expected_body,
+                    "attachments": [shared_img_json, shared_audio_json],
+                    "webEditable": true
+                }))
+            }
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let copy_link_rpc_2 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_workspace_slug"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "workspace_share_slug": "team-notes"
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let _ = cloud
+        .share_command(scope, super::sharing::ShareCommand::CopyLink)
+        .await
+        .unwrap();
+    drop(edited_put);
+    drop(copy_link_rpc_2);
+
+    runtime.shutdown().await.unwrap();
+}

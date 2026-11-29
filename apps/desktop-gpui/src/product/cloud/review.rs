@@ -213,12 +213,15 @@ impl Core {
             reviewed_revision,
         )
         .await?;
+        let remote_title = remote["title"].as_str().unwrap_or_default().to_owned();
+        let remote_body = remote["body"].clone();
         state.revision = reviewed_revision;
         state.attachments = remote["attachments"]
             .as_array()
             .cloned()
             .ok_or_else(|| failure("Invalid attachment list"))?;
         state.pending = None;
+        state.pending_local_baseline = None;
         state.conflict = None;
         // Keeping the web copy counts as publishing the current local content; publishing the
         // local copy must send it even if it has not changed since the last publish.
@@ -229,6 +232,14 @@ impl Core {
                 .ok()
                 .as_ref()
                 .map(super::sharing::fingerprint),
+            ConflictDecision::PublishLocal => None,
+        };
+        state.kept_web_snapshot = match decision {
+            ConflictDecision::KeepRemote => Some(super::sharing::KeptWebSnapshot {
+                revision: reviewed_revision,
+                title: remote_title,
+                body: remote_body,
+            }),
             ConflictDecision::PublishLocal => None,
         };
         self.save_share_state(services, lease, session, &state)

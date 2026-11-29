@@ -24,6 +24,7 @@ pub use crate::product::cloud::attachments::{
 pub const MAX_BYTES: u64 = anlg_e2ee::ATTACHMENT_BLOB_MAX_PLAINTEXT_BYTES;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const CACHE_LIMIT: usize = 128;
+const MAX_CONCURRENT_RESOLVES: usize = 3;
 
 static GLOBAL_SYNC_GENERATION: AtomicU64 = AtomicU64::new(0);
 static IMPORT_GATES: OnceLock<Mutex<HashMap<PathBuf, GateEntry>>> = OnceLock::new();
@@ -42,6 +43,7 @@ struct ImportGateState {
 struct ImportGate {
     state: Mutex<ImportGateState>,
     drained: tokio::sync::Notify,
+    resolve_slots: Arc<tokio::sync::Semaphore>,
 }
 
 impl ImportGate {
@@ -57,6 +59,7 @@ impl ImportGate {
                 cancel,
             }),
             drained: tokio::sync::Notify::new(),
+            resolve_slots: Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_RESOLVES)),
         }
     }
 
@@ -259,6 +262,7 @@ pub struct AttachmentService {
     generation: u64,
     ready_cache: ReadyAttachmentCache,
     import_gate: Arc<ImportGate>,
+    resolve_slots: Arc<tokio::sync::Semaphore>,
 }
 
 #[derive(Clone)]
@@ -483,6 +487,7 @@ impl AttachmentService {
             vault: Arc::new(vault),
             generation: GLOBAL_SYNC_GENERATION.load(Ordering::Acquire),
             ready_cache: Arc::new(Mutex::new(HashMap::new())),
+            resolve_slots: Arc::clone(&import_gate.resolve_slots),
             import_gate,
         }
     }
@@ -847,6 +852,13 @@ impl AttachmentService {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled.to_string());
         }
+        let _resolve_permit = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(ServiceError::Cancelled.to_string()),
+            permit = self.resolve_slots.clone().acquire_owned() => {
+                permit.map_err(|_| ServiceError::Closed.to_string())?
+            }
+        };
         let vault = self.vault.clone();
         // Run filesystem lookups and SHA-256 verification on a service worker outside the
         // sequential database queue, using only short DB reads before and after verification.
@@ -1659,45 +1671,114 @@ mod tests {
 
         // Unrelated database reads and catalog updates must NOT block behind off-queue file
         // verification; flipping the row to `absent` mid-check is caught by the post-check re-read.
-        let note_count: i64 = runtime
-            .read(CancellationToken::new(), |services| async move {
-                Ok(sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
-                    .fetch_one(services.db.pool())
-                    .await
-                    .unwrap())
-            })
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let note_count: i64 = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+                        .fetch_one(services.db.pool())
+                        .await
+                        .unwrap())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .await
+        .expect("unrelated DB read timed out behind attachment verification")
+        .unwrap();
         assert!(note_count >= 1);
 
         {
             let sess = session.clone();
             let row_id = unrecorded_id.clone();
-            runtime
-                .submit(move |services| async move {
-                    sqlx::query(
-                        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
-                         VALUES (?, ?, 'attachments/unrecorded.pdf', 'absent')",
-                    )
-                    .bind(&row_id)
-                    .bind(sess.0.as_ref())
-                    .execute(services.db.pool())
-                    .await
-                    .unwrap();
-                    Ok(())
-                })
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                runtime
+                    .submit(move |services| async move {
+                        sqlx::query(
+                            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                             VALUES (?, ?, 'attachments/unrecorded.pdf', 'absent')",
+                        )
+                        .bind(&row_id)
+                        .bind(sess.0.as_ref())
+                        .execute(services.db.pool())
+                        .await
+                        .unwrap();
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .await
+            .expect("catalog update timed out behind attachment verification")
+            .unwrap();
         }
 
         release_tx.send(()).unwrap();
         let rechecked = resolve_task.await.unwrap().unwrap();
         assert_eq!(rechecked.state, AttachmentHydrationState::CloudOnly);
         assert!(rechecked.path.is_none());
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn concurrent_gallery_resolve_handles_more_captures_than_service_queue() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("db.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let session = runtime
+            .submit(|services| async move {
+                let id = SessionId(Arc::from(uuid::Uuid::new_v4().to_string()));
+                sqlx::query(
+                    "INSERT INTO sessions (id, workspace_id, title) VALUES (?, '', 'Gallery')",
+                )
+                .bind(id.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(id)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let service = AttachmentService::new(runtime.clone(), vault.clone());
+        let mut ids = Vec::with_capacity(32);
+        for index in 0..32 {
+            let imported = service
+                .import_bytes(
+                    session.clone(),
+                    format!("screen-{index:02}.png"),
+                    format!("png-bytes-{index}").into_bytes(),
+                )
+                .await
+                .unwrap();
+            ids.push(imported.id);
+        }
+
+        // Fresh service has an empty ready cache, mirroring opening a completed meeting gallery
+        // with more captures than `RuntimeHandle::service`'s 16-slot queue + 4 workers.
+        let gallery_service = AttachmentService::new(runtime.clone(), vault);
+        let results = futures::future::join_all(ids.iter().map(|id| {
+            gallery_service.resolve(session.clone(), id.clone(), CancellationToken::new())
+        }))
+        .await;
+
+        assert_eq!(results.len(), 32);
+        for (index, result) in results.into_iter().enumerate() {
+            let preview = result.unwrap_or_else(|error| {
+                panic!("capture {index} dropped during burst gallery resolve: {error}")
+            });
+            assert_eq!(preview.id, ids[index]);
+            assert!(preview.path.is_file());
+        }
 
         runtime.shutdown().await.unwrap();
     }

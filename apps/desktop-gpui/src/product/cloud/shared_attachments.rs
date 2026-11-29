@@ -40,7 +40,10 @@ use super::{
         SharedNoteAttachment, SharedSnapshot, parse_attachments,
         persist_published_snapshot_with_attachments, validate_shared_attachment,
     },
-    sharing::{Publication, ShareSource, fingerprint, validate_document},
+    sharing::{
+        KeptWebSnapshot, LocalSourceBaseline, Publication, ShareSource, fingerprint,
+        validate_document,
+    },
     transport::{Transport, failure, first, text, uuid},
 };
 use crate::product::{
@@ -1406,6 +1409,81 @@ impl CloudServices {
     }
 }
 
+pub(super) async fn rewrite_body_for_published_attachments(
+    pool: &SqlitePool,
+    session_id: &str,
+    body: &Value,
+    attachments: &[Value],
+) -> Result<Value> {
+    let Ok(current_shared) = parse_attachments(&Value::Array(attachments.to_vec())) else {
+        return Ok(body.clone());
+    };
+    let local_attachments = load_session_share_attachments(pool, session_id)
+        .await
+        .map_err(|_| failure("Cannot load session attachments"))?;
+    let local_to_shared = match_shared_attachments_to_local(&local_attachments, &current_shared);
+    Ok(add_shared_attachment_ids(
+        body,
+        &local_attachments,
+        &local_to_shared,
+    ))
+}
+
+pub(super) async fn published_source_fingerprint(
+    pool: &SqlitePool,
+    session_id: &str,
+    pending: Option<&Value>,
+    pending_local_baseline: Option<&LocalSourceBaseline>,
+    published_attachments: &[Value],
+) -> Result<Option<String>> {
+    if let Some(baseline) = pending_local_baseline {
+        let published_ids = published_attachments
+            .iter()
+            .map(|attachment| text(attachment, "id").and_then(uuid).map(str::to_owned))
+            .collect::<Result<Vec<_>>>()?;
+        let body = rewrite_body_for_published_attachments(
+            pool,
+            session_id,
+            &baseline.body,
+            published_attachments,
+        )
+        .await?;
+        return Ok(Some(fingerprint(&json!({
+            "title": baseline.title,
+            "body": body,
+            "attachmentIds": published_ids,
+            "participants": baseline.participants,
+            "meetingAt": baseline.meeting_at,
+        }))));
+    }
+    Ok(pending.map(fingerprint))
+}
+
+pub(super) async fn sync_audio_marker_best_effort(
+    pool: &SqlitePool,
+    account_id: &str,
+    session_id: &str,
+    published_attachments: &[Value],
+) {
+    let Ok(published) = parse_attachments(&Value::Array(published_attachments.to_vec())) else {
+        return;
+    };
+    let Ok(local_attachments) = load_session_share_attachments(pool, session_id).await else {
+        return;
+    };
+    if let Err(error) = sync_published_session_audio_id(
+        pool,
+        account_id,
+        session_id,
+        &local_attachments,
+        &published,
+    )
+    .await
+    {
+        tracing::warn!(%error, "failed to sync published session audio marker");
+    }
+}
+
 impl super::Core {
     async fn send_pending_shared_snapshot(
         &self,
@@ -1413,7 +1491,6 @@ impl super::Core {
         lease: &AuthLease,
         session: &SessionId,
         publication: &mut Publication,
-        preserved_local_source: Option<&ShareSource>,
     ) -> Result<Vec<SharedNoteAttachment>> {
         let url = self
             .auth
@@ -1459,25 +1536,80 @@ impl super::Core {
         .await?;
 
         let pending = publication.pending.take();
-        let published_ids: Vec<String> = published_attachments
-            .iter()
-            .map(|att| att.id.clone())
-            .collect();
+        let pending_local_baseline = publication.pending_local_baseline.take();
         publication.revision = snapshot["contentRevision"]
             .as_u64()
             .ok_or_else(|| failure("Invalid published revision"))?;
-        publication.source = match preserved_local_source {
-            Some(local) => Some(local_source_fingerprint(local, &published_ids)),
-            None => pending.as_ref().map(fingerprint),
-        };
         publication.attachments = snapshot["attachments"]
             .as_array()
             .cloned()
             .ok_or_else(|| failure("Invalid attachment list"))?;
+        publication.source = published_source_fingerprint(
+            services.db.pool(),
+            session.0.as_ref(),
+            pending.as_ref(),
+            pending_local_baseline.as_ref(),
+            &publication.attachments,
+        )
+        .await?;
+        publication.kept_web_snapshot = if pending_local_baseline.is_some() {
+            Some(KeptWebSnapshot {
+                revision: publication.revision,
+                title: snapshot["title"].as_str().unwrap_or_default().to_owned(),
+                body: snapshot["body"].clone(),
+            })
+        } else {
+            None
+        };
         self.save_share_state(services, lease, session, publication)
             .await?;
 
         Ok(published_attachments)
+    }
+
+    async fn fetch_accepted_remote_snapshot(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        share_id: &str,
+        expected_revision: u64,
+    ) -> Result<(String, Value)> {
+        let response = self
+            .rpc(
+                lease,
+                "read_my_session_share_snapshot_v2",
+                json!({ "p_share_id": share_id }),
+            )
+            .await
+            .map_err(|_| {
+                failure("Cannot verify the published shared snapshot. Retry once reconnected.")
+            })?;
+        let Some([row]) = response.as_array().map(Vec::as_slice) else {
+            return Err(failure(
+                "Cannot verify the published shared snapshot. Retry once reconnected.",
+            ));
+        };
+        if !row["web_edit_base_content_revision"].is_null() {
+            return Err(failure(
+                "The web copy changed. Reconcile the shared note before updating shared attachments.",
+            ));
+        }
+        let snapshot = super::shared_view::conflict_snapshot_from_row(row, share_id)?;
+        if snapshot["contentRevision"].as_u64() != Some(expected_revision) {
+            return Err(failure(
+                "The shared note changed before updating attachments. Refresh and try again.",
+            ));
+        }
+        if let Ok(account_id) = account(lease)
+            && let Err(error) =
+                super::shared_view::cache_snapshot(services.db.pool(), account_id, row).await
+        {
+            tracing::warn!(%error, share_id, "failed to repopulate shared cache during attachment toggle");
+        }
+        Ok((
+            snapshot["title"].as_str().unwrap_or_default().to_owned(),
+            snapshot["body"].clone(),
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1515,9 +1647,11 @@ impl super::Core {
                     workspace_id: source.workspace,
                     revision: 0,
                     pending: None,
+                    pending_local_baseline: None,
                     conflict: None,
                     attachments: Vec::new(),
                     source: None,
+                    kept_web_snapshot: None,
                 };
                 self.save_share_state(services, lease, session, &state)
                     .await?;
@@ -1534,30 +1668,8 @@ impl super::Core {
         // Replay any unacknowledged pending mutation unchanged before deciding whether the
         // requested attachment inclusion still requires a new mutation.
         if publication.pending.is_some() {
-            let replay_local_source = if publication.revision > 0 {
-                let prev_ids: Vec<String> =
-                    parse_attachments(&Value::Array(publication.attachments.clone()))
-                        .ok()
-                        .map(|atts| atts.into_iter().map(|att| att.id).collect())
-                        .unwrap_or_default();
-                self.share_source(services, lease, scope)
-                    .await
-                    .ok()
-                    .filter(|src| {
-                        publication.source.as_deref()
-                            == Some(local_source_fingerprint(src, &prev_ids).as_str())
-                    })
-            } else {
-                None
-            };
-            self.send_pending_shared_snapshot(
-                services,
-                lease,
-                session,
-                &mut publication,
-                replay_local_source.as_ref(),
-            )
-            .await?;
+            self.send_pending_shared_snapshot(services, lease, session, &mut publication)
+                .await?;
         }
 
         let source = self.share_source(services, lease, scope).await?;
@@ -1569,11 +1681,18 @@ impl super::Core {
             match_shared_attachments_to_local(&local_attachments, &current_shared);
         let prev_attachment_ids: Vec<String> =
             current_shared.iter().map(|att| att.id.clone()).collect();
-        let local_unchanged = publication.revision > 0
-            && publication.source.as_deref()
-                == Some(local_source_fingerprint(&source, &prev_attachment_ids).as_str());
         let prev_rewritten_body =
             add_shared_attachment_ids(&source.body, &local_attachments, &local_to_shared);
+        let local_unchanged = publication.revision > 0
+            && (publication.source.as_deref()
+                == Some(
+                    source_fingerprint(&source, &prev_rewritten_body, &prev_attachment_ids)
+                        .as_str(),
+                )
+                || publication.source.as_deref()
+                    == Some(
+                        source_fingerprint(&source, &source.body, &prev_attachment_ids).as_str(),
+                    ));
 
         if included {
             let target = local_attachments
@@ -1608,44 +1727,69 @@ impl super::Core {
         }
 
         let attachment_ids: Vec<String> = current_shared.iter().map(|att| att.id.clone()).collect();
+        if local_unchanged && attachment_ids == prev_attachment_ids {
+            if let Ok(account_id) = account(lease)
+                && let Err(error) = sync_published_session_audio_id(
+                    pool,
+                    account_id,
+                    session.0.as_ref(),
+                    &local_attachments,
+                    &current_shared,
+                )
+                .await
+            {
+                tracing::warn!(%error, "failed to sync published session audio marker");
+            }
+            return Ok(current_shared);
+        }
+
         let kept_web_snapshot = if local_unchanged {
-            load_accepted_cached_snapshot(
+            let (accepted_title, accepted_body) = if let Some(durable) = publication
+                .kept_web_snapshot
+                .as_ref()
+                .filter(|kept| kept.revision == publication.revision)
+            {
+                validate_document(&durable.body)?;
+                (durable.title.clone(), durable.body.clone())
+            } else if let Some(cached) = load_accepted_cached_snapshot(
                 pool,
                 account(lease)?,
                 &publication.share_id,
                 publication.revision,
             )
             .await?
-            .filter(|(cached_title, cached_body)| {
-                cached_title != &source.title
-                    || (cached_body != &source.body && cached_body != &prev_rewritten_body)
-            })
+            {
+                cached
+            } else {
+                // Recover and validate the accepted snapshot from the server when ephemeral cache
+                // rows were evicted (for example after switching accounts) instead of falling back
+                // to the rejected desktop draft.
+                self.fetch_accepted_remote_snapshot(
+                    services,
+                    lease,
+                    &publication.share_id,
+                    publication.revision,
+                )
+                .await?
+            };
+            if accepted_title != source.title
+                || (accepted_body != source.body && accepted_body != prev_rewritten_body)
+            {
+                Some((accepted_title, accepted_body))
+            } else {
+                None
+            }
         } else {
             None
         };
 
         let (publish_title, publish_body, preserved_local_source) =
-            if let Some((cached_title, cached_body)) = kept_web_snapshot {
-                if attachment_ids == prev_attachment_ids {
-                    if let Ok(account_id) = account(lease)
-                        && let Err(error) = sync_published_session_audio_id(
-                            pool,
-                            account_id,
-                            session.0.as_ref(),
-                            &local_attachments,
-                            &current_shared,
-                        )
-                        .await
-                    {
-                        tracing::warn!(%error, "failed to sync published session audio marker");
-                    }
-                    return Ok(current_shared);
-                }
+            if let Some((accepted_title, accepted_body)) = kept_web_snapshot {
                 let included_ids: std::collections::HashSet<&str> =
                     attachment_ids.iter().map(String::as_str).collect();
                 (
-                    cached_title,
-                    strip_unshared_attachment_ids(&cached_body, &included_ids),
+                    accepted_title,
+                    strip_unshared_attachment_ids(&accepted_body, &included_ids),
                     Some(&source),
                 )
             } else {
@@ -1688,17 +1832,12 @@ impl super::Core {
             "meetingAt": source.meeting_at,
         });
         publication.pending = Some(pending);
+        publication.pending_local_baseline = preserved_local_source.map(LocalSourceBaseline::from);
         self.save_share_state(services, lease, session, &publication)
             .await?;
 
         let published = self
-            .send_pending_shared_snapshot(
-                services,
-                lease,
-                session,
-                &mut publication,
-                preserved_local_source,
-            )
+            .send_pending_shared_snapshot(services, lease, session, &mut publication)
             .await?;
         if let Ok(account_id) = account(lease)
             && let Err(error) = sync_published_session_audio_id(
@@ -1716,10 +1855,10 @@ impl super::Core {
     }
 }
 
-fn local_source_fingerprint(source: &ShareSource, attachment_ids: &[String]) -> String {
+fn source_fingerprint(source: &ShareSource, body: &Value, attachment_ids: &[String]) -> String {
     fingerprint(&json!({
         "title": source.title,
-        "body": source.body,
+        "body": body,
         "attachmentIds": attachment_ids,
         "participants": source.participants,
         "meetingAt": source.meeting_at,

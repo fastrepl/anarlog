@@ -1122,11 +1122,25 @@ impl ApplicationView {
         self.writers_paused = true;
         self.background_cancel.cancel();
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
+        let import_drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
         let flush = self.start_draft_flushes(true, cx);
         let cloud = self.native.as_ref().and_then(|n| n.cloud.service.clone());
         let runtime = self.runtime.clone();
         Box::pin(async move {
-            drain_imports.await;
+            let drained = {
+                let drain = std::pin::pin!(drain_imports);
+                let timeout = std::pin::pin!(import_drain_timeout);
+                matches!(
+                    futures::future::select(drain, timeout).await,
+                    futures::future::Either::Left(_)
+                )
+            };
+            if !drained {
+                return Err(ServiceError::Failed(
+                    "Attachment import did not finish in time; try again once the transfer completes."
+                        .into(),
+                ));
+            }
             flush.await?;
             if let Some(cloud) = cloud {
                 cloud.shutdown().await?;
@@ -2395,6 +2409,71 @@ mod attachment_pause_tests {
         .unwrap();
         assert_eq!(row_count, 0);
 
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn pause_writers_fails_recoverably_when_stalled_import_cannot_drain(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault.clone());
+
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let held_service = service.clone();
+        let held_session = session_id.clone();
+        cx.spawn(async move |_| {
+            let _ = held_service
+                .import_reader_for_test(
+                    held_session,
+                    "stalled.bin".into(),
+                    Box::new(move || {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.recv();
+                        Ok(Box::new(Cursor::new(b"stalled-source".to_vec())))
+                    }),
+                )
+                .await;
+        })
+        .detach();
+        cx.run_until_parked();
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("stalled import worker should enter reader");
+
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        cx.run_until_parked();
+
+        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.run_until_parked();
+        let pause_result = pause_done_rx
+            .try_recv()
+            .unwrap()
+            .expect("pause_writers must time out instead of hanging forever on a stalled import");
+        assert!(pause_result.is_err());
+
+        // Host resumes writers on pause error so subsequent imports and edits recover.
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        let recovered = futures::executor::block_on(service.import_bytes(
+            session_id,
+            "recovered.txt".into(),
+            b"ok".to_vec(),
+        ));
+        assert!(recovered.is_ok());
+
+        let _ = release_tx.send(());
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 }
