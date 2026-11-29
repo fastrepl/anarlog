@@ -276,7 +276,7 @@ jobs:
 
   desktop_swift:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
-    runs-on: macos-15
+    runs-on: macos-26
     defaults:
       run:
         shell: bash
