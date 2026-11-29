@@ -864,11 +864,7 @@ impl NoticeCoordinator {
             message_version: MEETING_DISCLOSURE_MESSAGE_VERSION.to_owned(),
             message: MEETING_DISCLOSURE_MESSAGE.to_owned(),
             delivery: delivery.to_owned(),
-            reason: if delivery == "sent" {
-                String::new()
-            } else {
-                reason.to_owned()
-            },
+            reason: normalize_delivery_reason(delivery, reason),
         };
         let submitted = self.runtime.submit(move |services| async move {
             insert_disclosure_delivery(services.db.pool(), &row)
@@ -880,6 +876,20 @@ impl NoticeCoordinator {
         {
             tracing::warn!(%error, "meeting_notice_delivery_record_failed");
         }
+    }
+}
+
+const MAX_DELIVERY_REASON_CHARS: usize = 64;
+
+fn normalize_delivery_reason(delivery: &str, reason: &str) -> String {
+    if delivery == "sent" {
+        return String::new();
+    }
+    let trimmed = reason.trim();
+    if trimmed.chars().count() <= MAX_DELIVERY_REASON_CHARS {
+        trimmed.to_owned()
+    } else {
+        delivery.to_owned()
     }
 }
 

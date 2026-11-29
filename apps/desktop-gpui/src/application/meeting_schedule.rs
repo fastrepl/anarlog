@@ -1066,17 +1066,21 @@ fn spawn_post_disclosure(
                 }
             }
             if cancelled(cx) {
+                let mut unconfirmed = false;
                 if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
-                    let outcome = if active_claim.may_have_dispatched() {
-                        NoticeOutcome::Unconfirmed
+                    unconfirmed = active_claim.may_have_dispatched();
+                    let (outcome, ledger_reason) = if unconfirmed {
+                        (NoticeOutcome::Unconfirmed, "unconfirmed")
                     } else {
-                        NoticeOutcome::CancelledBeforeDispatch
+                        (NoticeOutcome::CancelledBeforeDispatch, "cancelled")
                     };
                     active_claim
-                        .settle(capture, outcome, target.0, "cancelled")
+                        .settle(capture, outcome, target.0, ledger_reason)
                         .await;
                 }
-                record_disclosure(&runtime, &session, target, Delivery::Cancelled, "").await;
+                if !unconfirmed {
+                    record_disclosure(&runtime, &session, target, Delivery::Cancelled, "").await;
+                }
                 return;
             }
             if claim.is_none()
@@ -1118,7 +1122,7 @@ fn spawn_post_disclosure(
                 }
             }
             let sent = match apps.mic_apps().await {
-                Err(error) => Err(error),
+                Err(error) => Err(apps::ChatSendError::BeforeSend(error)),
                 Ok(mic) => {
                     let mut ids: Vec<String> = mic
                         .into_iter()
@@ -1152,12 +1156,10 @@ fn spawn_post_disclosure(
                     if result.may_have_sent() {
                         if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
                             active_claim
-                                .settle(capture, NoticeOutcome::Unconfirmed, target.0, &reason)
+                                .settle(capture, NoticeOutcome::Unconfirmed, target.0, "unconfirmed")
                                 .await;
                         }
-                        record_disclosure(&runtime, &session, target, Delivery::NotSent, &reason)
-                            .await;
-                        tracing::warn!(%reason, "meeting disclosure send unconfirmed");
+                        tracing::warn!(%reason, platform = target.0, "meeting disclosure send unconfirmed");
                         on_failed(cx);
                         return;
                     }
@@ -1165,24 +1167,44 @@ fn spawn_post_disclosure(
                         active_claim.mark_undispatched();
                     }
                 }
-                Err(error) => {
+                Err(apps::ChatSendError::BeforeSend(error)) => {
+                    if let Some(active_claim) = claim.as_mut() {
+                        active_claim.mark_undispatched();
+                    }
                     target = ("unknown", "unknown");
                     reason = error;
                 }
+                Err(apps::ChatSendError::Lost(error)) => {
+                    target = ("unknown", "unknown");
+                    if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
+                        active_claim
+                            .settle(capture, NoticeOutcome::Unconfirmed, target.0, "no_answer")
+                            .await;
+                    }
+                    tracing::warn!(reason = %error, "meeting disclosure send unconfirmed");
+                    on_failed(cx);
+                    return;
+                }
             }
         }
+        let mut unconfirmed = false;
         if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
-            let outcome = if active_claim.may_have_dispatched() {
-                NoticeOutcome::Unconfirmed
+            unconfirmed = active_claim.may_have_dispatched();
+            let (outcome, ledger_reason) = if unconfirmed {
+                (NoticeOutcome::Unconfirmed, "unconfirmed")
             } else {
-                NoticeOutcome::NotSent
+                (NoticeOutcome::NotSent, "not_sent")
             };
             active_claim
-                .settle(capture, outcome, target.0, &reason)
+                .settle(capture, outcome, target.0, ledger_reason)
                 .await;
         }
-        record_disclosure(&runtime, &session, target, Delivery::NotSent, &reason).await;
-        tracing::warn!(%reason, "meeting disclosure was not sent");
+        if unconfirmed {
+            tracing::warn!(%reason, "meeting disclosure send unconfirmed");
+        } else {
+            record_disclosure(&runtime, &session, target, Delivery::NotSent, &reason).await;
+            tracing::warn!(%reason, "meeting disclosure was not sent");
+        }
         on_failed(cx);
     })
 }
@@ -1376,10 +1398,23 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    #[derive(Clone)]
+    enum StubSendOutcome {
+        Sent,
+        Unconfirmed {
+            platform: apps::MeetingPlatform,
+            surface: apps::MeetingSurface,
+            warnings: Vec<String>,
+        },
+        PreSendError(String),
+        Lost(String),
+    }
+
     struct StubDisclosureApps {
         mic_calls: Arc<std::sync::atomic::AtomicUsize>,
         send_calls: Arc<std::sync::atomic::AtomicUsize>,
         mic_fail: bool,
+        send_outcome: StubSendOutcome,
         send_gate: std::sync::Mutex<
             Option<(
                 futures::channel::oneshot::Sender<()>,
@@ -1394,6 +1429,7 @@ mod tests {
                 mic_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 send_calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
                 mic_fail: false,
+                send_outcome: StubSendOutcome::Sent,
                 send_gate: std::sync::Mutex::new(None),
             }
         }
@@ -1401,6 +1437,35 @@ mod tests {
         fn failing_mic() -> Self {
             Self {
                 mic_fail: true,
+                ..Self::succeeding()
+            }
+        }
+
+        fn failing_send_before_dispatch(message: impl Into<String>) -> Self {
+            Self {
+                send_outcome: StubSendOutcome::PreSendError(message.into()),
+                ..Self::succeeding()
+            }
+        }
+
+        fn unconfirmed_send(
+            platform: apps::MeetingPlatform,
+            surface: apps::MeetingSurface,
+            warnings: Vec<String>,
+        ) -> Self {
+            Self {
+                send_outcome: StubSendOutcome::Unconfirmed {
+                    platform,
+                    surface,
+                    warnings,
+                },
+                ..Self::succeeding()
+            }
+        }
+
+        fn lost_send(message: impl Into<String>) -> Self {
+            Self {
+                send_outcome: StubSendOutcome::Lost(message.into()),
                 ..Self::succeeding()
             }
         }
@@ -1436,28 +1501,44 @@ mod tests {
             futures::future::ready(Ok(Vec::new())).boxed()
         }
 
-        fn send_chat(
-            &self,
-            _message: String,
-            _mic_app_ids: Vec<String>,
-        ) -> apps::Reply<apps::ChatSend> {
+        fn send_chat(&self, _message: String, _mic_app_ids: Vec<String>) -> apps::ChatSendReply {
             self.send_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let gate = self.send_gate.lock().unwrap().take();
+            let outcome = self.send_outcome.clone();
             async move {
                 if let Some((entered, release)) = gate {
                     let _ = entered.send(());
                     let _ = release.await;
                 }
-                Ok(apps::ChatSend {
-                    sent: true,
-                    app: None,
-                    platform: apps::MeetingPlatform::Zoom,
-                    surface: apps::MeetingSurface::Native,
-                    input_label: None,
-                    send_action: Some("sendButton".into()),
-                    warnings: Vec::new(),
-                })
+                match outcome {
+                    StubSendOutcome::Sent => Ok(apps::ChatSend {
+                        sent: true,
+                        app: None,
+                        platform: apps::MeetingPlatform::Zoom,
+                        surface: apps::MeetingSurface::Native,
+                        input_label: None,
+                        send_action: Some("sendButton".into()),
+                        warnings: Vec::new(),
+                    }),
+                    StubSendOutcome::Unconfirmed {
+                        platform,
+                        surface,
+                        warnings,
+                    } => Ok(apps::ChatSend {
+                        sent: false,
+                        app: None,
+                        platform,
+                        surface,
+                        input_label: None,
+                        send_action: Some("sendButton".into()),
+                        warnings,
+                    }),
+                    StubSendOutcome::PreSendError(error) => {
+                        Err(apps::ChatSendError::BeforeSend(error))
+                    }
+                    StubSendOutcome::Lost(error) => Err(apps::ChatSendError::Lost(error)),
+                }
             }
             .boxed()
         }
@@ -1873,6 +1954,437 @@ mod tests {
             block_on(notices.claim_native(&capture_b2, meeting.as_ref())),
             NativeClaimOutcome::Skipped
         ));
+        meeting.finish(
+            &capture_b2,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn notice_claim_state(
+        runtime: &RuntimeHandle,
+        account_id: &str,
+        session_id: &str,
+    ) -> Option<String> {
+        let claim_key = anlg_db_app::meeting_notice_claim_key(account_id, session_id);
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query_scalar(
+                        "SELECT state FROM local_meeting_notice_claims WHERE claim_key = ?",
+                    )
+                    .bind(&claim_key)
+                    .fetch_optional(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    }
+
+    fn disclosure_deliveries(
+        runtime: &RuntimeHandle,
+        session_id: &str,
+    ) -> Vec<(String, String, String)> {
+        let session_id = session_id.to_owned();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query_as(
+                        "SELECT platform, delivery, reason
+                         FROM session_disclosure_deliveries
+                         WHERE session_id = ?
+                         ORDER BY attempted_at ASC",
+                    )
+                    .bind(&session_id)
+                    .fetch_all(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    }
+
+    fn count_legacy_disclosure_attempts(runtime: &RuntimeHandle, session_id: &str) -> i64 {
+        let session_id = session_id.to_owned();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM session_disclosure_attempts WHERE session_id = ?",
+                    )
+                    .bind(&session_id)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn ambiguous_send_records_unconfirmed_without_not_sent_or_retry(cx: &mut gpui::TestAppContext) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("disclosure-unconfirmed.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO sessions (id, title) VALUES ('s-slack-ambig', 'Slack ambiguous'), ('s-worker-lost', 'Worker lost')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let notices = NoticeCoordinator::new(runtime.clone());
+        notices.set_enabled(true);
+
+        // 1. Slack Send press error with combined warnings > 64 chars: must store `unconfirmed`
+        // in the delivery ledger with a bounded reason code, skip writing legacy `not_sent`,
+        // retain the claim, and stop retries without posting a second time.
+        let long_warnings = vec![
+            "meeting chat composer changed concurrently; its current value was left untouched"
+                .to_owned(),
+            "failed to press Slack Huddle Send now: AxError(-25204)".to_owned(),
+        ];
+        assert!(long_warnings.join("; ").chars().count() > 64);
+        let capture_a = meeting
+            .begin_recording("acct-1", "s-slack-ambig", None)
+            .unwrap();
+        let apps_a = Arc::new(StubDisclosureApps::unconfirmed_send(
+            apps::MeetingPlatform::Slack,
+            apps::MeetingSurface::Native,
+            long_warnings,
+        ));
+        let sent_a = Arc::new(AtomicBool::new(false));
+        let failed_a = Arc::new(AtomicBool::new(false));
+        let done_a = Arc::new(AtomicBool::new(false));
+        let sent_flag = sent_a.clone();
+        let failed_flag = failed_a.clone();
+        let done_flag = done_a.clone();
+        let _task_a = cx.update(|cx| {
+            let inner = spawn_post_disclosure(
+                runtime.clone(),
+                Some(notices.clone()),
+                Some(meeting.clone()),
+                Some(capture_a.clone()),
+                SessionId("s-slack-ambig".into()),
+                apps_a.clone(),
+                |_| true,
+                move |_| sent_flag.store(true, Ordering::SeqCst),
+                move |_| failed_flag.store(true, Ordering::SeqCst),
+                cx,
+            );
+            cx.spawn(async move |_| {
+                inner.await;
+                done_flag.store(true, Ordering::SeqCst);
+            })
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if done_a.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Advance past several retry windows to prove retries stopped immediately.
+        for _ in 0..3 {
+            cx.executor().advance_clock(capture::DISCLOSURE_RETRY);
+            cx.run_until_parked();
+        }
+        assert!(done_a.load(Ordering::SeqCst));
+        assert!(!sent_a.load(Ordering::SeqCst));
+        assert!(failed_a.load(Ordering::SeqCst));
+        assert_eq!(apps_a.send_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            notice_claim_state(&runtime, "acct-1", "s-slack-ambig").as_deref(),
+            Some("unconfirmed")
+        );
+        assert_eq!(
+            disclosure_deliveries(&runtime, "s-slack-ambig"),
+            vec![(
+                "slack_huddle".to_owned(),
+                "unconfirmed".to_owned(),
+                "unconfirmed".to_owned(),
+            )]
+        );
+        assert_eq!(
+            count_legacy_disclosure_attempts(&runtime, "s-slack-ambig"),
+            0,
+            "unconfirmed delivery must not insert a legacy not_sent attempt"
+        );
+        meeting.finish(
+            &capture_a,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+        let capture_a2 = meeting
+            .begin_recording("acct-1", "s-slack-ambig", None)
+            .unwrap();
+        assert!(matches!(
+            block_on(notices.claim_native(&capture_a2, meeting.as_ref())),
+            NativeClaimOutcome::Skipped
+        ));
+        meeting.finish(
+            &capture_a2,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        // 2. Lost worker reply after dispatch: retains claim as unconfirmed, records `no_answer`
+        // in the delivery ledger (no legacy `not_sent`), and stops retries after one call.
+        let capture_b = meeting
+            .begin_recording("acct-1", "s-worker-lost", None)
+            .unwrap();
+        let apps_b = Arc::new(StubDisclosureApps::lost_send(
+            "meeting accessibility worker stopped",
+        ));
+        let failed_b = Arc::new(AtomicBool::new(false));
+        let done_b = Arc::new(AtomicBool::new(false));
+        let failed_flag = failed_b.clone();
+        let done_flag = done_b.clone();
+        let _task_b = cx.update(|cx| {
+            let inner = spawn_post_disclosure(
+                runtime.clone(),
+                Some(notices.clone()),
+                Some(meeting.clone()),
+                Some(capture_b.clone()),
+                SessionId("s-worker-lost".into()),
+                apps_b.clone(),
+                |_| true,
+                |_| {},
+                move |_| failed_flag.store(true, Ordering::SeqCst),
+                cx,
+            );
+            cx.spawn(async move |_| {
+                inner.await;
+                done_flag.store(true, Ordering::SeqCst);
+            })
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if done_b.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for _ in 0..3 {
+            cx.executor().advance_clock(capture::DISCLOSURE_RETRY);
+            cx.run_until_parked();
+        }
+        assert!(done_b.load(Ordering::SeqCst));
+        assert!(failed_b.load(Ordering::SeqCst));
+        assert_eq!(apps_b.send_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            notice_claim_state(&runtime, "acct-1", "s-worker-lost").as_deref(),
+            Some("unconfirmed")
+        );
+        assert_eq!(
+            disclosure_deliveries(&runtime, "s-worker-lost"),
+            vec![(
+                "unknown".to_owned(),
+                "unconfirmed".to_owned(),
+                "no_answer".to_owned(),
+            )]
+        );
+        assert_eq!(
+            count_legacy_disclosure_attempts(&runtime, "s-worker-lost"),
+            0
+        );
+        meeting.finish(
+            &capture_b,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn pre_send_error_releases_claim_on_stop_so_next_recording_can_claim(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("disclosure-presend.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO sessions (id, title) VALUES ('s-stop-presend', 'Stop pre-send'), ('s-drop-presend', 'Drop pre-send')"
+                                .into(),
+                            vec![],
+                        )
+                        .await
+                        .map(|_| ())
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let notices = NoticeCoordinator::new(runtime.clone());
+        notices.set_enabled(true);
+
+        // 1. Recording stops (`is_listening` becomes false) during the retry wait after
+        // `send_chat` failed its microphone recheck before dispatching: claim must be released.
+        let capture_a = meeting
+            .begin_recording("acct-1", "s-stop-presend", None)
+            .unwrap();
+        let apps_a = Arc::new(StubDisclosureApps::failing_send_before_dispatch(
+            "microphone recheck failed before send",
+        ));
+        let listening = Arc::new(AtomicBool::new(true));
+        let done_a = Arc::new(AtomicBool::new(false));
+        let listening_check = listening.clone();
+        let done_flag = done_a.clone();
+        let _task_a = cx.update(|cx| {
+            let inner = spawn_post_disclosure(
+                runtime.clone(),
+                Some(notices.clone()),
+                Some(meeting.clone()),
+                Some(capture_a.clone()),
+                SessionId("s-stop-presend".into()),
+                apps_a.clone(),
+                move |_| listening_check.load(Ordering::SeqCst),
+                |_| {},
+                |_| {},
+                cx,
+            );
+            cx.spawn(async move |_| {
+                inner.await;
+                done_flag.store(true, Ordering::SeqCst);
+            })
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if apps_a.send_calls.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(apps_a.send_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(count_notice_claims(&runtime, "acct-1", "s-stop-presend"), 1);
+
+        listening.store(false, Ordering::SeqCst);
+        cx.executor().advance_clock(capture::DISCLOSURE_RETRY);
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if done_a.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(done_a.load(Ordering::SeqCst));
+        assert_eq!(
+            count_notice_claims(&runtime, "acct-1", "s-stop-presend"),
+            0,
+            "stopping recording after a pre-send error must release the durable claim"
+        );
+        meeting.finish(
+            &capture_a,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+        let capture_a2 = meeting
+            .begin_recording("acct-1", "s-stop-presend", None)
+            .unwrap();
+        let reclaimed_a = block_on(notices.claim_native(&capture_a2, meeting.as_ref()));
+        assert!(
+            matches!(reclaimed_a, NativeClaimOutcome::Claimed(_)),
+            "next recording on the same note must be able to claim the notice"
+        );
+        drop(reclaimed_a);
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        meeting.finish(
+            &capture_a2,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        // 2. Dropping the disclosure task during retry wait after a pre-send error also releases
+        // the durable claim so the next recording can claim the notice.
+        let capture_b = meeting
+            .begin_recording("acct-1", "s-drop-presend", None)
+            .unwrap();
+        let apps_b = Arc::new(StubDisclosureApps::failing_send_before_dispatch(
+            "microphone recheck failed before send",
+        ));
+        let task_b = cx.update(|cx| {
+            spawn_post_disclosure(
+                runtime.clone(),
+                Some(notices.clone()),
+                Some(meeting.clone()),
+                Some(capture_b.clone()),
+                SessionId("s-drop-presend".into()),
+                apps_b.clone(),
+                |_| true,
+                |_| {},
+                |_| {},
+                cx,
+            )
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if apps_b.send_calls.load(Ordering::SeqCst) > 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(apps_b.send_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(count_notice_claims(&runtime, "acct-1", "s-drop-presend"), 1);
+
+        drop(task_b);
+        cx.run_until_parked();
+        block_on(runtime.flush().unwrap().receive()).unwrap();
+        assert_eq!(
+            count_notice_claims(&runtime, "acct-1", "s-drop-presend"),
+            0,
+            "cancelling after a pre-send error must release the durable claim"
+        );
+        meeting.finish(
+            &capture_b,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+        let capture_b2 = meeting
+            .begin_recording("acct-1", "s-drop-presend", None)
+            .unwrap();
+        let reclaimed_b = block_on(notices.claim_native(&capture_b2, meeting.as_ref()));
+        assert!(
+            matches!(reclaimed_b, NativeClaimOutcome::Claimed(_)),
+            "next recording after cancellation must be able to claim the notice"
+        );
+        drop(reclaimed_b);
+        block_on(runtime.flush().unwrap().receive()).unwrap();
         meeting.finish(
             &capture_b2,
             anlg_audio::meeting::CaptureEndReason::UserStopped,
