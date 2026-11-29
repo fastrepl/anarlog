@@ -130,10 +130,6 @@ pub fn describe(kind: ResourceKind, resource: &SharedResource) -> String {
 
 /// `availableFolderPath`: the shared folder's name, numbered when it is taken.
 pub fn available_path(name: &str, taken: &[String]) -> String {
-    available_path_with_budget(name, taken, folders::MAX_FOLDER_PATH_LENGTH)
-}
-
-fn available_path_with_budget(name: &str, taken: &[String], max_path_len: usize) -> String {
     let name = name.trim().trim_matches('/');
     let name = if name.is_empty() {
         "Shared folder"
@@ -153,7 +149,7 @@ fn available_path_with_budget(name: &str, taken: &[String], max_path_len: usize)
         let suffix = format!(" {index}");
         let suffix_len = suffix.chars().count();
         let seg_budget = folders::MAX_FOLDER_SEGMENT_LENGTH.saturating_sub(suffix_len);
-        let path_budget = max_path_len.saturating_sub(prefix_len + suffix_len);
+        let path_budget = folders::MAX_FOLDER_PATH_LENGTH.saturating_sub(prefix_len + suffix_len);
         let base_budget = seg_budget.min(path_budget);
         if base_budget == 0 {
             return String::new();
@@ -201,21 +197,7 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or(&[]);
-    let max_relative_len = notes
-        .iter()
-        .filter_map(|note| {
-            note["relativeFolderPath"]
-                .as_str()
-                .filter(|path| !path.is_empty())
-        })
-        .map(|path| 1 + path.chars().count())
-        .max()
-        .unwrap_or(0);
-    let root = available_path_with_budget(
-        payload["path"].as_str().unwrap_or_default(),
-        &taken,
-        folders::MAX_FOLDER_PATH_LENGTH.saturating_sub(max_relative_len),
-    );
+    let root = available_path(payload["path"].as_str().unwrap_or_default(), &taken);
     if folders::validate_folder_path(&root).as_deref() != Some(root.as_str()) {
         return Err(failure(
             "This shared folder has a path that can't be imported",
@@ -239,7 +221,9 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
         }
         destinations.push(folder);
     }
-    let root = folders::create(runtime, root.into())?.receive().await?;
+    let root = folders::create_exact(runtime, root.into())?
+        .receive()
+        .await?;
     if let Some(instructions) = payload["instructions"]
         .as_str()
         .filter(|text| !text.is_empty())
@@ -253,11 +237,14 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
         .await?;
     }
     for (note, folder) in notes.iter().zip(destinations) {
-        if folder != *root {
-            folders::create(runtime, folder.clone().into())?
+        let folder = if folder != *root {
+            folders::create_exact(runtime, folder.into())?
                 .receive()
-                .await?;
-        }
+                .await?
+                .to_string()
+        } else {
+            folder
+        };
         let title = note["title"].as_str().unwrap_or_default();
         let created = runtime.create_note(title.into())?.receive().await?;
         let id = created.summary.id.0.clone();
@@ -617,13 +604,14 @@ mod tests {
             "path": "Clients",
             "instructions": "",
             "notes": [
-                {"title": "Spaced", "relativeFolderPath": " Planning", "body": {"type": "doc", "content": []}},
+                {"title": "Leading", "relativeFolderPath": " Planning", "body": {"type": "doc", "content": []}},
                 {"title": "Plain", "relativeFolderPath": "Planning", "body": {"type": "doc", "content": []}},
+                {"title": "Trailing", "relativeFolderPath": "Planning ", "body": {"type": "doc", "content": []}},
             ],
         });
         import_folder(&runtime, &spaced_payload).await.unwrap();
 
-        let paths = runtime
+        let (paths, folder_rows) = runtime
             .read(
                 desktop_runtime::CancellationToken::new(),
                 |services| async move {
@@ -635,15 +623,25 @@ mod tests {
                         )
                         .await
                         .map_err(|e| failure(&e.to_string()))?;
-                    Ok(rows
-                        .into_iter()
-                        .map(|row| {
-                            (
-                                row["title"].as_str().unwrap().to_owned(),
-                                row["folder_path"].as_str().unwrap().to_owned(),
-                            )
-                        })
-                        .collect::<Vec<_>>())
+                    let folder_rows = services
+                        .executor
+                        .execute("SELECT path FROM folders ORDER BY path".into(), Vec::new())
+                        .await
+                        .map_err(|e| failure(&e.to_string()))?;
+                    Ok((
+                        rows.into_iter()
+                            .map(|row| {
+                                (
+                                    row["title"].as_str().unwrap().to_owned(),
+                                    row["folder_path"].as_str().unwrap().to_owned(),
+                                )
+                            })
+                            .collect::<Vec<_>>(),
+                        folder_rows
+                            .into_iter()
+                            .map(|row| row["path"].as_str().unwrap().to_owned())
+                            .collect::<Vec<_>>(),
+                    ))
                 },
             )
             .unwrap()
@@ -657,8 +655,12 @@ mod tests {
         );
         assert!(paths.contains(&("One".into(), boundary)));
         assert!(paths.contains(&("One".into(), expected_copy)));
-        assert!(paths.contains(&("Spaced".into(), "Clients/ Planning".into())));
+        assert!(paths.contains(&("Leading".into(), "Clients/ Planning".into())));
         assert!(paths.contains(&("Plain".into(), "Clients/Planning".into())));
+        assert!(paths.contains(&("Trailing".into(), "Clients/Planning ".into())));
+        assert!(folder_rows.contains(&"Clients/ Planning".to_owned()));
+        assert!(folder_rows.contains(&"Clients/Planning".to_owned()));
+        assert!(folder_rows.contains(&"Clients/Planning ".to_owned()));
         runtime.shutdown().await.unwrap();
     }
 }

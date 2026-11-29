@@ -78,6 +78,12 @@ impl CalendarSyncIssue {
 }
 
 #[derive(Clone, Debug, Default)]
+struct SyncAccountsOutcome {
+    synced_any: bool,
+    first_issue: Option<CalendarSyncIssue>,
+}
+
+#[derive(Clone, Debug, Default)]
 struct ConnectionSyncIssues {
     discovery: Option<CalendarSyncIssue>,
     calendars: BTreeMap<String, CalendarSyncIssue>,
@@ -211,6 +217,21 @@ impl CalendarService {
         }
     }
 
+    pub fn record_discovery_success(
+        &self,
+        provider: CalendarProviderType,
+        connection: &str,
+        calendars: &[Value],
+    ) {
+        self.set_discovery_issue(provider, connection, None);
+        let enabled_ids: Vec<String> = calendars
+            .iter()
+            .filter(|calendar| calendar["enabled"].as_bool().unwrap_or(false))
+            .filter_map(|calendar| calendar["id"].as_str().map(str::to_owned))
+            .collect();
+        self.prune_calendar_issues(provider, connection, &enabled_ids);
+    }
+
     pub fn sync_issue(
         &self,
         provider: CalendarProviderType,
@@ -270,25 +291,38 @@ impl CalendarService {
         range: Option<(DateTime<Utc>, DateTime<Utc>)>,
         cancel: CancellationToken,
     ) -> Result<()> {
+        self.sync_accounts_report(runtime, accounts, range, cancel)
+            .await
+            .map(|_| ())
+    }
+
+    async fn sync_accounts_report(
+        &self,
+        runtime: &RuntimeHandle,
+        accounts: Vec<(CalendarProviderType, String)>,
+        range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+        cancel: CancellationToken,
+    ) -> Result<SyncAccountsOutcome> {
+        let mut outcome = SyncAccountsOutcome::default();
         for (provider, connection) in accounts {
             if cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
-            let mut discovery_issue = match self
+            let (discovered_ok, mut discovery_issue) = match self
                 .discover(runtime, provider, connection.clone(), cancel.clone())
                 .await
             {
-                Ok(_) => None,
+                Ok(_) => (true, None),
                 Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
-                Err(error) => Some(CalendarSyncIssue::from_error(&error)),
+                Err(error) => (false, Some(CalendarSyncIssue::from_error(&error))),
             };
-            let enabled_ids = match self
+            let (enabled_ok, enabled_ids) = match self
                 .enabled_calendar_ids(runtime, provider, connection.clone())
                 .await
             {
                 Ok(ids) => {
                     self.prune_calendar_issues(provider, &connection, &ids);
-                    ids
+                    (true, ids)
                 }
                 Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                 Err(error) => {
@@ -296,10 +330,16 @@ impl CalendarService {
                         discovery_issue,
                         Some(CalendarSyncIssue::from_error(&error)),
                     );
-                    Vec::new()
+                    (false, Vec::new())
                 }
             };
             self.set_discovery_issue(provider, &connection, discovery_issue);
+            if outcome.first_issue.is_none() {
+                outcome.first_issue = discovery_issue;
+            }
+            if discovered_ok && enabled_ok && enabled_ids.is_empty() {
+                outcome.synced_any = true;
+            }
             for id in enabled_ids {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
@@ -308,15 +348,17 @@ impl CalendarService {
                     .refresh(runtime, id.clone(), range, cancel.clone())
                     .await
                 {
-                    Ok(()) => self.set_calendar_issue(provider, &connection, &id, None),
+                    Ok(()) => {
+                        self.set_calendar_issue(provider, &connection, &id, None);
+                        outcome.synced_any = true;
+                    }
                     Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                     Err(error) => {
-                        self.set_calendar_issue(
-                            provider,
-                            &connection,
-                            &id,
-                            Some(CalendarSyncIssue::from_error(&error)),
-                        );
+                        let issue = CalendarSyncIssue::from_error(&error);
+                        self.set_calendar_issue(provider, &connection, &id, Some(issue));
+                        if outcome.first_issue.is_none() {
+                            outcome.first_issue = Some(issue);
+                        }
                     }
                 }
             }
@@ -324,7 +366,7 @@ impl CalendarService {
                 return Err(ServiceError::Cancelled);
             }
         }
-        Ok(())
+        Ok(outcome)
     }
 
     pub async fn reconcile(
@@ -363,16 +405,14 @@ impl CalendarService {
                         .map(move |id| (entry.provider, id))
                 })
                 .collect();
-            self.sync_accounts(runtime, accounts.clone(), None, cancel)
+            let outcome = self
+                .sync_accounts_report(runtime, accounts.clone(), None, cancel)
                 .await?;
-            if !accounts.is_empty() {
-                let issues: Vec<CalendarSyncIssue> = accounts
-                    .iter()
-                    .filter_map(|(provider, connection)| self.sync_issue(*provider, connection))
-                    .collect();
-                if issues.len() == accounts.len() {
-                    return Err(failure(issues[0].message()));
-                }
+            if !accounts.is_empty()
+                && !outcome.synced_any
+                && let Some(issue) = outcome.first_issue
+            {
+                return Err(failure(issue.message()));
             }
         }
         Ok(())

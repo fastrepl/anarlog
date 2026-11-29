@@ -379,7 +379,11 @@ async fn calendar_sync_keeps_healthy_calendars_syncing_and_preserves_cached_even
     assert_eq!(live_titles(&runtime).await, ["Fresh", "Recovered"]);
 
     // Discovery success clears only connection-level issues and preserves unresolved per-calendar
-    // failures for still-enabled calendars outside the current page.
+    // failures for still-enabled calendars outside page 1 (25th calendar).
+    let mut discovered_page = (1..=25)
+        .map(|i| json!({"id": format!("cal-{i:02}"), "enabled": true}))
+        .collect::<Vec<_>>();
+    discovered_page.push(json!({"id": "cal-disabled", "enabled": false}));
     service.set_discovery_issue(
         CalendarProviderType::Google,
         "google-1",
@@ -388,25 +392,21 @@ async fn calendar_sync_keeps_healthy_calendars_syncing_and_preserves_cached_even
     service.set_calendar_issue(
         CalendarProviderType::Google,
         "google-1",
-        "cal-2-flaky",
+        "cal-25",
         Some(CalendarSyncIssue::SyncFailed),
-    );
-    service.set_discovery_issue(CalendarProviderType::Google, "google-1", None);
-    service.prune_calendar_issues(
-        CalendarProviderType::Google,
-        "google-1",
-        &["cal-1-ok".to_owned(), "cal-2-flaky".to_owned()],
-    );
-    assert_eq!(
-        service.sync_issue(CalendarProviderType::Google, "google-1"),
-        Some(CalendarSyncIssue::SyncFailed)
     );
     service.set_calendar_issue(
         CalendarProviderType::Google,
         "google-1",
-        "cal-2-flaky",
-        None,
+        "cal-disabled",
+        Some(CalendarSyncIssue::SyncFailed),
     );
+    service.record_discovery_success(CalendarProviderType::Google, "google-1", &discovered_page);
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Google, "google-1"),
+        Some(CalendarSyncIssue::SyncFailed)
+    );
+    service.set_calendar_issue(CalendarProviderType::Google, "google-1", "cal-25", None);
     assert_eq!(
         service.sync_issue(CalendarProviderType::Google, "google-1"),
         None
@@ -417,9 +417,27 @@ async fn calendar_sync_keeps_healthy_calendars_syncing_and_preserves_cached_even
 }
 
 #[tokio::test]
-async fn calendar_reconcile_returns_error_when_all_accounts_fail_sync() {
+async fn calendar_reconcile_distinguishes_total_failure_from_partial_sync() {
     let root = tempfile::tempdir().unwrap();
     let runtime = runtime(root.path()).await;
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-1-ok', 'track-ok', 'Primary', 1, 'outlook', 'me@example.com', '#0078d4', 'outlook-1')",
+                "INSERT INTO calendars (id, tracking_id_calendar, name, enabled, provider, source, color, connection_id) VALUES ('cal-2-bad', 'track-bad', 'Shared', 1, 'outlook', 'me@example.com', '#ea4335', 'outlook-1')",
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let service = CalendarService::new(
         format!("http://{}", listener.local_addr().unwrap()).into(),
@@ -436,6 +454,39 @@ async fn calendar_reconcile_returns_error_when_all_accounts_fail_sync() {
                 "/calendar/outlook/list-calendars",
                 "424 Failed Dependency",
                 json!({"error":{"code":"outlook_mailbox_unavailable","message":"mailbox inactive"}}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                "424 Failed Dependency",
+                json!({"error":{"code":"outlook_mailbox_unavailable","message":"mailbox inactive"}}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                "424 Failed Dependency",
+                json!({"error":{"code":"outlook_mailbox_unavailable","message":"mailbox inactive"}}),
+            ),
+            (
+                "/nango/connections",
+                "200 OK",
+                json!({"connections":[{"integration_id":"outlook","connection_id":"outlook-1"}]}),
+            ),
+            (
+                "/calendar/outlook/list-calendars",
+                "200 OK",
+                json!({"value":[
+                    {"id":"track-ok","name":"Primary"},
+                    {"id":"track-bad","name":"Shared"}
+                ]}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                "200 OK",
+                json!({"value":[]}),
+            ),
+            (
+                "/calendar/outlook/list-events",
+                "500 Internal Server Error",
+                json!({"error":"shared calendar failed"}),
             ),
         ];
         for (expected_path, status, response) in replies {
@@ -477,17 +528,14 @@ async fn calendar_reconcile_returns_error_when_all_accounts_fail_sync() {
         }
     });
 
+    let callback = || desktop_runtime::deeplink::IntegrationCallback {
+        integration_id: "outlook".into(),
+        status: "success".into(),
+        return_to: Some("calendar".into()),
+        disconnected_connection_id: None,
+    };
     let error = service
-        .reconcile(
-            &runtime,
-            desktop_runtime::deeplink::IntegrationCallback {
-                integration_id: "outlook".into(),
-                status: "success".into(),
-                return_to: Some("calendar".into()),
-                disconnected_connection_id: None,
-            },
-            CancellationToken::new(),
-        )
+        .reconcile(&runtime, callback(), CancellationToken::new())
         .await
         .unwrap_err();
     assert_eq!(
@@ -497,6 +545,15 @@ async fn calendar_reconcile_returns_error_when_all_accounts_fail_sync() {
     assert_eq!(
         service.sync_issue(CalendarProviderType::Outlook, "outlook-1"),
         Some(CalendarSyncIssue::OutlookMailboxUnavailable)
+    );
+
+    service
+        .reconcile(&runtime, callback(), CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Outlook, "outlook-1"),
+        Some(CalendarSyncIssue::SyncFailed)
     );
 
     server.join().unwrap();

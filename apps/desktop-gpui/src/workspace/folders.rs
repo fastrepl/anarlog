@@ -470,6 +470,21 @@ pub fn create(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>
     })
 }
 
+/// Creates a folder at an already-validated path without trimming meaningful segment whitespace
+/// (used by shared-folder imports so catalog rows, disk paths, and session references stay exact).
+pub fn create_exact(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>> {
+    runtime.submit(move |services| async move {
+        let path = validate_folder_path(&path)
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| failure("A folder name is required"))?;
+        ensure(&services.executor, &path).await?;
+        filesystem(&services.vault)
+            .create_folder(&path)
+            .map_err(failure)?;
+        Ok(path.into())
+    })
+}
+
 /// Renames the folder at `old` to `new`, moving nested folders, notes and materials.
 pub fn rename(runtime: &RuntimeHandle, old: Arc<str>, new: Arc<str>) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {

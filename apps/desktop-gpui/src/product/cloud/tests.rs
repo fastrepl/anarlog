@@ -1582,8 +1582,10 @@ async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
         );
     }
 
-    // Exercise the full switch_to_work_email flow: signs out personal account and hands off
-    // browser sign-in with account=switch.
+    // Exercise both normal sign-in (omits account=switch) and switch_to_work_email (signs out
+    // personal account and hands off browser sign-in with account=switch).
+    let normal = cloud.core.auth.begin_sign_in().await.unwrap();
+    assert!(normal.query_pairs().all(|(key, _)| key != "account"));
     Mock::given(method("POST"))
         .and(path("/auth/v1/logout"))
         .respond_with(ResponseTemplate::new(204))

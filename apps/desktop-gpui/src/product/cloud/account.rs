@@ -345,6 +345,9 @@ impl Core {
     }
 
     async fn start_monthly_trial(&self) -> Result<bool> {
+        if is_auto_trial_held() {
+            return Ok(false);
+        }
         let Some(id) = self.auth.identity().account_id.clone() else {
             return Ok(false);
         };

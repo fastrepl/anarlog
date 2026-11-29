@@ -370,21 +370,10 @@ impl LocalServices {
                             .await
                         {
                             Ok(calendars) => {
-                                self.calendar
-                                    .set_discovery_issue(provider, &connection, None);
-                                let enabled_ids: Vec<String> = calendars
-                                    .iter()
-                                    .filter(|calendar| {
-                                        calendar["enabled"].as_bool().unwrap_or(false)
-                                    })
-                                    .filter_map(|calendar| {
-                                        calendar["id"].as_str().map(str::to_owned)
-                                    })
-                                    .collect();
-                                self.calendar.prune_calendar_issues(
+                                self.calendar.record_discovery_success(
                                     provider,
                                     &connection,
-                                    &enabled_ids,
+                                    &calendars,
                                 );
                                 if calendars.is_empty() && id != "apple" {
                                     discovered.push(serde_json::json!({"id":format!("{id}:{connection}"),"name":format!("{id} account"),"connection_only":true,"provider":id,"connection":connection}));
