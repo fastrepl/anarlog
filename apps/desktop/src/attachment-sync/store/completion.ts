@@ -377,10 +377,11 @@ export async function deferAttachmentTransferDeleteForPreservation(
               session_id,
               relative_path,
               availability,
+              absent_sha256,
               updated_at
             )
             SELECT attachment.id, attachment.session_id,
-              attachment.relative_path, 'absent', ?
+              attachment.relative_path, 'absent', '', ?
             FROM attachment_transfer_jobs AS job
             JOIN session_attachments AS attachment
               ON attachment.id = job.attachment_id
@@ -416,6 +417,7 @@ export async function deferAttachmentTransferDeleteForPreservation(
               session_id = excluded.session_id,
               relative_path = excluded.relative_path,
               availability = excluded.availability,
+              absent_sha256 = '',
               updated_at = excluded.updated_at
           `,
         params: [now, ...exactDeleteParams],

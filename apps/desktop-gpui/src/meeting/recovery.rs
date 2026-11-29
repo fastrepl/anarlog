@@ -386,9 +386,11 @@ pub async fn recover_startup(
                 return Err(error);
             }
             // "Don't save" audio goes only once every chunk is transcribed.
+            // Invalidate any in-flight restore before unlinking local audio.
             let unresolved = if retained {
                 unreadable_partial(directory.clone()).await?
             } else {
+                super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
                 !delete_transcribed(directory.clone()).await?
             };
             if unresolved {
@@ -396,15 +398,36 @@ pub async fn recover_startup(
             }
             if retained {
                 let audio_dir = directory.clone();
-                let has_audio = tokio::task::spawn_blocking(move || {
-                    anlg_fs_sync_core::audio::path(&audio_dir).is_some()
+                let vault_for_audio = vault.clone();
+                let session_for_audio = session.clone();
+                let validated_audio = match tokio::task::spawn_blocking(move || {
+                    let Some(raw_path) = anlg_fs_sync_core::audio::path(&audio_dir) else {
+                        return Ok(None);
+                    };
+                    super::retention::validate_session_audio_path(
+                        &vault_for_audio,
+                        &session_for_audio,
+                        &raw_path,
+                    )
+                    .map(Some)
                 })
                 .await
-                .map_err(failure)?;
-                if has_audio {
-                    if let Err(catalog_error) = super::upload::catalog_session_audio(
+                .map_err(failure)?
+                {
+                    Ok(validated) => validated,
+                    Err(validation_error) => {
+                        tracing::warn!(
+                            session_id = %session.0,
+                            %validation_error,
+                            "ignoring invalid or symlinked recovered audio path"
+                        );
+                        None
+                    }
+                };
+                if let Some(validated_path) = validated_audio {
+                    if let Err(catalog_error) = super::upload::catalog_session_audio_file(
                         runtime,
-                        directory,
+                        validated_path,
                         session.clone(),
                     )
                     .await
@@ -421,8 +444,6 @@ pub async fn recover_startup(
                     )
                     .await?;
                 }
-            } else {
-                super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
             }
             let extra_transcripts: Vec<Arc<str>> = prepared
                 .iter()
@@ -486,6 +507,9 @@ pub async fn discard(
     retained: bool,
 ) -> Result<()> {
     let directory = session_directory(vault, &session)?;
+    if !retained {
+        super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
+    }
     tokio::task::spawn_blocking(move || {
         if !retained {
             return delete_capture_audio(&directory);
@@ -499,9 +523,6 @@ pub async fn discard(
     .await
     .map_err(failure)?
     .map_err(failure)?;
-    if !retained {
-        super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
-    }
     finalize_marker(runtime, session, transcript, false, retained).await
 }
 

@@ -46,12 +46,13 @@ pub use gateway::{
     is_delete_cancelled, is_delete_too_late, is_dependency_appeared,
 };
 pub use hydration::{
-    claim_next_transfer_job, cleanup_transfer_cache, clear_shared_attachment_preview_scopes_at,
-    clear_shared_attachment_scope, complete_cancelled_delete_transfer, complete_upload,
-    complete_without_transfer, defer_delete_for_preservation, describe_upload,
-    download_and_restore, download_shared_attachment, enqueue_attachment_hydration,
-    existing_shared_attachment_path, fail_transfer_job, mark_transfer_phase,
-    prepare_delete_transfer, prepare_upload, read_upload_range, reconcile_transfer_jobs,
+    claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_transfer_cache,
+    clear_shared_attachment_preview_scopes_at, clear_shared_attachment_scope,
+    complete_cancelled_delete_transfer, complete_upload, complete_without_transfer,
+    defer_delete_for_preservation, describe_upload, download_and_restore,
+    download_shared_attachment, enqueue_attachment_hydration, existing_shared_attachment_path,
+    fail_transfer_job, has_due_delete_transfer_job, mark_transfer_phase, prepare_delete_transfer,
+    prepare_upload, read_upload_range, reconcile_delete_transfer_jobs, reconcile_transfer_jobs,
     recover_interrupted_transfers, remove_shared_attachment, reset_process_local_attempts,
     retry_transfer_job, set_download_grant, set_upload_reservation,
 };

@@ -108,6 +108,7 @@ pub struct EditorPane {
     attachment_backup_pending: HashSet<String>,
     attachment_backup_focuses: HashMap<u64, FocusHandle>,
     rendered_attachment_backup_controls: Rc<RefCell<HashSet<u64>>>,
+    pending_attachment_backup_focus: Option<PendingAttachmentBackupFocus>,
     device_cloud_sync_enabled: Option<bool>,
     pending_attachment: Option<super::AttachmentPreview>,
     attachment_importing: bool,
@@ -148,6 +149,20 @@ pub struct EditorPane {
 struct CachedAttachmentPreview {
     generation: u64,
     result: Result<super::AttachmentPreview, String>,
+}
+
+#[derive(Clone, Debug)]
+struct AttachmentBackupTarget {
+    row_index: usize,
+    node_id: u64,
+    doc_id: String,
+}
+
+#[derive(Clone, Debug)]
+struct PendingAttachmentBackupFocus {
+    node_id: u64,
+    forward: bool,
+    remaining_frames: u8,
 }
 
 struct AttachmentTooltip {
@@ -376,6 +391,7 @@ impl EditorPane {
             attachment_backup_pending: HashSet::new(),
             attachment_backup_focuses: HashMap::new(),
             rendered_attachment_backup_controls: Rc::new(RefCell::new(HashSet::new())),
+            pending_attachment_backup_focus: None,
             device_cloud_sync_enabled: Some(false),
             pending_attachment: None,
             attachment_importing: false,
@@ -637,6 +653,7 @@ impl EditorPane {
             attachment_backup_pending: HashSet::new(),
             attachment_backup_focuses: HashMap::new(),
             rendered_attachment_backup_controls: Rc::new(RefCell::new(HashSet::new())),
+            pending_attachment_backup_focus: None,
             device_cloud_sync_enabled,
             pending_attachment: None,
             attachment_importing: false,
@@ -2133,14 +2150,128 @@ impl EditorPane {
         let Some(model) = &self.model else {
             return;
         };
-        for index in 0..self.list_count {
-            if let Some((node, _, _)) = surface::block_layout(&model.document, index)
-                && node.id == focused_node_id
-            {
-                self.list.scroll_to_reveal_item(index);
-                break;
+        if let Some(target) = collect_document_attachments(&model.document)
+            .into_iter()
+            .find(|target| target.node_id == focused_node_id)
+        {
+            self.list.scroll_to_reveal_item(target.row_index);
+        }
+    }
+
+    fn attachment_backup_target_eligibility(
+        &self,
+        target: &AttachmentBackupTarget,
+        cx: &App,
+    ) -> Option<bool> {
+        if !self.can_disable_cloud_backup(cx) || self.attachment_service.is_none() {
+            return Some(false);
+        }
+        match self.attachment_previews.get(&target.doc_id) {
+            Some(cached) => match &cached.result {
+                Ok(preview) => Some(
+                    preview
+                        .backup
+                        .as_ref()
+                        .is_some_and(|backup| self.can_toggle_cloud_backup_for(backup, cx)),
+                ),
+                Err(_) => Some(false),
+            },
+            None => None,
+        }
+    }
+
+    fn next_attachment_backup_target(
+        &self,
+        targets: &[AttachmentBackupTarget],
+        after_node_id: Option<u64>,
+        forward: bool,
+        cx: &App,
+    ) -> Option<AttachmentBackupTarget> {
+        let mut candidates: Vec<&AttachmentBackupTarget> = match after_node_id {
+            Some(current_node_id) => {
+                let pos = targets
+                    .iter()
+                    .position(|target| target.node_id == current_node_id)?;
+                if forward {
+                    targets[pos + 1..].iter().collect()
+                } else {
+                    targets[..pos].iter().rev().collect()
+                }
+            }
+            None => {
+                if forward {
+                    targets.iter().collect()
+                } else {
+                    targets.iter().rev().collect()
+                }
+            }
+        };
+        candidates
+            .drain(..)
+            .find(|target| self.attachment_backup_target_eligibility(target, cx) != Some(false))
+            .cloned()
+    }
+
+    fn focus_attachment_backup_target(
+        &mut self,
+        target: AttachmentBackupTarget,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pending_reveal = None;
+        self.list.scroll_to_reveal_item(target.row_index);
+        match self.attachment_backup_target_eligibility(&target, cx) {
+            Some(true) => {
+                let focus = self.attachment_backup_focus(target.node_id, cx);
+                focus.focus(window, cx);
+                if self
+                    .rendered_attachment_backup_controls
+                    .borrow()
+                    .contains(&target.node_id)
+                {
+                    self.pending_attachment_backup_focus = None;
+                } else {
+                    self.pending_attachment_backup_focus = Some(PendingAttachmentBackupFocus {
+                        node_id: target.node_id,
+                        forward,
+                        remaining_frames: 8,
+                    });
+                }
+            }
+            None => {
+                self.pending_attachment_backup_focus = Some(PendingAttachmentBackupFocus {
+                    node_id: target.node_id,
+                    forward,
+                    remaining_frames: 8,
+                });
+                self.request_attachment_preview(target.doc_id, true, cx);
+            }
+            Some(false) => {
+                self.pending_attachment_backup_focus = None;
             }
         }
+        cx.notify();
+    }
+
+    pub(super) fn focus_entry_attachment_backup(
+        &mut self,
+        forward: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_disable_cloud_backup(cx) || self.attachment_service.is_none() {
+            return false;
+        }
+        let Some(model) = &self.model else {
+            return false;
+        };
+        let targets = collect_document_attachments(&model.document);
+        let Some(target) = self.next_attachment_backup_target(&targets, None, forward, cx) else {
+            return false;
+        };
+        self.focus_attachment_backup_target(target, forward, window, cx);
+        true
     }
 
     fn focus_adjacent_attachment_backup(
@@ -2150,50 +2281,93 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.can_toggle_cloud_backup(cx) {
+        if !self.can_disable_cloud_backup(cx) || self.attachment_service.is_none() {
             return false;
         }
         let Some(model) = &self.model else {
             return false;
         };
-        let blocks: Vec<(usize, u64)> = (0..self.list_count)
-            .filter_map(|index| {
-                let (node, _, _) = surface::block_layout(&model.document, index)?;
-                if !matches!(node.kind(), "image" | "fileAttachment") {
-                    return None;
-                }
-                let doc_id = node
-                    .attr("attachmentId")
-                    .and_then(serde_json::Value::as_str)
-                    .filter(|id| !id.is_empty())?;
-                let has_backup = self
-                    .attachment_previews
-                    .get(doc_id)
-                    .and_then(|cached| cached.result.as_ref().ok())
-                    .and_then(|preview| preview.backup.as_ref())
-                    .is_some();
-                has_backup.then_some((index, node.id))
-            })
-            .collect();
-        let Some(pos) = blocks.iter().position(|(_, id)| *id == current_node_id) else {
+        let targets = collect_document_attachments(&model.document);
+        let Some(target) =
+            self.next_attachment_backup_target(&targets, Some(current_node_id), forward, cx)
+        else {
             return false;
         };
-        let target = if forward {
-            blocks.get(pos + 1).copied()
-        } else if pos > 0 {
-            blocks.get(pos - 1).copied()
-        } else {
-            None
-        };
-        let Some((target_index, target_node_id)) = target else {
-            return false;
-        };
-        let focus = self.attachment_backup_focus(target_node_id, cx);
-        self.pending_reveal = None;
-        self.list.scroll_to_reveal_item(target_index);
-        focus.focus(window, cx);
-        cx.notify();
+        self.focus_attachment_backup_target(target, forward, window, cx);
         true
+    }
+
+    fn finish_pending_attachment_backup_focus(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(pending) = self.pending_attachment_backup_focus.clone() else {
+            return;
+        };
+        let Some(model) = &self.model else {
+            self.pending_attachment_backup_focus = None;
+            return;
+        };
+        let targets = collect_document_attachments(&model.document);
+        let Some(target) = targets
+            .iter()
+            .find(|target| target.node_id == pending.node_id)
+            .cloned()
+        else {
+            self.pending_attachment_backup_focus = None;
+            return;
+        };
+        match self.attachment_backup_target_eligibility(&target, cx) {
+            Some(true) => {
+                let focus = self.attachment_backup_focus(target.node_id, cx);
+                if self
+                    .rendered_attachment_backup_controls
+                    .borrow()
+                    .contains(&target.node_id)
+                {
+                    focus.focus(window, cx);
+                    self.pending_attachment_backup_focus = None;
+                    let entity = cx.weak_entity();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = entity.update(cx, |_, cx| cx.notify());
+                    });
+                } else if pending.remaining_frames > 0 {
+                    self.list.scroll_to_reveal_item(target.row_index);
+                    focus.focus(window, cx);
+                    self.pending_attachment_backup_focus = Some(PendingAttachmentBackupFocus {
+                        remaining_frames: pending.remaining_frames - 1,
+                        ..pending
+                    });
+                    let entity = cx.weak_entity();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = entity.update(cx, |_, cx| cx.notify());
+                    });
+                } else {
+                    self.pending_attachment_backup_focus = None;
+                }
+            }
+            None => {
+                self.list.scroll_to_reveal_item(target.row_index);
+                self.request_attachment_preview(target.doc_id, true, cx);
+            }
+            Some(false) => {
+                if let Some(next) = self.next_attachment_backup_target(
+                    &targets,
+                    Some(target.node_id),
+                    pending.forward,
+                    cx,
+                ) {
+                    self.focus_attachment_backup_target(next, pending.forward, window, cx);
+                    let entity = cx.weak_entity();
+                    window.on_next_frame(move |_, cx| {
+                        let _ = entity.update(cx, |_, cx| cx.notify());
+                    });
+                } else {
+                    self.pending_attachment_backup_focus = None;
+                }
+            }
+        }
     }
 
     pub fn configure_attachments(&mut self, vault: std::path::PathBuf, cx: &mut Context<Self>) {
@@ -2224,6 +2398,7 @@ impl EditorPane {
             self.rendered_attachment_backup_controls
                 .borrow_mut()
                 .clear();
+            self.pending_attachment_backup_focus = None;
         }
         cx.notify();
     }
@@ -2232,6 +2407,34 @@ impl EditorPane {
         self.attachment_service
             .as_ref()
             .map_or(0, super::AttachmentService::generation)
+    }
+
+    fn request_attachment_preview(&mut self, id: String, priority: bool, cx: &mut Context<Self>) {
+        if (!priority && self.attachment_loading.len() >= 4)
+            || self.attachment_loading.contains(&id)
+        {
+            return;
+        }
+        let Some(service) = self.attachment_service.clone() else {
+            return;
+        };
+        self.attachment_loading.insert(id.clone());
+        let session = self.init.session_id.clone();
+        let request_id = id.clone();
+        let cancel = self.watch_cancel.clone();
+        let resolve_generation = service.generation();
+        let job = cx
+            .background_executor()
+            .spawn(async move { service.resolve(session, request_id, cancel).await });
+        cx.spawn(async move |entity, cx| {
+            let preview = job.await;
+            let _ = entity.update(cx, |this, cx| {
+                this.attachment_loading.remove(&id);
+                this.cache_attachment_preview(id, resolve_generation, preview);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     #[cfg(test)]
@@ -2260,20 +2463,30 @@ impl EditorPane {
             .collect()
     }
 
-    pub(super) fn has_rendered_attachment_backup_controls(&self, cx: &App) -> bool {
-        self.can_toggle_cloud_backup(cx)
-            && !self.rendered_attachment_backup_controls.borrow().is_empty()
+    #[cfg(test)]
+    pub(crate) fn document_attachment_node_ids(&self) -> Vec<u64> {
+        self.model
+            .as_ref()
+            .map(|model| {
+                collect_document_attachments(&model.document)
+                    .into_iter()
+                    .map(|target| target.node_id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn attachment_backup_focus_handle(&self, node_id: u64) -> Option<FocusHandle> {
+        self.attachment_backup_focuses.get(&node_id).cloned()
     }
 
     pub(super) fn is_attachment_backup_focused(&self, window: &Window) -> bool {
-        self.rendered_attachment_backup_controls
-            .borrow()
-            .iter()
-            .any(|id| {
-                self.attachment_backup_focuses
-                    .get(id)
-                    .is_some_and(|handle| handle.is_focused(window))
-            })
+        self.pending_attachment_backup_focus.is_some()
+            || self
+                .attachment_backup_focuses
+                .values()
+                .any(|handle| handle.is_focused(window))
     }
 
     fn is_cloud_sync_enabled(&self, cx: &App) -> bool {
@@ -2281,20 +2494,37 @@ impl EditorPane {
             .unwrap_or_else(|| crate::product::cloud::attachments::cloud_sync_enabled(cx))
     }
 
-    pub(crate) fn can_toggle_cloud_backup(&self, cx: &App) -> bool {
+    fn can_manage_cloud_backup_base(&self, cx: &App) -> bool {
         !self.read_only
             && self.backend != EditorBackend::External
             && crate::product::account::current(cx).signed_in()
+    }
+
+    pub(crate) fn can_enable_cloud_backup(&self, cx: &App) -> bool {
+        self.can_manage_cloud_backup_base(cx)
             && crate::product::account::is_pro(cx)
             && self.is_cloud_sync_enabled(cx)
     }
 
+    pub(crate) fn can_disable_cloud_backup(&self, cx: &App) -> bool {
+        self.can_manage_cloud_backup_base(cx)
+    }
+
+    pub(crate) fn can_toggle_cloud_backup_for(
+        &self,
+        backup: &super::AttachmentCloudBackup,
+        cx: &App,
+    ) -> bool {
+        if backup.enabled {
+            self.can_disable_cloud_backup(cx)
+        } else {
+            self.can_enable_cloud_backup(cx)
+        }
+    }
+
     fn show_cloud_backup_status(&self, backup: &super::AttachmentCloudBackup, cx: &App) -> bool {
-        self.can_toggle_cloud_backup(cx)
-            || (!self.read_only
-                && self.backend != EditorBackend::External
-                && crate::product::account::current(cx).signed_in()
-                && backup.backed_up)
+        self.can_enable_cloud_backup(cx)
+            || (self.can_disable_cloud_backup(cx) && (backup.enabled || backup.backed_up))
     }
 
     pub(crate) fn toggle_attachment_cloud_backup(
@@ -2304,7 +2534,12 @@ impl EditorPane {
         enabled: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_toggle_cloud_backup(cx) || self.attachment_backup_pending.contains(&doc_id) {
+        let allowed = if enabled {
+            self.can_enable_cloud_backup(cx)
+        } else {
+            self.can_disable_cloud_backup(cx)
+        };
+        if !allowed || self.attachment_backup_pending.contains(&doc_id) {
             return;
         }
         let Some(service) = self.attachment_service.clone() else {
@@ -2314,19 +2549,17 @@ impl EditorPane {
         cx.notify();
         let runtime = self.context.runtime.clone();
         let session = self.init.session_id.clone();
-        let cancel = self.watch_cancel.clone();
-        let resolve_doc_id = doc_id.clone();
         let job = cx.background_executor().spawn(async move {
-            if matches!(read_cloud_sync_enabled(&runtime).await, Ok(false)) {
+            if enabled && matches!(read_cloud_sync_enabled(&runtime).await, Ok(false)) {
                 return Ok(None);
             }
             let updated = service
-                .set_cloud_sync_enabled(session.clone(), catalog_id, enabled)
+                .set_cloud_sync_enabled(session, catalog_id, enabled)
                 .await?;
             if !updated {
                 return Err("Attachment is unavailable".to_string());
             }
-            Ok(Some(service.resolve(session, resolve_doc_id, cancel).await))
+            Ok(Some(()))
         });
         cx.spawn(async move |entity, cx| {
             let result = job.await;
@@ -2337,17 +2570,16 @@ impl EditorPane {
                         this.device_cloud_sync_enabled = Some(false);
                         crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
                     }
-                    Ok(Some(resolved)) => {
+                    Ok(Some(())) => {
                         let synced =
                             crate::product::cloud::attachments::notify_attachment_sync_changed(cx);
-                        match resolved {
-                            Ok(preview) => {
-                                this.cache_attachment_preview(doc_id, synced, Ok(preview));
-                            }
-                            Err(error) => {
-                                this.message = error;
-                            }
+                        if let Some(service) = this.attachment_service.take() {
+                            this.attachment_service = Some(service.with_generation(synced));
                         }
+                        if let Some(cached) = this.attachment_previews.get_mut(&doc_id) {
+                            cached.generation = 0;
+                        }
+                        this.request_attachment_preview(doc_id, true, cx);
                     }
                     Err(error) => {
                         this.message = error;
@@ -2479,6 +2711,13 @@ impl EditorPane {
         generation: u64,
         result: Result<super::AttachmentPreview, String>,
     ) {
+        if self
+            .attachment_previews
+            .get(&id)
+            .is_some_and(|existing| existing.generation > generation)
+        {
+            return;
+        }
         if self.attachment_previews.len() >= 128 {
             self.attachment_previews.clear();
         }
@@ -2543,6 +2782,11 @@ impl EditorPane {
                 "product/RefreshIcon.svg",
                 colors.muted_foreground,
                 crate::i18n::t("Removing…", cx),
+            ),
+            super::AttachmentBackupStatus::Failed => (
+                "product/AlertCircleIcon.svg",
+                colors.destructive,
+                crate::i18n::t("Backup failed", cx),
             ),
             super::AttachmentBackupStatus::LocalOnly => (
                 "product/CloudOffIcon.svg",
@@ -2664,6 +2908,7 @@ impl EditorPane {
                         }
                         cx.stop_propagation();
                     } else if key == "escape" {
+                        this.pending_attachment_backup_focus = None;
                         this.focus.focus(window, cx);
                         cx.stop_propagation();
                     }
@@ -2794,7 +3039,7 @@ impl EditorPane {
             && (hovered || selected || draft.is_some());
         let backup_overlay = backup.and_then(|(doc_id, backup)| {
             self.show_cloud_backup_status(&backup, cx).then(|| {
-                let interactive = self.can_toggle_cloud_backup(cx);
+                let interactive = self.can_toggle_cloud_backup_for(&backup, cx);
                 self.attachment_cloud_backup_control(
                     doc_id,
                     id,
@@ -3025,29 +3270,8 @@ impl EditorPane {
             Some(cached) => cached.generation < current_generation,
             None => true,
         };
-        if needs_resolve
-            && self.attachment_loading.len() < 4
-            && !self.attachment_loading.contains(&id)
-            && let Some(service) = self.attachment_service.clone()
-        {
-            self.attachment_loading.insert(id.clone());
-            let session = self.init.session_id.clone();
-            let request_id = id.clone();
-            let cancel = self.watch_cancel.clone();
-            let resolve_generation = service.generation();
-            let job = cx
-                .background_executor()
-                .spawn(async move { service.resolve(session, request_id, cancel).await });
-            let request_id = id.clone();
-            cx.spawn(async move |entity, cx| {
-                let preview = job.await;
-                let _ = entity.update(cx, |this, cx| {
-                    this.attachment_loading.remove(&request_id);
-                    this.cache_attachment_preview(request_id, resolve_generation, preview);
-                    cx.notify();
-                });
-            })
-            .detach();
+        if needs_resolve {
+            self.request_attachment_preview(id.clone(), false, cx);
         }
         match self
             .attachment_previews
@@ -3073,7 +3297,7 @@ impl EditorPane {
                 let backup_control = backup
                     .filter(|backup| self.show_cloud_backup_status(backup, cx))
                     .map(|backup| {
-                        let interactive = self.can_toggle_cloud_backup(cx);
+                        let interactive = self.can_toggle_cloud_backup_for(&backup, cx);
                         self.attachment_cloud_backup_control(
                             id.clone(),
                             node.id,
@@ -4100,8 +4324,9 @@ impl Render for EditorPane {
         self.rendered_attachment_backup_controls
             .borrow_mut()
             .clear();
-        if !self.can_toggle_cloud_backup(cx) {
+        if !self.can_disable_cloud_backup(cx) {
             self.attachment_backup_focuses.clear();
+            self.pending_attachment_backup_focus = None;
         }
         self.refresh_find();
         if self.backend == EditorBackend::External
@@ -4978,6 +5203,7 @@ impl Render for EditorPane {
                                 let resize_entity = viewport_entity.clone();
                                 viewport_entity.update(cx, |this, cx| {
                                     this.viewport = Some(bounds);
+                                    this.finish_pending_attachment_backup_focus(window, cx);
                                     this.finish_reveal(window, cx);
                                     this.finish_find_reveal(window, cx);
                                     this.paint_drop_cursor(window);
@@ -5065,6 +5291,63 @@ impl Drop for EditorPane {
             cancel.cancel();
         }
     }
+}
+
+/// Collects every local owner attachment (`image` / `fileAttachment` with `attachmentId` and no
+/// `sharedAttachmentId`) in document order, pairing each with its containing virtual-list row
+/// index so Tab traversal reaches both offscreen rows and attachments nested inside tables.
+fn collect_document_attachments(document: &Document) -> Vec<AttachmentBackupTarget> {
+    fn walk(
+        node: &super::document::NodeRef,
+        containing_row: Option<usize>,
+        next_row_index: &mut usize,
+        out: &mut Vec<AttachmentBackupTarget>,
+    ) {
+        if node.projects_children() {
+            node.children.visit(&mut |child| {
+                walk(child, containing_row, next_row_index, out);
+            });
+            return;
+        }
+        let row_index = match containing_row {
+            Some(row) => row,
+            None => {
+                let row = *next_row_index;
+                *next_row_index += 1;
+                row
+            }
+        };
+        if matches!(node.kind(), "image" | "fileAttachment") {
+            let local_id = node
+                .attr("attachmentId")
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.is_empty());
+            let shared_id = node
+                .attr("sharedAttachmentId")
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.is_empty());
+            if let Some(doc_id) = local_id
+                && shared_id.is_none()
+            {
+                out.push(AttachmentBackupTarget {
+                    row_index,
+                    node_id: node.id,
+                    doc_id: doc_id.to_owned(),
+                });
+            }
+            return;
+        }
+        if node.children.len() > 0 {
+            node.children.visit(&mut |child| {
+                walk(child, Some(row_index), next_row_index, out);
+            });
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut next_row_index = 0;
+    walk(&document.root, None, &mut next_row_index, &mut out);
+    out
 }
 
 /// The node an imported attachment becomes: an image for images, otherwise a file card.

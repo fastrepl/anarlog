@@ -650,9 +650,9 @@ pub async fn download_and_restore<R: Runtime>(
 
         let local_state = sqlx::query(
             "INSERT INTO attachment_local_state (
-               attachment_id, session_id, relative_path, availability, updated_at
+               attachment_id, session_id, relative_path, availability, absent_sha256, updated_at
              )
-             SELECT id, session_id, relative_path, 'present',
+             SELECT id, session_id, relative_path, 'present', '',
                     strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              FROM session_attachments
              WHERE id = ? AND session_id = ? AND workspace_id = ?
@@ -663,6 +663,7 @@ pub async fn download_and_restore<R: Runtime>(
                session_id = excluded.session_id,
                relative_path = excluded.relative_path,
                availability = excluded.availability,
+               absent_sha256 = '',
                updated_at = excluded.updated_at",
         )
         .bind(&record.attachment_id)

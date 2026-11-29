@@ -162,6 +162,7 @@ struct CatalogAttachment {
     cloud_object_key: String,
     cloud_sync_enabled: bool,
     active_upload: bool,
+    failed_upload: bool,
     updated_at: String,
     local_availability: String,
     other_live_present: bool,
@@ -174,6 +175,7 @@ impl CatalogAttachment {
             enabled: self.cloud_sync_enabled,
             backed_up: !self.cloud_object_key.is_empty(),
             uploading: self.active_upload,
+            upload_failed: self.failed_upload,
         }
     }
 }
@@ -861,6 +863,7 @@ impl AttachmentService {
                     enabled: false,
                     backed_up: false,
                     uploading: false,
+                    upload_failed: false,
                 });
                 Ok(preview)
             })
@@ -1163,8 +1166,20 @@ async fn load_catalog_attachment(
                       WHERE job.attachment_id = a.id
                         AND job.session_id = a.session_id
                         AND job.direction = 'upload'
+                        AND job.expected_sha256 = a.sha256
+                        AND job.expected_size_bytes = a.size_bytes
                         AND job.phase NOT IN ('completed', 'failed')
                     ) AS active_upload,
+                    EXISTS(
+                      SELECT 1
+                      FROM attachment_transfer_jobs AS job
+                      WHERE job.attachment_id = a.id
+                        AND job.session_id = a.session_id
+                        AND job.direction = 'upload'
+                        AND job.expected_sha256 = a.sha256
+                        AND job.expected_size_bytes = a.size_bytes
+                        AND job.phase = 'failed'
+                    ) AS failed_upload,
                     EXISTS(
                       SELECT 1
                       FROM session_attachments AS other
@@ -1210,6 +1225,8 @@ async fn load_catalog_attachment(
         || row["cloud_sync_enabled"].as_bool().unwrap_or(false);
     let active_upload = row["active_upload"].as_i64().unwrap_or(0) != 0
         || row["active_upload"].as_bool().unwrap_or(false);
+    let failed_upload = row["failed_upload"].as_i64().unwrap_or(0) != 0
+        || row["failed_upload"].as_bool().unwrap_or(false);
     let other_live_present = row["other_live_present"].as_i64().unwrap_or(0) != 0
         || row["other_live_present"].as_bool().unwrap_or(false);
     Ok(CatalogAttachment {
@@ -1226,6 +1243,7 @@ async fn load_catalog_attachment(
             .to_owned(),
         cloud_sync_enabled,
         active_upload,
+        failed_upload,
         updated_at: row["updated_at"].as_str().unwrap_or_default().to_owned(),
         local_availability: row["local_availability"]
             .as_str()
@@ -1860,6 +1878,109 @@ mod tests {
             assert_eq!(preview.id, ids[index]);
             assert!(preview.path.is_file());
         }
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn resolve_state_distinguishes_terminal_failed_upload_from_retrying_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("failed-status.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let note = runtime
+            .create_note("Failed Upload".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let session = note.summary.id;
+        let service = AttachmentService::new(runtime.clone(), vault);
+
+        let imported = service
+            .import_bytes(
+                session.clone(),
+                "slides.pdf".into(),
+                b"%PDF-1.7-fail".to_vec(),
+            )
+            .await
+            .unwrap();
+        let catalog_id = imported.backup.as_ref().unwrap().catalog_id.clone();
+
+        assert!(
+            service
+                .set_cloud_sync_enabled(session.clone(), catalog_id.clone(), true)
+                .await
+                .unwrap()
+        );
+
+        // Retrying upload job still reports `Syncing`.
+        let job_att = catalog_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET phase = 'retry_wait', last_error = 'temporary network timeout'
+                     WHERE attachment_id = ? AND direction = 'upload'",
+                )
+                .bind(&job_att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let retrying = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            retrying.backup.as_ref().unwrap().status(),
+            AttachmentBackupStatus::Syncing
+        );
+
+        // Terminal failed upload job (e.g. HTTP 507) reports `Failed`.
+        let job_att = catalog_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET phase = 'failed', last_error = 'HTTP 507 insufficient storage'
+                     WHERE attachment_id = ? AND direction = 'upload'",
+                )
+                .bind(&job_att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let failed = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            failed.backup.as_ref().unwrap().status(),
+            AttachmentBackupStatus::Failed
+        );
 
         runtime.shutdown().await.unwrap();
     }

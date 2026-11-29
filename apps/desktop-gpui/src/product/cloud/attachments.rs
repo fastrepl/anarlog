@@ -17,12 +17,13 @@ use anlg_attachment_sync_core::{
     DownloadOperation, Error as CoreError, GrantAttachmentBackupUploadRequest, LocalAttachment,
     PrivateAttachmentUpload, PromoteAttachmentBackupRequest, ReserveAttachmentBackupRequest,
     RestoredAttachment, ScheduledAttachmentBackupDelete, TransferPaths, TusUploadConfig,
-    claim_next_transfer_job, cleanup_transfer_cache, commit_delete_guard,
-    complete_cancelled_delete_transfer, complete_upload, complete_without_transfer,
-    defer_delete_for_preservation, describe_upload, download_and_restore, fail_transfer_job,
-    is_delete_cancelled, is_delete_too_late, is_dependency_appeared, mark_transfer_phase,
-    prepare_delete_guard, prepare_delete_transfer, prepare_upload, read_upload_range,
-    reconcile_delete_guards, reconcile_transfer_jobs, recover_interrupted_transfers,
+    claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_transfer_cache,
+    commit_delete_guard, complete_cancelled_delete_transfer, complete_upload,
+    complete_without_transfer, defer_delete_for_preservation, describe_upload,
+    download_and_restore, fail_transfer_job, has_due_delete_transfer_job, is_delete_cancelled,
+    is_delete_too_late, is_dependency_appeared, mark_transfer_phase, prepare_delete_guard,
+    prepare_delete_transfer, prepare_upload, read_upload_range, reconcile_delete_guards,
+    reconcile_delete_transfer_jobs, reconcile_transfer_jobs, recover_interrupted_transfers,
     reset_process_local_attempts, retry_transfer_job, set_download_grant, set_upload_reservation,
     upload_private_attachment_with_config, valid_sha256, validate_attachment_relative_path,
 };
@@ -109,6 +110,7 @@ pub enum AttachmentBackupStatus {
     Syncing,
     BackedUp,
     Removing,
+    Failed,
 }
 
 /// Private cloud backup state for a local owner `session_attachments` record.
@@ -119,6 +121,7 @@ pub struct AttachmentCloudBackup {
     pub enabled: bool,
     pub backed_up: bool,
     pub uploading: bool,
+    pub upload_failed: bool,
 }
 
 impl AttachmentCloudBackup {
@@ -131,10 +134,22 @@ impl AttachmentCloudBackup {
             }
         } else if self.backed_up && !self.uploading {
             AttachmentBackupStatus::BackedUp
+        } else if self.upload_failed && !self.uploading {
+            AttachmentBackupStatus::Failed
         } else {
             AttachmentBackupStatus::Syncing
         }
     }
+}
+
+/// Execution mode for `AttachmentSyncRunner::run_pass_with_mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentSyncPassMode {
+    /// Full upload, hydration download, and delete-guarded removal pass.
+    Full,
+    /// Processes only pending remote delete / opt-out cleanup jobs (e.g. after downgrading from Pro
+    /// or while device-wide cloud sync is disabled).
+    DeleteOnly,
 }
 
 /// Cloud hydration status of a catalogued session attachment.
@@ -165,6 +180,7 @@ pub struct AttachmentSyncPassReport {
     pub processed: usize,
     pub uploaded: usize,
     pub deleted: usize,
+    pub failed: usize,
     pub restored: Vec<RestoredAttachment>,
 }
 
@@ -351,6 +367,15 @@ impl AttachmentSyncRunner {
     }
 
     pub async fn run_pass(&self, cancel: &CancellationToken) -> Result<AttachmentSyncPassReport> {
+        self.run_pass_with_mode(AttachmentSyncPassMode::Full, cancel)
+            .await
+    }
+
+    pub async fn run_pass_with_mode(
+        &self,
+        mode: AttachmentSyncPassMode,
+        cancel: &CancellationToken,
+    ) -> Result<AttachmentSyncPassReport> {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
@@ -370,21 +395,8 @@ impl AttachmentSyncRunner {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                if !runner.cloud.core.sync.enabled(&services).await? {
-                    return Ok(AttachmentSyncPassReport::default());
-                }
-                let lease = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
-                    lease = runner.cloud.core.auth.lease(&account_id, false) => lease?,
-                };
-                if cancel.is_cancelled() {
-                    return Err(ServiceError::Cancelled);
-                }
-                let access_token = lease.access_token()?.to_owned();
-                let client =
-                    AttachmentBackupClient::new(runner.cloud.api_url().as_str(), access_token)
-                        .map_err(|error| failure(&error.to_string()))?;
+                let sync_enabled = runner.cloud.core.sync.enabled(&services).await?;
+                let delete_only = mode == AttachmentSyncPassMode::DeleteOnly || !sync_enabled;
                 let pool = services.db.pool();
 
                 runner.ensure_startup_maintenance(pool).await?;
@@ -398,16 +410,43 @@ impl AttachmentSyncRunner {
                 recover_interrupted_transfers(pool, &active, &stale_before)
                     .await
                     .map_err(map_core_error)?;
-                reconcile_transfer_jobs(pool)
-                    .await
-                    .map_err(map_core_error)?;
+                if delete_only {
+                    reconcile_delete_transfer_jobs(pool)
+                        .await
+                        .map_err(map_core_error)?;
+                    if !has_due_delete_transfer_job(pool)
+                        .await
+                        .map_err(map_core_error)?
+                    {
+                        return Ok(AttachmentSyncPassReport::default());
+                    }
+                } else {
+                    reconcile_transfer_jobs(pool)
+                        .await
+                        .map_err(map_core_error)?;
+                }
+
+                let lease = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
+                    lease = runner.cloud.core.auth.lease(&account_id, false) => lease?,
+                };
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
+                let access_token = lease.access_token()?.to_owned();
+                let client =
+                    AttachmentBackupClient::new(runner.cloud.api_url().as_str(), access_token)
+                        .map_err(|error| failure(&error.to_string()))?;
 
                 let mut report = AttachmentSyncPassReport::default();
                 while report.processed < MAX_JOBS_PER_PASS && !cancel.is_cancelled() {
-                    let Some(job) = claim_next_transfer_job(pool)
-                        .await
-                        .map_err(map_core_error)?
-                    else {
+                    let next_job = if delete_only {
+                        claim_next_delete_transfer_job(pool).await
+                    } else {
+                        claim_next_transfer_job(pool).await
+                    };
+                    let Some(job) = next_job.map_err(map_core_error)? else {
                         break;
                     };
                     let _attempt = ActiveAttemptGuard::register(
@@ -434,8 +473,11 @@ impl AttachmentSyncRunner {
                                     ],
                                 );
                             }
-                            persist_transfer_failure(pool, &job, &error, cancel.is_cancelled())
-                                .await;
+                            if persist_transfer_failure(pool, &job, &error, cancel.is_cancelled())
+                                .await
+                            {
+                                report.failed += 1;
+                            }
                         }
                     }
                     report.processed += 1;
@@ -968,24 +1010,30 @@ async fn persist_transfer_failure(
     job: &AttachmentTransferJob,
     error: &TransferError,
     aborted: bool,
-) {
+) -> bool {
     let message = error.to_string();
-    let result = if aborted || matches!(error, TransferError::Core(CoreError::Cancelled)) {
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        retry_transfer_job(pool, job, "Attachment transfer paused.", &now).await
-    } else if is_permanent_failure(error) {
-        fail_transfer_job(pool, job, &message).await
-    } else {
-        let next = retry_at_iso8601(job.attempt_count, error);
-        retry_transfer_job(pool, job, &message, &next).await
-    };
+    let (terminal, result) =
+        if aborted || matches!(error, TransferError::Core(CoreError::Cancelled)) {
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+            (
+                false,
+                retry_transfer_job(pool, job, "Attachment transfer paused.", &now).await,
+            )
+        } else if is_permanent_failure(error) {
+            (true, fail_transfer_job(pool, job, &message).await)
+        } else {
+            let next = retry_at_iso8601(job.attempt_count, error);
+            (false, retry_transfer_job(pool, job, &message, &next).await)
+        };
     if let Err(persist_error) = result {
         tracing::warn!(
             %persist_error,
             job_id = %job.id,
             "failed to persist attachment transfer failure"
         );
+        return false;
     }
+    terminal
 }
 
 fn is_permanent_failure(error: &TransferError) -> bool {

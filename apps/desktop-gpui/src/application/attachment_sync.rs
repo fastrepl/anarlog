@@ -1,6 +1,8 @@
 //! Background cloud attachment sync lifecycle (`apps/desktop/src/attachment-sync/lifecycle.tsx`).
-//! Runs only while signed in, Pro, cloud sync enabled, and E2EE unlocked, bumping
-//! `AttachmentsSynced` whenever transfers finish so open editors and players refresh.
+//! Runs full sync passes while signed in, Pro, cloud sync enabled, and E2EE unlocked, and still
+//! drains pending remote delete / opt-out cleanup passes for signed-in unlocked owners after
+//! downgrading or disabling device-wide cloud sync. Bumps `AttachmentsSynced` whenever transfers
+//! finish or terminally fail so open editors and players refresh.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -18,8 +20,9 @@ use crate::product::{
     cloud::{
         CloudServices,
         attachments::{
-            AttachmentSyncPassReport, AttachmentSyncRunner, AttachmentSyncTrigger,
-            MAX_JOBS_PER_PASS, bump_attachments_synced, set_cloud_sync_enabled,
+            AttachmentSyncPassMode, AttachmentSyncPassReport, AttachmentSyncRunner,
+            AttachmentSyncTrigger, MAX_JOBS_PER_PASS, bump_attachments_synced,
+            set_cloud_sync_enabled,
         },
         auth::SecureAuthProvider,
     },
@@ -37,17 +40,25 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
             move |this, mut cx| {
                 let cloud = cloud.clone();
                 Box::pin(async move {
-                    if let Ok(sync_enabled) = cloud.cloud_sync_enabled().await {
-                        cx.update(|cx| set_cloud_sync_enabled(sync_enabled, cx));
-                        if !sync_enabled {
-                            return false;
+                    let sync_enabled = match cloud.cloud_sync_enabled().await {
+                        Ok(enabled) => {
+                            cx.update(|cx| set_cloud_sync_enabled(enabled, cx));
+                            enabled
                         }
-                    }
+                        Err(_) => true,
+                    };
                     let paused = this
                         .update(&mut cx, |this, _| this.writers_paused || this.closing)
                         .unwrap_or(true);
+                    if paused || cloud.identity().account_id.is_none() || !cloud.e2ee_unlocked() {
+                        return None;
+                    }
                     let pro = cx.update(|cx| account::is_pro(cx));
-                    !paused && pro && cloud.identity().account_id.is_some() && cloud.e2ee_unlocked()
+                    Some(if pro && sync_enabled {
+                        AttachmentSyncPassMode::Full
+                    } else {
+                        AttachmentSyncPassMode::DeleteOnly
+                    })
                 })
             }
         },
@@ -61,29 +72,37 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
             }
         },
         |this, cx| this.update(cx, |this, _| this.background_cancel()).ok(),
-        move |cancel| {
+        move |mode, cancel| {
             let runner = runner.clone();
-            Box::pin(async move { runner.run_pass(&cancel).await })
+            Box::pin(async move { runner.run_pass_with_mode(mode, &cancel).await })
         },
     );
 }
 
 /// Installs `AttachmentSyncTrigger` and runs attachment sync passes whenever woken by the trigger
-/// or `interval`, bumping `AttachmentsSynced` whenever uploads, downloads, or deletes complete.
+/// or `interval`, bumping `AttachmentsSynced` whenever uploads, downloads, deletes, or terminal
+/// failures complete.
 pub(crate) fn watch_passes<V: 'static>(
     interval: Duration,
     cx: &mut Context<V>,
-    mut is_eligible: impl FnMut(WeakEntity<V>, AsyncApp) -> LocalBoxFuture<'static, bool> + 'static,
+    mut select_mode: impl FnMut(
+        WeakEntity<V>,
+        AsyncApp,
+    ) -> LocalBoxFuture<'static, Option<AttachmentSyncPassMode>>
+    + 'static,
     mut can_continue: impl FnMut(&WeakEntity<V>, &mut AsyncApp) -> bool + 'static,
     mut cancel_token: impl FnMut(&WeakEntity<V>, &mut AsyncApp) -> Option<CancellationToken> + 'static,
-    mut run_pass: impl FnMut(CancellationToken) -> BoxFuture<'static, Result<AttachmentSyncPassReport>>
+    mut run_pass: impl FnMut(
+        AttachmentSyncPassMode,
+        CancellationToken,
+    ) -> BoxFuture<'static, Result<AttachmentSyncPassReport>>
     + 'static,
 ) {
     let (trigger_tx, mut trigger_rx) = mpsc::unbounded();
     cx.set_global(AttachmentSyncTrigger(trigger_tx));
     cx.spawn(async move |this, cx| {
         loop {
-            if is_eligible(this.clone(), cx.clone()).await {
+            if let Some(mode) = select_mode(this.clone(), cx.clone()).await {
                 loop {
                     let Some(cancel) = cancel_token(&this, cx) else {
                         break;
@@ -91,11 +110,12 @@ pub(crate) fn watch_passes<V: 'static>(
                     if cancel.is_cancelled() {
                         break;
                     }
-                    match run_pass(cancel).await {
+                    match run_pass(mode, cancel).await {
                         Ok(report) => {
                             if !report.restored.is_empty()
                                 || report.uploaded > 0
                                 || report.deleted > 0
+                                || report.failed > 0
                             {
                                 cx.update(|cx| {
                                     bump_attachments_synced(cx);

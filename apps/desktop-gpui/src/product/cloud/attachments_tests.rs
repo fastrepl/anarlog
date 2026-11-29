@@ -22,7 +22,8 @@ use zeroize::Zeroizing;
 use super::{
     CloudHost, CloudServices, ConflictDecision,
     attachments::{
-        AttachmentHydrationState, AttachmentSyncRunner, set_attachment_cloud_sync_enabled,
+        AttachmentHydrationState, AttachmentSyncPassMode, AttachmentSyncRunner,
+        set_attachment_cloud_sync_enabled,
     },
     auth::SecureStore,
     shared_attachments::{
@@ -4864,6 +4865,210 @@ async fn legacy_keep_web_journal_with_inline_attachment_is_not_overwritten_by_co
         .expect("conflict_review must surface the journaled web edit conflict");
     assert_eq!(review.remote_revision, 5);
     assert_eq!(review.remote_title, "Web Title Rev 5");
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn delete_only_pass_removes_opted_out_backup_and_507_upload_reports_terminal_failure() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("delete-only-and-507.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Opt Out & 507").await;
+    let vault = dir.path().join("vault");
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
+
+    // 1. Seed one pending upload (must be skipped in DeleteOnly mode) and one opted-out backup
+    //    (must be deleted in DeleteOnly mode).
+    let up_body = b"pending-upload-payload";
+    let up_saved = FsSyncCore::new(vault.clone())
+        .attachment_save(session_id.0.as_ref(), up_body, "upload.pdf")
+        .unwrap();
+    let up_att_id = Uuid::new_v4().to_string();
+    let up_rel = format!("attachments/{}", up_saved.attachment_id);
+    let up_sha = sha256_hex(up_body);
+
+    let del_body = b"downgraded-opt-out-payload";
+    let del_saved = FsSyncCore::new(vault.clone())
+        .attachment_save(session_id.0.as_ref(), del_body, "remove-me.pdf")
+        .unwrap();
+    let del_att_id = Uuid::new_v4().to_string();
+    let del_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    let del_rel = format!("attachments/{}", del_saved.attachment_id);
+    let del_sha = sha256_hex(del_body);
+
+    {
+        let sess = session_id.clone();
+        let up_att = up_att_id.clone();
+        let up_rel_copy = up_rel.clone();
+        let up_sha_copy = up_sha.clone();
+        let del_att = del_att_id.clone();
+        let del_key_copy = del_key.clone();
+        let del_rel_copy = del_rel.clone();
+        let del_sha_copy = del_sha.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES
+                       (?, ?, ?, 'upload.pdf', ?, 'application/pdf', ?, ?, 'local_file', '', 1, 'note_upload', 'upload.pdf'),
+                       (?, ?, ?, 'remove-me.pdf', ?, 'application/pdf', ?, ?, 'private_cloud', ?, 1, 'note_upload', 'remove-me.pdf')",
+                )
+                .bind(&up_att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&up_rel_copy)
+                .bind(up_body.len() as i64)
+                .bind(&up_sha_copy)
+                .bind(&del_att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&del_rel_copy)
+                .bind(del_body.len() as i64)
+                .bind(&del_sha_copy)
+                .bind(&del_key_copy)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES
+                       (?, ?, ?, 'present'),
+                       (?, ?, ?, 'present')",
+                )
+                .bind(&up_att)
+                .bind(sess.0.as_ref())
+                .bind(&up_rel_copy)
+                .bind(&del_att)
+                .bind(sess.0.as_ref())
+                .bind(&del_rel_copy)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), del_att_id.clone(), false)
+            .await
+            .unwrap()
+    );
+
+    let mock_delete = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete"))
+        .respond_with(|req: &WireRequest| {
+            let body: serde_json::Value = req.body_json().unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({
+                "objectKey": body["objectKey"],
+                "attachmentRef": body["attachmentRef"],
+                "versionRef": body["versionRef"],
+                "deleteRequestId": body["deleteRequestId"],
+                "deleteFenceId": "fence-delete-only-1",
+                "deleteGeneration": 1,
+                "deleteNotBefore": "2026-11-30T00:00:00Z"
+            }))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let forbid_reserve = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+
+    let delete_report = runner
+        .run_pass_with_mode(
+            AttachmentSyncPassMode::DeleteOnly,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_report.processed, 1);
+    assert_eq!(delete_report.deleted, 1);
+    assert_eq!(delete_report.uploaded, 0);
+    assert_eq!(delete_report.failed, 0);
+    drop(mock_delete);
+    drop(forbid_reserve);
+
+    let cleared_key: String = {
+        let del_att = del_att_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(sqlx::query_scalar(
+                    "SELECT cloud_object_key FROM session_attachments WHERE id = ?",
+                )
+                .bind(&del_att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert!(
+        cleared_key.is_empty(),
+        "DeleteOnly pass must finish removing opted-out cloud backup"
+    );
+
+    // 2. Full pass hitting HTTP 507 on upload reserve persists terminal `failed` and reports
+    //    `report.failed == 1` so the watcher wakes open editors to render `Failed`.
+    let mock_507 = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(ResponseTemplate::new(507).set_body_json(json!({
+            "error": { "code": "storage_quota_exceeded" }
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let fail_report = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(fail_report.processed, 1);
+    assert_eq!(fail_report.uploaded, 0);
+    assert_eq!(fail_report.failed, 1);
+    drop(mock_507);
+
+    let job_phase: String = {
+        let up_att = up_att_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(sqlx::query_scalar(
+                    "SELECT phase FROM attachment_transfer_jobs
+                     WHERE attachment_id = ? AND direction = 'upload'",
+                )
+                .bind(&up_att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(job_phase, "failed");
 
     runtime.shutdown().await.unwrap();
 }

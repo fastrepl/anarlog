@@ -662,14 +662,11 @@ impl EditorPane {
                     model.table_move(!modifiers.shift)
                 } else if model.is_in_list() {
                     model.indent_list(modifiers.shift)
-                } else if !modifiers.shift
-                    && !modifiers.control
+                } else if !modifiers.control
                     && !modifiers.alt
                     && !modifiers.platform
-                    && self.has_rendered_attachment_backup_controls(cx)
+                    && self.focus_entry_attachment_backup(!modifiers.shift, window, cx)
                 {
-                    window.focus_next(cx);
-                    self.reveal_focused_attachment_backup(window);
                     cx.stop_propagation();
                     return;
                 } else {

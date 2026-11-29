@@ -150,6 +150,7 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
                    AND NOT (
                      attachment.source_type = 'session_audio'
                      AND COALESCE(local.availability, '') = 'absent'
+                     AND COALESCE(local.absent_sha256, '') = attachment.sha256
                    )
                  )
                )
@@ -168,6 +169,7 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
                    AND NOT (
                      attachment.source_type = 'session_audio'
                      AND COALESCE(local.availability, '') = 'absent'
+                     AND COALESCE(local.absent_sha256, '') = attachment.sha256
                    )
                  )
                )
@@ -283,6 +285,83 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
 
     tx.commit().await?;
     Ok(total)
+}
+
+/// Scans `session_attachments` and enqueues only pending remote delete jobs for tombstoned
+/// backups or locally-present opt-outs, without queueing uploads or automatic downloads.
+/// Used so signed-in downgraded owners (or sync-disabled devices) can still remove existing
+/// cloud backups without starting new uploads or hydrations.
+pub async fn reconcile_delete_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let rows = sqlx::query_as::<_, ReconcileRow>(
+        "SELECT
+           attachment.id,
+           attachment.session_id,
+           attachment.workspace_id,
+           attachment.sha256,
+           attachment.size_bytes,
+           attachment.cloud_object_key,
+           attachment.cloud_sync_enabled,
+           attachment.deleted_at,
+           COALESCE(local.availability, 'absent') AS local_availability
+         FROM session_attachments AS attachment
+         LEFT JOIN attachment_local_state AS local
+           ON local.attachment_id = attachment.id
+         WHERE length(attachment.sha256) = 64
+           AND attachment.sha256 NOT GLOB '*[^0-9a-f]*'
+           AND attachment.cloud_object_key <> ''
+           AND (
+             attachment.deleted_at IS NOT NULL
+             OR (
+               attachment.cloud_sync_enabled = 0
+               AND COALESCE(local.availability, 'absent') = 'present'
+             )
+           )
+         ORDER BY attachment.updated_at, attachment.id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+
+    let mut total = 0_u64;
+    for row in rows {
+        let inserted = sqlx::query(
+            "INSERT OR IGNORE INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes, object_key
+             ) VALUES (?, ?, ?, ?, 'delete', ?, ?, ?)",
+        )
+        .bind(Uuid::new_v4().to_string())
+        .bind(&row.id)
+        .bind(&row.session_id)
+        .bind(&row.workspace_id)
+        .bind(&row.sha256)
+        .bind(row.size_bytes)
+        .bind(&row.cloud_object_key)
+        .execute(&mut *tx)
+        .await?;
+        total = total.saturating_add(inserted.rows_affected());
+    }
+
+    tx.commit().await?;
+    Ok(total)
+}
+
+/// Returns whether at least one remote delete transfer job is currently due to run.
+pub async fn has_due_delete_transfer_job(pool: &SqlitePool) -> Result<bool> {
+    let now = now_iso8601();
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+           SELECT 1
+           FROM attachment_transfer_jobs
+           WHERE direction = 'delete'
+             AND phase IN ('queued', 'retry_wait')
+             AND next_attempt_at <= ?
+         )",
+    )
+    .bind(&now)
+    .fetch_one(pool)
+    .await?;
+    Ok(exists)
 }
 
 /// Enqueues a cloud hydration download job for a specific session attachment that has a
@@ -425,16 +504,41 @@ pub async fn recover_interrupted_transfers(
 }
 
 pub async fn claim_next_transfer_job(pool: &SqlitePool) -> Result<Option<AttachmentTransferJob>> {
+    claim_next_transfer_job_inner(pool, false).await
+}
+
+pub async fn claim_next_delete_transfer_job(
+    pool: &SqlitePool,
+) -> Result<Option<AttachmentTransferJob>> {
+    claim_next_transfer_job_inner(pool, true).await
+}
+
+async fn claim_next_transfer_job_inner(
+    pool: &SqlitePool,
+    delete_only: bool,
+) -> Result<Option<AttachmentTransferJob>> {
     let now = now_iso8601();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    let candidate = sqlx::query_as::<_, (String, i64)>(
-        "SELECT id, attempt_count
-         FROM attachment_transfer_jobs
-         WHERE phase IN ('queued', 'retry_wait')
-           AND next_attempt_at <= ?
-         ORDER BY next_attempt_at, created_at, id
-         LIMIT 1",
-    )
+    let candidate = if delete_only {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT id, attempt_count
+             FROM attachment_transfer_jobs
+             WHERE direction = 'delete'
+               AND phase IN ('queued', 'retry_wait')
+               AND next_attempt_at <= ?
+             ORDER BY next_attempt_at, created_at, id
+             LIMIT 1",
+        )
+    } else {
+        sqlx::query_as::<_, (String, i64)>(
+            "SELECT id, attempt_count
+             FROM attachment_transfer_jobs
+             WHERE phase IN ('queued', 'retry_wait')
+               AND next_attempt_at <= ?
+             ORDER BY next_attempt_at, created_at, id
+             LIMIT 1",
+        )
+    }
     .bind(&now)
     .fetch_optional(&mut *tx)
     .await?;
@@ -1062,9 +1166,9 @@ pub async fn defer_delete_for_preservation(
 
     let local_state = sqlx::query(
         "INSERT INTO attachment_local_state (
-           attachment_id, session_id, relative_path, availability, updated_at
+           attachment_id, session_id, relative_path, availability, absent_sha256, updated_at
          )
-         SELECT attachment.id, attachment.session_id, attachment.relative_path, 'absent', ?
+         SELECT attachment.id, attachment.session_id, attachment.relative_path, 'absent', '', ?
          FROM attachment_transfer_jobs AS job
          JOIN session_attachments AS attachment
            ON attachment.id = job.attachment_id
@@ -1094,6 +1198,7 @@ pub async fn defer_delete_for_preservation(
            session_id = excluded.session_id,
            relative_path = excluded.relative_path,
            availability = excluded.availability,
+           absent_sha256 = '',
            updated_at = excluded.updated_at",
     )
     .bind(&now)
@@ -1534,9 +1639,9 @@ where
 
         let local_state = sqlx::query(
             "INSERT INTO attachment_local_state (
-               attachment_id, session_id, relative_path, availability, updated_at
+               attachment_id, session_id, relative_path, availability, absent_sha256, updated_at
              )
-             SELECT id, session_id, relative_path, 'present',
+             SELECT id, session_id, relative_path, 'present', '',
                     strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              FROM session_attachments
              WHERE id = ? AND session_id = ? AND workspace_id = ?
@@ -1547,6 +1652,7 @@ where
                session_id = excluded.session_id,
                relative_path = excluded.relative_path,
                availability = excluded.availability,
+               absent_sha256 = '',
                updated_at = excluded.updated_at",
         )
         .bind(&record.attachment_id)
@@ -2282,7 +2388,8 @@ mod tests {
         .await
         .unwrap();
 
-        // 1. Retention-removed backed-up session_audio (cloud_sync_enabled = 1, local = 'absent').
+        // 1. Retention-removed backed-up session_audio (cloud_sync_enabled = 1, local = 'absent'
+        // matching current sha256).
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -2297,14 +2404,16 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
-             VALUES ('session-audio:s-retained-on', 's-retained-on', 'audio.mp3', 'absent')",
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability, absent_sha256)
+             VALUES ('session-audio:s-retained-on', 's-retained-on', 'audio.mp3', 'absent', ?)",
         )
+        .bind(&sha)
         .execute(db.pool())
         .await
         .unwrap();
 
-        // 2. Retention-removed disabled session_audio (cloud_sync_enabled = 0, local = 'absent').
+        // 2. Retention-removed disabled session_audio (cloud_sync_enabled = 0, local = 'absent'
+        // matching current sha256).
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -2319,9 +2428,10 @@ mod tests {
         .await
         .unwrap();
         sqlx::query(
-            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
-             VALUES ('session-audio:s-retained-off', 's-retained-off', 'audio.mp3', 'absent')",
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability, absent_sha256)
+             VALUES ('session-audio:s-retained-off', 's-retained-off', 'audio.mp3', 'absent', ?)",
         )
+        .bind(&sha)
         .execute(db.pool())
         .await
         .unwrap();
@@ -2407,5 +2517,295 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(explicit_phase, "queued");
+
+        // When a newer recording version arrives (e.g. recorded on mobile with a different sha256)
+        // under the same primary audio attachment id, the earlier versioned absence marker must
+        // NOT block automatic hydration.
+        let new_sha = "f".repeat(64);
+        let new_key =
+            "11111111-1111-4111-8111-111111111111/88888888-8888-4888-8888-888888888888.anb1";
+        sqlx::query(
+            "UPDATE session_attachments
+             SET sha256 = ?, cloud_object_key = ?, cloud_sync_enabled = 1
+             WHERE id = 'session-audio:s-retained-off'",
+        )
+        .bind(&new_sha)
+        .bind(new_key)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(reconcile_transfer_jobs(db.pool()).await.unwrap(), 1);
+        let hydrated_new: Option<(String, String)> = sqlx::query_as(
+            "SELECT direction, expected_sha256 FROM attachment_transfer_jobs
+             WHERE attachment_id = 'session-audio:s-retained-off' AND phase = 'queued'",
+        )
+        .fetch_optional(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(hydrated_new, Some(("download".to_string(), new_sha)));
+    }
+
+    #[tokio::test]
+    async fn retention_absence_blocks_inflight_restore_while_allowing_subsequent_explicit_restore()
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let db = test_db().await;
+        let dir = tempfile::tempdir().unwrap();
+        let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+        let dest = dir.path().join("vault/sessions/s1/audio.mp3");
+
+        let plaintext = b"recorded meeting audio payload".to_vec();
+        let sha = crate::cache::hex_digest(&{
+            use sha2::Digest;
+            sha2::Sha256::digest(&plaintext)
+        });
+        let owner_id = "11111111-1111-4111-8111-111111111111";
+        let object_id = "22222222-2222-4222-8222-222222222222";
+        let object_key = format!("{owner_id}/{object_id}.anb1");
+        let attachment_id = "session-audio:s1";
+
+        let key = anlg_e2ee::RecoveryKey::parse(
+            "anarlog-e2ee-v1:BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        )
+        .unwrap()
+        .workspace_key("ws1")
+        .unwrap();
+        let plaintext_path = dir.path().join("source.mp3");
+        std::fs::write(&plaintext_path, &plaintext).unwrap();
+        let sealed_path = dir.path().join("sealed.anb1");
+        let context = AttachmentBlobContext::new("ws1", attachment_id, object_id).unwrap();
+        let expected_plain = plaintext_metadata(&sha, plaintext.len() as i64).unwrap();
+        let (blob_meta, guard) = seal_attachment_to_cache(
+            key.clone(),
+            context,
+            plaintext_path,
+            sealed_path.clone(),
+            expected_plain,
+        )
+        .await
+        .unwrap();
+        guard.disarm();
+        let ciphertext = std::fs::read(&sealed_path).unwrap();
+        let ct_sha = blob_meta.ciphertext.sha256_hex();
+        let ct_size = blob_meta.ciphertext.size_bytes;
+
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, filename, relative_path, content_type,
+               size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+               source_type, source_id
+             ) VALUES (?, 'ws1', 's1', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                       ?, ?, 'private_cloud', ?, 1, 'session_audio', 'primary')",
+        )
+        .bind(attachment_id)
+        .bind(plaintext.len() as i64)
+        .bind(&sha)
+        .bind(&object_key)
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        // Start a local HTTP server that pauses the first response until retention runs,
+        // simulating an in-flight `transferring` restore racing with retention cleanup.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let supabase_url = format!("http://{addr}");
+        let signed_url = format!(
+            "{supabase_url}/storage/v1/object/sign/attachment-backups/{object_key}?token=test-tok"
+        );
+        let (first_started_tx, first_started_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_first_tx, release_first_rx) = tokio::sync::oneshot::channel::<()>();
+        let ct_for_server = ciphertext.clone();
+        let server = tokio::spawn(async move {
+            let mut first_started_tx = Some(first_started_tx);
+            let mut release_first_rx = Some(release_first_rx);
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut buf = [0_u8; 2048];
+                let _ = stream.read(&mut buf).await.unwrap();
+                if let Some(tx) = first_started_tx.take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release_first_rx.take() {
+                    let _ = rx.await;
+                }
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    ct_for_server.len()
+                );
+                stream.write_all(header.as_bytes()).await.unwrap();
+                stream.write_all(&ct_for_server).await.unwrap();
+                stream.shutdown().await.unwrap();
+            }
+        });
+
+        assert!(
+            enqueue_attachment_hydration(db.pool(), "s1", attachment_id)
+                .await
+                .unwrap()
+        );
+        let first_job = claim_next_transfer_job(db.pool()).await.unwrap().unwrap();
+        set_download_grant(db.pool(), &first_job, object_id, &ct_sha, ct_size)
+            .await
+            .unwrap();
+
+        let control = crate::DownloadControl::default();
+        let op1_id = uuid::Uuid::new_v4().to_string();
+        control.begin(&op1_id, None).unwrap();
+        let op1 = control.start(&op1_id, None).unwrap();
+        let pool1 = db.pool().clone();
+        let paths1 = paths.clone();
+        let supabase1 = supabase_url.clone();
+        let signed1 = signed_url.clone();
+        let dest1 = dest.clone();
+        let key1 = key.clone();
+        let ct_sha1 = ct_sha.clone();
+        let job_id1 = first_job.id.clone();
+        let attempt1 = first_job.attempt_count;
+        let inflight = tokio::spawn(async move {
+            download_and_restore(
+                &pool1,
+                &paths1,
+                Some(&supabase1),
+                move |_| Ok(dest1.clone()),
+                move |_| Ok(key1.clone()),
+                &op1,
+                &job_id1,
+                attempt1,
+                object_id,
+                &signed1,
+                &ct_sha1,
+                ct_size,
+                FORMAT_VERSION,
+            )
+            .await
+        });
+
+        // Wait until the first restore is actively transferring, then run retention absence write.
+        first_started_rx.await.unwrap();
+        anlg_db_app::mark_session_audio_absent(db.pool(), "s1")
+            .await
+            .unwrap();
+        release_first_tx.send(()).unwrap();
+
+        let inflight_err = inflight.await.unwrap().unwrap_err();
+        assert!(matches!(inflight_err, Error::InvalidTransferState));
+        assert!(
+            !dest.exists(),
+            "invalidated in-flight restore must not publish recording"
+        );
+        let (avail_after_race, absent_sha): (String, String) = sqlx::query_as(
+            "SELECT availability, absent_sha256 FROM attachment_local_state WHERE attachment_id = ?",
+        )
+        .bind(attachment_id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(avail_after_race, "absent");
+        assert_eq!(absent_sha, sha);
+
+        // A subsequent explicit restore after retention cleanup must succeed cleanly.
+        assert!(
+            enqueue_attachment_hydration(db.pool(), "s1", attachment_id)
+                .await
+                .unwrap()
+        );
+        let second_job = claim_next_transfer_job(db.pool()).await.unwrap().unwrap();
+        assert_ne!(second_job.id, first_job.id);
+        set_download_grant(db.pool(), &second_job, object_id, &ct_sha, ct_size)
+            .await
+            .unwrap();
+        let op2_id = uuid::Uuid::new_v4().to_string();
+        control.begin(&op2_id, None).unwrap();
+        let op2 = control.start(&op2_id, None).unwrap();
+        let dest_for_restore = dest.clone();
+        let restored = download_and_restore(
+            db.pool(),
+            &paths,
+            Some(&supabase_url),
+            move |_| Ok(dest_for_restore.clone()),
+            move |_| Ok(key.clone()),
+            &op2,
+            &second_job.id,
+            second_job.attempt_count,
+            object_id,
+            &signed_url,
+            &ct_sha,
+            ct_size,
+            FORMAT_VERSION,
+        )
+        .await
+        .unwrap();
+        assert_eq!(restored.attachment_id, attachment_id);
+        assert_eq!(std::fs::read(&dest).unwrap(), plaintext);
+        let (avail_after_restore, cleared_sha): (String, String) = sqlx::query_as(
+            "SELECT availability, absent_sha256 FROM attachment_local_state WHERE attachment_id = ?",
+        )
+        .bind(attachment_id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(avail_after_restore, "present");
+        assert_eq!(cleared_sha, "");
+
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn delete_only_reconcile_and_claim_ignore_uploads_and_downloads() {
+        let db = test_db().await;
+        let sha = "a".repeat(64);
+        let obj_key_del =
+            "11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222.anb1";
+        let obj_key_dl =
+            "11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333.anb1";
+
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, filename, relative_path, content_type,
+               size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+               source_type, source_id
+             ) VALUES
+               ('att-up', 'ws1', 's1', 'a.pdf', 'attachments/a.pdf', 'application/pdf',
+                64, ?, 'local_file', '', 1, 'note_upload', 'a.pdf'),
+               ('att-dl', 'ws1', 's1', 'b.pdf', 'attachments/b.pdf', 'application/pdf',
+                64, ?, 'private_cloud', ?, 1, 'note_upload', 'b.pdf'),
+               ('att-optout', 'ws1', 's1', 'c.pdf', 'attachments/c.pdf', 'application/pdf',
+                64, ?, 'private_cloud', ?, 0, 'note_upload', 'c.pdf')",
+        )
+        .bind(&sha)
+        .bind(&sha)
+        .bind(obj_key_dl)
+        .bind(&sha)
+        .bind(obj_key_del)
+        .execute(db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+             VALUES
+               ('att-up', 's1', 'attachments/a.pdf', 'present'),
+               ('att-optout', 's1', 'attachments/c.pdf', 'present')",
+        )
+        .execute(db.pool())
+        .await
+        .unwrap();
+
+        assert_eq!(reconcile_delete_transfer_jobs(db.pool()).await.unwrap(), 1);
+        assert!(has_due_delete_transfer_job(db.pool()).await.unwrap());
+        let job = claim_next_delete_transfer_job(db.pool())
+            .await
+            .unwrap()
+            .expect("delete job must be claimed");
+        assert_eq!(job.attachment_id, "att-optout");
+        assert_eq!(job.direction, AttachmentTransferDirection::Delete);
+        assert!(!has_due_delete_transfer_job(db.pool()).await.unwrap());
+        assert!(
+            claim_next_delete_transfer_job(db.pool())
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 }

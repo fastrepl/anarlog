@@ -36,6 +36,7 @@ export async function reconcileAttachmentTransferJobs(): Promise<number> {
               AND NOT (
                 attachment.source_type = 'session_audio'
                 AND COALESCE(local.availability, '') = 'absent'
+                AND COALESCE(local.absent_sha256, '') = attachment.sha256
               )
             )
           )
@@ -54,6 +55,7 @@ export async function reconcileAttachmentTransferJobs(): Promise<number> {
               AND NOT (
                 attachment.source_type = 'session_audio'
                 AND COALESCE(local.availability, '') = 'absent'
+                AND COALESCE(local.absent_sha256, '') = attachment.sha256
               )
             )
           )

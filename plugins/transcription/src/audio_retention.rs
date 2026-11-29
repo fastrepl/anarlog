@@ -232,10 +232,12 @@ async fn delete_local_audio<R: tauri::Runtime>(
         .emit(app);
     };
     emit(SessionAudioRetentionPhase::Deleting);
-    let deleted = app.fs_sync().delete_session_audio_locked(session_id)?;
+    // Invalidate in-flight restores and record the removed recording version before unlinking
+    // so a concurrent restore commit cannot publish the recording back after deletion.
     anlg_db_app::mark_session_audio_absent(pool, session_id)
         .await
         .map_err(|e| e.to_string())?;
+    let deleted = app.fs_sync().delete_session_audio_locked(session_id)?;
     if deleted {
         emit(SessionAudioRetentionPhase::Deleted);
     }

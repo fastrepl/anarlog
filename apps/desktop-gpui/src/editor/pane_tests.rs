@@ -1682,6 +1682,8 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         ..Default::default()
     };
 
+    let signed_out_account = || crate::product::account::Account::default();
+
     cx.update(|_, cx| {
         crate::product::account::set(pro_account(), cx);
         crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
@@ -1711,10 +1713,12 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     frame(cx);
 
     // Wire the real attachment sync watcher so `AttachmentSyncTrigger` wakes it and its pass
-    // completion drives `bump_attachments_synced(cx)` without manual counter bumps.
+    // completion drives `bump_attachments_synced(cx)` without manual counter bumps, including
+    // DeleteOnly cleanup passes after downgrade.
     let object_key = format!("ws/{}.anb1", uuid::Uuid::new_v4());
     let upload_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let delete_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fail_next_upload = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (release_upload_tx, release_upload_rx) = futures::channel::oneshot::channel::<()>();
     let (release_delete_tx, release_delete_rx) = futures::channel::oneshot::channel::<()>();
     let release_upload = std::sync::Arc::new(std::sync::Mutex::new(Some(release_upload_rx)));
@@ -1724,46 +1728,92 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     let watcher_object_key = object_key.clone();
     let watcher_upload_seen = upload_seen.clone();
     let watcher_delete_seen = delete_seen.clone();
+    let watcher_fail_upload = fail_next_upload.clone();
     harness.update(cx, |_, cx| {
         crate::application::attachment_sync::watch_passes(
             Duration::from_secs(60),
             cx,
             |_, cx| {
-                let eligible = cx.update(|cx| {
-                    crate::product::account::is_pro(cx)
-                        && crate::product::cloud::attachments::cloud_sync_enabled(cx)
+                let mode = cx.update(|cx| {
+                    if !crate::product::account::current(cx).signed_in() {
+                        return None;
+                    }
+                    Some(
+                        if crate::product::account::is_pro(cx)
+                            && crate::product::cloud::attachments::cloud_sync_enabled(cx)
+                        {
+                            crate::product::cloud::attachments::AttachmentSyncPassMode::Full
+                        } else {
+                            crate::product::cloud::attachments::AttachmentSyncPassMode::DeleteOnly
+                        },
+                    )
                 });
-                Box::pin(async move { eligible })
+                Box::pin(async move { mode })
             },
             |_, _| false,
             |_, _| Some(desktop_runtime::CancellationToken::new()),
-            move |_| {
+            move |mode, _| {
                 let runtime = watcher_runtime.clone();
                 let catalog_id = watcher_catalog_id.clone();
                 let object_key = watcher_object_key.clone();
                 let upload_seen = watcher_upload_seen.clone();
                 let delete_seen = watcher_delete_seen.clone();
+                let fail_upload = watcher_fail_upload.clone();
                 let release_upload = release_upload.clone();
                 let release_delete = release_delete.clone();
                 Box::pin(async move {
                     let check_id = catalog_id.clone();
+                    let delete_only = mode
+                        == crate::product::cloud::attachments::AttachmentSyncPassMode::DeleteOnly;
                     let pending_direction: Option<String> = runtime
                         .submit(move |services| async move {
-                            let direction: Option<String> = sqlx::query_scalar(
+                            let sql = if delete_only {
+                                "SELECT direction FROM attachment_transfer_jobs
+                                 WHERE attachment_id = ? AND direction = 'delete' AND phase = 'queued'
+                                 ORDER BY created_at, id LIMIT 1"
+                            } else {
                                 "SELECT direction FROM attachment_transfer_jobs
                                  WHERE attachment_id = ? AND phase = 'queued'
-                                 ORDER BY created_at, id LIMIT 1",
-                            )
-                            .bind(&check_id)
-                            .fetch_optional(services.db.pool())
-                            .await
-                            .unwrap();
+                                 ORDER BY created_at, id LIMIT 1"
+                            };
+                            let direction: Option<String> = sqlx::query_scalar(sql)
+                                .bind(&check_id)
+                                .fetch_optional(services.db.pool())
+                                .await
+                                .unwrap();
                             Ok(direction)
                         })?
                         .receive()
                         .await?;
                     match pending_direction.as_deref() {
                         Some("upload") => {
+                            if fail_upload.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                                let fail_id = catalog_id.clone();
+                                runtime
+                                    .submit(move |services| async move {
+                                        sqlx::query(
+                                            "UPDATE attachment_transfer_jobs
+                                             SET phase = 'failed', last_error = 'HTTP 507 storage quota exceeded'
+                                             WHERE attachment_id = ? AND direction = 'upload' AND phase = 'queued'",
+                                        )
+                                        .bind(&fail_id)
+                                        .execute(services.db.pool())
+                                        .await
+                                        .unwrap();
+                                        Ok(())
+                                    })?
+                                    .receive()
+                                    .await?;
+                                return Ok(
+                                    crate::product::cloud::attachments::AttachmentSyncPassReport {
+                                        processed: 1,
+                                        uploaded: 0,
+                                        deleted: 0,
+                                        failed: 1,
+                                        restored: Vec::new(),
+                                    },
+                                );
+                            }
                             upload_seen.store(true, std::sync::atomic::Ordering::Release);
                             let rx = release_upload.lock().unwrap().take();
                             if let Some(rx) = rx {
@@ -1801,6 +1851,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                                     processed: 1,
                                     uploaded: 1,
                                     deleted: 0,
+                                    failed: 0,
                                     restored: Vec::new(),
                                 },
                             )
@@ -1841,6 +1892,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                                     processed: 1,
                                     uploaded: 0,
                                     deleted: 1,
+                                    failed: 0,
                                     restored: Vec::new(),
                                 },
                             )
@@ -1865,7 +1917,123 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert!(!initial.backed_up);
     assert_eq!(initial.status(), super::AttachmentBackupStatus::LocalOnly);
 
-    // 1. Toggle cloud backup ON (`0 -> 1`): persists flag, enqueues upload job, wakes the real
+    // 0. Persisted SQLite cloud_sync_enabled = false must block enabling a new backup even while
+    // the editor's in-memory CloudSyncPreference cache is still enabled (`read_cloud_sync_enabled`).
+    block_on(
+        runtime
+            .submit(|services| async move {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json)
+                     VALUES ('cloud_sync_enabled', 'false')",
+                )
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    assert!(editor.read_with(cx, |editor, cx| editor.can_enable_cloud_backup(cx)));
+    editor.update(cx, |editor, cx| {
+        editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, cx| {
+            !editor.attachment_backup_pending(&doc_id) && !editor.can_enable_cloud_backup(cx)
+        })
+    });
+    assert!(!cx.update(|_, cx| crate::product::cloud::attachments::cloud_sync_enabled(cx)));
+    let check_id = catalog_id.clone();
+    let (flag_persisted_off, jobs_persisted_off): (i64, i64) = block_on(
+        runtime
+            .submit(move |services| async move {
+                let flag: i64 = sqlx::query_scalar(
+                    "SELECT cloud_sync_enabled FROM session_attachments WHERE id = ?",
+                )
+                .bind(&check_id)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                let jobs: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM attachment_transfer_jobs WHERE attachment_id = ?",
+                )
+                .bind(&check_id)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                Ok((flag, jobs))
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    assert_eq!(flag_persisted_off, 0);
+    assert_eq!(jobs_persisted_off, 0);
+
+    // Re-enable persisted & cached cloud sync before testing upload lifecycle.
+    block_on(
+        runtime
+            .submit(|services| async move {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json)
+                     VALUES ('cloud_sync_enabled', 'true')",
+                )
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    cx.update(|_, cx| {
+        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+    });
+    frame(cx);
+
+    // 1. Terminal upload failure (e.g. HTTP 507) bumps `AttachmentsSynced` and surfaces `Failed`
+    // instead of leaving the card stuck in `Syncing`.
+    fail_next_upload.store(true, std::sync::atomic::Ordering::Release);
+    editor.update(cx, |editor, cx| {
+        editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| {
+            !editor.attachment_backup_pending(&doc_id)
+                && editor
+                    .attachment_backup_state(&doc_id)
+                    .is_some_and(|backup| backup.status() == super::AttachmentBackupStatus::Failed)
+        })
+    });
+    let after_fail = editor
+        .read_with(cx, |editor, _| {
+            editor.attachment_backup_state(&doc_id).cloned()
+        })
+        .expect("failed backup state");
+    assert!(after_fail.enabled);
+    assert!(!after_fail.backed_up);
+    assert!(after_fail.upload_failed);
+    assert_eq!(after_fail.status(), super::AttachmentBackupStatus::Failed);
+
+    // Turning off a failed backup returns cleanly to LocalOnly and completes the failed job.
+    editor.update(cx, |editor, cx| {
+        editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| {
+            !editor.attachment_backup_pending(&doc_id)
+                && editor
+                    .attachment_backup_state(&doc_id)
+                    .is_some_and(|backup| {
+                        backup.status() == super::AttachmentBackupStatus::LocalOnly
+                    })
+        })
+    });
+
+    // 2. Toggle cloud backup ON (`0 -> 1`): persists flag, enqueues upload job, wakes the real
     // watcher via `AttachmentSyncTrigger`, and refreshes editor state to `Syncing`.
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
@@ -1887,6 +2055,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert!(after_enable.enabled);
     assert!(!after_enable.backed_up);
     assert!(after_enable.uploading);
+    assert!(!after_enable.upload_failed);
     assert_eq!(
         after_enable.status(),
         super::AttachmentBackupStatus::Syncing
@@ -1920,7 +2089,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert_eq!(flag_on, 1);
     assert_eq!(upload_jobs, 1);
 
-    // 2. Release the watcher's upload completion: the watcher itself bumps `AttachmentsSynced`,
+    // 3. Release the watcher's upload completion: the watcher itself bumps `AttachmentsSynced`,
     // refreshing the open editor from `Syncing` to `BackedUp`.
     release_upload_tx.send(()).unwrap();
     settle(cx, |cx| {
@@ -1931,73 +2100,56 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         })
     });
 
-    // 3. Downgraded non-Pro account must NOT receive an interactive removal toggle and cannot
-    // mutate cloud backup state.
+    // 4. Signed-out account and read-only mode remain blocked from disabling an existing backup.
     cx.update(|_, cx| {
-        crate::product::account::set(downgraded_account(), cx);
+        crate::product::account::set(signed_out_account(), cx);
     });
     frame(cx);
-    assert!(!editor.read_with(cx, |editor, cx| editor.can_toggle_cloud_backup(cx)));
+    assert!(!editor.read_with(cx, |editor, cx| editor.can_disable_cloud_backup(cx)));
     assert!(
         editor
             .read_with(cx, |editor, _| editor
                 .rendered_attachment_backup_focus_handles())
-            .is_empty(),
-        "downgraded non-Pro users must not get an interactive backup switch"
+            .is_empty()
     );
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
     });
     frame(cx);
     assert!(!editor.read_with(cx, |editor, _| editor.attachment_backup_pending(&doc_id)));
-    let check_id = catalog_id.clone();
-    let (flag_downgraded, delete_jobs_downgraded): (i64, i64) = block_on(
-        runtime
-            .submit(move |services| async move {
-                let flag: i64 = sqlx::query_scalar(
-                    "SELECT cloud_sync_enabled FROM session_attachments WHERE id = ?",
-                )
-                .bind(&check_id)
-                .fetch_one(services.db.pool())
-                .await
-                .unwrap();
-                let jobs: i64 = sqlx::query_scalar(
-                    "SELECT COUNT(*) FROM attachment_transfer_jobs
-                     WHERE attachment_id = ? AND direction = 'delete'",
-                )
-                .bind(&check_id)
-                .fetch_one(services.db.pool())
-                .await
-                .unwrap();
-                Ok((flag, jobs))
-            })
-            .unwrap()
-            .receive(),
-    )
-    .unwrap();
-    assert_eq!(flag_downgraded, 1);
-    assert_eq!(delete_jobs_downgraded, 0);
 
-    // 4. Pro account with device-wide cloud sync disabled must also refuse toggling.
     cx.update(|_, cx| {
-        crate::product::account::set(pro_account(), cx);
-        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
+        crate::product::account::set(downgraded_account(), cx);
+    });
+    editor.update(cx, |editor, cx| {
+        editor.set_read_only(true, cx);
     });
     frame(cx);
-    assert!(!editor.read_with(cx, |editor, cx| editor.can_toggle_cloud_backup(cx)));
+    assert!(!editor.read_with(cx, |editor, cx| editor.can_disable_cloud_backup(cx)));
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
     });
     frame(cx);
     assert!(!editor.read_with(cx, |editor, _| editor.attachment_backup_pending(&doc_id)));
 
-    // 5. Re-enable cloud sync and toggle backup OFF (`1 -> 0`) on a backed-up attachment:
-    // editor shows `Removing` while `cloud_object_key` is still set, wakes the real watcher,
-    // and transitions to `LocalOnly` once the delete job clears `cloud_object_key`.
-    cx.update(|_, cx| {
-        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+    // 5. Downgraded signed-in owner on a writable note CANNOT enable new backups, CAN disable an
+    // existing backup, wakes the watcher in DeleteOnly mode, transitions `Removing` -> `LocalOnly`,
+    // and then cannot re-enable backup.
+    editor.update(cx, |editor, cx| {
+        editor.set_read_only(false, cx);
     });
     frame(cx);
+    assert!(!editor.read_with(cx, |editor, cx| editor.can_enable_cloud_backup(cx)));
+    assert!(editor.read_with(cx, |editor, cx| editor.can_disable_cloud_backup(cx)));
+    assert_eq!(
+        editor
+            .read_with(cx, |editor, _| editor
+                .rendered_attachment_backup_focus_handles())
+            .len(),
+        1,
+        "downgraded signed-in owner must retain an interactive removal switch for an existing backup"
+    );
+
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
     });
@@ -2020,6 +2172,15 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert_eq!(
         after_disable.status(),
         super::AttachmentBackupStatus::Removing
+    );
+    // While removing (`!enabled && backed_up`), downgraded owner sees status only (no re-enable switch).
+    frame(cx);
+    assert!(
+        editor
+            .read_with(cx, |editor, _| editor
+                .rendered_attachment_backup_focus_handles())
+            .is_empty(),
+        "downgraded owner must not get a re-enable switch while backup is removing"
     );
 
     let check_id = catalog_id.clone();
@@ -2052,8 +2213,8 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert_eq!(flag_off, 0);
     assert_eq!(delete_jobs, 1);
 
-    // Once the delete job clears `cloud_object_key`, the watcher notifies the editor and status
-    // transitions from `Removing` to `LocalOnly`.
+    // Once the DeleteOnly pass clears `cloud_object_key`, the watcher notifies the editor and
+    // status transitions from `Removing` to `LocalOnly`.
     release_delete_tx.send(()).unwrap();
     settle(cx, |cx| {
         editor.read_with(cx, |editor, _| {
@@ -2063,7 +2224,17 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         })
     });
 
-    // 6. Read-only mode must refuse toggling private cloud backup.
+    // Downgraded owner must be blocked from enabling backup again once removed.
+    editor.update(cx, |editor, cx| {
+        editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
+    });
+    frame(cx);
+    assert!(!editor.read_with(cx, |editor, _| editor.attachment_backup_pending(&doc_id)));
+
+    // 6. Pro account with read-only mode also refuses enabling private cloud backup.
+    cx.update(|_, cx| {
+        crate::product::account::set(pro_account(), cx);
+    });
     editor.update(cx, |editor, cx| {
         editor.set_read_only(true, cx);
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
@@ -2224,6 +2395,177 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
                 .rendered_attachment_backup_focus_handles())
             .is_empty()
     );
+}
+
+#[gpui::test]
+fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attachments(
+    cx: &mut TestAppContext,
+) {
+    const ONE_PX_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    let mut content: Vec<Value> = (0..60)
+        .map(|index| paragraph(&format!("Long note paragraph {index}")))
+        .collect();
+    let (fixture, cx) = fixture(cx, content.clone());
+    let editor = fixture.editor.clone();
+    let vault = fixture.directory.path().join("vault");
+    let session = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+
+    cx.update(|_, cx| {
+        crate::product::account::set(
+            crate::product::account::Account {
+                user: Some(crate::product::account::User {
+                    id: "user-1".into(),
+                    email: Some("owner@example.com".into()),
+                    created_at: None,
+                }),
+                claims: Some(crate::product::account::Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            },
+            cx,
+        );
+        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+    });
+
+    editor.update(cx, |editor, cx| {
+        editor.configure_attachments(vault.clone(), cx);
+    });
+    let service = editor
+        .read_with(cx, |editor, _| editor.attachment_service())
+        .expect("configured attachment service");
+
+    let pdf1_path = fixture.directory.path().join("top.pdf");
+    std::fs::write(&pdf1_path, b"%PDF-1.7-first").unwrap();
+    let pdf1 = block_on(service.import(session.clone(), pdf1_path)).unwrap();
+
+    let img_path = fixture.directory.path().join("cell.png");
+    std::fs::write(&img_path, ONE_PX_PNG).unwrap();
+    let cell_img = block_on(service.import(session.clone(), img_path)).unwrap();
+
+    let pdf2_path = fixture.directory.path().join("bottom.pdf");
+    std::fs::write(&pdf2_path, b"%PDF-1.7-second").unwrap();
+    let pdf2 = block_on(service.import(session.clone(), pdf2_path)).unwrap();
+
+    // Place standalone PDF 1 -> table with image in cell -> standalone PDF 2 far below the fold.
+    content.push(json!({
+        "type": "fileAttachment",
+        "attrs": {"attachmentId": pdf1.id, "name": pdf1.name, "mimeType": pdf1.mime, "size": pdf1.size}
+    }));
+    content.push(json!({
+        "type": "table",
+        "content": [{
+            "type": "tableRow",
+            "content": [{
+                "type": "tableCell",
+                "content": [{
+                    "type": "image",
+                    "attrs": {"attachmentId": cell_img.id, "alt": cell_img.name}
+                }]
+            }]
+        }]
+    }));
+    content.push(json!({
+        "type": "fileAttachment",
+        "attrs": {"attachmentId": pdf2.id, "name": pdf2.name, "mimeType": pdf2.mime, "size": pdf2.size}
+    }));
+    content.push(paragraph("Trailing"));
+
+    let doc = Document::parse(
+        json!({"type": "doc", "content": content})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    editor.update(cx, |editor, cx| {
+        let (before, result) = {
+            let model = editor.model.as_mut().unwrap();
+            let before = model.revision;
+            let result = model.replace_all(doc);
+            (before, result)
+        };
+        editor.edited(before, result, cx);
+        editor
+            .model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(1));
+    });
+    frame(cx);
+
+    let node_ids = editor.read_with(cx, |editor, _| editor.document_attachment_node_ids());
+    assert_eq!(
+        node_ids.len(),
+        3,
+        "document must list pdf1, table image, pdf2"
+    );
+    assert!(
+        editor
+            .read_with(cx, |editor, _| editor
+                .rendered_attachment_backup_focus_handles())
+            .is_empty(),
+        "attachments at bottom of long note should start offscreen and unrendered"
+    );
+
+    // 1. Pressing Tab from paragraph 0 at the top must reveal, resolve, and focus offscreen PDF 1.
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+    });
+    frame(cx);
+    cx.simulate_keystrokes("tab");
+    settle(cx, |cx| {
+        editor
+            .read_with(cx, |editor, _| {
+                editor.attachment_backup_focus_handle(node_ids[0])
+            })
+            .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
+    });
+
+    // 2. Pressing Tab from PDF 1 must land on the image inside the table cell (not skip to PDF 2).
+    cx.simulate_keystrokes("tab");
+    settle(cx, |cx| {
+        editor
+            .read_with(cx, |editor, _| {
+                editor.attachment_backup_focus_handle(node_ids[1])
+            })
+            .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
+    });
+
+    // 3. Pressing Tab from the table-cell image moves to standalone PDF 2 below the table.
+    cx.simulate_keystrokes("tab");
+    settle(cx, |cx| {
+        editor
+            .read_with(cx, |editor, _| {
+                editor.attachment_backup_focus_handle(node_ids[2])
+            })
+            .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
+    });
+
+    // 4. Shift+Tab traverses back in reverse document order: PDF 2 -> table-cell image -> PDF 1.
+    cx.simulate_keystrokes("shift-tab");
+    settle(cx, |cx| {
+        editor
+            .read_with(cx, |editor, _| {
+                editor.attachment_backup_focus_handle(node_ids[1])
+            })
+            .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
+    });
+    cx.simulate_keystrokes("shift-tab");
+    settle(cx, |cx| {
+        editor
+            .read_with(cx, |editor, _| {
+                editor.attachment_backup_focus_handle(node_ids[0])
+            })
+            .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
+    });
 }
 
 #[gpui::test]

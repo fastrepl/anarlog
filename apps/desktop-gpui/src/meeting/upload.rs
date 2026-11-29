@@ -905,19 +905,20 @@ pub async fn delete_audio(
     delete_local_audio(runtime, directory, session).await
 }
 
-/// Removes local audio files on this device and marks `attachment_local_state` absent without
-/// tombstoning `session_attachments` (matching `plugins/transcription/src/audio_retention.rs`).
+/// Marks `attachment_local_state` absent (invalidating in-flight restores) and removes local
+/// audio files on this device without tombstoning `session_attachments` (matching
+/// `plugins/transcription/src/audio_retention.rs`).
 async fn delete_local_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
     session: SessionId,
 ) -> Result<()> {
+    mark_session_audio_absent(runtime, session).await?;
     tokio::task::spawn_blocking(move || {
         anlg_listener_core::actors::recorder::delete_capture_audio(&directory).map_err(failure)
     })
     .await
-    .map_err(failure)??;
-    mark_session_audio_absent(runtime, session).await
+    .map_err(failure)?
 }
 
 /// Shipping's `deleteProcessedAudioForRetention`: with "Don't save audio", the transcribed

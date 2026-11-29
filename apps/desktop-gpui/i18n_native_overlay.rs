@@ -49,6 +49,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "내일"),
             ("Local only", "로컬 전용"),
             ("Removing…", "제거 중…"),
+            ("Backup failed", "백업 실패"),
             ("Back up attachment to cloud", "첨부 파일을 클라우드에 백업"),
             (
                 "Remove attachment from cloud backup",
@@ -100,6 +101,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "明日"),
             ("Local only", "ローカルのみ"),
             ("Removing…", "削除中…"),
+            ("Backup failed", "バックアップに失敗しました"),
             (
                 "Back up attachment to cloud",
                 "添付ファイルをクラウドにバックアップ",
@@ -160,6 +162,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Mañana"),
             ("Local only", "Solo local"),
             ("Removing…", "Quitando…"),
+            ("Backup failed", "Error en la copia"),
             (
                 "Back up attachment to cloud",
                 "Hacer copia de seguridad del adjunto en la nube",
@@ -220,6 +223,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Demain"),
             ("Local only", "Local uniquement"),
             ("Removing…", "Suppression…"),
+            ("Backup failed", "Échec de la sauvegarde"),
             (
                 "Back up attachment to cloud",
                 "Sauvegarder la pièce jointe dans le cloud",
@@ -280,6 +284,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Morgen"),
             ("Local only", "Nur lokal"),
             ("Removing…", "Wird entfernt…"),
+            ("Backup failed", "Backup fehlgeschlagen"),
             ("Back up attachment to cloud", "Anhang in der Cloud sichern"),
             (
                 "Remove attachment from cloud backup",
@@ -331,6 +336,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "明天"),
             ("Local only", "仅本地"),
             ("Removing…", "正在移除…"),
+            ("Backup failed", "备份失败"),
             ("Back up attachment to cloud", "将附件备份到云端"),
             (
                 "Remove attachment from cloud backup",
@@ -388,6 +394,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Amanhã"),
             ("Local only", "Somente local"),
             ("Removing…", "Removendo…"),
+            ("Backup failed", "Falha no backup"),
             (
                 "Back up attachment to cloud",
                 "Fazer backup do anexo na nuvem",
@@ -448,6 +455,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Domani"),
             ("Local only", "Solo locale"),
             ("Removing…", "Rimozione…"),
+            ("Backup failed", "Backup non riuscito"),
             (
                 "Back up attachment to cloud",
                 "Esegui il backup dell'allegato nel cloud",
@@ -505,6 +513,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Завтра"),
             ("Local only", "Только локально"),
             ("Removing…", "Удаление…"),
+            ("Backup failed", "Ошибка копирования"),
             ("Back up attachment to cloud", "Сохранить вложение в облаке"),
             (
                 "Remove attachment from cloud backup",
@@ -556,6 +565,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "غدًا"),
             ("Local only", "محلي فقط"),
             ("Removing…", "جارٍ الإزالة…"),
+            ("Backup failed", "فشل النسخ الاحتياطي"),
             (
                 "Back up attachment to cloud",
                 "نسخ المرفق احتياطيًا إلى السحابة",
@@ -613,6 +623,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Morgen"),
             ("Local only", "Alleen lokaal"),
             ("Removing…", "Verwijderen…"),
+            ("Backup failed", "Back-up mislukt"),
             (
                 "Back up attachment to cloud",
                 "Maak cloudback-up van bijlage",
@@ -670,6 +681,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Jutro"),
             ("Local only", "Tylko lokalnie"),
             ("Removing…", "Usuwanie…"),
+            ("Backup failed", "Błąd kopii zapasowej"),
             (
                 "Back up attachment to cloud",
                 "Utwórz kopię załącznika w chmurze",
@@ -730,6 +742,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Yarın"),
             ("Local only", "Yalnızca yerel"),
             ("Removing…", "Kaldırılıyor…"),
+            ("Backup failed", "Yedekleme başarısız"),
             ("Back up attachment to cloud", "Eki buluta yedekle"),
             (
                 "Remove attachment from cloud backup",
@@ -787,6 +800,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Ngày mai"),
             ("Local only", "Chỉ lưu cục bộ"),
             ("Removing…", "Đang xóa…"),
+            ("Backup failed", "Sao lưu thất bại"),
             (
                 "Back up attachment to cloud",
                 "Sao lưu tệp đính kèm lên đám mây",
@@ -844,6 +858,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Imorgon"),
             ("Local only", "Endast lokalt"),
             ("Removing…", "Tar bort…"),
+            ("Backup failed", "Säkerhetskopiering misslyckades"),
             (
                 "Back up attachment to cloud",
                 "Säkerhetskopiera bilaga till molnet",
@@ -898,6 +913,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Завтра"),
             ("Local only", "Лише локально"),
             ("Removing…", "Видалення…"),
+            ("Backup failed", "Помилка резервного копіювання"),
             ("Back up attachment to cloud", "Зберегти вкладення у хмарі"),
             (
                 "Remove attachment from cloud backup",
@@ -952,6 +968,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "Besok"),
             ("Local only", "Hanya lokal"),
             ("Removing…", "Menghapus…"),
+            ("Backup failed", "Pencadangan gagal"),
             ("Back up attachment to cloud", "Cadangkan lampiran ke cloud"),
             (
                 "Remove attachment from cloud backup",
@@ -1003,6 +1020,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "พรุ่งนี้"),
             ("Local only", "ในเครื่องเท่านั้น"),
             ("Removing…", "กำลังลบ…"),
+            ("Backup failed", "การสำรองข้อมูลล้มเหลว"),
             ("Back up attachment to cloud", "สำรองไฟล์แนบไปยังคลาวด์"),
             (
                 "Remove attachment from cloud backup",
@@ -1054,6 +1072,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Tomorrow", "कल"),
             ("Local only", "केवल लोकल"),
             ("Removing…", "हटाया जा रहा है…"),
+            ("Backup failed", "बैकअप विफल"),
             ("Back up attachment to cloud", "अटैचमेंट का क्लाउड बैकअप लें"),
             (
                 "Remove attachment from cloud backup",

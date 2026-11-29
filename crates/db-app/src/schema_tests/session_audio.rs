@@ -108,3 +108,76 @@ async fn logically_deleted_session_audio_is_listed_until_marked_absent() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn mark_session_audio_absent_skips_unrecorded_notes_records_version_and_invalidates_transferring_downloads()
+ {
+    let db = test_db().await;
+    let pool = db.pool();
+    let sha = "a".repeat(64);
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id) VALUES ('text-only', 'ws1'), ('recorded', 'ws1')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES (
+           'session-audio:recorded', 'ws1', 'recorded', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+           128, ?, 'private_cloud', 'ws1/audio.anb1', 1, 'session_audio', 'primary'
+         )",
+    )
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+         ) VALUES (
+           'job-dl', 'session-audio:recorded', 'recorded', 'ws1', 'download',
+           ?, 128, 'ws1/audio.anb1', 'cache-1', 'transferring', 2
+         )",
+    )
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Notes with no cataloged recording must not receive an `absent` marker.
+    mark_session_audio_absent(pool, "text-only").await.unwrap();
+    let text_only_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_local_state WHERE session_id = 'text-only'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(text_only_rows, 0);
+
+    // Recorded note records the evicted sha256 and invalidates the in-flight transferring download.
+    mark_session_audio_absent(pool, "recorded").await.unwrap();
+    let (availability, absent_sha): (String, String) = sqlx::query_as(
+        "SELECT availability, absent_sha256 FROM attachment_local_state
+         WHERE attachment_id = 'session-audio:recorded'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(availability, "absent");
+    assert_eq!(absent_sha, sha);
+
+    let (phase, attempt_count, cache_id): (String, i64, String) = sqlx::query_as(
+        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-dl'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(phase, "completed");
+    assert_eq!(attempt_count, 3);
+    assert_eq!(cache_id, "");
+}

@@ -151,6 +151,38 @@ describe("attachment transfer reconciliation", () => {
     expect(statement.params[7]).toBe("owner/current.anb1");
   });
 
+  it("scopes session_audio retention exclusion to matching absent_sha256 so newer cloud recordings hydrate", async () => {
+    mocks.execute
+      .mockResolvedValueOnce([
+        {
+          id: "session-audio:session-1",
+          session_id: "session-1",
+          workspace_id: "workspace-1",
+          sha256: "b".repeat(64),
+          size_bytes: 512,
+          cloud_object_key: "owner/new-mobile-recording.anb1",
+          cloud_sync_enabled: 1,
+          deleted_at: null,
+          local_availability: "absent",
+        },
+      ])
+      .mockResolvedValueOnce([]);
+    mocks.executeTransaction.mockResolvedValueOnce([1]);
+
+    await expect(reconcileAttachmentTransferJobs()).resolves.toBe(1);
+
+    const reconcileQuery = mocks.execute.mock.calls[0]![0] as string;
+    const versionedExclusionMatches = reconcileQuery.match(
+      /COALESCE\(local\.absent_sha256,\s*''\)\s*=\s*attachment\.sha256/g,
+    );
+    expect(versionedExclusionMatches).toHaveLength(2);
+
+    const [statement] = mocks.executeTransaction.mock.calls[0]![0];
+    expect(statement.params[4]).toBe("download");
+    expect(statement.params[5]).toBe("b".repeat(64));
+    expect(statement.params[7]).toBe("owner/new-mobile-recording.anb1");
+  });
+
   it("invalidates active process-local attempts immediately after startup", async () => {
     mocks.executeTransaction.mockResolvedValueOnce([3]);
 

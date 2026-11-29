@@ -242,6 +242,7 @@ pub async fn upsert_attachment_local_state_by_path(
           session_id,
           relative_path,
           availability,
+          absent_sha256,
           updated_at
         )
         SELECT
@@ -249,6 +250,7 @@ pub async fn upsert_attachment_local_state_by_path(
           attachment.session_id,
           attachment.relative_path,
           'present',
+          '',
           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         FROM session_attachments AS attachment
         WHERE attachment.session_id = ?
@@ -260,6 +262,7 @@ pub async fn upsert_attachment_local_state_by_path(
           session_id = excluded.session_id,
           relative_path = excluded.relative_path,
           availability = excluded.availability,
+          absent_sha256 = '',
           updated_at = excluded.updated_at",
     )
     .bind(session_id)
@@ -280,6 +283,7 @@ pub async fn upsert_attachment_local_state_by_id(
           session_id,
           relative_path,
           availability,
+          absent_sha256,
           updated_at
         )
         SELECT
@@ -287,6 +291,7 @@ pub async fn upsert_attachment_local_state_by_id(
           attachment.session_id,
           attachment.relative_path,
           'present',
+          '',
           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         FROM session_attachments AS attachment
         WHERE attachment.id = ?
@@ -296,6 +301,7 @@ pub async fn upsert_attachment_local_state_by_id(
           session_id = excluded.session_id,
           relative_path = excluded.relative_path,
           availability = excluded.availability,
+          absent_sha256 = '',
           updated_at = excluded.updated_at",
     )
     .bind(attachment_id)

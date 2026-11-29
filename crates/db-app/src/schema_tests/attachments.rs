@@ -722,3 +722,51 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
             .unwrap()
     );
 }
+
+#[tokio::test]
+async fn attachment_local_state_absent_version_migration_is_plain_and_downgrade_safe() {
+    let id = "20261129120000_attachment_local_state_absent_version";
+    let migration = APP_MIGRATION_STEPS
+        .iter()
+        .find(|step| step.id == id)
+        .unwrap();
+    assert_eq!(migration.scope, anlg_db_migrate::MigrationScope::Plain);
+
+    let db = Db::connect_memory_plain().await.unwrap();
+    anlg_db_migrate::migrate(
+        &db,
+        anlg_db_migrate::DbSchema {
+            steps: migration_steps_before(id),
+            validate_cloudsync_table: cloudsync_alter_guard_required,
+        },
+    )
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+         VALUES ('session-audio:s1', 's1', 'audio.mp3', 'absent')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    prepare_schema(&db).await.unwrap();
+
+    let existing_sha: String = sqlx::query_scalar(
+        "SELECT absent_sha256 FROM attachment_local_state WHERE attachment_id = 'session-audio:s1'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(existing_sha, "");
+
+    // Older builds inserting without specifying `absent_sha256` continue to succeed via DEFAULT ''.
+    sqlx::query(
+        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+         VALUES ('session-audio:s2', 's2', 'audio.mp3', 'present')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+}

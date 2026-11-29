@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -9,7 +9,7 @@ use serde_json::json;
 
 use super::config;
 use super::model::{Retention, failure};
-use super::store::{integer, statement, string};
+use super::store::{integer, string};
 
 #[derive(Clone, Default)]
 pub struct Activities(Arc<Mutex<ActivityState>>);
@@ -138,7 +138,7 @@ fn validate_directory_chain(base: &Path, directory: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn session_directory(vault: &Path, session: &SessionId) -> Result<PathBuf> {
+fn validate_session_id_name(session: &SessionId) -> Result<()> {
     let mut components = Path::new(session.0.as_ref()).components();
     if !matches!(components.next(), Some(Component::Normal(_)))
         || components.next().is_some()
@@ -146,6 +146,81 @@ pub fn session_directory(vault: &Path, session: &SessionId) -> Result<PathBuf> {
     {
         return Err(failure("Session ID is not a safe audio directory name."));
     }
+    Ok(())
+}
+
+struct SessionDirectoryIndex {
+    sessions_root: PathBuf,
+    entries: HashMap<String, std::result::Result<PathBuf, String>>,
+}
+
+impl SessionDirectoryIndex {
+    fn build(vault: &Path) -> Result<Self> {
+        let sessions_root = vault.join("sessions");
+        reject_symlink(&sessions_root)?;
+        let mut entries = HashMap::new();
+        Self::walk(&sessions_root, &mut entries)?;
+        Ok(Self {
+            sessions_root,
+            entries,
+        })
+    }
+
+    fn walk(
+        dir: &Path,
+        entries: &mut HashMap<String, std::result::Result<PathBuf, String>>,
+    ) -> Result<()> {
+        let read = match std::fs::read_dir(dir) {
+            Ok(read) => read,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(failure(error)),
+        };
+        let mut children = Vec::new();
+        for entry in read {
+            let entry = entry.map_err(failure)?;
+            let path = entry.path();
+            let file_type = entry.file_type().map_err(failure)?;
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            children.push((name.to_owned(), path, file_type));
+        }
+        children.sort_by(|a, b| a.1.cmp(&b.1));
+        let mut subdirs = Vec::new();
+        for (name, path, file_type) in children {
+            if file_type.is_symlink() {
+                entries.entry(name).or_insert_with(|| {
+                    Err("Audio storage directory is a symlink; cleanup refused.".to_owned())
+                });
+            } else if file_type.is_dir() {
+                let is_uuid = anlg_fs_sync_core::is_uuid(&name);
+                entries.entry(name).or_insert_with(|| Ok(path.clone()));
+                if !is_uuid {
+                    subdirs.push(path);
+                }
+            }
+        }
+        for subdir in subdirs {
+            Self::walk(&subdir, entries)?;
+        }
+        Ok(())
+    }
+
+    fn resolve_existing(&self, session: &SessionId) -> Result<Option<PathBuf>> {
+        validate_session_id_name(session)?;
+        match self.entries.get(session.0.as_ref()) {
+            Some(Ok(path)) => {
+                validate_directory_chain(&self.sessions_root, path)?;
+                Ok(Some(path.clone()))
+            }
+            Some(Err(message)) => Err(failure(message)),
+            None => Ok(None),
+        }
+    }
+}
+
+pub fn session_directory(vault: &Path, session: &SessionId) -> Result<PathBuf> {
+    validate_session_id_name(session)?;
     let sessions = vault.join("sessions");
     reject_symlink(&sessions)?;
     if let Some(found) = find_session_dir_safe(&sessions, session.0.as_ref())? {
@@ -244,11 +319,18 @@ pub async fn cleanup(
     };
     let mut cursor = String::new();
     let mut deleted = Vec::new();
+    let mut dir_index: Option<Arc<SessionDirectoryIndex>> = None;
     loop {
         let after = cursor.clone();
         let page = runtime.submit(move |services| async move {
             services.executor.execute(
-                "SELECT id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND COALESCE(l.availability, 'present') != 'absent') AS tombstone, EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NULL AND json_valid(a.metadata_json) AND json_extract(a.metadata_json, '$.transcript_status') = 'processing') AS expirable, EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = sessions.id AND t.deleted_at IS NULL AND json_valid(t.words_json) AND json_array_length(t.words_json) > 0) AS has_words FROM sessions WHERE id > ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) ORDER BY id LIMIT 100".into(),
+                "SELECT id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
+                 EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND COALESCE(l.availability, 'present') != 'absent') AS tombstone, \
+                 EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, \
+                 EXISTS (SELECT 1 FROM attachment_transfer_jobs j JOIN session_attachments a ON a.id = j.attachment_id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND j.session_id = sessions.id AND j.direction = 'download' AND j.phase <> 'completed') AS active_download, \
+                 deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NULL AND json_valid(a.metadata_json) AND json_extract(a.metadata_json, '$.transcript_status') = 'processing') AS expirable, \
+                 EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = sessions.id AND t.deleted_at IS NULL AND json_valid(t.words_json) AND json_array_length(t.words_json) > 0) AS has_words \
+                 FROM sessions WHERE id > ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) ORDER BY id LIMIT 100".into(),
                 vec![json!(after)]).await.map_err(failure)
         })?.receive().await?;
         if page.is_empty() {
@@ -259,6 +341,7 @@ pub async fn cleanup(
             // Like shipping, "Don't save" waits for a transcript and trashed notes keep theirs.
             let tombstone = integer(&row, "tombstone")? != 0;
             let local_present = integer(&row, "local_present")? != 0;
+            let active_download = integer(&row, "active_download")? != 0;
             let expired = integer(&row, "expirable")? != 0
                 && integer(&row, "created_ms").unwrap_or(i64::MAX) <= cutoff
                 && (retention != Retention::Never || integer(&row, "has_words")? != 0);
@@ -271,55 +354,73 @@ pub async fn cleanup(
                 Err(ServiceError::Busy) => continue,
                 Err(error) => return Err(error),
             };
-            let directory = session_directory(&vault, &session)?;
-            let removed_audio = tokio::task::spawn_blocking(move || {
-                if std::fs::symlink_metadata(&directory)
-                    .is_ok_and(|metadata| metadata.file_type().is_symlink())
-                {
-                    return Err(failure("Refusing audio cleanup through a symlink."));
+            let index = match &dir_index {
+                Some(index) => index.clone(),
+                None => {
+                    let vault_for_index = vault.clone();
+                    let built = Arc::new(
+                        tokio::task::spawn_blocking(move || {
+                            SessionDirectoryIndex::build(&vault_for_index)
+                        })
+                        .await
+                        .map_err(failure)??,
+                    );
+                    dir_index = Some(built.clone());
+                    built
                 }
-                let had_audio = directory_has_capture_audio(&directory).map_err(failure)?;
-                if had_audio {
-                    delete_capture_audio(&directory).map_err(failure)?;
-                }
-                Ok(had_audio)
-            })
-            .await
-            .map_err(failure)??;
-            if !removed_audio && !tombstone && !local_present {
+            };
+            let existing_directory = index.resolve_existing(&session)?;
+            let had_audio = if let Some(directory) = existing_directory.clone() {
+                tokio::task::spawn_blocking(move || {
+                    if std::fs::symlink_metadata(&directory)
+                        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+                    {
+                        return Err(failure("Refusing audio cleanup through a symlink."));
+                    }
+                    directory_has_capture_audio(&directory).map_err(failure)
+                })
+                .await
+                .map_err(failure)??
+            } else {
+                false
+            };
+            if !had_audio && !tombstone && !local_present && !active_download {
                 continue;
             }
+            // Invalidate in-flight restores and record the evicted version BEFORE unlinking on
+            // disk so a concurrent restore commit cannot publish the recording back after unlink.
             let id = session.clone();
-            runtime.submit(move |services| async move {
-                services.executor.execute_transaction(vec![
-                    statement(
-                        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability) \
-                         SELECT id, session_id, relative_path, 'absent' FROM session_attachments \
-                         WHERE session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' \
-                         ON CONFLICT(attachment_id) DO UPDATE SET availability = 'absent', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') \
-                         WHERE availability != 'absent'",
-                        vec![json!(id)],
-                        None,
-                    ),
-                    statement(
-                        "UPDATE attachment_transfer_jobs \
-                         SET phase = 'completed', \
-                             completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), \
-                             last_error = '', \
-                             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-                         WHERE session_id = ? \
-                           AND direction = 'download' \
-                           AND phase IN ('queued', 'retry_wait', 'failed') \
-                           AND attachment_id IN ( \
-                             SELECT id FROM session_attachments \
-                             WHERE session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' \
-                           )",
-                        vec![json!(id), json!(id)],
-                        None,
-                    ),
-                ]).await.map_err(failure)?;
-                Ok(())
-            })?.receive().await?;
+            runtime
+                .submit(move |services| async move {
+                    anlg_db_app::mark_session_audio_absent(services.db.pool(), id.0.as_ref())
+                        .await
+                        .map_err(failure)
+                })?
+                .receive()
+                .await?;
+            // Resolve fallback path too when an in-flight download may have created the directory
+            // right before `mark_session_audio_absent` acquired the SQLite write lock.
+            let cleanup_dir = match existing_directory {
+                Some(directory) => Some(directory),
+                None if active_download || local_present || tombstone => {
+                    let candidate = index.sessions_root.join(session.0.as_ref());
+                    reject_symlink(&candidate)?;
+                    candidate.exists().then_some(candidate)
+                }
+                None => None,
+            };
+            if let Some(directory) = cleanup_dir {
+                tokio::task::spawn_blocking(move || {
+                    if std::fs::symlink_metadata(&directory)
+                        .is_ok_and(|metadata| metadata.file_type().is_symlink())
+                    {
+                        return Err(failure("Refusing audio cleanup through a symlink."));
+                    }
+                    delete_capture_audio(&directory).map_err(failure)
+                })
+                .await
+                .map_err(failure)??;
+            }
             deleted.push(session);
         }
     }

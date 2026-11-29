@@ -167,31 +167,61 @@ pub async fn mark_session_audio_absent(
 ) -> Result<(), sqlx::Error> {
     let attachment_id = session_audio_attachment_id(session_id);
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Only record a versioned absence marker when the note actually has a cataloged
+    // primary recording, so text-only notes never suppress future recordings from another device.
     sqlx::query(
         "INSERT INTO attachment_local_state (
-           attachment_id, session_id, relative_path, availability, updated_at
-         ) VALUES (?, ?, '', 'absent', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+           attachment_id, session_id, relative_path, availability, absent_sha256, updated_at
+         )
+         SELECT
+           attachment.id,
+           attachment.session_id,
+           attachment.relative_path,
+           'absent',
+           attachment.sha256,
+           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         FROM session_attachments AS attachment
+         WHERE attachment.session_id = ?
+           AND attachment.source_type = 'session_audio'
+           AND attachment.source_id = 'primary'
          ON CONFLICT(attachment_id) DO UPDATE SET
            session_id = excluded.session_id,
+           relative_path = excluded.relative_path,
            availability = excluded.availability,
+           absent_sha256 = excluded.absent_sha256,
            updated_at = excluded.updated_at
-         WHERE attachment_local_state.availability != excluded.availability",
+         WHERE attachment_local_state.availability != excluded.availability
+            OR attachment_local_state.absent_sha256 != excluded.absent_sha256
+            OR attachment_local_state.relative_path != excluded.relative_path",
     )
-    .bind(&attachment_id)
     .bind(session_id)
     .execute(&mut *tx)
     .await?;
+    // Invalidate queued, retrying, failed, and active (preparing/ready/transferring/finalizing)
+    // downloads and bump `attempt_count` so an in-flight restore commit cannot publish a file
+    // after retention cleanup, while releasing the live-version slot for future explicit restores.
     sqlx::query(
         "UPDATE attachment_transfer_jobs
          SET phase = 'completed',
+             attempt_count = attempt_count + 1,
+             cache_id = '',
              completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
              last_error = '',
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE attachment_id = ?
-           AND session_id = ?
+         WHERE session_id = ?
            AND direction = 'download'
-           AND phase IN ('queued', 'retry_wait', 'failed')",
+           AND phase <> 'completed'
+           AND (
+             attachment_id = ?
+             OR attachment_id IN (
+               SELECT id FROM session_attachments
+               WHERE session_id = ?
+                 AND source_type = 'session_audio'
+                 AND source_id = 'primary'
+             )
+           )",
     )
+    .bind(session_id)
     .bind(&attachment_id)
     .bind(session_id)
     .execute(&mut *tx)
