@@ -440,27 +440,16 @@ pub(crate) async fn resolve_session_audio_eviction_sha(
     directory: PathBuf,
     session: SessionId,
 ) -> Result<Option<String>> {
-    let disk_sha = tokio::task::spawn_blocking(move || {
+    let primary_files = tokio::task::spawn_blocking(move || {
         if std::fs::symlink_metadata(&directory)
             .is_ok_and(|metadata| metadata.file_type().is_symlink())
         {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        if let Some(audio_path) = anlg_fs_sync_core::audio::path(&directory)
-            && std::fs::symlink_metadata(&audio_path)
-                .is_ok_and(|metadata| metadata.file_type().is_file())
-        {
-            return anlg_fs_sync_core::audio::metadata(&directory)
-                .map_err(failure)
-                .map(|meta| meta.map(|meta| meta.sha256));
-        }
-        Ok(None)
+        anlg_fs_sync_core::audio::primary_files_metadata(&directory).map_err(failure)
     })
     .await
     .map_err(failure)??;
-    if disk_sha.is_some() {
-        return Ok(disk_sha);
-    }
     let state = runtime
         .submit(move |services| async move {
             anlg_db_app::get_session_audio_eviction_state(services.db.pool(), &session.0)
@@ -469,6 +458,17 @@ pub(crate) async fn resolve_session_audio_eviction_sha(
         })?
         .receive()
         .await?;
+    if !primary_files.is_empty() {
+        if let Some(ref state) = state
+            && !state.catalog_sha256.is_empty()
+            && primary_files
+                .iter()
+                .any(|meta| meta.sha256 == state.catalog_sha256)
+        {
+            return Ok(Some(state.catalog_sha256.clone()));
+        }
+        return Ok(Some(primary_files[0].sha256.clone()));
+    }
     Ok(state.and_then(|state| {
         if state.pending_unlink {
             Some(state.absent_sha256)
@@ -993,8 +993,10 @@ async fn delete_local_audio(
     if let Some(ref sha) = target_sha {
         begin_session_audio_unlink(runtime, session.clone(), sha.clone()).await?;
     }
+    let unlink_sha = target_sha.clone();
     tokio::task::spawn_blocking(move || {
-        anlg_listener_core::actors::recorder::delete_capture_audio(&directory).map_err(failure)
+        super::retention::unlink_session_audio_version(&directory, unlink_sha.as_deref())
+            .map(|_| ())
     })
     .await
     .map_err(failure)??;
@@ -1514,6 +1516,7 @@ impl Uploads {
         let id = session.clone();
         let reply = runtime.service(move |_| async move {
             let _lease = host.activities.acquire(id.clone())?;
+            let _audio_guard = host.activities.lock_session_audio(id.0.as_ref()).await;
             delete_audio(&host.runtime, host.directory, id).await
         });
         cx.spawn(async move |this, cx| {
@@ -1715,6 +1718,7 @@ async fn transcribe_and_retain(
     )
     .await?;
     // Shipping logs a failed retention deletion; the transcript is already saved.
+    let _audio_guard = host.activities.lock_session_audio(session.0.as_ref()).await;
     if apply_retention(&host.runtime, host.directory.clone(), session)
         .await
         .unwrap_or(false)

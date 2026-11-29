@@ -3206,6 +3206,16 @@ async fn finish(
     // "Don't save" counts as saved only once its audio is gone.
     // Invalidate in-flight restores before unlinking local audio.
     if !retained && let Some(repair) = recovery {
+        let audio_locks = shared
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .activity
+            .as_ref()
+            .map(super::retention::Activity::session_audio_locks);
+        let _audio_guard = match audio_locks {
+            Some(locks) => Some(locks.lock(session.0.as_ref()).await),
+            None => None,
+        };
         let eviction_sha = super::upload::resolve_session_audio_eviction_sha(
             runtime,
             repair.directory.clone(),
@@ -3220,7 +3230,7 @@ async fn finish(
             )
             .await?;
         }
-        if !delete_transcribed(repair.directory).await? {
+        if !delete_transcribed(repair.directory, eviction_sha.clone()).await? {
             let error =
                 "Don’t save audio is still waiting for transcription; it is kept for recovery.";
             emit_capture_finish_events(

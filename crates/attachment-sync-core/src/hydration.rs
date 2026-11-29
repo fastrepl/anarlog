@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::path::{Path, PathBuf};
 
 use anlg_e2ee::{
@@ -1542,6 +1543,48 @@ where
     F: Fn(&LocalAttachment) -> Result<PathBuf>,
     K: Fn(&str) -> Result<WorkspaceKey>,
 {
+    download_and_restore_with_commit_lock(
+        pool,
+        paths,
+        supabase_url,
+        resolve_destination,
+        workspace_key,
+        |_| async {},
+        operation,
+        job_id,
+        attempt_count,
+        object_id,
+        signed_url,
+        ciphertext_sha256,
+        ciphertext_size_bytes,
+        format_version,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn download_and_restore_with_commit_lock<F, K, L, LFut, Guard>(
+    pool: &SqlitePool,
+    paths: &TransferPaths,
+    supabase_url: Option<&str>,
+    resolve_destination: F,
+    workspace_key: K,
+    acquire_commit_lock: L,
+    operation: &DownloadOperation,
+    job_id: &str,
+    attempt_count: i64,
+    object_id: &str,
+    signed_url: &str,
+    ciphertext_sha256: &str,
+    ciphertext_size_bytes: u64,
+    format_version: i16,
+) -> Result<RestoredAttachment>
+where
+    F: Fn(&LocalAttachment) -> Result<PathBuf>,
+    K: Fn(&str) -> Result<WorkspaceKey>,
+    L: Fn(&LocalAttachment) -> LFut,
+    LFut: Future<Output = Guard>,
+{
     operation.ensure_active()?;
     if format_version != FORMAT_VERSION
         || !valid_sha256(ciphertext_sha256)
@@ -1632,7 +1675,8 @@ where
         )
         .await?;
 
-        let destination = resolve_destination(&record.local_attachment())?;
+        let local_attachment = record.local_attachment();
+        let initial_destination = resolve_destination(&local_attachment)?;
         let context = AttachmentBlobContext::new(
             remote_workspace_id.clone(),
             record.attachment_id.clone(),
@@ -1647,7 +1691,7 @@ where
             )?,
         };
         let cache_path_for_open = cache_path.clone();
-        let destination_parent = destination
+        let destination_parent = initial_destination
             .parent()
             .ok_or(Error::LocalAttachmentUnavailable)?
             .to_path_buf();
@@ -1662,6 +1706,16 @@ where
         })
         .await
         .map_err(|_| Error::CacheUnavailable)??;
+
+        let _commit_guard = tokio::select! {
+            biased;
+            () = operation.cancellation().cancelled() => return Err(Error::Cancelled),
+            guard = acquire_commit_lock(&local_attachment) => guard,
+        };
+        operation.ensure_active()?;
+        // Revalidate the destination under the commit lock so a concurrent retention/restore
+        // cannot have moved or populated it with conflicting bytes during download/decryption.
+        let destination = resolve_destination(&local_attachment)?;
 
         let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
         let canonical: bool = sqlx::query_scalar(

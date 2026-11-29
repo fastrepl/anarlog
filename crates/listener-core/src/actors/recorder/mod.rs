@@ -3,7 +3,8 @@ mod disk;
 pub(crate) use chunks::recover_interrupted_captures_except;
 pub use chunks::{
     RecoveryAudioChunk, acknowledge_recovery_chunk, delete_capture_audio,
-    delete_transcribed_capture_audio, list_recovery_chunks, recover_interrupted_captures,
+    delete_transcribed_capture_audio, delete_transcribed_capture_audio_with, list_recovery_chunks,
+    recover_interrupted_captures,
 };
 
 use std::collections::HashSet;

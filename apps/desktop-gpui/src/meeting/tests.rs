@@ -2373,7 +2373,7 @@ async fn failed_unlink_stays_retryable_under_forever_while_blocking_restore_and_
         Activities::default(),
         Retention::Forever,
         i64::MAX,
-        |_| Err(super::model::failure("simulated unlink failure")),
+        |_, _| async { Err(super::model::failure("simulated unlink failure")) },
     )
     .await
     .unwrap_err();
@@ -2471,6 +2471,245 @@ async fn failed_unlink_stays_retryable_under_forever_while_blocking_restore_and_
         )
         .await;
     assert_eq!(dl_b[0]["phase"], "queued");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn retention_preserves_different_format_replacement_restored_before_unlink() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    let old_mp3 = directory.join("audio.mp3");
+    let new_wav = directory.join("audio.wav");
+    std::fs::write(&old_mp3, b"ID3-old-mp3-recording").unwrap();
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        directory.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+    super::upload::mark_session_audio_transcription_complete(
+        &fixture.runtime,
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+
+    let audio_rows = fixture
+        .sql(
+            "SELECT id, workspace_id, sha256 FROM session_attachments
+             WHERE session_id = ? AND source_type = 'session_audio'",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    let att_id = audio_rows[0]["id"].as_str().unwrap().to_owned();
+    let ws_id = audio_rows[0]["workspace_id"].as_str().unwrap().to_owned();
+    let sha_a = audio_rows[0]["sha256"].as_str().unwrap().to_owned();
+
+    // Sync a different-format replacement (`audio.wav`, version B) under the same attachment id
+    // with an active transferring download while `audio.mp3` (version A) is still on disk.
+    let wav_bytes = b"RIFF-replacement-wav-recording";
+    let sha_b = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(wav_bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    fixture
+        .sql(
+            "UPDATE session_attachments
+             SET filename = 'audio.wav', relative_path = 'audio.wav', content_type = 'audio/wav',
+                 size_bytes = ?, sha256 = ?, storage_kind = 'private_cloud',
+                 cloud_object_key = 'ws/b.anb1', deleted_at = NULL
+             WHERE id = ?",
+            vec![json!(wav_bytes.len() as i64), json!(&sha_b), json!(&att_id)],
+        )
+        .await;
+    fixture
+        .sql(
+            "INSERT INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+             ) VALUES ('dl-version-b', ?, ?, ?, 'download', ?, ?, 'ws/b.anb1', 'cache-b', 'transferring', 1)",
+            vec![
+                json!(&att_id),
+                json!(fixture.session),
+                json!(&ws_id),
+                json!(&sha_b),
+                json!(wav_bytes.len() as i64),
+            ],
+        )
+        .await;
+
+    // 1. Simulate a different-format replacement committing between retention fencing `sha_a`
+    // and unlinking: targeted unlink must delete only `audio.mp3` and preserve `audio.wav` and
+    // its `'present'` catalog local state.
+    let runtime_for_hook = fixture.runtime.clone();
+    let att_for_hook = att_id.clone();
+    let sha_a_expected = sha_a.clone();
+    let session_for_hook = fixture.session.clone();
+    let cleaned = super::retention::cleanup_with_unlinker(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(1),
+        i64::MAX,
+        move |dir, expected_sha256| {
+            let runtime = runtime_for_hook.clone();
+            let att_id = att_for_hook.clone();
+            let sha_a_expected = sha_a_expected.clone();
+            let session = session_for_hook.clone();
+            async move {
+                assert_eq!(expected_sha256.as_deref(), Some(sha_a_expected.as_str()));
+
+                // Confirm version A is fenced while version B's transfer remains active.
+                let fenced_rows = runtime
+                    .submit({
+                        let att_id = att_id.clone();
+                        move |services| async move {
+                            let local: (String, String, i64) = sqlx::query_as(
+                                "SELECT availability, absent_sha256, pending_unlink
+                                 FROM attachment_local_state WHERE attachment_id = ?",
+                            )
+                            .bind(&att_id)
+                            .fetch_one(services.db.pool())
+                            .await
+                            .map_err(super::model::failure)?;
+                            let dl_phase: String = sqlx::query_scalar(
+                                "SELECT phase FROM attachment_transfer_jobs WHERE id = 'dl-version-b'",
+                            )
+                            .fetch_one(services.db.pool())
+                            .await
+                            .map_err(super::model::failure)?;
+                            Ok((local, dl_phase))
+                        }
+                    })?
+                    .receive()
+                    .await?;
+                assert_eq!(fenced_rows.0, ("absent".to_owned(), sha_a_expected, 1));
+                assert_eq!(fenced_rows.1, "transferring");
+
+                // Commit replacement `audio.wav` to disk and mark it `'present'` in DB.
+                std::fs::write(dir.join("audio.wav"), wav_bytes).map_err(super::model::failure)?;
+                runtime
+                    .submit(move |services| async move {
+                        sqlx::query(
+                            "INSERT INTO attachment_local_state (
+                               attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink, updated_at
+                             ) VALUES (?, ?, 'audio.wav', 'present', '', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                             ON CONFLICT(attachment_id) DO UPDATE SET
+                               relative_path = excluded.relative_path,
+                               availability = excluded.availability,
+                               absent_sha256 = '',
+                               pending_unlink = 0,
+                               updated_at = excluded.updated_at",
+                        )
+                        .bind(&att_id)
+                        .bind(session.0.as_ref())
+                        .execute(services.db.pool())
+                        .await
+                        .map_err(super::model::failure)?;
+                        sqlx::query(
+                            "UPDATE attachment_transfer_jobs
+                             SET phase = 'completed', cache_id = '', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                             WHERE id = 'dl-version-b'",
+                        )
+                        .execute(services.db.pool())
+                        .await
+                        .map_err(super::model::failure)?;
+                        Ok(())
+                    })?
+                    .receive()
+                    .await?;
+
+                // Run the real version-targeted unlinker.
+                tokio::task::spawn_blocking(move || {
+                    super::retention::unlink_session_audio_version(&dir, expected_sha256.as_deref())
+                        .map(|_| ())
+                })
+                .await
+                .map_err(super::model::failure)?
+            }
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleaned, vec![fixture.session.clone()]);
+    assert!(!old_mp3.exists(), "evicted audio.mp3 must be removed");
+    assert_eq!(
+        std::fs::read(&new_wav).unwrap(),
+        wav_bytes,
+        "newly restored audio.wav must remain intact on disk"
+    );
+    let local_rows = fixture
+        .sql(
+            "SELECT relative_path, availability, absent_sha256, pending_unlink
+             FROM attachment_local_state WHERE attachment_id = ?",
+            vec![json!(&att_id)],
+        )
+        .await;
+    assert_eq!(local_rows.len(), 1);
+    assert_eq!(local_rows[0]["relative_path"], "audio.wav");
+    assert_eq!(local_rows[0]["availability"], "present");
+    assert_eq!(local_rows[0]["absent_sha256"], "");
+    assert_eq!(local_rows[0]["pending_unlink"], 0);
+
+    // 2. Verify the per-session audio lock serializes retention against a concurrent restore
+    // commit and re-reads DB state under the lock so a completed restore clears pending_unlink.
+    let activities = Activities::default();
+    fixture
+        .sql(
+            "UPDATE attachment_local_state
+             SET availability = 'absent', absent_sha256 = ?, pending_unlink = 1
+             WHERE attachment_id = ?",
+            vec![json!(&sha_a), json!(&att_id)],
+        )
+        .await;
+    let restore_guard = activities
+        .lock_session_audio(fixture.session.0.as_ref())
+        .await;
+    let cleanup_task = tokio::spawn({
+        let runtime = fixture.runtime.clone();
+        let vault = fixture.directory.clone();
+        let activities = activities.clone();
+        async move {
+            super::retention::cleanup(&runtime, vault, activities, Retention::Forever, i64::MAX)
+                .await
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    assert!(
+        !cleanup_task.is_finished(),
+        "retention must wait while restore publication holds the session audio lock"
+    );
+    fixture
+        .sql(
+            "UPDATE attachment_local_state
+             SET relative_path = 'audio.wav', availability = 'present', absent_sha256 = '', pending_unlink = 0
+             WHERE attachment_id = ?",
+            vec![json!(&att_id)],
+        )
+        .await;
+    drop(restore_guard);
+    let after_restore = cleanup_task.await.unwrap().unwrap();
+    assert!(
+        after_restore.is_empty(),
+        "re-read under the session audio lock must observe the committed restore and skip unlink"
+    );
+    assert!(new_wav.exists());
+    let final_local = fixture
+        .sql(
+            "SELECT availability, absent_sha256, pending_unlink
+             FROM attachment_local_state WHERE attachment_id = ?",
+            vec![json!(&att_id)],
+        )
+        .await;
+    assert_eq!(final_local[0]["availability"], "present");
+    assert_eq!(final_local[0]["absent_sha256"], "");
+    assert_eq!(final_local[0]["pending_unlink"], 0);
     fixture.close().await;
 }
 

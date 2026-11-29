@@ -2,7 +2,7 @@ use tauri_plugin_settings::SettingsPluginExt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionAudioDiskState {
-    pub sha256: Option<String>,
+    pub primary_sha256s: Vec<String>,
     pub has_artifacts: bool,
 }
 
@@ -31,23 +31,33 @@ impl<'a, R: tauri::Runtime, M: tauri::Manager<R>> FsSync<'a, R, M> {
             .await
     }
 
-    /// Inspects the session's local audio files and version hash. Callers must hold `lock_session_audio`.
+    pub async fn try_lock_session_audio(
+        &self,
+        session_id: &str,
+    ) -> Option<tokio::sync::OwnedMutexGuard<()>> {
+        let locks = self.manager.try_state::<crate::SessionAudioLocks>()?;
+        Some(locks.lock(session_id).await)
+    }
+
+    /// Inspects the session's local audio files and version hashes. Callers must hold `lock_session_audio`.
     pub fn inspect_session_audio_locked(
         &self,
         session_id: &str,
     ) -> Result<SessionAudioDiskState, String> {
         let app = self.manager.app_handle();
         let session_dir = crate::commands::resolve_session_dir(app, session_id)?;
-        let sha256 = crate::audio::metadata(&session_dir)
+        let primary_sha256s: Vec<String> = crate::audio::primary_files_metadata(&session_dir)
             .map_err(|e| e.to_string())?
-            .map(|meta| meta.sha256);
-        let has_artifacts = if sha256.is_some() {
+            .into_iter()
+            .map(|meta| meta.sha256)
+            .collect();
+        let has_artifacts = if !primary_sha256s.is_empty() {
             true
         } else {
             crate::audio::has_artifacts(&session_dir).map_err(|e| e.to_string())?
         };
         Ok(SessionAudioDiskState {
-            sha256,
+            primary_sha256s,
             has_artifacts,
         })
     }
@@ -58,6 +68,23 @@ impl<'a, R: tauri::Runtime, M: tauri::Manager<R>> FsSync<'a, R, M> {
         let session_dir = crate::commands::resolve_session_dir(app, session_id)?;
         let deleted = crate::audio::delete(&session_dir).map_err(|e| e.to_string())?;
         crate::commands::remove_audio_peaks_cache(app, session_id);
+        Ok(deleted)
+    }
+
+    /// Revalidates and deletes only the session's local audio artifacts belonging to
+    /// `expected_sha256`. Callers must hold `lock_session_audio`.
+    pub fn delete_session_audio_version_locked(
+        &self,
+        session_id: &str,
+        expected_sha256: Option<&str>,
+    ) -> Result<bool, String> {
+        let app = self.manager.app_handle();
+        let session_dir = crate::commands::resolve_session_dir(app, session_id)?;
+        let deleted = crate::audio::delete_version(&session_dir, expected_sha256)
+            .map_err(|e| e.to_string())?;
+        if deleted {
+            crate::commands::remove_audio_peaks_cache(app, session_id);
+        }
         Ok(deleted)
     }
 

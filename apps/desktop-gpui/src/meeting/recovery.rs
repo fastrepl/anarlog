@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anlg_listener_core::actors::recorder::{
-    RecoveryAudioChunk, acknowledge_recovery_chunk, delete_capture_audio,
-    delete_transcribed_capture_audio, list_recovery_chunks, recover_interrupted_captures,
+    RecoveryAudioChunk, acknowledge_recovery_chunk, delete_transcribed_capture_audio_with,
+    list_recovery_chunks, recover_interrupted_captures,
 };
 use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
@@ -390,6 +390,7 @@ pub async fn recover_startup(
             let unresolved = if retained {
                 unreadable_partial(directory.clone()).await?
             } else {
+                let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
                 let target_sha = super::upload::resolve_session_audio_eviction_sha(
                     runtime,
                     directory.clone(),
@@ -404,7 +405,7 @@ pub async fn recover_startup(
                     )
                     .await?;
                 }
-                let deleted = delete_transcribed(directory.clone()).await?;
+                let deleted = delete_transcribed(directory.clone(), target_sha.clone()).await?;
                 if deleted && let Some(sha) = target_sha {
                     super::upload::finish_session_audio_unlink(runtime, session.clone(), sha)
                         .await?;
@@ -540,19 +541,23 @@ pub async fn discard(
     } else {
         None
     };
+    let unlink_sha = target_sha.clone();
     tokio::task::spawn_blocking(move || {
         if !retained {
-            return delete_capture_audio(&directory);
+            return super::retention::unlink_session_audio_version(
+                &directory,
+                unlink_sha.as_deref(),
+            )
+            .map(|_| ());
         }
         // A retained capture keeps its recording; only its recovery chunks and partials go.
         match std::fs::remove_dir_all(directory.join(RECOVERY_DIR)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result,
+            result => result.map_err(failure),
         }
     })
     .await
-    .map_err(failure)?
-    .map_err(failure)?;
+    .map_err(failure)??;
     if let Some(sha) = target_sha {
         super::upload::finish_session_audio_unlink(runtime, session.clone(), sha).await?;
     }
@@ -620,11 +625,18 @@ pub async fn release(directory: &Path, chunk: String) -> Result<()> {
 }
 
 /// Deletes "Don't save" audio once no chunk awaits transcription; false while one still does.
-pub async fn delete_transcribed(directory: PathBuf) -> Result<bool> {
-    tokio::task::spawn_blocking(move || delete_transcribed_capture_audio(&directory))
-        .await
-        .map_err(failure)?
-        .map_err(failure)
+pub async fn delete_transcribed(
+    directory: PathBuf,
+    expected_sha256: Option<String>,
+) -> Result<bool> {
+    tokio::task::spawn_blocking(move || {
+        delete_transcribed_capture_audio_with(&directory, |dir| {
+            anlg_fs_sync_core::audio::delete_version(dir, expected_sha256.as_deref()).map(|_| ())
+        })
+    })
+    .await
+    .map_err(failure)?
+    .map_err(failure)
 }
 
 pub async fn acknowledge_finalization(

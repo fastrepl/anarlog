@@ -15,6 +15,7 @@ use futures::{
 use gpui::{AsyncApp, Context, WeakEntity};
 
 use super::ApplicationView;
+use crate::meeting::retention::SessionAudioLocks;
 use crate::product::{
     account,
     cloud::{
@@ -52,8 +53,14 @@ pub(crate) async fn resolve_pass_mode(
     (sync_enabled, Some(mode))
 }
 
-pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<ApplicationView>) {
-    let runner = AttachmentSyncRunner::new(cloud.clone(), vault);
+pub(super) fn watch(
+    cloud: CloudServices,
+    vault: PathBuf,
+    session_audio_locks: SessionAudioLocks,
+    cx: &mut Context<ApplicationView>,
+) {
+    let runner = AttachmentSyncRunner::new(cloud.clone(), vault)
+        .with_session_audio_locks(session_audio_locks);
     watch_passes(
         PASS_INTERVAL,
         cx,

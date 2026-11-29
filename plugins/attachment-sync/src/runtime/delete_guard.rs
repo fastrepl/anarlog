@@ -9,6 +9,7 @@ use anlg_e2ee::{
 };
 use sqlx::FromRow;
 use tauri::Runtime;
+use tauri_plugin_fs_sync::FsSyncPluginExt;
 use uuid::Uuid;
 
 use super::cache::{
@@ -386,7 +387,7 @@ pub async fn commit_delete_guard<R: Runtime>(
         staged.map(|(file, destination, attachment)| (file, destination, attachment, Vec::new()));
     let mut retry_delays = [0, 50, 250, 1_000].into_iter();
     let mut last_retry_error = None;
-    let (_synced_write_guard, mut transaction, current, current_attachment) = loop {
+    let (_audio_guard, _synced_write_guard, mut transaction, current, current_attachment) = loop {
         let Some(delay_ms) = retry_delays.next() else {
             return Err(last_retry_error.unwrap_or(Error::CacheUnavailable));
         };
@@ -398,6 +399,18 @@ pub async fn commit_delete_guard<R: Runtime>(
             }
         }
 
+        // Lock order matches audio retention: session audio lock -> synced write guard -> SQLite.
+        let audio_guard = if record.source_type.as_deref() == Some("session_audio") {
+            let fs_sync = app.fs_sync();
+            tokio::select! {
+                biased;
+                () = operation.cancellation().cancelled() => return Err(Error::Cancelled),
+                guard = fs_sync.try_lock_session_audio(&record.session_id) => guard,
+            }
+        } else {
+            None
+        };
+        operation.ensure_active()?;
         let synced_write_guard = state.synced_write_guard().await;
         let mut transaction = state.pool().begin_with("BEGIN IMMEDIATE").await?;
         let current = sqlx::query_as::<_, DeleteSourcePreflight>(DELETE_PREFLIGHT_SELECT)
@@ -441,12 +454,19 @@ pub async fn commit_delete_guard<R: Runtime>(
                     last_retry_error = Some(error);
                     transaction.rollback().await?;
                     drop(synced_write_guard);
+                    drop(audio_guard);
                     continue;
                 }
             }
         }
 
-        break (synced_write_guard, transaction, current, current_attachment);
+        break (
+            audio_guard,
+            synced_write_guard,
+            transaction,
+            current,
+            current_attachment,
+        );
     };
     operation.ensure_active()?;
     operation.begin_commit()?;
@@ -602,6 +622,7 @@ pub async fn commit_delete_guard<R: Runtime>(
     }
     transaction.commit().await?;
     drop(_synced_write_guard);
+    drop(_audio_guard);
     cleanup_linked_delete_guard(app, guard_id).await;
     Ok(())
 }

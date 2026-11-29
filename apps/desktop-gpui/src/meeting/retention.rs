@@ -1,18 +1,38 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anlg_listener_core::actors::recorder::delete_capture_audio;
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
-use serde_json::json;
+use serde_json::{Value, json};
+use tokio::sync::OwnedMutexGuard;
 
 use super::config;
 use super::model::{Retention, failure};
 use super::store::{integer, string};
 
+/// Per-session async mutex serializing local session audio filesystem mutations across retention
+/// unlinks, manual deletions, capture cleanup, and cloud attachment restore/delete-guard commits.
 #[derive(Clone, Default)]
-pub struct Activities(Arc<Mutex<ActivityState>>);
+pub struct SessionAudioLocks(Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>);
+
+impl SessionAudioLocks {
+    pub async fn lock(&self, session_id: &str) -> OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.0.lock().unwrap_or_else(|poison| poison.into_inner());
+            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+            locks.entry(session_id.to_owned()).or_default().clone()
+        };
+        lock.lock_owned().await
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct Activities {
+    state: Arc<Mutex<ActivityState>>,
+    audio_locks: SessionAudioLocks,
+}
 
 #[derive(Default)]
 struct ActivityState {
@@ -28,8 +48,16 @@ pub struct Activity {
 }
 
 impl Activities {
+    pub fn session_audio_locks(&self) -> SessionAudioLocks {
+        self.audio_locks.clone()
+    }
+
+    pub async fn lock_session_audio(&self, session_id: &str) -> OwnedMutexGuard<()> {
+        self.audio_locks.lock(session_id).await
+    }
+
     pub fn acquire(&self, session: SessionId) -> Result<Activity> {
-        let mut state = self.0.lock().map_err(failure)?;
+        let mut state = self.state.lock().map_err(failure)?;
         if state.frozen || !state.sessions.insert(session.clone()) {
             return Err(ServiceError::Busy);
         }
@@ -40,7 +68,7 @@ impl Activities {
     }
 
     pub fn startup(&self) -> Result<StartupLease> {
-        let mut state = self.0.lock().map_err(failure)?;
+        let mut state = self.state.lock().map_err(failure)?;
         if state.frozen || !state.sessions.is_empty() {
             return Err(ServiceError::Busy);
         }
@@ -49,10 +77,16 @@ impl Activities {
     }
 }
 
+impl Activity {
+    pub(crate) fn session_audio_locks(&self) -> SessionAudioLocks {
+        self.registry.session_audio_locks()
+    }
+}
+
 impl Drop for StartupLease {
     fn drop(&mut self) {
         self.0
-            .0
+            .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .frozen = false;
@@ -62,7 +96,7 @@ impl Drop for StartupLease {
 impl Drop for Activity {
     fn drop(&mut self) {
         self.registry
-            .0
+            .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .sessions
@@ -291,6 +325,67 @@ fn directory_has_capture_audio(directory: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
+/// Revalidates primary session audio files in `directory` against `expected_sha256` and removes
+/// only artifacts belonging to that version, leaving any concurrently restored replacement
+/// recording (same or different format) untouched.
+pub(crate) fn unlink_session_audio_version(
+    directory: &Path,
+    expected_sha256: Option<&str>,
+) -> Result<bool> {
+    if std::fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Err(failure("Refusing audio cleanup through a symlink."));
+    }
+    anlg_fs_sync_core::audio::delete_version(directory, expected_sha256).map_err(failure)
+}
+
+const RETENTION_SESSION_COLUMNS: &str = "id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
+     EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND (COALESCE(l.availability, 'present') != 'absent' OR COALESCE(l.pending_unlink, 0) != 0)) AS tombstone, \
+     EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.pending_unlink != 0) AS pending_unlink, \
+     EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, \
+     COALESCE((SELECT a.sha256 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS catalog_sha256, \
+     COALESCE((SELECT l.absent_sha256 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS absent_sha256, \
+     deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NULL AND json_valid(a.metadata_json) AND json_extract(a.metadata_json, '$.transcript_status') = 'processing') AS expirable, \
+     EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = sessions.id AND t.deleted_at IS NULL AND json_valid(t.words_json) AND json_array_length(t.words_json) > 0) AS has_words";
+
+struct RetentionCandidate {
+    id: String,
+    tombstone: bool,
+    pending_unlink: bool,
+    local_present: bool,
+    catalog_sha256: String,
+    absent_sha256: String,
+    expired: bool,
+}
+
+impl RetentionCandidate {
+    fn from_row(row: &Value, retention: Retention, cutoff: i64) -> Result<Self> {
+        let id = string(row, "id")?.to_owned();
+        // Like shipping, "Don't save" waits for a transcript and trashed notes keep theirs.
+        let tombstone = integer(row, "tombstone")? != 0;
+        let pending_unlink = integer(row, "pending_unlink")? != 0;
+        let local_present = integer(row, "local_present")? != 0;
+        let catalog_sha256 = string(row, "catalog_sha256").unwrap_or_default().to_owned();
+        let absent_sha256 = string(row, "absent_sha256").unwrap_or_default().to_owned();
+        let expired = integer(row, "expirable")? != 0
+            && integer(row, "created_ms").unwrap_or(i64::MAX) <= cutoff
+            && (retention != Retention::Never || integer(row, "has_words")? != 0);
+        Ok(Self {
+            id,
+            tombstone,
+            pending_unlink,
+            local_present,
+            catalog_sha256,
+            absent_sha256,
+            expired,
+        })
+    }
+
+    fn eligible(&self) -> bool {
+        self.tombstone || self.pending_unlink || self.expired
+    }
+}
+
 /// Shipping sweeps retention every minute, so a changed policy applies within one.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
@@ -312,61 +407,73 @@ pub async fn cleanup(
     retention: Retention,
     now_ms: i64,
 ) -> Result<Vec<SessionId>> {
-    cleanup_with_unlinker(runtime, vault, activities, retention, now_ms, |directory| {
-        delete_capture_audio(directory).map_err(failure)
-    })
+    cleanup_with_unlinker(
+        runtime,
+        vault,
+        activities,
+        retention,
+        now_ms,
+        |directory, expected_sha256| async move {
+            tokio::task::spawn_blocking(move || {
+                unlink_session_audio_version(&directory, expected_sha256.as_deref()).map(|_| ())
+            })
+            .await
+            .map_err(failure)?
+        },
+    )
     .await
 }
 
-pub(super) async fn cleanup_with_unlinker(
+pub(super) async fn cleanup_with_unlinker<F, Fut>(
     runtime: &RuntimeHandle,
     vault: PathBuf,
     activities: Activities,
     retention: Retention,
     now_ms: i64,
-    unlink: impl Fn(&Path) -> Result<()> + Send + Sync + 'static,
-) -> Result<Vec<SessionId>> {
-    let unlink = Arc::new(unlink);
+    unlink: F,
+) -> Result<Vec<SessionId>>
+where
+    F: Fn(PathBuf, Option<String>) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<()>> + Send,
+{
     let cutoff = match retention {
         Retention::Never => now_ms,
         Retention::Days(days) => now_ms.saturating_sub(i64::from(days) * 86_400_000),
         Retention::Forever => i64::MIN,
     };
+    let page_sql = format!(
+        "SELECT {RETENTION_SESSION_COLUMNS} FROM sessions \
+         WHERE id > ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) \
+         ORDER BY id LIMIT 100"
+    );
+    let single_sql = format!(
+        "SELECT {RETENTION_SESSION_COLUMNS} FROM sessions \
+         WHERE id = ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) \
+         LIMIT 1"
+    );
     let mut cursor = String::new();
     let mut deleted = Vec::new();
     let mut dir_index: Option<Arc<SessionDirectoryIndex>> = None;
     loop {
         let after = cursor.clone();
-        let page = runtime.submit(move |services| async move {
-            services.executor.execute(
-                "SELECT id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
-                 EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND (COALESCE(l.availability, 'present') != 'absent' OR COALESCE(l.pending_unlink, 0) != 0)) AS tombstone, \
-                 EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.pending_unlink != 0) AS pending_unlink, \
-                 EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, \
-                 COALESCE((SELECT a.sha256 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS catalog_sha256, \
-                 COALESCE((SELECT l.absent_sha256 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS absent_sha256, \
-                 deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NULL AND json_valid(a.metadata_json) AND json_extract(a.metadata_json, '$.transcript_status') = 'processing') AS expirable, \
-                 EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = sessions.id AND t.deleted_at IS NULL AND json_valid(t.words_json) AND json_array_length(t.words_json) > 0) AS has_words \
-                 FROM sessions WHERE id > ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) ORDER BY id LIMIT 100".into(),
-                vec![json!(after)]).await.map_err(failure)
-        })?.receive().await?;
+        let query = page_sql.clone();
+        let page = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(query, vec![json!(after)])
+                    .await
+                    .map_err(failure)
+            })?
+            .receive()
+            .await?;
         if page.is_empty() {
             break;
         }
         for row in page {
-            cursor = string(&row, "id")?.to_owned();
-            // Like shipping, "Don't save" waits for a transcript and trashed notes keep theirs.
-            let tombstone = integer(&row, "tombstone")? != 0;
-            let pending_unlink = integer(&row, "pending_unlink")? != 0;
-            let local_present = integer(&row, "local_present")? != 0;
-            let catalog_sha256 = string(&row, "catalog_sha256")
-                .unwrap_or_default()
-                .to_owned();
-            let absent_sha256 = string(&row, "absent_sha256").unwrap_or_default().to_owned();
-            let expired = integer(&row, "expirable")? != 0
-                && integer(&row, "created_ms").unwrap_or(i64::MAX) <= cutoff
-                && (retention != Retention::Never || integer(&row, "has_words")? != 0);
-            if !tombstone && !pending_unlink && !expired {
+            let candidate = RetentionCandidate::from_row(&row, retention, cutoff)?;
+            cursor = candidate.id.clone();
+            if !candidate.eligible() {
                 continue;
             }
             let session = SessionId(cursor.clone().into());
@@ -375,6 +482,32 @@ pub(super) async fn cleanup_with_unlinker(
                 Err(ServiceError::Busy) => continue,
                 Err(error) => return Err(error),
             };
+            // Serialize retention inspection, DB fencing, and version-targeted unlink against
+            // concurrent cloud attachment restore publication for the same session.
+            let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
+
+            // Re-read eligibility and eviction state under the per-session audio lock so a
+            // concurrent restore that committed right before we acquired the lock is observed.
+            let fresh_id = session.clone();
+            let fresh_query = single_sql.clone();
+            let fresh_rows = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(fresh_query, vec![json!(fresh_id)])
+                        .await
+                        .map_err(failure)
+                })?
+                .receive()
+                .await?;
+            let Some(fresh_row) = fresh_rows.first() else {
+                continue;
+            };
+            let current = RetentionCandidate::from_row(fresh_row, retention, cutoff)?;
+            if !current.eligible() {
+                continue;
+            }
+
             let index = match &dir_index {
                 Some(index) => index.clone(),
                 None => {
@@ -390,8 +523,15 @@ pub(super) async fn cleanup_with_unlinker(
                     built
                 }
             };
-            let existing_directory = index.resolve_existing(&session)?;
-            let (had_audio, disk_sha256) = if let Some(directory) = existing_directory.clone() {
+            let existing_directory = match index.resolve_existing(&session)? {
+                Some(directory) => Some(directory),
+                None => {
+                    let candidate_dir = index.sessions_root.join(session.0.as_ref());
+                    reject_symlink(&candidate_dir)?;
+                    candidate_dir.exists().then_some(candidate_dir)
+                }
+            };
+            let (had_audio, primary_files) = if let Some(directory) = existing_directory.clone() {
                 tokio::task::spawn_blocking(move || {
                     if std::fs::symlink_metadata(&directory)
                         .is_ok_and(|metadata| metadata.file_type().is_symlink())
@@ -399,33 +539,37 @@ pub(super) async fn cleanup_with_unlinker(
                         return Err(failure("Refusing audio cleanup through a symlink."));
                     }
                     let had_audio = directory_has_capture_audio(&directory).map_err(failure)?;
-                    let disk_sha256 = if let Some(audio_path) =
-                        anlg_fs_sync_core::audio::path(&directory)
-                        && std::fs::symlink_metadata(&audio_path)
-                            .is_ok_and(|metadata| metadata.file_type().is_file())
-                    {
-                        anlg_fs_sync_core::audio::metadata(&directory)
-                            .map_err(failure)?
-                            .map(|meta| meta.sha256)
-                    } else {
-                        None
-                    };
-                    Ok((had_audio, disk_sha256))
+                    let primary_files =
+                        anlg_fs_sync_core::audio::primary_files_metadata(&directory)
+                            .map_err(failure)?;
+                    Ok((had_audio, primary_files))
                 })
                 .await
                 .map_err(failure)??
             } else {
-                (false, None)
+                (false, Vec::new())
             };
-            if !had_audio && !tombstone && !local_present && !pending_unlink {
+            if !had_audio && !current.tombstone && !current.local_present && !current.pending_unlink
+            {
                 continue;
             }
-            let target_sha256 = if let Some(sha) = disk_sha256 {
-                Some(sha)
-            } else if pending_unlink {
-                Some(absent_sha256)
-            } else if tombstone || local_present {
-                Some(catalog_sha256)
+            let target_sha256 = if !current.tombstone && !current.expired && current.pending_unlink
+            {
+                Some(current.absent_sha256.clone())
+            } else if !primary_files.is_empty() {
+                if !current.catalog_sha256.is_empty()
+                    && primary_files
+                        .iter()
+                        .any(|meta| meta.sha256 == current.catalog_sha256)
+                {
+                    Some(current.catalog_sha256.clone())
+                } else {
+                    Some(primary_files[0].sha256.clone())
+                }
+            } else if current.pending_unlink {
+                Some(current.absent_sha256.clone())
+            } else if current.tombstone || current.local_present {
+                Some(current.catalog_sha256.clone())
             } else {
                 None
             };
@@ -448,29 +592,8 @@ pub(super) async fn cleanup_with_unlinker(
                     .receive()
                     .await?;
             }
-            // Resolve fallback path too when an in-flight download may have created the directory
-            // right before `begin_session_audio_unlink` acquired the SQLite write lock.
-            let cleanup_dir = match existing_directory {
-                Some(directory) => Some(directory),
-                None if local_present || tombstone || pending_unlink => {
-                    let candidate = index.sessions_root.join(session.0.as_ref());
-                    reject_symlink(&candidate)?;
-                    candidate.exists().then_some(candidate)
-                }
-                None => None,
-            };
-            if let Some(directory) = cleanup_dir {
-                let unlink = unlink.clone();
-                tokio::task::spawn_blocking(move || {
-                    if std::fs::symlink_metadata(&directory)
-                        .is_ok_and(|metadata| metadata.file_type().is_symlink())
-                    {
-                        return Err(failure("Refusing audio cleanup through a symlink."));
-                    }
-                    unlink(&directory)
-                })
-                .await
-                .map_err(failure)??;
+            if let Some(directory) = existing_directory {
+                unlink(directory, target_sha256.clone()).await?;
             }
             if let Some(target_sha) = target_sha256 {
                 let id = session.clone();

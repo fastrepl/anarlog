@@ -20,13 +20,13 @@ use anlg_attachment_sync_core::{
     claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_transfer_cache,
     commit_delete_guard, complete_cancelled_delete_transfer, complete_upload,
     complete_without_transfer, defer_delete_for_preservation, describe_upload,
-    download_and_restore, fail_transfer_job, is_delete_cancelled, is_delete_too_late,
-    is_dependency_appeared, list_due_delete_transfer_workspace_ids, mark_transfer_phase,
-    prepare_delete_guard, prepare_delete_transfer, prepare_upload, read_upload_range,
-    reconcile_delete_guards, reconcile_delete_transfer_jobs, reconcile_transfer_jobs,
-    recover_interrupted_transfers, reset_process_local_attempts, retry_transfer_job,
-    set_download_grant, set_upload_reservation, upload_private_attachment_with_config,
-    valid_sha256, validate_attachment_relative_path,
+    download_and_restore_with_commit_lock, fail_transfer_job, is_delete_cancelled,
+    is_delete_too_late, is_dependency_appeared, list_due_delete_transfer_workspace_ids,
+    mark_transfer_phase, prepare_delete_guard, prepare_delete_transfer, prepare_upload,
+    read_upload_range, reconcile_delete_guards, reconcile_delete_transfer_jobs,
+    reconcile_transfer_jobs, recover_interrupted_transfers, reset_process_local_attempts,
+    retry_transfer_job, set_download_grant, set_upload_reservation,
+    upload_private_attachment_with_config, valid_sha256, validate_attachment_relative_path,
 };
 use anlg_e2ee::WorkspaceKey;
 use anlg_fs_sync_core::FsSyncCore;
@@ -39,6 +39,7 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::{CloudServices, auth::SecureAuthProvider, transport::failure};
+use crate::meeting::retention::SessionAudioLocks;
 
 pub const MAX_JOBS_PER_PASS: usize = 4;
 const STALE_ACTIVE_MINUTES: i64 = 15;
@@ -347,6 +348,7 @@ pub struct AttachmentSyncRunner {
     vault: Arc<PathBuf>,
     paths: TransferPaths,
     tus_config: TusUploadConfig,
+    session_audio_locks: SessionAudioLocks,
     initialized: Arc<AtomicBool>,
     last_guard_reconcile: Arc<Mutex<Option<Instant>>>,
     active_attempts: Arc<Mutex<HashMap<(String, i64), usize>>>,
@@ -364,10 +366,16 @@ impl AttachmentSyncRunner {
             vault: Arc::new(vault),
             paths,
             tus_config: TusUploadConfig::default(),
+            session_audio_locks: SessionAudioLocks::default(),
             initialized: Arc::new(AtomicBool::new(false)),
             last_guard_reconcile: Arc::new(Mutex::new(None)),
             active_attempts: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn with_session_audio_locks(mut self, session_audio_locks: SessionAudioLocks) -> Self {
+        self.session_audio_locks = session_audio_locks;
+        self
     }
 
     pub fn with_tus_config(mut self, tus_config: TusUploadConfig) -> Self {
@@ -803,12 +811,24 @@ impl AttachmentSyncRunner {
         let (operation, _cancel_bridge) =
             start_controlled_operation(self.cloud.download_control(), None, cancel)?;
         let supabase_url = self.cloud.supabase_url();
-        let restored = download_and_restore(
+        let session_audio_locks = self.session_audio_locks.clone();
+        let restored = download_and_restore_with_commit_lock(
             pool,
             &self.paths,
             Some(supabase_url.as_str()),
             |att| resolve_restore_destination_path(&self.vault, att),
             |ws| self.workspace_key_or_err(ws),
+            move |att| {
+                let locks = session_audio_locks.clone();
+                let session_id =
+                    (att.source_type == "session_audio").then(|| att.session_id.clone());
+                async move {
+                    match session_id {
+                        Some(id) => Some(locks.lock(&id).await),
+                        None => None,
+                    }
+                }
+            },
             &operation,
             &job.id,
             job.attempt_count,
@@ -963,7 +983,20 @@ impl AttachmentSyncRunner {
         };
         let (commit_op, _commit_bridge) =
             start_controlled_operation(self.cloud.download_control(), None, cancel)?;
+        let is_session_audio: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+               SELECT 1 FROM session_attachments
+               WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
+             )",
+        )
+        .bind(&job.attachment_id)
+        .bind(&job.session_id)
+        .fetch_one(pool)
+        .await
+        .map_err(CoreError::from)?;
         let write_guard = self.cloud.synced_write_guard();
+        let session_audio_locks = self.session_audio_locks.clone();
+        let audio_session_id = is_session_audio.then(|| job.session_id.clone());
         commit_delete_guard(
             pool,
             &self.paths,
@@ -971,7 +1004,16 @@ impl AttachmentSyncRunner {
             |ws| self.workspace_key_or_err(ws),
             move || {
                 let lock = write_guard.clone();
-                async move { lock.read_owned().await }
+                let audio_locks = session_audio_locks.clone();
+                let audio_session_id = audio_session_id.clone();
+                async move {
+                    // Lock order matches retention: session audio lock -> synced write guard -> SQLite.
+                    let audio_guard = match audio_session_id {
+                        Some(id) => Some(audio_locks.lock(&id).await),
+                        None => None,
+                    };
+                    (audio_guard, lock.read_owned().await)
+                }
             },
             &commit_op,
             &job.id,

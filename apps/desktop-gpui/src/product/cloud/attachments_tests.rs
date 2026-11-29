@@ -5578,3 +5578,164 @@ async fn delete_only_completes_preservation_download_then_removes_remote_backup(
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn session_audio_restore_publication_waits_for_session_audio_lock() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("session-audio-restore-lock.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Audio Restore Lock").await;
+    let vault = dir.path().join("vault");
+    let session_dir = vault.join("sessions").join(session_id.0.as_ref());
+    std::fs::create_dir_all(&session_dir).unwrap();
+    let old_mp3 = session_dir.join("audio.mp3");
+    let restored_wav = session_dir.join("audio.wav");
+    std::fs::write(&old_mp3, b"ID3-old-mp3").unwrap();
+
+    let activities = crate::meeting::retention::Activities::default();
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths)
+        .with_session_audio_locks(activities.session_audio_locks());
+
+    let wav_plaintext = b"RIFF-serialized-replacement-wav".to_vec();
+    let wav_sha = sha256_hex(&wav_plaintext);
+    let att_id = format!("session-audio:{}", session_id.0);
+    let object_id = Uuid::new_v4().to_string();
+    let object_key = format!("{ACCOUNT}/{object_id}.anb1");
+    let source_wav = dir.path().join("source.wav");
+    std::fs::write(&source_wav, &wav_plaintext).unwrap();
+    let ws_key = recovery_key.workspace_key(ACCOUNT).unwrap();
+    let context = anlg_e2ee::AttachmentBlobContext::new(ACCOUNT, &att_id, &object_id).unwrap();
+    let expected_plain =
+        anlg_attachment_sync_core::plaintext_metadata(&wav_sha, wav_plaintext.len() as i64)
+            .unwrap();
+    let sealed_path = dir.path().join("sealed-audio.anb1");
+    let (blob_meta, guard) = anlg_attachment_sync_core::seal_attachment_to_cache(
+        ws_key,
+        context,
+        source_wav,
+        sealed_path.clone(),
+        expected_plain,
+    )
+    .await
+    .unwrap();
+    guard.disarm();
+    let ciphertext = std::fs::read(&sealed_path).unwrap();
+    let cipher_sha = blob_meta.ciphertext.sha256_hex();
+    let cipher_size = blob_meta.ciphertext.size_bytes;
+
+    {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let sha = wav_sha.clone();
+        let key = object_key.clone();
+        let wav_len = wav_plaintext.len() as i64;
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (
+                       ?, ?, ?, 'audio.wav', 'audio.wav', 'audio/wav',
+                       ?, ?, 'private_cloud', ?, 1, 'session_audio', 'primary'
+                     )",
+                )
+                .bind(&att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(wav_len)
+                .bind(&sha)
+                .bind(&key)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let download_path = format!("/storage/v1/object/sign/attachment-backups/{object_key}");
+    let signed_download_url = format!("{}{download_path}?token=audio-lock", server.uri());
+    let (blob_served_tx, blob_served_rx) = tokio::sync::oneshot::channel::<()>();
+    let blob_served_tx = Arc::new(std::sync::Mutex::new(Some(blob_served_tx)));
+
+    let _mock_grant = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/download"))
+        .and(body_json(json!({ "objectKey": object_key })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "objectId": object_id,
+            "objectKey": object_key,
+            "ciphertextSizeBytes": cipher_size,
+            "ciphertextSha256": cipher_sha,
+            "formatVersion": 1,
+            "signedUrl": signed_download_url,
+            "expiresAt": "2099-01-01T00:00:00Z"
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let _mock_blob = Mock::given(method("GET"))
+        .and(path(download_path))
+        .respond_with(move |_req: &WireRequest| {
+            if let Some(tx) = blob_served_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            ResponseTemplate::new(200).set_body_bytes(ciphertext.clone())
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    // Hold the session audio lock (as retention does during fencing + unlink) while the download
+    // runs; restore must download/decrypt without blocking, then wait at the commit lock before
+    // publishing audio.wav.
+    let retention_guard = activities.lock_session_audio(session_id.0.as_ref()).await;
+    let restore_task = tokio::spawn({
+        let runner = runner.clone();
+        async move { runner.run_pass(&CancellationToken::new()).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), blob_served_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    assert!(
+        !restore_task.is_finished(),
+        "session_audio restore commit must wait while retention holds the session audio lock"
+    );
+    assert!(
+        !restored_wav.exists(),
+        "audio.wav must not be published before the session audio lock is released"
+    );
+
+    // Retention finishes unlinking the old MP3 and releases the lock.
+    std::fs::remove_file(&old_mp3).unwrap();
+    drop(retention_guard);
+
+    let report = tokio::time::timeout(Duration::from_secs(5), restore_task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.restored.len(), 1);
+    assert_eq!(report.restored[0].relative_path, "audio.wav");
+    assert!(!old_mp3.exists());
+    assert_eq!(std::fs::read(&restored_wav).unwrap(), wav_plaintext);
+
+    runtime.shutdown().await.unwrap();
+}

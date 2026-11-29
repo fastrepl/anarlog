@@ -1180,7 +1180,17 @@ impl ApplicationView {
             cloud.clone(),
         )));
         team_invitations::watch(cx);
-        attachment_sync::watch(cloud.clone(), self.editor_vault.clone(), cx);
+        let session_audio_locks = self
+            .services
+            .as_ref()
+            .map(|services| services.capture.activities.session_audio_locks())
+            .unwrap_or_default();
+        attachment_sync::watch(
+            cloud.clone(),
+            self.editor_vault.clone(),
+            session_audio_locks,
+            cx,
+        );
         shared_notes::watch(cloud.clone(), self.editor_vault.clone(), cx);
         device_approval::watch(cloud.clone(), cx);
         let mut identities = cloud.identities();
@@ -1335,6 +1345,11 @@ impl ApplicationView {
             &capture.title
         };
         let runtime = self.runtime.clone();
+        let session_audio_locks = self
+            .services
+            .as_ref()
+            .map(|services| services.capture.activities.session_audio_locks())
+            .unwrap_or_default();
         let (session, transcript, retained) =
             (capture.session, capture.transcript, capture.retained);
         toasts::show(
@@ -1348,9 +1363,11 @@ impl ApplicationView {
             .sticky()
             .action("Discard", move |_, cx| {
                 let work = runtime.clone();
+                let locks = session_audio_locks.clone();
                 let (vault, session, transcript) =
                     (vault.clone(), session.clone(), transcript.clone());
                 let reply = runtime.service(move |_| async move {
+                    let _audio_guard = locks.lock(session.0.as_ref()).await;
                     recovery::discard(&work, &vault, session, transcript, retained).await
                 });
                 cx.spawn(async move |cx| {
