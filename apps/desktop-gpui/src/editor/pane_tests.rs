@@ -2048,7 +2048,7 @@ fn external_shared_editor_disables_underline_and_canonicalizes_enter_blank_parag
         );
     });
 
-    // Pressing Cmd+U on selected text must not add an underline mark.
+    // Pressing Secondary+U on selected text must not add an underline mark.
     editor.update(cx, |editor, cx| {
         editor
             .model
@@ -2063,12 +2063,12 @@ fn external_shared_editor_disables_underline_and_canonicalizes_enter_blank_parag
     cx.update(|window, cx| {
         editor.update(cx, |editor, cx| editor.focus.focus(window, cx));
     });
-    cx.simulate_keystrokes("cmd-u");
+    cx.simulate_keystrokes("secondary-u");
     cx.run_until_parked();
     let raw_after_shortcut = editor.read_with(cx, |e, _| e.document_value().unwrap());
     assert!(
         !raw_after_shortcut.to_string().contains("\"underline\""),
-        "Cmd+U must not add underline in external shared-note editor"
+        "Secondary+U must not add underline in external shared-note editor"
     );
 
     // Pressing Enter at the end of a paragraph creates a trailing blank paragraph whose raw

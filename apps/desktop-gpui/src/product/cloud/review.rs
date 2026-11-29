@@ -172,7 +172,7 @@ impl Core {
                     .ok_or_else(|| failure("Invalid attachment list"))?;
                 let projected_body = self
                     .project_local_body(services, session, &source.body, &attachments)
-                    .await;
+                    .await?;
                 let baseline_hash = crate::product::sharing::comments::hash_share_projection(
                     &source.title,
                     &projected_body,

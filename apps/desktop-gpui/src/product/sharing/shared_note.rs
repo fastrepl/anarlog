@@ -689,17 +689,20 @@ impl SharedNoteView {
         self.sync_input_read_only(cx);
         self.sync_external_attachment_previews(&attachments, cx);
         // When edit access returns while a dirty draft is still retained (after a prior viewer
-        // downgrade cancelled timers and close-save state), re-arm both without advancing the
-        // original CAS base so a newer remote revision still surfaces a conflict.
+        // downgrade cancelled timers and close-save state), re-arm the close payload even while an
+        // older save is still in flight (preserving the original CAS base so the coordinator
+        // serializes it behind the in-flight request), and re-arm the debounce when idle.
         if self.is_controls_editable()
             && self.web_edit.dirty
-            && !self.web_edit.saving
             && self.web_edit.owner_account == self.viewer
         {
             if self.web_edit.pending_close_save.is_none() {
                 self.update_close_flush_snapshot(cx);
             }
-            if self.web_edit.save_error.is_none() && self.web_edit.debounce.is_none() {
+            if !self.web_edit.saving
+                && self.web_edit.save_error.is_none()
+                && self.web_edit.debounce.is_none()
+            {
                 self.schedule_web_edit_debounce(cx);
             }
         }
@@ -784,7 +787,6 @@ impl SharedNoteView {
             }
             if self.is_controls_editable()
                 && self.web_edit.dirty
-                && !self.web_edit.saving
                 && self.web_edit.pending_close_save.is_none()
                 && self.web_edit.owner_account == self.viewer
             {
@@ -2471,22 +2473,23 @@ mod tests {
             })
         });
 
-        // Drive real native editor mutations: typing, Bold (`cmd-b`), blocked Underline (`cmd-u`),
-        // Link (`cmd-k` -> URL -> `enter`, which emits `"target": null` in raw EditorModel JSON),
-        // and Enter (`right enter`, which emits `"content": []` in raw EditorModel JSON).
+        // Drive real native editor mutations: typing, Bold (`secondary-b`), blocked Underline
+        // (`secondary-u`), Link (`secondary-k` -> URL -> `enter`, which emits `"target": null` in
+        // raw EditorModel JSON), and Enter (`right enter`, which emits `"content": []` in raw
+        // EditorModel JSON).
         let editor = view.read_with(cx, |v, _| v.editor.clone().unwrap());
         cx.update(|window, cx| {
             editor.update(cx, |e, cx| {
                 e.focus_handle(cx).focus(window, cx);
             });
         });
-        cx.simulate_keystrokes("cmd-a right");
+        cx.simulate_keystrokes("secondary-a right");
         cx.update(|window, cx| {
             editor.update(cx, |e, cx| {
                 e.replace_text_in_range(None, " docs", window, cx);
             });
         });
-        cx.simulate_keystrokes("cmd-a cmd-b cmd-u cmd-k");
+        cx.simulate_keystrokes("secondary-a secondary-b secondary-u secondary-k");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         cx.simulate_keystrokes("https://anarlog.so/docs enter");
@@ -2502,7 +2505,7 @@ mod tests {
         let raw_str = raw.to_string();
         assert!(
             !raw_str.contains("\"underline\""),
-            "Cmd+U must be blocked in external shared-note editor"
+            "Secondary+U must be blocked in external shared-note editor"
         );
         assert!(
             raw_str.contains("\"target\":null"),
@@ -3720,6 +3723,247 @@ mod tests {
             std::thread::sleep(Duration::from_millis(15));
         }
         drop(conflict_mock);
+
+        drop(host);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn regaining_editor_access_while_save_in_flight_restores_close_save_for_newer_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::{Arc, Condvar, Mutex};
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_partial_json, method, path},
+        };
+
+        struct BlockingOnceResponder {
+            entered: Arc<(Mutex<bool>, Condvar)>,
+            release: Arc<(Mutex<bool>, Condvar)>,
+            response: ResponseTemplate,
+        }
+
+        impl wiremock::Respond for BlockingOnceResponder {
+            fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+                {
+                    let (lock, cvar) = &*self.entered;
+                    *lock.lock().unwrap() = true;
+                    cvar.notify_all();
+                }
+                let (lock, cvar) = &*self.release;
+                let mut released = lock.lock().unwrap();
+                while !*released {
+                    released = cvar.wait(released).unwrap();
+                }
+                self.response.clone()
+            }
+        }
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("regain_while_saving.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let cloud = setup_cloud_fixture(&runtime, &server, ACCOUNT);
+        seed_cached_share(
+            &runtime,
+            ACCOUNT,
+            SHARE,
+            2,
+            "Original",
+            &test_doc("Original body"),
+            ("editor", true),
+        );
+        cx.update(|cx| {
+            set_account(cx, ACCOUNT);
+            cx.set_global(SharingCloud(cloud.clone()));
+        });
+
+        let entered = Arc::new((Mutex::new(false), Condvar::new()));
+        let release = Arc::new((Mutex::new(false), Condvar::new()));
+        let draft_a_mock = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+                .and(body_partial_json(json!({
+                    "baseRevision": 2,
+                    "title": "Draft A"
+                })))
+                .respond_with(BlockingOnceResponder {
+                    entered: entered.clone(),
+                    release: release.clone(),
+                    response: ResponseTemplate::new(200).set_body_json(json!({
+                        "shareId": SHARE,
+                        "schemaVersion": 1,
+                        "contentRevision": 3,
+                        "title": "Draft A",
+                        "body": test_doc("Original body"),
+                        "attachments": [],
+                        "webEditable": true,
+                        "accessVersion": 1,
+                        "publishedAt": "2026-07-21T12:00:00Z"
+                    })),
+                })
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        // Mount Draft B's mock before parking Draft A inside wiremock's responder so mounting does
+        // not contend with wiremock's internal mock registry lock while Draft A is blocked.
+        let draft_b_mock = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+                .and(body_partial_json(json!({
+                    "baseRevision": 3,
+                    "title": "Draft B"
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE,
+                    "schemaVersion": 1,
+                    "contentRevision": 4,
+                    "title": "Draft B",
+                    "body": test_doc("Original body"),
+                    "attachments": [],
+                    "webEditable": true,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-07-21T12:01:00Z"
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+
+        let rt_handle = runtime.clone();
+        let (host, cx) = cx.add_window_view(|_, cx| CloseableSharedNoteHost {
+            child: Some(cx.new(|cx| SharedNoteView::new(rt_handle, SHARE.into(), false, cx))),
+        });
+        settle_view(cx, |cx| {
+            host.read_with(cx, |h, cx| {
+                h.child.as_ref().is_some_and(|v| {
+                    let v = v.read(cx);
+                    matches!(v.state, State::Ready(_)) && v.editor.is_some()
+                })
+            })
+        });
+
+        // 1. Start saving Draft A and wait until its HTTP request is in flight.
+        host.update(cx, |h, cx| {
+            h.child.as_ref().unwrap().update(cx, |v, cx| {
+                v.title_input
+                    .update(cx, |input, cx| input.set_text("Draft A".into(), cx));
+                v.mark_local_edit(cx);
+                v.flush_web_edit(cx);
+            });
+        });
+        {
+            let (lock, cvar) = &*entered;
+            let mut arrived = lock.lock().unwrap();
+            while !*arrived {
+                let (next, timeout) = cvar.wait_timeout(arrived, Duration::from_secs(3)).unwrap();
+                assert!(!timeout.timed_out(), "Draft A save did not reach server");
+                arrived = next;
+            }
+        }
+
+        // 2. While Draft A is still saving, type Draft B, downgrade to viewer, then regain editor.
+        host.update(cx, |h, cx| {
+            h.child.as_ref().unwrap().update(cx, |v, cx| {
+                v.title_input
+                    .update(cx, |input, cx| input.set_text("Draft B".into(), cx));
+                v.mark_local_edit(cx);
+            });
+        });
+        seed_cached_share(
+            &runtime,
+            ACCOUNT,
+            SHARE,
+            2,
+            "Original",
+            &test_doc("Original body"),
+            ("viewer", true),
+        );
+        cx.update(|_, cx| cx.set_global(SharedNotesSynced(1)));
+        settle_view(cx, |cx| {
+            host.read_with(cx, |h, cx| {
+                h.child.as_ref().is_some_and(
+                    |v| matches!(&v.read(cx).state, State::Ready(n) if n.capability == "viewer"),
+                )
+            })
+        });
+        host.read_with(cx, |h, cx| {
+            let v = h.child.as_ref().unwrap().read(cx);
+            assert!(v.web_edit.saving);
+            assert!(v.web_edit.dirty);
+            assert!(v.web_edit.debounce.is_none());
+            assert!(v.web_edit.pending_close_save.is_none());
+        });
+
+        // Regain editor access while Draft A is STILL in flight: pending_close_save must be
+        // rebuilt with Draft B and original base_revision == 2.
+        seed_cached_share(
+            &runtime,
+            ACCOUNT,
+            SHARE,
+            2,
+            "Original",
+            &test_doc("Original body"),
+            ("editor", true),
+        );
+        cx.update(|_, cx| cx.set_global(SharedNotesSynced(2)));
+        settle_view(cx, |cx| {
+            host.read_with(cx, |h, cx| {
+                h.child.as_ref().is_some_and(
+                    |v| matches!(&v.read(cx).state, State::Ready(n) if n.capability == "editor"),
+                )
+            })
+        });
+        host.read_with(cx, |h, cx| {
+            let v = h.child.as_ref().unwrap().read(cx);
+            assert!(v.web_edit.saving);
+            let pending = v.web_edit.pending_close_save.as_ref().expect(
+                "pending_close_save must be restored even while an older save is in flight",
+            );
+            assert_eq!(pending.base_revision, 2);
+            assert_eq!(pending.draft.title, "Draft B");
+        });
+
+        // 3. Close the tab BEFORE Draft A returns, then release Draft A: coordinator must
+        //    serialize Draft B behind Draft A and land both rev 3 and rev 4.
+        host.update(cx, |h, cx| {
+            h.child = None;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        {
+            let (lock, cvar) = &*release;
+            *lock.lock().unwrap() = true;
+            cvar.notify_all();
+        }
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
+            if !snap.saving && snap.latest_revision == Some(4) {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "expected Draft B close save to serialize behind Draft A and reach rev 4"
+            );
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        drop(draft_a_mock);
+        drop(draft_b_mock);
 
         drop(host);
         futures::executor::block_on(runtime.shutdown()).unwrap();

@@ -67,6 +67,11 @@ pub(super) struct ShareSource {
     pub meeting_at: String,
 }
 
+enum PublishTrackOutcome {
+    Published,
+    Unchanged { matched_hash: String },
+}
+
 impl Core {
     pub(super) async fn share_comments(&self, lease: &AuthLease, share: &str) -> Result<Value> {
         let mut comments = Vec::new();
@@ -511,7 +516,7 @@ impl Core {
         let source = self.share_source(services, lease, scope).await?;
         let projected_body = self
             .project_local_body(services, session, &source.body, &state.attachments)
-            .await;
+            .await?;
         let draft = Self::draft_from_projected_body(&source, projected_body, state)?;
         Ok((draft, source.summary_id))
     }
@@ -523,7 +528,7 @@ impl Core {
         scope: &Scope,
         state: Publication,
     ) -> Result<()> {
-        self.publish_tracking_send(services, lease, scope, state)
+        self.publish_tracking_send(services, lease, scope, state, None)
             .await
             .map(|_| ())
     }
@@ -534,7 +539,8 @@ impl Core {
         lease: &AuthLease,
         scope: &Scope,
         mut state: Publication,
-    ) -> Result<bool> {
+        mut initial_source: Option<(ShareSource, Value)>,
+    ) -> Result<PublishTrackOutcome> {
         let session = scope
             .session_id
             .as_ref()
@@ -549,12 +555,29 @@ impl Core {
         let mut sent_any = false;
         loop {
             let retried = state.pending.is_some();
-            if !retried {
-                let (pending, summary_id) = self
-                    .draft_with_source(services, lease, scope, &state)
-                    .await?;
+            if retried {
+                // Re-read the local source after an HTTP retry so edits made in flight are not missed.
+                initial_source = None;
+            } else {
+                let (pending, summary_id) = if let Some((source, projected_body)) =
+                    initial_source.take()
+                {
+                    let draft = Self::draft_from_projected_body(&source, projected_body, &state)?;
+                    (draft, source.summary_id)
+                } else {
+                    self.draft_with_source(services, lease, scope, &state)
+                        .await?
+                };
                 if state.source.as_deref() == Some(fingerprint(&pending).as_str()) {
-                    return Ok(sent_any);
+                    return Ok(if sent_any {
+                        PublishTrackOutcome::Published
+                    } else {
+                        let matched_hash = hash_share_projection(
+                            pending["title"].as_str().unwrap_or_default(),
+                            &pending["body"],
+                        );
+                        PublishTrackOutcome::Unchanged { matched_hash }
+                    });
                 }
                 state.pending = Some(pending);
                 state.pending_summary_id = Some(summary_id);
@@ -565,7 +588,7 @@ impl Core {
                 .await?;
             sent_any = true;
             if !retried {
-                return Ok(true);
+                return Ok(PublishTrackOutcome::Published);
             }
         }
     }
@@ -681,7 +704,7 @@ impl Core {
                 baseline_body,
                 &next_state.attachments,
             )
-            .await;
+            .await?;
         self.commit_publication_receipt(
             services,
             lease,
@@ -712,7 +735,7 @@ impl Core {
         let mut tx = services
             .db
             .pool()
-            .begin()
+            .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(|_| failure("Cannot commit share publication receipt"))?;
         persist_snapshot_tx(
@@ -803,6 +826,26 @@ fn validate_snapshot(value: &Value, share: &str) -> Result<()> {
     validate_document(&value["body"])
 }
 
+async fn read_share_state_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    account: &str,
+    session: &SessionId,
+) -> Result<Option<Publication>> {
+    let value: Option<String> =
+        sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+            .bind(journal_id(account, session))
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(|_| failure("Cannot load share publication journal"))?;
+    value
+        .map(|value| {
+            serde_json::from_str(&value).map_err(|_| {
+                failure("Share publication journal is damaged; original data retained")
+            })
+        })
+        .transpose()
+}
+
 async fn save_share_state_tx(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     account: &str,
@@ -816,6 +859,35 @@ async fn save_share_state_tx(
         .await
         .map_err(|_| failure("Cannot save publication state; retry without closing the app"))?;
     Ok(())
+}
+
+async fn read_sync_state_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    viewer: &str,
+    share_id: &str,
+) -> Result<Option<SyncStateRow>> {
+    let row = sqlx::query(
+        "SELECT acknowledged_content_revision, baseline_source_hash, status
+         FROM session_share_sync_state
+         WHERE viewer_user_id = ? AND share_id = ?",
+    )
+    .bind(viewer)
+    .bind(share_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| failure("Cannot read share sync state"))?;
+    Ok(row.map(|row| SyncStateRow {
+        acknowledged_content_revision: row
+            .try_get::<i64, _>("acknowledged_content_revision")
+            .unwrap_or(1)
+            .max(1) as u64,
+        baseline_source_hash: row
+            .try_get::<String, _>("baseline_source_hash")
+            .unwrap_or_default(),
+        status: row
+            .try_get::<String, _>("status")
+            .unwrap_or_else(|_| "clean".into()),
+    }))
 }
 
 async fn upsert_sync_state_tx(
@@ -2475,37 +2547,55 @@ impl Core {
         Ok(WebEditOutcome::Saved(snapshot))
     }
 
+    async fn read_local_attachment_meta(
+        &self,
+        services: &Services,
+        session_id: &str,
+    ) -> Result<Vec<LocalAttachmentMeta>> {
+        let rows = sqlx::query(
+            "SELECT id, content_type, size_bytes, sha256
+             FROM session_attachments
+             WHERE session_id = ? AND deleted_at IS NULL",
+        )
+        .bind(session_id)
+        .fetch_all(services.db.pool())
+        .await
+        .map_err(|_| failure("Cannot read local session attachments"))?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(LocalAttachmentMeta {
+                    id: row
+                        .try_get("id")
+                        .map_err(|_| failure("Invalid local attachment id"))?,
+                    content_type: row
+                        .try_get("content_type")
+                        .map_err(|_| failure("Invalid local attachment content type"))?,
+                    size_bytes: row
+                        .try_get("size_bytes")
+                        .map_err(|_| failure("Invalid local attachment size"))?,
+                    sha256: row
+                        .try_get("sha256")
+                        .map_err(|_| failure("Invalid local attachment hash"))?,
+                })
+            })
+            .collect()
+    }
+
     pub(super) async fn project_local_body(
         &self,
         services: &Services,
         session: &SessionId,
         body: &Value,
         attachments: &[Value],
-    ) -> Value {
+    ) -> Result<Value> {
         let shared = parse_shared_attachment_meta(attachments);
         if shared.is_empty() {
-            return body.clone();
+            return Ok(body.clone());
         }
-        let local: Vec<LocalAttachmentMeta> = sqlx::query(
-            "SELECT id, content_type, size_bytes, sha256
-             FROM session_attachments
-             WHERE session_id = ? AND deleted_at IS NULL",
-        )
-        .bind(session.0.as_ref())
-        .fetch_all(services.db.pool())
-        .await
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|row| {
-            Some(LocalAttachmentMeta {
-                id: row.try_get("id").ok()?,
-                content_type: row.try_get("content_type").unwrap_or_default(),
-                size_bytes: row.try_get("size_bytes").unwrap_or(0),
-                sha256: row.try_get("sha256").unwrap_or_default(),
-            })
-        })
-        .collect();
-        translate_local_attachments_to_shared(body, &local, &shared)
+        let local = self
+            .read_local_attachment_meta(services, session.0.as_ref())
+            .await?;
+        Ok(translate_local_attachments_to_shared(body, &local, &shared))
     }
 
     pub(super) async fn projected_local_hash(
@@ -2515,11 +2605,11 @@ impl Core {
         title: &str,
         body: &Value,
         attachments: &[Value],
-    ) -> String {
+    ) -> Result<String> {
         let projected = self
             .project_local_body(services, session, body, attachments)
-            .await;
-        hash_share_projection(title, &projected)
+            .await?;
+        Ok(hash_share_projection(title, &projected))
     }
 
     async fn read_cached_managed_share(
@@ -2684,6 +2774,168 @@ impl Core {
         Ok(())
     }
 
+    /// Atomically advances `session_share_sync_state` and the matching publication journal
+    /// (including its attachment manifest) when local text already matches a newer remote revision.
+    async fn accept_matching_revision(
+        &self,
+        services: &Services,
+        viewer: &str,
+        session: &SessionId,
+        snapshot: &ManagedShareSnapshotInput,
+        doc_id: &str,
+        remote_hash: &str,
+    ) -> Result<(ReconciliationOutcome, bool)> {
+        let mut tx = services
+            .db
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|_| failure("Cannot start share reconciliation transaction"))?;
+        if let Some(current) = read_sync_state_tx(&mut tx, viewer, &snapshot.share_id).await? {
+            if snapshot.content_revision < current.acknowledged_content_revision {
+                let _ = tx.rollback().await;
+                return Ok((ReconciliationOutcome::UpToDate, false));
+            }
+            if snapshot.content_revision == current.acknowledged_content_revision {
+                let _ = tx.rollback().await;
+                return Ok(if current.status == "conflict" {
+                    (ReconciliationOutcome::Conflict, false)
+                } else {
+                    (ReconciliationOutcome::UpToDate, true)
+                });
+            }
+        }
+        upsert_sync_state_tx(
+            &mut tx,
+            viewer,
+            &snapshot.share_id,
+            &snapshot.session_id,
+            snapshot.content_revision,
+            remote_hash,
+            "clean",
+        )
+        .await?;
+        if let Some(mut pub_state) = read_share_state_tx(&mut tx, viewer, session).await?
+            && pub_state.share_id == snapshot.share_id
+            && pub_state.revision <= snapshot.content_revision
+            && (pub_state.revision < snapshot.content_revision
+                || pub_state.conflict.is_some()
+                || pub_state.attachments != snapshot.attachments
+                || pub_state.summary_id.is_none())
+        {
+            if pub_state.revision < snapshot.content_revision
+                || pub_state.attachments != snapshot.attachments
+                || pub_state.conflict.is_some()
+            {
+                pub_state.source = None;
+            }
+            pub_state.revision = snapshot.content_revision;
+            pub_state.conflict = None;
+            pub_state.attachments = snapshot.attachments.clone();
+            pub_state.summary_id = Some(doc_id.to_owned());
+            save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
+        }
+        tx.commit()
+            .await
+            .map_err(|_| failure("Cannot commit share reconciliation"))?;
+        Ok((ReconciliationOutcome::UpToDate, true))
+    }
+
+    /// Records a reconciliation conflict only if no newer reconciliation has advanced
+    /// `acknowledged_content_revision` since `observed_sync_state` was read.
+    #[allow(clippy::too_many_arguments)]
+    async fn record_reconciliation_conflict_if_current(
+        &self,
+        services: &Services,
+        viewer: &str,
+        session: &SessionId,
+        snapshot: &ManagedShareSnapshotInput,
+        observed_sync_state: Option<&SyncStateRow>,
+        base: &WebEditBase,
+        base_hash: &str,
+    ) -> Result<ReconciliationOutcome> {
+        let mut tx = services
+            .db
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|_| failure("Cannot start share conflict transaction"))?;
+        let current_sync = read_sync_state_tx(&mut tx, viewer, &snapshot.share_id).await?;
+        let observed_ack = observed_sync_state.map(|s| s.acknowledged_content_revision);
+        let current_ack = current_sync
+            .as_ref()
+            .map(|s| s.acknowledged_content_revision);
+
+        if let Some(current) = &current_sync {
+            if snapshot.content_revision < current.acknowledged_content_revision {
+                let _ = tx.rollback().await;
+                return Ok(ReconciliationOutcome::UpToDate);
+            }
+            if snapshot.content_revision == current.acknowledged_content_revision {
+                let _ = tx.rollback().await;
+                return Ok(if current.status == "conflict" {
+                    ReconciliationOutcome::Conflict
+                } else {
+                    ReconciliationOutcome::UpToDate
+                });
+            }
+        }
+        if current_ack != observed_ack {
+            let _ = tx.rollback().await;
+            return Ok(ReconciliationOutcome::Deferred);
+        }
+
+        let ack_rev = current_sync
+            .as_ref()
+            .map(|s| s.acknowledged_content_revision)
+            .unwrap_or(base.content_revision);
+        let baseline = current_sync
+            .as_ref()
+            .map(|s| s.baseline_source_hash.as_str())
+            .unwrap_or(base_hash);
+        upsert_sync_state_tx(
+            &mut tx,
+            viewer,
+            &snapshot.share_id,
+            &snapshot.session_id,
+            ack_rev,
+            baseline,
+            "conflict",
+        )
+        .await?;
+
+        if let Some(mut pub_state) = read_share_state_tx(&mut tx, viewer, session).await?
+            && pub_state.share_id == snapshot.share_id
+        {
+            let existing_conflict_rev = pub_state
+                .conflict
+                .as_ref()
+                .and_then(|c| c["contentRevision"].as_u64())
+                .unwrap_or(0);
+            if existing_conflict_rev < snapshot.content_revision
+                && pub_state.revision < snapshot.content_revision
+            {
+                pub_state.conflict = Some(json!({
+                    "shareId": snapshot.share_id,
+                    "schemaVersion": 1,
+                    "contentRevision": snapshot.content_revision,
+                    "title": snapshot.title,
+                    "body": snapshot.body,
+                    "attachments": snapshot.attachments,
+                    "webEditable": true,
+                    "accessVersion": 1,
+                    "publishedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                }));
+                save_share_state_tx(&mut tx, viewer, session, &pub_state).await?;
+            }
+        }
+
+        tx.commit()
+            .await
+            .map_err(|_| failure("Cannot commit share conflict"))?;
+        Ok(ReconciliationOutcome::Conflict)
+    }
+
     async fn reconcile_managed_share_snapshot(
         &self,
         services: &Services,
@@ -2704,75 +2956,55 @@ impl Core {
             return Ok(ReconciliationOutcome::Skipped);
         }
 
-        let local_row = sqlx::query(
-            "SELECT s.title, d.id AS doc_id, d.body, d.body_format
-             FROM sessions s
-             JOIN session_documents d ON d.id = (
-               SELECT id FROM session_documents
-               WHERE session_id = s.id AND deleted_at IS NULL
-                 AND kind IN ('summary', 'template_output')
-               ORDER BY sort_order, id LIMIT 1
-             )
-             WHERE s.id = ? AND s.deleted_at IS NULL",
-        )
-        .bind(&snapshot.session_id)
-        .fetch_optional(services.db.pool())
-        .await
-        .map_err(|_| failure("Cannot read local session for share reconciliation"))?;
-
-        let Some(local_row) = local_row else {
+        let local_title: Option<String> =
+            sqlx::query_scalar("SELECT title FROM sessions WHERE id = ? AND deleted_at IS NULL")
+                .bind(&snapshot.session_id)
+                .fetch_optional(services.db.pool())
+                .await
+                .map_err(|_| failure("Cannot read local session for share reconciliation"))?;
+        let Some(local_title) = local_title else {
             return Ok(ReconciliationOutcome::Skipped);
         };
 
-        let local_title: String = local_row
-            .try_get("title")
-            .map_err(|_| failure("Invalid local session title"))?;
-        let doc_id: String = local_row
-            .try_get("doc_id")
-            .map_err(|_| failure("Invalid local summary id"))?;
-        let local_body_raw: String = local_row
-            .try_get("body")
-            .map_err(|_| failure("Invalid local summary body"))?;
-        let local_body_format: String = local_row
-            .try_get("body_format")
-            .map_err(|_| failure("Invalid local summary format"))?;
+        // Read the matching publication journal BEFORE selecting the summary target so a deleted
+        // recorded summary never silently falls back to overwriting a different summary row.
+        let existing_journal = self
+            .share_state(services, lease, &session)
+            .await?
+            .filter(|pub_state| pub_state.share_id == snapshot.share_id);
+        let recorded_summary_id = existing_journal
+            .as_ref()
+            .and_then(|pub_state| pub_state.summary_id.as_deref());
 
-        let local_doc: Value = match local_body_format.as_str() {
-            "prosemirror_json" => serde_json::from_str(&local_body_raw)
-                .map_err(|_| failure("Local summary JSON is malformed"))?,
-            "markdown" => anlg_tiptap::md_to_tiptap_json(&local_body_raw)
-                .map_err(|_| failure("Local summary markdown is malformed"))?,
-            _ => return Ok(ReconciliationOutcome::Skipped),
+        let doc_row = match recorded_summary_id {
+            Some(target_summary_id) => sqlx::query(
+                "SELECT id AS doc_id, body, body_format
+                 FROM session_documents
+                 WHERE id = ? AND session_id = ? AND deleted_at IS NULL
+                   AND kind IN ('summary', 'template_output')",
+            )
+            .bind(target_summary_id)
+            .bind(&snapshot.session_id)
+            .fetch_optional(services.db.pool())
+            .await
+            .map_err(|_| failure("Cannot read local summary for share reconciliation"))?,
+            None => sqlx::query(
+                "SELECT id AS doc_id, body, body_format
+                 FROM session_documents
+                 WHERE session_id = ? AND deleted_at IS NULL
+                   AND kind IN ('summary', 'template_output')
+                 ORDER BY sort_order, id LIMIT 1",
+            )
+            .bind(&snapshot.session_id)
+            .fetch_optional(services.db.pool())
+            .await
+            .map_err(|_| failure("Cannot read local summary for share reconciliation"))?,
         };
 
-        let local_attachments: Vec<LocalAttachmentMeta> = sqlx::query(
-            "SELECT id, content_type, size_bytes, sha256
-             FROM session_attachments
-             WHERE session_id = ? AND deleted_at IS NULL",
-        )
-        .bind(&snapshot.session_id)
-        .fetch_all(services.db.pool())
-        .await
-        .map_err(|_| failure("Cannot read local session attachments"))?
-        .into_iter()
-        .filter_map(|row| {
-            Some(LocalAttachmentMeta {
-                id: row.try_get("id").ok()?,
-                content_type: row.try_get("content_type").unwrap_or_default(),
-                size_bytes: row.try_get("size_bytes").unwrap_or(0),
-                sha256: row.try_get("sha256").unwrap_or_default(),
-            })
-        })
-        .collect();
-        let shared_attachments = parse_shared_attachment_meta(&snapshot.attachments);
+        if doc_row.is_none() && recorded_summary_id.is_none() {
+            return Ok(ReconciliationOutcome::Skipped);
+        }
 
-        let local_for_compare = translate_local_attachments_to_shared(
-            &local_doc,
-            &local_attachments,
-            &shared_attachments,
-        );
-        let local_hash = hash_share_projection(&local_title, &local_for_compare);
-        let remote_hash = hash_share_projection(&snapshot.title, &snapshot.body);
         let sync_state = self
             .read_sync_state(services, viewer, &snapshot.share_id)
             .await?;
@@ -2800,68 +3032,95 @@ impl Core {
             }
         }
 
-        let Some(base) = &snapshot.web_edit_base else {
-            if local_hash == remote_hash {
-                self.upsert_sync_state(
+        let Some(doc_row) = doc_row else {
+            // The journal's recorded summary row is gone/tombstoned: do not fall back to another
+            // summary; retain any pending web edit for conflict review instead.
+            let Some(base) = &snapshot.web_edit_base else {
+                return Ok(ReconciliationOutcome::UpToDate);
+            };
+            let base_hash = hash_share_projection(&base.title, &base.body);
+            return self
+                .record_reconciliation_conflict_if_current(
                     services,
                     viewer,
-                    &snapshot.share_id,
-                    &snapshot.session_id,
-                    snapshot.content_revision,
-                    &remote_hash,
-                    "clean",
+                    &session,
+                    snapshot,
+                    sync_state.as_ref(),
+                    base,
+                    &base_hash,
                 )
-                .await?;
-                if let Ok(Some(mut pub_state)) = self.share_state(services, lease, &session).await
-                    && (pub_state.conflict.is_some()
-                        || pub_state.revision < snapshot.content_revision)
-                {
-                    pub_state.revision = pub_state.revision.max(snapshot.content_revision);
-                    pub_state.conflict = None;
-                    pub_state.summary_id = Some(doc_id.clone());
-                    let _ = self
-                        .save_share_state(services, lease, &session, &pub_state)
-                        .await;
-                }
-                return Ok(ReconciliationOutcome::UpToDate);
-            }
-            if sync_state.as_ref().is_some_and(|state| {
-                state.status == "conflict"
-                    && state.acknowledged_content_revision == snapshot.content_revision
-            }) {
-                return Ok(ReconciliationOutcome::Conflict);
+                .await;
+        };
+
+        let doc_id: String = doc_row
+            .try_get("doc_id")
+            .map_err(|_| failure("Invalid local summary id"))?;
+        let local_body_raw: String = doc_row
+            .try_get("body")
+            .map_err(|_| failure("Invalid local summary body"))?;
+        let local_body_format: String = doc_row
+            .try_get("body_format")
+            .map_err(|_| failure("Invalid local summary format"))?;
+
+        let local_doc: Value = match local_body_format.as_str() {
+            "prosemirror_json" => serde_json::from_str(&local_body_raw)
+                .map_err(|_| failure("Local summary JSON is malformed"))?,
+            "markdown" => anlg_tiptap::md_to_tiptap_json(&local_body_raw)
+                .map_err(|_| failure("Local summary markdown is malformed"))?,
+            _ => return Ok(ReconciliationOutcome::Skipped),
+        };
+
+        let local_attachments = self
+            .read_local_attachment_meta(services, &snapshot.session_id)
+            .await?;
+        let shared_attachments = parse_shared_attachment_meta(&snapshot.attachments);
+
+        let local_for_compare = translate_local_attachments_to_shared(
+            &local_doc,
+            &local_attachments,
+            &shared_attachments,
+        );
+        let local_hash = hash_share_projection(&local_title, &local_for_compare);
+        let remote_hash = hash_share_projection(&snapshot.title, &snapshot.body);
+
+        let Some(base) = &snapshot.web_edit_base else {
+            if local_hash == remote_hash {
+                let (outcome, _) = self
+                    .accept_matching_revision(
+                        services,
+                        viewer,
+                        &session,
+                        snapshot,
+                        &doc_id,
+                        &remote_hash,
+                    )
+                    .await?;
+                return Ok(outcome);
             }
             return Ok(ReconciliationOutcome::UpToDate);
         };
 
         if local_hash == remote_hash {
-            self.upsert_sync_state(
-                services,
-                viewer,
-                &snapshot.share_id,
-                &snapshot.session_id,
-                snapshot.content_revision,
-                &remote_hash,
-                "clean",
-            )
-            .await?;
-            if let Ok(Some(mut pub_state)) = self.share_state(services, lease, &session).await {
-                pub_state.revision = pub_state.revision.max(snapshot.content_revision);
-                pub_state.conflict = None;
-                pub_state.attachments = snapshot.attachments.clone();
-                pub_state.summary_id = Some(doc_id.clone());
-                let _ = self
-                    .save_share_state(services, lease, &session, &pub_state)
-                    .await;
+            let (outcome, should_ack) = self
+                .accept_matching_revision(
+                    services,
+                    viewer,
+                    &session,
+                    snapshot,
+                    &doc_id,
+                    &remote_hash,
+                )
+                .await?;
+            if should_ack {
+                self.best_effort_acknowledge_web_edits(
+                    services,
+                    lease,
+                    &snapshot.share_id,
+                    snapshot.content_revision,
+                )
+                .await;
             }
-            self.best_effort_acknowledge_web_edits(
-                services,
-                lease,
-                &snapshot.share_id,
-                snapshot.content_revision,
-            )
-            .await;
-            return Ok(ReconciliationOutcome::UpToDate);
+            return Ok(outcome);
         }
 
         let base_hash = hash_share_projection(&base.title, &base.body);
@@ -2882,18 +3141,62 @@ impl Core {
                 .map_err(|_| failure("Cannot serialize imported shared body"))?;
             let imported_title = snapshot.title.trim().to_owned();
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            let existing_journal = self
-                .share_state(services, lease, &session)
-                .await
-                .ok()
-                .flatten();
 
             let mut tx = services
                 .db
                 .pool()
-                .begin()
+                .begin_with("BEGIN IMMEDIATE")
                 .await
                 .map_err(|_| failure("Cannot start reconciliation transaction"))?;
+
+            if let Some(current) = read_sync_state_tx(&mut tx, viewer, &snapshot.share_id).await? {
+                if snapshot.content_revision < current.acknowledged_content_revision {
+                    let _ = tx.rollback().await;
+                    return Ok(ReconciliationOutcome::UpToDate);
+                }
+                if snapshot.content_revision == current.acknowledged_content_revision {
+                    let _ = tx.rollback().await;
+                    if current.status == "conflict" {
+                        return Ok(ReconciliationOutcome::Conflict);
+                    }
+                    self.best_effort_acknowledge_web_edits(
+                        services,
+                        lease,
+                        &snapshot.share_id,
+                        snapshot.content_revision,
+                    )
+                    .await;
+                    return Ok(ReconciliationOutcome::UpToDate);
+                }
+                if sync_state.as_ref().map(|s| s.acknowledged_content_revision)
+                    != Some(current.acknowledged_content_revision)
+                {
+                    let _ = tx.rollback().await;
+                    return Ok(ReconciliationOutcome::Deferred);
+                }
+            }
+
+            let current_journal = read_share_state_tx(&mut tx, viewer, &session)
+                .await?
+                .filter(|pub_state| pub_state.share_id == snapshot.share_id);
+            if current_journal
+                .as_ref()
+                .and_then(|pub_state| pub_state.summary_id.as_deref())
+                .is_some_and(|summary_id| summary_id != doc_id)
+            {
+                let _ = tx.rollback().await;
+                return self
+                    .record_reconciliation_conflict_if_current(
+                        services,
+                        viewer,
+                        &session,
+                        snapshot,
+                        sync_state.as_ref(),
+                        base,
+                        &base_hash,
+                    )
+                    .await;
+            }
 
             let session_updated = sqlx::query(
                 "UPDATE sessions
@@ -2926,25 +3229,17 @@ impl Core {
 
             if session_updated.rows_affected() == 0 || doc_updated.rows_affected() == 0 {
                 let _ = tx.rollback().await;
-                let ack_rev = sync_state
-                    .as_ref()
-                    .map(|s| s.acknowledged_content_revision)
-                    .unwrap_or(base.content_revision);
-                let baseline = sync_state
-                    .as_ref()
-                    .map(|s| s.baseline_source_hash.as_str())
-                    .unwrap_or(&base_hash);
-                self.upsert_sync_state(
-                    services,
-                    viewer,
-                    &snapshot.share_id,
-                    &snapshot.session_id,
-                    ack_rev,
-                    baseline,
-                    "conflict",
-                )
-                .await?;
-                return Ok(ReconciliationOutcome::Conflict);
+                return self
+                    .record_reconciliation_conflict_if_current(
+                        services,
+                        viewer,
+                        &session,
+                        snapshot,
+                        sync_state.as_ref(),
+                        base,
+                        &base_hash,
+                    )
+                    .await;
             }
 
             upsert_sync_state_tx(
@@ -2958,7 +3253,7 @@ impl Core {
             )
             .await?;
 
-            if let Some(mut pub_state) = existing_journal {
+            if let Some(mut pub_state) = current_journal {
                 pub_state.revision = snapshot.content_revision;
                 pub_state.conflict = None;
                 pub_state.attachments = snapshot.attachments.clone();
@@ -2982,43 +3277,16 @@ impl Core {
             return Ok(ReconciliationOutcome::Imported);
         }
 
-        let ack_rev = sync_state
-            .as_ref()
-            .map(|s| s.acknowledged_content_revision)
-            .unwrap_or(base.content_revision);
-        let baseline = sync_state
-            .as_ref()
-            .map(|s| s.baseline_source_hash.as_str())
-            .unwrap_or(&base_hash);
-        self.upsert_sync_state(
+        self.record_reconciliation_conflict_if_current(
             services,
             viewer,
-            &snapshot.share_id,
-            &snapshot.session_id,
-            ack_rev,
-            baseline,
-            "conflict",
+            &session,
+            snapshot,
+            sync_state.as_ref(),
+            base,
+            &base_hash,
         )
-        .await?;
-
-        if let Ok(Some(mut pub_state)) = self.share_state(services, lease, &session).await {
-            pub_state.conflict = Some(json!({
-                "shareId": snapshot.share_id,
-                "schemaVersion": 1,
-                "contentRevision": snapshot.content_revision,
-                "title": snapshot.title,
-                "body": snapshot.body,
-                "attachments": snapshot.attachments,
-                "webEditable": true,
-                "accessVersion": 1,
-                "publishedAt": chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-            }));
-            let _ = self
-                .save_share_state(services, lease, &session, &pub_state)
-                .await;
-        }
-
-        Ok(ReconciliationOutcome::Conflict)
+        .await
     }
 
     async fn best_effort_acknowledge_web_edits(
@@ -3064,8 +3332,8 @@ impl Core {
         session: &SessionId,
     ) -> Result<AutoPublishOutcome> {
         let viewer = account(lease)?;
-        let journal = self.share_state(services, lease, session).await?;
-        let cached = self
+        let mut journal = self.share_state(services, lease, session).await?;
+        let mut cached = self
             .read_cached_managed_share(
                 services,
                 viewer,
@@ -3089,7 +3357,7 @@ impl Core {
             return Ok(AutoPublishOutcome::Conflict);
         }
 
-        let sync_state = self.read_sync_state(services, viewer, &share_id).await?;
+        let mut sync_state = self.read_sync_state(services, viewer, &share_id).await?;
         if sync_state
             .as_ref()
             .is_some_and(|state| state.status == "conflict")
@@ -3098,8 +3366,8 @@ impl Core {
         }
 
         // If a pending web edit is waiting in the cache (for example because an earlier
-        // reconciliation was deferred during IME composition), retry reconciliation BEFORE
-        // blocking or publishing.
+        // reconciliation was deferred during IME composition or its acknowledgement RPC failed),
+        // retry reconciliation BEFORE blocking or publishing.
         if let Some(row) = &cached
             && row.has_web_edit_base
         {
@@ -3118,18 +3386,44 @@ impl Core {
                 attachments: row.attachments.clone(),
                 web_edit_base: Some(web_edit_base),
             };
-            return match self
+            match self
                 .reconcile_managed_share_snapshot(services, lease, &input)
                 .await?
             {
-                ReconciliationOutcome::Imported | ReconciliationOutcome::UpToDate => {
-                    Ok(AutoPublishOutcome::Unchanged)
+                ReconciliationOutcome::Imported => {
+                    return Ok(AutoPublishOutcome::Unchanged);
                 }
-                ReconciliationOutcome::Conflict => Ok(AutoPublishOutcome::Conflict),
+                ReconciliationOutcome::UpToDate => {
+                    journal = self.share_state(services, lease, session).await?;
+                    cached = self
+                        .read_cached_managed_share(
+                            services,
+                            viewer,
+                            journal.as_ref().map(|existing| existing.share_id.as_str()),
+                            session,
+                        )
+                        .await?;
+                    sync_state = self.read_sync_state(services, viewer, &share_id).await?;
+                    if journal
+                        .as_ref()
+                        .is_some_and(|existing| existing.conflict.is_some())
+                        || sync_state
+                            .as_ref()
+                            .is_some_and(|state| state.status == "conflict")
+                    {
+                        return Ok(AutoPublishOutcome::Conflict);
+                    }
+                    if cached.as_ref().is_some_and(|row| row.has_web_edit_base) {
+                        // Acknowledgement retry did not clear the pending web-edit base; stay
+                        // blocked instead of publishing over an unacknowledged web revision.
+                        return Ok(AutoPublishOutcome::Skipped);
+                    }
+                }
+                ReconciliationOutcome::Conflict => return Ok(AutoPublishOutcome::Conflict),
                 ReconciliationOutcome::Deferred | ReconciliationOutcome::Skipped => {
-                    Ok(AutoPublishOutcome::Skipped)
+                    return Ok(AutoPublishOutcome::Skipped);
                 }
-            };
+            }
         }
 
         // Guard against overwriting unacknowledged remote/web revisions (including on a second
@@ -3170,15 +3464,10 @@ impl Core {
         };
 
         let source = self.share_source(services, lease, scope).await?;
-        let local_hash = self
-            .projected_local_hash(
-                services,
-                session,
-                &source.title,
-                &source.body,
-                &publication.attachments,
-            )
-            .await;
+        let projected_body = self
+            .project_local_body(services, session, &source.body, &publication.attachments)
+            .await?;
+        let local_hash = hash_share_projection(&source.title, &projected_body);
 
         if !has_journal
             && sync_state.is_none()
@@ -3203,34 +3492,39 @@ impl Core {
 
         let previous_rev = publication.revision;
         match self
-            .publish_tracking_send(services, lease, scope, publication)
+            .publish_tracking_send(
+                services,
+                lease,
+                scope,
+                publication,
+                Some((source, projected_body)),
+            )
             .await
         {
-            Ok(sent_any) => {
-                if sent_any {
-                    // `send_pending` already committed cache, journal, and sync_state atomically.
-                    Ok(AutoPublishOutcome::Published)
-                } else {
-                    if sync_state.is_none() {
-                        let updated_rev = self
-                            .share_state(services, lease, session)
-                            .await?
-                            .map(|p| p.revision)
-                            .unwrap_or(previous_rev)
-                            .max(1);
-                        self.upsert_sync_state(
-                            services,
-                            viewer,
-                            &share_id,
-                            session.0.as_ref(),
-                            updated_rev,
-                            &local_hash,
-                            "clean",
-                        )
-                        .await?;
-                    }
-                    Ok(AutoPublishOutcome::Unchanged)
+            Ok(PublishTrackOutcome::Published) => {
+                // `send_pending` already committed cache, journal, and sync_state atomically.
+                Ok(AutoPublishOutcome::Published)
+            }
+            Ok(PublishTrackOutcome::Unchanged { matched_hash }) => {
+                if sync_state.is_none() {
+                    let updated_rev = self
+                        .share_state(services, lease, session)
+                        .await?
+                        .map(|p| p.revision)
+                        .unwrap_or(previous_rev)
+                        .max(1);
+                    self.upsert_sync_state(
+                        services,
+                        viewer,
+                        &share_id,
+                        session.0.as_ref(),
+                        updated_rev,
+                        &matched_hash,
+                        "clean",
+                    )
+                    .await?;
                 }
+                Ok(AutoPublishOutcome::Unchanged)
             }
             Err(ServiceError::Conflict) => {
                 let ack_rev = sync_state
