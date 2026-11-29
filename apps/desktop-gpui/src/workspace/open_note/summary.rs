@@ -37,6 +37,7 @@ const MIN_CHARACTERS: usize = 160;
 pub(super) struct SummaryJob {
     /// The summary being replaced; `None` while generation creates one.
     pub(super) document: Option<DocumentId>,
+    trigger: SummaryTrigger,
     stream: Arc<Mutex<(String, String)>>,
     pub(super) text: String,
     pub(super) reasoning: bool,
@@ -460,20 +461,20 @@ impl SummaryJobs {
         self.jobs.contains_key(session)
     }
 
-    fn take_error_document(
+    fn take_error_target(
         &mut self,
         session: &SessionId,
         cx: &mut Context<Self>,
-    ) -> Option<DocumentId> {
+    ) -> Option<(Option<DocumentId>, SummaryTrigger)> {
         if self.jobs.get(session).is_some_and(SummaryJob::running) {
             return None;
         }
-        let document = self
+        let target = self
             .jobs
             .remove(session)
-            .and_then(|job| job.document.clone());
+            .map(|job| (job.document.clone(), job.trigger));
         cx.notify();
-        document
+        target
     }
 
     fn generate(
@@ -494,6 +495,7 @@ impl SummaryJobs {
         let cancellation = CancellationToken::new();
         let mut job = SummaryJob {
             document: target.clone(),
+            trigger,
             stream: stream.clone(),
             text: String::new(),
             reasoning: false,
@@ -697,6 +699,17 @@ impl NoteView {
         template: Option<Option<String>>,
         cx: &mut Context<Self>,
     ) {
+        self.generate_summary_with_trigger(session, target, template, SummaryTrigger::Manual, cx);
+    }
+
+    fn generate_summary_with_trigger(
+        &mut self,
+        session: SessionId,
+        target: Option<DocumentId>,
+        template: Option<Option<String>>,
+        trigger: SummaryTrigger,
+        cx: &mut Context<Self>,
+    ) {
         // A clean editor of the summary being replaced reopens on the generated revision.
         if let Some(target) = &target
             && self
@@ -708,14 +721,7 @@ impl NoteView {
         }
         let runtime = self.runtime.clone();
         SummaryJobs::global(cx).update(cx, |jobs, cx| {
-            jobs.generate(
-                runtime,
-                session,
-                target,
-                template,
-                SummaryTrigger::Manual,
-                cx,
-            );
+            jobs.generate(runtime, session, target, template, trigger, cx);
         });
     }
 
@@ -950,15 +956,17 @@ impl NoteView {
                     ))
                     .flex_row_reverse()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        let session = this
+                        let Some(session) = this
                             .current
                             .as_ref()
-                            .map(|session| session.summary.id.clone());
-                        let target = session.as_ref().and_then(|session| {
-                            SummaryJobs::global(cx)
-                                .update(cx, |jobs, cx| jobs.take_error_document(session, cx))
-                        });
-                        this.generate_summary(target, None, cx);
+                            .map(|session| session.summary.id.clone())
+                        else {
+                            return;
+                        };
+                        let (target, trigger) = SummaryJobs::global(cx)
+                            .update(cx, |jobs, cx| jobs.take_error_target(&session, cx))
+                            .unwrap_or((None, SummaryTrigger::Manual));
+                        this.generate_summary_with_trigger(session, target, None, trigger, cx);
                     })),
             )
             .into_any_element()
@@ -1786,6 +1794,62 @@ mod tests {
             after_skip["updated_at"].as_str(),
             Some(user_saved.updated_at.as_ref())
         );
+
+        // Retrying a failed capture auto-summary preserves its `if_empty` guard so a synced
+        // handwritten summary is still not overwritten.
+        let saved_services = cx.update(|cx| cx.remove_global::<AiViewServices>());
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                jobs.generate(
+                    runtime.clone(),
+                    session.clone(),
+                    Some(DocumentId("d".into())),
+                    None,
+                    SummaryTrigger::Auto { if_empty: true },
+                    cx,
+                );
+            });
+        });
+        assert!(cx.read(|cx| {
+            jobs.read(cx)
+                .job(&session)
+                .and_then(|job| job.error.as_deref())
+                .is_some()
+        }));
+        cx.update(|cx| {
+            cx.set_global(saved_services);
+            let (retry_target, retry_trigger) = jobs
+                .update(cx, |jobs, cx| jobs.take_error_target(&session, cx))
+                .expect("failed job should yield retry target and trigger");
+            jobs.update(cx, |jobs, cx| {
+                jobs.generate(
+                    runtime.clone(),
+                    session.clone(),
+                    retry_target,
+                    None,
+                    retry_trigger,
+                    cx,
+                );
+            });
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(error) = jobs
+                    .read(cx)
+                    .job(&session)
+                    .and_then(|job| job.error.as_deref())
+                {
+                    panic!("auto-summary retry skip failed unexpectedly: {error}");
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+        let after_retry = sql("SELECT body FROM session_documents WHERE id = 'd'", vec![])
+            .into_iter()
+            .next()
+            .unwrap();
+        assert_eq!(after_retry["body"].as_str(), Some(user_saved.body.as_ref()));
 
         // Explicit regeneration still replaces the non-empty summary and applies template metadata.
         cx.update(|cx| {
