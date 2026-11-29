@@ -272,10 +272,13 @@ pub fn locked(page: &str, requires_pro: bool, account: &Account) -> bool {
 /// `useNotifyPlanRequired("pro")`: a warning toast whose Upgrade opens checkout.
 pub fn notify_plan_required(cx: &mut App) {
     use crate::application::toasts;
+    let message = crate::i18n::t_resolved("This requires Anarlog Pro", cx);
+    let upgrade = crate::i18n::t_resolved("Upgrade", cx);
     toasts::show(
-        toasts::Toast::warning("This requires Anarlog Pro")
+        toasts::Toast::warning(message.text)
             .id("plan-required")
-            .action("Upgrade", |_, cx| {
+            .locale(message.locale)
+            .localized_action(upgrade, |_, cx| {
                 let Some(cloud) = super::cloud::calls::installed(cx) else {
                     return;
                 };

@@ -692,10 +692,12 @@ impl CommentsPopover {
                             )),
                     )
                     .when(can_delete, |row| {
+                        let delete_comment = crate::i18n::t_resolved("Delete comment", cx);
                         row.child(
                             div()
                                 .id(SharedString::from(format!("delete-comment-{delete_id}")))
-                                .a11y_button("Delete comment")
+                                .a11y_button(delete_comment.text)
+                                .a11y_language(delete_comment.locale)
                                 .size(px(22.))
                                 .flex()
                                 .items_center()
@@ -944,7 +946,11 @@ impl Render for CommentsPopover {
                                     .when(!submitting, |btn| {
                                         btn.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
                                     })
-                                    .child(if submitting { "Posting…" } else { "Comment" }),
+                                    .child(if submitting {
+                                        crate::i18n::t("Posting…", cx)
+                                    } else {
+                                        crate::i18n::t("Comment", cx)
+                                    }),
                             ),
                         ),
                 )

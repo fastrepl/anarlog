@@ -1363,13 +1363,14 @@ impl ApplicationView {
             .map(|error| error.to_string())
             .unwrap_or_default();
         let title = if capture.title.is_empty() {
-            "Untitled"
+            crate::i18n::t("Untitled", cx)
         } else {
             &capture.title
         };
         let runtime = self.runtime.clone();
         let (session, transcript, retained) =
             (capture.session, capture.transcript, capture.retained);
+        let discard_label = crate::i18n::t_resolved("Discard", cx);
         toasts::show(
             toasts::Toast::warning(format!(
                 "The interrupted recording in “{title}” could not be recovered"
@@ -1379,7 +1380,7 @@ impl ApplicationView {
                 "{error} Anarlog retries at the next launch, or you can discard its unrecovered audio."
             ))
             .sticky()
-            .action("Discard", move |_, cx| {
+            .localized_action(discard_label, move |_, cx| {
                 let work = runtime.clone();
                 let (vault, session, transcript) =
                     (vault.clone(), session.clone(), transcript.clone());
@@ -2047,18 +2048,23 @@ impl Render for ApplicationView {
                                                 .h_full()
                                                 .flex()
                                                 .flex_col()
-                                                .child(
+                                                .child({
+                                                    let hide = crate::i18n::t_resolved(
+                                                        "Hide transcript",
+                                                        cx,
+                                                    );
                                                     div()
                                                         .id("hide-meeting")
-                                                        .a11y_button("Hide transcript")
+                                                        .a11y_button(hide.text)
+                                                        .a11y_language(hide.locale)
                                                         .p_2()
                                                         .cursor_pointer()
-                                                        .child("Hide transcript")
+                                                        .child(hide.text)
                                                         .on_click(cx.listener(|this, _, _, cx| {
                                                             this.meeting_open = false;
                                                             cx.notify();
-                                                        })),
-                                                )
+                                                        }))
+                                                })
                                                 .child(div().flex_1().min_h_0().child(meeting)),
                                         )
                                     },

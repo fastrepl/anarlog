@@ -434,11 +434,13 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                         })
                                         .child(copy_label),
                                 )
-                                .child(
+                                .child({
+                                    let quit = crate::i18n::t_resolved("Quit", cx);
                                     div()
                                         .id("startup-quit")
                                         .track_focus(&focus.quit)
-                                        .a11y_button("Quit")
+                                        .a11y_button(quit.text)
+                                        .a11y_language(quit.locale)
                                         .h(px(36.))
                                         .px_4()
                                         .flex()
@@ -462,8 +464,8 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                             cx.stop_propagation();
                                         })
                                         .on_click(|_, _, cx| cx.quit())
-                                        .child("Quit"),
-                                ),
+                                        .child(quit.text)
+                                }),
                         )
                         .when(copied, |view| {
                             view.child(

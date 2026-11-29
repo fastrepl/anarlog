@@ -20,6 +20,7 @@ use super::{
 };
 use crate::{
     application::{team_invitations, toasts},
+    i18n,
     product::{
         PlanRequired,
         account::{self, WorkspaceTier},
@@ -27,6 +28,7 @@ use crate::{
         controls,
     },
     ui::{
+        a11y::Accessible,
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, theme},
     },
@@ -249,11 +251,26 @@ impl EventEmitter<PlanRequired> for TeamsView {}
 
 impl TeamsView {
     pub fn new(calls: Arc<dyn CloudCalls>, cx: &mut Context<Self>) -> Self {
-        let create_name = cx.new(|cx| TextInput::new("Acme", cx).inline());
+        let create_name = cx.new(|cx| TextInput::new(i18n::t("Acme", cx), cx).inline());
         let subscriptions = vec![
             cx.subscribe(&create_name, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Submitted) {
                     this.create(cx);
+                }
+                cx.notify();
+            }),
+            cx.observe_global::<i18n::LocaleState>(|this, cx| {
+                let acme = i18n::t("Acme", cx);
+                this.create_name
+                    .update(cx, |input, _| input.set_placeholder(acme));
+                if let Some(retention) = this
+                    .panel
+                    .as_ref()
+                    .and_then(|panel| panel.policy_form.as_ref())
+                    .map(|form| form.retention.clone())
+                {
+                    let keep_forever = i18n::t("Keep forever", cx);
+                    retention.update(cx, |input, _| input.set_placeholder(keep_forever));
                 }
                 cx.notify();
             }),
@@ -646,7 +663,12 @@ impl TeamsView {
                             this.creating = false;
                             this.selected = Some(workspace);
                             this.calls.refresh_account(cx);
-                            toasts::success(format!("Joined {}", invitation.workspace_name), cx);
+                            let (message, locale) = i18n::tf_resolved(
+                                "Joined {0}",
+                                &[("0", invitation.workspace_name.as_ref())],
+                                cx,
+                            );
+                            toasts::show(toasts::Toast::success(message).locale(locale), cx);
                         }
                         toasts::dismiss(&team_invitations::toast_id(&invitation.invitation_id), cx);
                         this.refresh(cx);
@@ -768,11 +790,15 @@ impl TeamsView {
                     input.update(cx, |input, cx| input.set_text(String::new(), cx));
                     Self::close_dialog(this, (), cx);
                 }
-                toasts::success(
+                let message = i18n::t_resolved(
                     match delivery {
                         Delivery::Email => "Invitation sent.",
                         Delivery::Clipboard => "Email unavailable. Invite link copied instead.",
                     },
+                    cx,
+                );
+                toasts::show(
+                    toasts::Toast::success(message.text).locale(message.locale),
                     cx,
                 );
             },
@@ -1175,26 +1201,27 @@ fn viewer(cx: &App) -> Option<(Arc<str>, Option<Arc<str>>)> {
 }
 
 fn policy_form(policy: &Policy, cx: &mut Context<TeamsView>) -> PolicyForm {
-    let input = |placeholder: &str, value: String, cx: &mut Context<TeamsView>| {
+    let input = |placeholder: SharedString, value: String, cx: &mut Context<TeamsView>| {
         cx.new(|cx| {
             let mut input = TextInput::new(placeholder, cx).inline();
             input.set_text(value, cx);
             input
         })
     };
+    let keep_forever = i18n::t("Keep forever", cx);
     PolicyForm {
         allow_link: policy.allowed_share_scopes.iter().any(|s| s == "link"),
         allow_public: policy.allowed_share_scopes.iter().any(|s| s == "public"),
         require_sso: policy.require_sso,
         retention: input(
-            "Keep forever",
+            keep_forever.into(),
             policy
                 .retention_days
                 .map(|days| days.to_string())
                 .unwrap_or_default(),
             cx,
         ),
-        domain: input("company.com", String::new(), cx),
+        domain: input("company.com".into(), String::new(), cx),
         scim: cx.new(|cx| TextInput::new("", cx).inline().secret()),
     }
 }
@@ -1334,8 +1361,10 @@ pub(super) fn confirm_dialog(
     body: Option<AnyElement>,
     window: &Window,
     colors: &Theme,
+    cx: &App,
 ) -> AnyElement {
     let description = description.into();
+    let locale = i18n::current_locale(cx);
     list::modal(
         window,
         // Opaque: without a backdrop blur, the glass panel's 60% card lets page text through.
@@ -1386,14 +1415,24 @@ pub(super) fn confirm_dialog(
                     .grid_cols(2)
                     .gap_2()
                     .child(
-                        list::dialog_button("dialog-cancel", "Cancel", false, *colors)
-                            .when(pending, |view| view.opacity(0.5))
-                            .when(!pending, |view| view.on_click(on_cancel)),
+                        list::dialog_button(
+                            "dialog-cancel",
+                            i18n::t_static(locale, "Cancel"),
+                            false,
+                            *colors,
+                        )
+                        .when(pending, |view| view.opacity(0.5))
+                        .when(!pending, |view| view.on_click(on_cancel)),
                     )
                     .child(
-                        list::dialog_button("dialog-confirm", confirm, destructive, *colors)
-                            .when(pending, |view| view.opacity(0.5))
-                            .when(!pending, |view| view.on_click(on_confirm)),
+                        list::dialog_button(
+                            "dialog-confirm",
+                            i18n::t_static(locale, confirm),
+                            destructive,
+                            *colors,
+                        )
+                        .when(pending, |view| view.opacity(0.5))
+                        .when(!pending, |view| view.on_click(on_confirm)),
                     ),
             )
             .into_any_element(),
@@ -1421,7 +1460,7 @@ fn logo_mark(logo: Option<&str>, size: f32, colors: &Theme) -> Div {
 fn menu_item(
     id: impl Into<gpui::ElementId>,
     icon: Option<&'static str>,
-    label: &'static str,
+    label: impl Into<SharedString>,
     destructive: bool,
     colors: &Theme,
 ) -> Stateful<Div> {
@@ -1445,7 +1484,7 @@ fn menu_item(
         .when_some(icon, |view, icon| {
             view.child(controls::icon(icon, 16., color))
         })
-        .child(label)
+        .child(label.into())
 }
 
 fn skeleton(colors: &Theme) -> Div {
@@ -1469,11 +1508,15 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(controls::section_title("Invitations"))
+                .child(controls::section_title(i18n::t("Invitations", cx)))
                 .children(self.invitations.iter().map(|invitation| {
                     let responding = self.responding.as_ref() == Some(&invitation.invitation_id);
                     let accept = invitation.clone();
                     let decline = invitation.clone();
+                    let subtitle = match &invitation.invited_by_email {
+                        Some(email) => i18n::tf("Invited by {0}", &[("0", email.as_ref())], cx),
+                        None => i18n::t("Invited to join", cx).to_string(),
+                    };
                     div()
                         .flex()
                         .items_center()
@@ -1496,10 +1539,7 @@ impl TeamsView {
                                         .text_xs()
                                         .line_height(px(16.))
                                         .text_color(colors.muted_foreground)
-                                        .child(match &invitation.invited_by_email {
-                                            Some(email) => format!("Invited by {email}"),
-                                            None => "Invited to join".into(),
-                                        }),
+                                        .child(subtitle),
                                 ),
                         )
                         .child(
@@ -1514,7 +1554,7 @@ impl TeamsView {
                                             "accept-{}",
                                             invitation.invitation_id
                                         )),
-                                        "Accept",
+                                        i18n::t("Accept", cx),
                                         Variant::Primary,
                                         true,
                                         responding.then_some("product/LoaderCircleIcon.svg"),
@@ -1533,7 +1573,7 @@ impl TeamsView {
                                             "decline-{}",
                                             invitation.invitation_id
                                         )),
-                                        "Decline",
+                                        i18n::t("Decline", cx),
                                         Variant::Ghost,
                                         true,
                                         None,
@@ -1644,13 +1684,19 @@ impl TeamsView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title("Create a shared workspace"))
+            .child(controls::section_title(i18n::t(
+                "Create a shared workspace",
+                cx,
+            )))
             .child(
                 div()
                     .text_xs()
                     .line_height(px(20.))
                     .text_color(colors.muted_foreground)
-                    .child("Invite teammates, share notes across the workspace, and manage who has access. Your personal notes stay private."),
+                    .child(i18n::t(
+                        "Invite teammates, share notes across the workspace, and manage who has access. Your personal notes stay private.",
+                        cx,
+                    )),
             )
             .child(
                 div()
@@ -1660,7 +1706,7 @@ impl TeamsView {
                     .child(
                         button(
                             "create-workspace",
-                            "Create",
+                            i18n::t("Create", cx),
                             Variant::Primary,
                             true,
                             Some(if self.create_busy {
@@ -1759,7 +1805,7 @@ impl TeamsView {
                                 .text_sm()
                                 .line_height(px(20.))
                                 .font_weight(MEDIUM)
-                                .child(if caps.paid { "Pro plan" } else { "Start Pro" })
+                                .child(i18n::t(if caps.paid { "Pro plan" } else { "Start Pro" }, cx))
                         })
                         .child(
                             div()
@@ -1767,7 +1813,10 @@ impl TeamsView {
                                 .text_xs()
                                 .line_height(px(20.))
                                 .text_color(colors.muted_foreground)
-                                .child("Pro for every member, shared workspaces, roles, and centralized billing. $14 per person monthly or $140 yearly."),
+                                .child(i18n::t(
+                                    "Pro for every member, shared workspaces, roles, and centralized billing. $14 per person monthly or $140 yearly.",
+                                    cx,
+                                )),
                         ),
                 )
                 .child(
@@ -1775,11 +1824,11 @@ impl TeamsView {
                         button(
                             "team-billing",
                             if pending {
-                                ""
+                                SharedString::from("")
                             } else if caps.paid {
-                                "Manage workspace billing"
+                                i18n::t_shared("Manage workspace billing", cx)
                             } else {
-                                "Continue to Pro checkout"
+                                i18n::t_shared("Continue to Pro checkout", cx)
                             },
                             Variant::Primary,
                             true,
@@ -1809,20 +1858,26 @@ impl TeamsView {
                     .text_xs()
                     .line_height(px(16.))
                     .text_color(colors.muted_foreground)
-                    .child(if primary {
-                        "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
-                    } else {
-                        "Leaving gives up your access to shared notes here."
-                    }),
+                    .child(i18n::t(
+                        if primary {
+                            "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave."
+                        } else {
+                            "Leaving gives up your access to shared notes here."
+                        },
+                        cx,
+                    )),
             )
             .child(
                 button(
                     "leave-or-delete-workspace",
-                    if primary {
-                        "Delete workspace"
-                    } else {
-                        "Leave workspace"
-                    },
+                    i18n::t(
+                        if primary {
+                            "Delete workspace"
+                        } else {
+                            "Leave workspace"
+                        },
+                        cx,
+                    ),
                     Variant::Destructive,
                     true,
                     None,
@@ -1951,12 +2006,12 @@ impl TeamsView {
             .items_center()
             .justify_between()
             .gap_3()
-            .child(controls::section_title("Members"))
+            .child(controls::section_title(i18n::t("Members", cx)))
             .when(caps.manage_members, |view| {
                 view.child(
                     button(
                         "add-members",
-                        "Add members",
+                        i18n::t("Add members", cx),
                         Variant::Primary,
                         true,
                         Some("product/PlusIcon.svg"),
@@ -1979,8 +2034,18 @@ impl TeamsView {
             let setting = panel.auto_join.as_ref().and_then(|value| value.as_ref().ok());
             let domain = setting.and_then(|setting| setting.domain.clone());
             let detail: Option<SharedString> = match (&domain, &panel.auto_join) {
-                (Some(domain), _) => Some(format!("People with a verified @{domain} email join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period.").into()),
-                (None, Some(Ok(_))) => Some("Use a verified work email to enable automatic joining. Personal email providers such as Gmail are excluded.".into()),
+                (Some(domain), _) => Some(
+                    i18n::tf(
+                        "People with a verified @{domain} email join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period.",
+                        &[("domain", domain.as_ref())],
+                        cx,
+                    )
+                    .into(),
+                ),
+                (None, Some(Ok(_))) => Some(i18n::t_shared(
+                    "Use a verified work email to enable automatic joining. Personal email providers such as Gmail are excluded.",
+                    cx,
+                )),
                 _ => None,
             };
             let enabled = setting.is_some_and(|setting| setting.enabled);
@@ -1993,12 +2058,13 @@ impl TeamsView {
                     .as_ref()
                     .and_then(|value| value.as_ref().err().cloned())
             });
+            let auto_join_label = i18n::t_resolved("Join automatically with a work email", cx);
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
                 .child(controls::setting_row(
-                    "Join automatically with a work email",
+                    auto_join_label.text,
                     detail,
                     false,
                     controls::switch(
@@ -2008,7 +2074,8 @@ impl TeamsView {
                         colors,
                         cx.listener(move |this, _, _, cx| this.set_auto_join(!enabled, cx)),
                     )
-                    .aria_label("Join automatically with a work email"),
+                    .aria_label(auto_join_label.text)
+                    .a11y_disabled_language(!allowed, auto_join_label.locale),
                     colors,
                 ))
                 .children(error.map(|error| {
@@ -2034,20 +2101,23 @@ impl TeamsView {
                 .border_color(colors.border)
                 .p_3()
                 .text_sm()
-                .child("Ownership transfer Pending. Current ownership and permissions remain unchanged until the proposed owner accepts.")
+                .child(i18n::t(
+                    "Ownership transfer Pending. Current ownership and permissions remain unchanged until the proposed owner accepts.",
+                    cx,
+                ))
                 .when(target, |view| {
                     view.child(
-                        button("review-transfer", "Review transfer", Variant::Primary, true, None, enabled, colors)
+                        button("review-transfer", i18n::t("Review transfer", cx), Variant::Primary, true, None, enabled, colors)
                             .when(enabled, |view| view.on_click(cx.listener(|this, _, _, cx| this.open_dialog(Dialog::AcceptTransfer, cx)))),
                     )
                     .child(
-                        button("decline-transfer", "Decline", Variant::Outline, true, None, enabled, colors)
+                        button("decline-transfer", i18n::t("Decline", cx), Variant::Outline, true, None, enabled, colors)
                             .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&decline, "decline", cx)))),
                     )
                 })
                 .when(!target && owner, |view| {
                     view.child(
-                        button("cancel-transfer", "Cancel transfer", Variant::Outline, true, None, enabled, colors)
+                        button("cancel-transfer", i18n::t("Cancel transfer", cx), Variant::Outline, true, None, enabled, colors)
                             .when(enabled, |view| view.on_click(cx.listener(move |this, _, _, cx| this.respond_transfer(&request, "cancel", cx)))),
                     )
                 })
@@ -2064,12 +2134,12 @@ impl TeamsView {
                     div()
                         .text_sm()
                         .text_color(colors.muted_foreground)
-                        .child("Could not load workspace members."),
+                        .child(i18n::t("Could not load workspace members.", cx)),
                 )
                 .child(
                     button(
                         "members-retry",
-                        "Try again",
+                        i18n::t("Try again", cx),
                         Variant::Outline,
                         true,
                         None,
@@ -2141,7 +2211,7 @@ impl TeamsView {
                 .text_xs()
                 .line_height(px(16.))
                 .font_weight(MEDIUM)
-                .child(label)
+                .child(i18n::t(label, cx))
         };
         let transfer_disabled = panel.ownership.as_ref().is_none_or(|value| value.is_err())
             || ownership.is_some()
@@ -2188,7 +2258,7 @@ impl TeamsView {
                                         .text_xs()
                                         .line_height(px(16.))
                                         .text_color(colors.muted_foreground)
-                                        .child("You"),
+                                        .child(i18n::t("You", cx)),
                                 )
                             }),
                     ),
@@ -2220,7 +2290,7 @@ impl TeamsView {
                                 .text_xs()
                                 .line_height(px(16.))
                                 .text_color(colors.muted_foreground)
-                                .child("Pending"),
+                                .child(i18n::t("Pending", cx)),
                         )
                     },
                 );
@@ -2248,7 +2318,7 @@ impl TeamsView {
                                     menu_item(
                                         "remove-member",
                                         Some("product/TrashIcon.svg"),
-                                        "Remove member",
+                                        i18n::t("Remove member", cx),
                                         true,
                                         colors,
                                     )
@@ -2280,7 +2350,7 @@ impl TeamsView {
                         menu_item(
                             "resend-invitation",
                             Some("product/SentIcon.svg"),
-                            "Resend invitation",
+                            i18n::t("Resend invitation", cx),
                             false,
                             colors,
                         )
@@ -2293,7 +2363,7 @@ impl TeamsView {
                     menu_item(
                         "cancel-invitation",
                         Some("product/TrashIcon.svg"),
-                        "Cancel invitation",
+                        i18n::t("Cancel invitation", cx),
                         true,
                         colors,
                     )
@@ -2313,7 +2383,7 @@ impl TeamsView {
                                     .text_sm()
                                     .whitespace_nowrap()
                                     .text_color(colors.muted_foreground)
-                                    .child("Invitation pending"),
+                                    .child(i18n::t("Invitation pending", cx)),
                             ),
                     ),
                     cell()
@@ -2382,11 +2452,14 @@ impl TeamsView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let label = if member_primary {
-            "Primary owner"
-        } else {
-            member.role.label()
-        };
+        let label = i18n::t(
+            if member_primary {
+                "Primary owner"
+            } else {
+                member.role.label()
+            },
+            cx,
+        );
         if !controls.edit_role {
             return div()
                 .text_xs()
@@ -2405,6 +2478,7 @@ impl TeamsView {
                           action: Option<Role>| {
             let user = member.user_id.clone();
             let target = member.clone();
+            let label = i18n::t(label, cx);
             items.push(
                 controls::menu_item(
                     SharedString::from(format!("role-{key}")),
@@ -2461,6 +2535,7 @@ impl TeamsView {
             member_primary,
             Some(Role::Member),
         );
+        let role_aria = i18n::t_resolved("Role", cx);
         div()
             .relative()
             .w(px(160.))
@@ -2472,7 +2547,8 @@ impl TeamsView {
                     enabled,
                     colors,
                 )
-                .aria_label("Role")
+                .aria_label(role_aria.text)
+                .a11y_disabled_language(!enabled, role_aria.locale)
                 .h(px(32.))
                 .when(enabled, |view| {
                     view.on_click(
@@ -2558,19 +2634,19 @@ impl TeamsView {
         if !(caps.manage_policies || caps.custom_subdomain || caps.view_usage) {
             return None;
         }
-        let small = |label: &'static str| {
+        let small = |label: &'static str, cx: &App| {
             div()
                 .text_sm()
                 .line_height(px(20.))
                 .font_weight(MEDIUM)
-                .child(label)
+                .child(i18n::t(label, cx))
         };
-        let note = |text: &'static str| {
+        let note = |text: &'static str, cx: &App| {
             div()
                 .text_xs()
                 .line_height(px(20.))
                 .text_color(colors.muted_foreground)
-                .child(text)
+                .child(i18n::t(text, cx))
         };
         let busy = panel.busy;
         let policy = panel.policy_form.as_ref().filter(|_| panel.policy.is_some()).map(|form| {
@@ -2580,20 +2656,23 @@ impl TeamsView {
             let allow_link = form.allow_link;
             let allow_public = form.allow_public;
             let require_sso = form.require_sso;
+            let require_sso_label = i18n::t_resolved("Require SSO", cx);
+            let allow_link_label = i18n::t_resolved("Allow anyone-with-the-link sharing", cx);
+            let allow_public_label = i18n::t_resolved("Allow public indexing", cx);
             let enterprise = div()
                 .flex()
                 .flex_col()
                 .gap_6()
                 .child(controls::setting_row(
-                    "Require SSO",
-                    Some("Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email.".into()),
+                    require_sso_label.text,
+                    Some(i18n::t_shared("Members on a claimed email domain must sign in with SSO instead of Google, GitHub, or email.", cx)),
                     false,
                     controls::switch("require-sso", require_sso, true, colors, cx.listener(move |this, _, _, cx| {
                         if let Some(form) = this.panel.as_mut().and_then(|p| p.policy_form.as_mut()) {
                             form.require_sso = !require_sso;
                             cx.notify();
                         }
-                    })).aria_label("Require SSO"),
+                    })).aria_label(require_sso_label.text).a11y_language(require_sso_label.locale),
                     colors,
                 ))
                 .child(
@@ -2603,7 +2682,7 @@ impl TeamsView {
                         .flex_col()
                         .gap_1()
                         .text_sm()
-                        .child("Retention (days)")
+                        .child(i18n::t("Retention (days)", cx))
                         .child(field(&form.retention, colors)),
                 )
                 .child(
@@ -2616,9 +2695,9 @@ impl TeamsView {
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .child(div().flex().flex_col().gap_1().text_sm().child("Claim email domain").child(field(&form.domain, colors)))
+                                .child(div().flex().flex_col().gap_1().text_sm().child(i18n::t("Claim email domain", cx)).child(field(&form.domain, colors)))
                                 .child(div().flex().child(
-                                    button("verify-domain", "Verify domain", Variant::Outline, true, None, !domain.is_empty() && busy != Some(Busy::Domain), colors)
+                                    button("verify-domain", i18n::t("Verify domain", cx), Variant::Outline, true, None, !domain.is_empty() && busy != Some(Busy::Domain), colors)
                                         .when(!domain.is_empty() && busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.claim_domain(cx)))),
                                 )),
                         )
@@ -2627,10 +2706,10 @@ impl TeamsView {
                                 .flex()
                                 .flex_col()
                                 .gap_2()
-                                .child(div().flex().flex_col().gap_1().text_sm().child("SCIM bearer token").child(field(&form.scim, colors)))
+                                .child(div().flex().flex_col().gap_1().text_sm().child(i18n::t("SCIM bearer token", cx)).child(field(&form.scim, colors)))
                                 .child(div().flex().child({
                                     let enabled = !domain.is_empty() && token >= 32 && busy != Some(Busy::Scim);
-                                    button("save-scim", "Save SCIM token", Variant::Outline, true, None, enabled, colors)
+                                    button("save-scim", i18n::t("Save SCIM token", cx), Variant::Outline, true, None, enabled, colors)
                                         .when(enabled && busy.is_none(), |view| view.on_click(cx.listener(|this, _, _, cx| this.save_scim(cx))))
                                 })),
                         ),
@@ -2644,11 +2723,11 @@ impl TeamsView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(small("Policies"))
-                        .child(note("These rules apply to every member. Sharing changes fail closed on the server.")),
+                        .child(small("Policies", cx))
+                        .child(note("These rules apply to every member. Sharing changes fail closed on the server.", cx)),
                 )
                 .child(controls::setting_row(
-                    "Allow anyone-with-the-link sharing",
+                    allow_link_label.text,
                     None,
                     false,
                     controls::switch("allow-link", allow_link, true, colors, cx.listener(move |this, _, _, cx| {
@@ -2656,11 +2735,11 @@ impl TeamsView {
                             form.allow_link = !allow_link;
                             cx.notify();
                         }
-                    })).aria_label("Allow anyone-with-the-link sharing"),
+                    })).aria_label(allow_link_label.text).a11y_language(allow_link_label.locale),
                     colors,
                 ))
                 .child(controls::setting_row(
-                    "Allow public indexing",
+                    allow_public_label.text,
                     None,
                     false,
                     controls::switch("allow-public", allow_public, true, colors, cx.listener(move |this, _, _, cx| {
@@ -2668,14 +2747,14 @@ impl TeamsView {
                             form.allow_public = !allow_public;
                             cx.notify();
                         }
-                    })).aria_label("Allow public indexing"),
+                    })).aria_label(allow_public_label.text).a11y_language(allow_public_label.locale),
                     colors,
                 ))
                 .child(plan_gate(gated, enterprise, cx.listener(|_, _, _, cx| cx.emit(PlanRequired))))
                 .child(div().flex().child(
                     button(
                         "save-policies",
-                        "Save policies",
+                        i18n::t("Save policies", cx),
                         Variant::Primary,
                         true,
                         (busy == Some(Busy::Policy)).then_some("product/LoaderCircleIcon.svg"),
@@ -2700,13 +2779,16 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(small("Sharing domain"))
+                .child(small("Sharing domain", cx))
                 .child(
                     div()
                         .text_xs()
                         .line_height(px(16.))
                         .text_color(colors.muted_foreground)
-                        .child("Use this domain for links shared from this workspace."),
+                        .child(i18n::t(
+                            "Use this domain for links shared from this workspace.",
+                            cx,
+                        )),
                 )
                 .child(
                     div()
@@ -2758,13 +2840,13 @@ impl TeamsView {
                         .text_xs()
                         .line_height(px(16.))
                         .text_color(color)
-                        .child(text)
+                        .child(i18n::t(text, cx))
                 }))
                 .child(
                     div().flex().child(
                         button(
                             "save-subdomain",
-                            "Save subdomain",
+                            i18n::t("Save subdomain", cx),
                             Variant::Outline,
                             true,
                             (busy == Some(Busy::Slug)).then_some("product/LoaderCircleIcon.svg"),
@@ -2791,8 +2873,8 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(small("Usage"))
-                .child(note("Workspace activity from metadata only. Note content stays unreadable on the server."))
+                .child(small("Usage", cx))
+                .child(note("Workspace activity from metadata only. Note content stays unreadable on the server.", cx))
                 .child(
                     div()
                         .max_w(px(512.))
@@ -2811,7 +2893,7 @@ impl TeamsView {
                             .into_iter()
                             .map(|(label, value)| {
                                 div()
-                                    .child(div().text_xs().line_height(px(16.)).text_color(colors.muted_foreground).child(label))
+                                    .child(div().text_xs().line_height(px(16.)).text_color(colors.muted_foreground).child(i18n::t(label, cx)))
                                     .child(div().mt_1().font_weight(MEDIUM).child(value))
                             }),
                         ),
@@ -2823,7 +2905,7 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_8()
-                .child(controls::section_title("Admin"))
+                .child(controls::section_title(i18n::t("Admin", cx)))
                 .children(policy)
                 .children(domain)
                 .children(usage),
@@ -2854,7 +2936,7 @@ impl TeamsView {
             Dialog::Invite => {
                 let email = panel.invite_email.read(cx).buffer.text.trim().is_empty();
                 confirm_dialog(
-                    "Add members",
+                    i18n::t("Add members", cx),
                     "",
                     error,
                     "Add members",
@@ -2869,13 +2951,18 @@ impl TeamsView {
                     ),
                     window,
                     colors,
+                    cx,
                 )
             }
             Dialog::Remove(member) => confirm_dialog(
-                "Remove member?",
-                format!(
-                    "Remove {} from {name}? They will lose access to this workspace.",
-                    member.email
+                i18n::t("Remove member?", cx),
+                i18n::tf(
+                    "Remove {0} from {workspaceName}? They will lose access to this workspace.",
+                    &[
+                        ("0", member.email.as_ref()),
+                        ("workspaceName", name.as_str()),
+                    ],
+                    cx,
                 ),
                 error,
                 "Remove member",
@@ -2886,12 +2973,14 @@ impl TeamsView {
                 None,
                 window,
                 colors,
+                cx,
             ),
             Dialog::CancelInvite(invitation) => confirm_dialog(
-                "Cancel invitation?",
-                format!(
-                    "Cancel the invitation for {}? They will no longer be able to join using this invitation.",
-                    invitation.email
+                i18n::t("Cancel invitation?", cx),
+                i18n::tf(
+                    "Cancel the invitation for {0}? They will no longer be able to join using this invitation.",
+                    &[("0", invitation.email.as_ref())],
+                    cx,
                 ),
                 error,
                 "Cancel invitation",
@@ -2902,12 +2991,14 @@ impl TeamsView {
                 None,
                 window,
                 colors,
+                cx,
             ),
             Dialog::Transfer(member) => confirm_dialog(
-                "Request ownership transfer?",
-                format!(
-                    "{} must accept before becoming Primary owner. Until then, ownership and permissions stay the same. After acceptance, you remain an Owner and they can delete the workspace.",
-                    member.email
+                i18n::t("Request ownership transfer?", cx),
+                i18n::tf(
+                    "{0} must accept before becoming Primary owner. Until then, ownership and permissions stay the same. After acceptance, you remain an Owner and they can delete the workspace.",
+                    &[("0", member.email.as_ref())],
+                    cx,
                 ),
                 error,
                 "Request transfer",
@@ -2918,11 +3009,14 @@ impl TeamsView {
                 None,
                 window,
                 colors,
+                cx,
             ),
             Dialog::AcceptTransfer => confirm_dialog(
-                "Accept workspace ownership?",
-                format!(
-                    "You will become the Primary owner of {name}, with control over its members, billing, and deletion. The current Primary owner will remain an Owner."
+                i18n::t("Accept workspace ownership?", cx),
+                i18n::tf(
+                    "You will become the Primary owner of {workspaceName}, with control over its members, billing, and deletion. The current Primary owner will remain an Owner.",
+                    &[("workspaceName", name.as_str())],
+                    cx,
                 ),
                 error,
                 "Accept ownership",
@@ -2933,10 +3027,18 @@ impl TeamsView {
                 None,
                 window,
                 colors,
+                cx,
             ),
             Dialog::Delete => confirm_dialog(
-                format!("Delete {name} for everyone?"),
-                "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave.",
+                i18n::tf(
+                    "Delete {workspaceName} for everyone?",
+                    &[("workspaceName", name.as_str())],
+                    cx,
+                ),
+                i18n::t(
+                    "Deleting removes the workspace for everyone. Transfer ownership first if you only want to leave.",
+                    cx,
+                ),
                 error,
                 "Delete workspace",
                 true,
@@ -2946,9 +3048,14 @@ impl TeamsView {
                 None,
                 window,
                 colors,
+                cx,
             ),
             Dialog::Leave => confirm_dialog(
-                format!("Leave {name}?"),
+                i18n::tf(
+                    "Leave {workspaceName}?",
+                    &[("workspaceName", name.as_str())],
+                    cx,
+                ),
                 "",
                 error,
                 "Leave workspace",
@@ -2959,6 +3066,7 @@ impl TeamsView {
                 None,
                 window,
                 colors,
+                cx,
             ),
         })
     }
@@ -3000,7 +3108,7 @@ impl Render for TeamsView {
             .flex()
             .flex_col()
             .gap_8()
-            .child(controls::page_title("Teams"))
+            .child(controls::page_title(i18n::t("Teams", cx)))
             .children(self.render_invitations(&colors, cx))
             .children(content)
             .children(dialog)

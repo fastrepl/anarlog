@@ -97,11 +97,15 @@ impl DictationBar {
         cx.notify();
     }
 
-    fn transcript(&self, color: Hsla) -> impl IntoElement {
+    fn transcript(&self, color: Hsla, cx: &gpui::App) -> impl IntoElement {
         let panel = &self.panel;
         let (text, highlight): (SharedString, _) =
             if panel.text.is_empty() && panel.partial.is_empty() {
-                let placeholder = panel.placeholder();
+                let placeholder = match panel.placeholder() {
+                    "Starting…" => crate::i18n::t("Starting…", cx),
+                    "Listening…" => crate::i18n::t("Listening…", cx),
+                    other => other,
+                };
                 (placeholder.into(), 0..placeholder.len())
             } else {
                 let separator = if panel.text.is_empty() || panel.partial.is_empty() {
@@ -159,7 +163,7 @@ impl DictationBar {
                         div()
                             .flex()
                             .flex_col()
-                            .child(self.transcript(content))
+                            .child(self.transcript(content, cx))
                             .child(div().h(px(EXPANDED_PADDING))),
                     ),
             )
@@ -219,6 +223,8 @@ impl Render for DictationBar {
         } else {
             0.
         };
+        let done_label = crate::i18n::t_resolved("Done", cx);
+        let dictation_label = crate::i18n::t_resolved("Dictation", cx);
         let stop = div()
             .id("dictation-done")
             .a11y_button(if transcribing {
@@ -226,7 +232,7 @@ impl Render for DictationBar {
             } else {
                 "Stop dictation"
             })
-            .a11y_disabled(transcribing)
+            .a11y_disabled_language(transcribing, crate::i18n::SOURCE_LOCALE)
             .w(px(STOP_WIDTH))
             .h(px(ICON_SIZE))
             .flex()
@@ -261,7 +267,7 @@ impl Render for DictationBar {
                                 div()
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Done"),
+                                    .child(done_label.text),
                             ),
                     )
                 } else {
@@ -281,6 +287,7 @@ impl Render for DictationBar {
                 div()
                     .id("dictation-expand")
                     .a11y_button(if expanded { "Collapse" } else { "Expand" })
+                    .a11y_language(crate::i18n::SOURCE_LOCALE)
                     .aria_expanded(expanded)
                     .size(px(ICON_SIZE))
                     .flex()
@@ -301,66 +308,71 @@ impl Render for DictationBar {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(BarEvent::ToggleExpanded))),
             );
         let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
-        div()
-            .id("dictation-bar")
-            .a11y_group(gpui::Role::Toolbar, "Dictation")
-            .size_full()
-            .relative()
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.hovered = *hovered;
-                cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-            .child(
-                div()
-                    .absolute()
-                    .left(px(INSET))
-                    .bottom(px(INSET))
-                    .w(width)
-                    .h(bar_height)
-                    .overflow_hidden()
-                    .bg(if handle {
-                        palette.envelope
-                    } else {
-                        palette.surface
-                    })
-                    .border(px(0.5))
-                    .border_color(palette.outer)
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(1.))
-                            .left(px(1.))
-                            .right(px(1.))
-                            .bottom(px(1.))
-                            .border(px(0.5))
-                            .border_color(palette.inner),
-                    )
-                    .when(handle, |bar| bar.child(hover_handle(palette.dots)))
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .bottom_0()
-                            .w(width)
-                            .h(body)
-                            .when(expanded, |view| {
-                                view.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .w(width)
-                                        .h(body - px(COMPACT_HEIGHT))
-                                        .child(self.expanded_panel(
-                                            palette.content,
-                                            (palette.chip, palette.chip_stroke),
-                                            cx,
-                                        )),
-                                )
-                            })
-                            .child(controls),
-                    ),
-            )
+        crate::i18n::locale_scope(
+            "dictation-locale-root",
+            crate::i18n::SOURCE_LOCALE,
+            div()
+                .id("dictation-bar")
+                .a11y_group(gpui::Role::Toolbar, dictation_label.text)
+                .a11y_language(dictation_label.locale)
+                .size_full()
+                .relative()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.hovered = *hovered;
+                    cx.notify();
+                }))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(INSET))
+                        .bottom(px(INSET))
+                        .w(width)
+                        .h(bar_height)
+                        .overflow_hidden()
+                        .bg(if handle {
+                            palette.envelope
+                        } else {
+                            palette.surface
+                        })
+                        .border(px(0.5))
+                        .border_color(palette.outer)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(1.))
+                                .left(px(1.))
+                                .right(px(1.))
+                                .bottom(px(1.))
+                                .border(px(0.5))
+                                .border_color(palette.inner),
+                        )
+                        .when(handle, |bar| bar.child(hover_handle(palette.dots)))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .bottom_0()
+                                .w(width)
+                                .h(body)
+                                .when(expanded, |view| {
+                                    view.child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .w(width)
+                                            .h(body - px(COMPACT_HEIGHT))
+                                            .child(self.expanded_panel(
+                                                palette.content,
+                                                (palette.chip, palette.chip_stroke),
+                                                cx,
+                                            )),
+                                    )
+                                })
+                                .child(controls),
+                        ),
+                ),
+        )
     }
 }

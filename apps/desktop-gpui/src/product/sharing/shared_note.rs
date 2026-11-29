@@ -36,6 +36,7 @@ use crate::{
     editor::{
         AttachmentPreview, EditorPane, comment_anchors::EditorExternalEvent, document::Document,
     },
+    i18n,
     meeting::{playback::Playback, player_view::PlayerView},
     product::{
         account,
@@ -2267,29 +2268,37 @@ impl Render for SharedNoteView {
             .text_color(colors.foreground);
         match self.state.clone() {
             State::Loading => surface.child(skeleton(colors)),
-            State::SignedOut => surface.child(unavailable(
-                "sharing/Login03Icon.svg",
-                "Sign in to view this shared note",
-                "Shared notes are tied to the account they were shared with.",
-                Some(
-                    button("shared-note-sign-in", true, !self.signing_in, colors)
-                        .mt_4()
-                        .h(px(36.))
-                        .px_4()
-                        .text_sm()
-                        .line_height(px(20.))
-                        .when(!self.signing_in, |b| {
-                            b.on_click(cx.listener(|this, _, _, cx| this.sign_in(cx)))
-                        })
-                        .child(if self.signing_in {
-                            "Opening…"
-                        } else {
-                            "Sign in"
-                        })
-                        .into_any_element(),
-                ),
-                colors,
-            )),
+            State::SignedOut => {
+                let sign_in_label = i18n::t_resolved(
+                    if self.signing_in {
+                        "Opening…"
+                    } else {
+                        "Sign in"
+                    },
+                    cx,
+                );
+                surface.child(unavailable(
+                    "sharing/Login03Icon.svg",
+                    "Sign in to view this shared note",
+                    "Shared notes are tied to the account they were shared with.",
+                    Some(
+                        button("shared-note-sign-in", true, !self.signing_in, colors)
+                            .a11y_button(sign_in_label.text)
+                            .a11y_language(sign_in_label.locale)
+                            .mt_4()
+                            .h(px(36.))
+                            .px_4()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .when(!self.signing_in, |b| {
+                                b.on_click(cx.listener(|this, _, _, cx| this.sign_in(cx)))
+                            })
+                            .child(sign_in_label.text)
+                            .into_any_element(),
+                    ),
+                    colors,
+                ))
+            }
             State::Unavailable {
                 icon,
                 title,
@@ -2320,7 +2329,7 @@ impl Render for SharedNoteView {
                 } else if self.web_edit.dirty {
                     Some("Unsaved")
                 } else {
-                    Some("Saved")
+                    Some(i18n::t("Saved", cx))
                 };
                 let editor = self.editor.clone();
                 let show_attachments = !note.attachments.is_empty();
@@ -2355,7 +2364,7 @@ impl Render for SharedNoteView {
                                                         .line_height(px(20.))
                                                         .font_weight(crate::ui::theme::MEDIUM)
                                                         .child(if note.title.is_empty() {
-                                                            SharedString::from("Untitled")
+                                                            i18n::t_shared("Untitled", cx)
                                                         } else {
                                                             SharedString::from(note.title.clone())
                                                         }),
@@ -2489,16 +2498,19 @@ impl Render for SharedNoteView {
                                         .text_color(colors.destructive)
                                         .child(format!("Could not save edit: {error}")),
                                 )
-                                .child(
+                                .child({
+                                    let retry = i18n::t_resolved("Retry", cx);
                                     button("shared-note-retry-save", false, true, colors)
+                                        .a11y_button(retry.text)
+                                        .a11y_language(retry.locale)
                                         .h(px(24.))
                                         .px_2()
                                         .text_xs()
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.flush_web_edit(cx)
                                         }))
-                                        .child("Retry"),
-                                ),
+                                        .child(retry.text)
+                                }),
                         )
                     })
                     .child(

@@ -82,17 +82,23 @@ impl ProfileCard {
         let inputs = FIELDS
             .iter()
             .map(|(key, label, placeholder)| {
-                let input = cx.new(|cx| TextInput::new(*placeholder, cx).inline().label(*label));
+                let localized_label = crate::i18n::t(label, cx);
+                let input = cx.new(|cx| {
+                    TextInput::new(*placeholder, cx)
+                        .inline()
+                        .label(localized_label)
+                });
                 watch(&input, cx);
                 (*key, *label, input)
             })
             .collect();
+        let notes_label = crate::i18n::t("Notes", cx);
         let memo = cx.new(|cx| {
             TextInput::new("", cx)
                 .multiline()
                 .inline()
                 .rows(3, Some(3))
-                .label("Notes")
+                .label(notes_label)
         });
         watch(&memo, cx);
         let mut this = Self {
@@ -303,11 +309,19 @@ impl Render for ProfileCard {
                 .child(text)
         };
         match self.load {
-            Load::Loading => return div().text_sm().child("Loading...").into_any_element(),
+            Load::Loading => {
+                return div()
+                    .text_sm()
+                    .child(crate::i18n::t("Loading...", cx))
+                    .into_any_element();
+            }
             Load::Failed => {
                 return div()
                     .text_sm()
-                    .child("Couldn't load your profile. Reopen this page to try again.")
+                    .child(crate::i18n::t(
+                        "Couldn't load your profile. Reopen this page to try again.",
+                        cx,
+                    ))
                     .into_any_element();
             }
             Load::Ready => {}
@@ -348,10 +362,13 @@ impl Render for ProfileCard {
             .iter()
             .find(|(id, _)| *id == self.organization)
             .map(|(_, name)| SharedString::from(name.clone()));
+        let company_label = crate::i18n::t_resolved("Company", cx);
         let company = div()
             .relative()
             .w(px(240.))
-            .child(
+            .child(crate::i18n::locale_scope(
+                "locale:profile-company",
+                company_label.locale,
                 controls::select_trigger(
                     "profile-company",
                     organization,
@@ -359,13 +376,13 @@ impl Render for ProfileCard {
                     true,
                     &colors,
                 )
-                .aria_label("Company")
+                .aria_label(company_label.text)
                 .aria_expanded(self.menu)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.menu = !this.menu;
                     cx.notify();
                 })),
-            )
+            ))
             .child(controls::dropdown(
                 "profile-company-menu",
                 self.menu.then(|| {
@@ -416,11 +433,12 @@ impl Render for ProfileCard {
                     .text_sm()
                     .line_height(px(20.))
                     .font_weight(crate::ui::theme::MEDIUM)
-                    .child("Your info"),
+                    .child(crate::i18n::t("Your info", cx)),
             )
-            .child(muted(
+            .child(muted(crate::i18n::t(
                 "Update your personal contact card. Your sign-in email is managed separately.",
-            ))
+                cx,
+            )))
             .child(
                 div()
                     .min_w_0()
@@ -445,15 +463,17 @@ impl Render for ProfileCard {
                                 .child(initials),
                         ),
                     )
-                    .children(
-                        self.inputs
-                            .iter()
-                            .map(|(_, label, input)| field(label, input_box(input.clone(), false))),
-                    )
-                    .child(field("Company", company.into_any_element()))
-                    .child(field("Notes", input_box(self.memo.clone(), true))),
+                    .children(self.inputs.iter().map(|(_, label, input)| {
+                        field(crate::i18n::t(label, cx), input_box(input.clone(), false))
+                    }))
+                    .child(field(company_label.text, company.into_any_element()))
+                    .child(field(
+                        crate::i18n::t("Notes", cx),
+                        input_box(self.memo.clone(), true),
+                    )),
             )
             .when(self.save == Save::Failed, |view| {
+                let retry = crate::i18n::t_resolved("Retry", cx);
                 view.child(
                     div()
                         .flex()
@@ -463,23 +483,33 @@ impl Render for ProfileCard {
                             div()
                                 .text_sm()
                                 .text_color(colors.destructive)
-                                .child("Couldn't save your profile. Try again."),
+                                .child(crate::i18n::t(
+                                    "Couldn't save your profile. Try again.",
+                                    cx,
+                                )),
                         )
-                        .child(controls::outline_button(
-                            "profile-retry",
-                            "Retry",
-                            true,
-                            &colors,
-                            Some(Box::new(cx.listener(|this, _, _, cx| this.save_now(cx)))),
+                        .child(crate::i18n::locale_scope(
+                            "locale:profile-retry",
+                            retry.locale,
+                            controls::outline_button(
+                                "profile-retry",
+                                retry.text,
+                                true,
+                                &colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| this.save_now(cx)))),
+                            ),
                         )),
                 )
             })
             .when(matches!(self.save, Save::Saving | Save::Saved), |view| {
-                view.child(muted(if self.save == Save::Saving {
-                    "Saving..."
-                } else {
-                    "Saved"
-                }))
+                view.child(muted(crate::i18n::t(
+                    if self.save == Save::Saving {
+                        "Saving..."
+                    } else {
+                        "Saved"
+                    },
+                    cx,
+                )))
             })
             .into_any_element()
     }

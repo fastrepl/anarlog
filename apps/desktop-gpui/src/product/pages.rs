@@ -347,13 +347,19 @@ impl PreferencesView {
                     .h(px(20.))
                     .line_height(px(20.))
                     .when(selected.is_empty() && query.is_empty(), |view| {
-                        view.child(
+                        let add_language = i18n::t_resolved("Add language", cx);
+                        view.child(i18n::locale_scope(
+                            "locale:add-language",
+                            add_language.locale,
                             div()
+                                .id("add-language-placeholder")
+                                .a11y_text(add_language.text)
+                                .a11y_language(add_language.locale)
                                 .absolute()
                                 .inset_0()
                                 .text_color(colors.muted_foreground)
-                                .child(i18n::t("Add language", cx)),
-                        )
+                                .child(add_language.text),
+                        ))
                     })
                     .child(self.spoken_input.clone()),
             );
@@ -418,14 +424,18 @@ impl PreferencesView {
             )
             .with_priority(1)
         });
+        let additional_spoken = i18n::t_resolved("Additional spoken languages", cx);
         div()
             .child(
                 div()
+                    .id("additional-spoken-heading")
+                    .a11y_text(additional_spoken.text)
+                    .a11y_language(additional_spoken.locale)
                     .mb_3()
                     .text_sm()
                     .line_height(px(20.))
                     .font_weight(crate::ui::theme::MEDIUM)
-                    .child(i18n::t("Additional spoken languages", cx)),
+                    .child(additional_spoken.text),
             )
             .child(div().relative().child(field).children(options))
     }
@@ -1217,14 +1227,19 @@ impl PreferencesView {
                                                 .border_t_1()
                                                 .border_color(colors.muted),
                                         )
-                                        .child(
+                                        .child({
+                                            let enabled_label =
+                                                i18n::t_resolved("For enabled notifications", cx);
                                             div()
+                                                .id("enabled-notifications-divider")
+                                                .a11y_text(enabled_label.text)
+                                                .a11y_language(enabled_label.locale)
                                                 .flex_shrink_0()
                                                 .text_xs()
                                                 .font_weight(crate::ui::theme::MEDIUM)
                                                 .text_color(colors.muted_foreground)
-                                                .child(i18n::t("For enabled notifications", cx)),
-                                        )
+                                                .child(enabled_label.text)
+                                        })
                                         .child(
                                             div()
                                                 .flex_1()
@@ -1314,12 +1329,16 @@ impl PreferencesView {
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(
+                    .child({
+                        let exclude_label = i18n::t_resolved("Exclude apps from detection", cx);
                         div()
+                            .id("exclude-apps-label")
+                            .a11y_text(exclude_label.text)
+                            .a11y_language(exclude_label.locale)
                             .text_sm()
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child(i18n::t("Exclude apps from detection", cx)),
-                    )
+                            .child(exclude_label.text)
+                    })
                     .child(self.excluded_apps(colors, window, cx)),
             )
     }
@@ -1338,9 +1357,9 @@ impl PreferencesView {
                 .find(|app| app.id == id)
                 .map_or_else(|| id.to_owned(), |app| app.name.clone())
         };
-        let default_badge = i18n::t("(default)", cx);
+        let default_badge = i18n::t_resolved("(default)", cx);
         let search_apps = i18n::t_resolved("Search installed apps...", cx);
-        let no_apps = i18n::t("No apps found.", cx);
+        let no_apps = i18n::t_resolved("No apps found.", cx);
         let badges = detect::excluded_ids(&installed, &ignored, &included)
             .into_iter()
             .enumerate()
@@ -1368,7 +1387,12 @@ impl PreferencesView {
                     .text_color(text)
                     .child(name(&id))
                     .when(default, |view| {
-                        view.child(div().text_size(px(10.)).opacity(0.7).child(default_badge))
+                        view.child(
+                            div()
+                                .text_size(px(10.))
+                                .opacity(0.7)
+                                .child(default_badge.text),
+                        )
                     })
                     .child(i18n::locale_scope(
                         ("locale:excluded-app-remove", index),
@@ -1465,11 +1489,14 @@ impl PreferencesView {
                             view.child(
                                 div().py_6().flex().justify_center().child(
                                     div()
+                                        .id("no-excluded-apps")
+                                        .a11y_text(no_apps.text)
+                                        .a11y_language(no_apps.locale)
                                         .px_2()
                                         .py(px(6.))
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
-                                        .child(no_apps),
+                                        .child(no_apps.text),
                                 ),
                             )
                         })
@@ -2084,13 +2111,20 @@ impl PreferencesView {
                     .when(self.flag("dictation_enabled"), |view| {
                         view.child(self.dictation_status(&colors, cx))
                     })
-                    .child(
+                    .child({
+                        let try_label = i18n::t_resolved("Try dictation", cx);
                         div()
                             .flex()
                             .flex_col()
                             .gap_2()
                             .text_sm()
-                            .child(i18n::t("Try dictation", cx))
+                            .child(
+                                div()
+                                    .id("try-dictation-label")
+                                    .a11y_text(try_label.text)
+                                    .a11y_language(try_label.locale)
+                                    .child(try_label.text),
+                            )
                             .child(
                                 div()
                                     .min_h(px(64.))
@@ -2100,8 +2134,8 @@ impl PreferencesView {
                                     .border_color(colors.input)
                                     .shadow_xs()
                                     .child(self.dictation_try.clone()),
-                            ),
-                    )
+                            )
+                    })
                     .children(self.last_dictation(&colors, cx)),
                 cx,
             ))
@@ -2115,7 +2149,7 @@ impl PreferencesView {
             return div().into_any_element();
         };
         let current = status.read(cx);
-        let label = i18n::t(
+        let label = i18n::t_resolved(
             match current.phase {
                 Phase::Recording => "Listening…",
                 Phase::Transcribing => "Transcribing…",
@@ -2134,19 +2168,28 @@ impl PreferencesView {
         let cancel = status.clone();
         let retry_label = i18n::t_resolved("Retry setup", cx);
         let cancel_label = i18n::t_resolved("Cancel dictation", cx);
+        let cancel_hint = i18n::t_resolved(
+            "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
+            cx,
+        );
         div()
+            .id("dictation-status")
+            .a11y_status_language(label.text, false, label.locale)
             .p_4()
             .border_1()
             .border_color(colors.border)
             .text_sm()
-            .child(label)
+            .child(label.text)
             .when(cancel_unavailable, |view| {
-                view.child(div().mt_2().text_color(colors.muted_foreground).child(
-                    i18n::t(
-                        "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
-                        cx,
-                    ),
-                ))
+                view.child(
+                    div()
+                        .id("dictation-cancel-unavailable")
+                        .a11y_text(cancel_hint.text)
+                        .a11y_language(cancel_hint.locale)
+                        .mt_2()
+                        .text_color(colors.muted_foreground)
+                        .child(cancel_hint.text),
+                )
             })
             .when_some(error, |view, error| {
                 view.child(div().mt_2().text_color(colors.destructive).child(error))
@@ -2203,6 +2246,7 @@ impl PreferencesView {
             },
             cx,
         );
+        let last_label = i18n::t_resolved("Last dictation", cx);
         Some(
             div()
                 .flex()
@@ -2210,9 +2254,12 @@ impl PreferencesView {
                 .gap_3()
                 .child(
                     div()
+                        .id("last-dictation-label")
+                        .a11y_text(last_label.text)
+                        .a11y_language(last_label.locale)
                         .text_sm()
                         .font_weight(crate::ui::theme::MEDIUM)
-                        .child(i18n::t("Last dictation", cx)),
+                        .child(last_label.text),
                 )
                 .child(
                     div()
@@ -2278,9 +2325,12 @@ impl PreferencesView {
                                     .line_height(px(20.))
                                     .child(self.dictionary_input.clone()),
                             )
-                            .child(
+                            .child({
+                                let add_label = i18n::t_resolved("Add", cx);
                                 div()
                                     .id("add-dictionary-term")
+                                    .a11y_button(add_label.text)
+                                    .a11y_disabled_language(!enabled, add_label.locale)
                                     .h(px(28.))
                                     .px_2()
                                     .flex()
@@ -2291,15 +2341,24 @@ impl PreferencesView {
                                     .text_sm()
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .when(enabled, |view| {
-                                        view.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
-                                            this.add_dictionary_terms(cx)
-                                        }))
+                                        view.cursor_pointer().on_click(cx.listener(
+                                            |this, _, _, cx| this.add_dictionary_terms(cx),
+                                        ))
                                     })
-                                    .child(controls::icon("product/PlusIcon.svg", 14., colors.background))
-                                    .child(i18n::t("Add", cx)),
-                            ),
+                                    .child(controls::icon(
+                                        "product/PlusIcon.svg",
+                                        14.,
+                                        colors.background,
+                                    ))
+                                    .child(add_label.text)
+                            }),
                     )
                     .when(terms.is_empty(), |view| {
+                        let empty_title = i18n::t_resolved("Your dictionary is empty", cx);
+                        let empty_tip = i18n::t_resolved(
+                            "Tip: Add teammate names, acronyms, company jargon, and product terms.",
+                            cx,
+                        );
                         view.child(
                             div()
                                 .min_h(px(160.))
@@ -2312,23 +2371,33 @@ impl PreferencesView {
                                 .border_color(colors.border)
                                 .bg(colors.card)
                                 .text_center()
-                                .child(controls::icon("product/BookOpen01Icon.svg", 20., colors.muted_foreground).mb_3())
                                 .child(
-                                    div()
-                                        .text_sm()
-                                        .font_weight(crate::ui::theme::MEDIUM)
-                                        .child(i18n::t("Your dictionary is empty", cx)),
+                                    controls::icon(
+                                        "product/BookOpen01Icon.svg",
+                                        20.,
+                                        colors.muted_foreground,
+                                    )
+                                    .mb_3(),
                                 )
                                 .child(
                                     div()
+                                        .id("dictionary-empty-title")
+                                        .a11y_text(empty_title.text)
+                                        .a11y_language(empty_title.locale)
+                                        .text_sm()
+                                        .font_weight(crate::ui::theme::MEDIUM)
+                                        .child(empty_title.text),
+                                )
+                                .child(
+                                    div()
+                                        .id("dictionary-empty-tip")
+                                        .a11y_text(empty_tip.text)
+                                        .a11y_language(empty_tip.locale)
                                         .mt_1()
                                         .max_w(px(384.))
                                         .text_xs()
                                         .text_color(colors.muted_foreground)
-                                        .child(i18n::t(
-                                            "Tip: Add teammate names, acronyms, company jargon, and product terms.",
-                                            cx,
-                                        )),
+                                        .child(empty_tip.text),
                                 ),
                         )
                     })
@@ -2354,11 +2423,15 @@ impl PreferencesView {
                                         .items_center()
                                         .justify_between()
                                         .gap_3()
-                                        .when(index > 0, |view| view.border_t_1().border_color(colors.border))
+                                        .when(index > 0, |view| {
+                                            view.border_t_1().border_color(colors.border)
+                                        })
                                         .child(div().text_sm().child(term.clone()))
                                         .child(
                                             div()
-                                                .id(SharedString::from(format!("remove-term-{index}")))
+                                                .id(SharedString::from(format!(
+                                                    "remove-term-{index}"
+                                                )))
                                                 .size(px(28.))
                                                 .flex()
                                                 .items_center()
@@ -2374,12 +2447,17 @@ impl PreferencesView {
                                                         },
                                                     ))
                                                 })
-                                                .child(controls::icon("product/XIcon.svg", 16., colors.muted_foreground)),
+                                                .child(controls::icon(
+                                                    "product/XIcon.svg",
+                                                    16.,
+                                                    colors.muted_foreground,
+                                                )),
                                         )
                                 })),
                         )
                     }),
-            cx))
+                cx,
+            ))
             .into_any_element()
     }
 

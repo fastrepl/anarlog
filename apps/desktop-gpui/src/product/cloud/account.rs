@@ -382,7 +382,9 @@ fn devices(value: &Value, fingerprint: &str) -> Option<Devices> {
             name: device["deviceName"]
                 .as_str()
                 .filter(|name| !name.is_empty())
-                .unwrap_or("Unnamed device")
+                .unwrap_or_else(|| {
+                    crate::i18n::t_static(crate::i18n::active_locale(), "Unnamed device")
+                })
                 .into(),
         });
     let used = ["devices", "pendingDevices"]
