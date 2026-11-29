@@ -1104,9 +1104,6 @@ importers:
 
   packages/editor:
     dependencies:
-      '@anlg/plugin-opener2':
-        specifier: workspace:*
-        version: link:../../plugins/opener2
       '@anlg/store':
         specifier: workspace:*
         version: link:../store
