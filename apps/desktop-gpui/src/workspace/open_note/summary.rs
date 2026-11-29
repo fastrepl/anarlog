@@ -415,6 +415,17 @@ pub enum SummaryEvent {
     },
 }
 
+#[derive(Clone, Copy)]
+enum SummaryTrigger {
+    Manual,
+    Auto { if_empty: bool },
+}
+
+enum SummaryOutcome {
+    Completed { document: DocumentId, title: String },
+    Skipped,
+}
+
 /// Summary generations by session, scoped to the app so closing a standalone note window does
 /// not cancel in-flight generation or drop its completion notification and workflows.
 #[derive(Default)]
@@ -465,18 +476,20 @@ impl SummaryJobs {
         document
     }
 
-    pub(super) fn generate(
+    fn generate(
         &mut self,
         runtime: RuntimeHandle,
         session: SessionId,
         target: Option<DocumentId>,
         template: Option<Option<String>>,
-        is_auto: bool,
+        trigger: SummaryTrigger,
         cx: &mut Context<Self>,
     ) {
         if self.jobs.get(&session).is_some_and(SummaryJob::running) {
             return;
         }
+        let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
+        let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
         let stream = Arc::new(Mutex::new((String::new(), String::new())));
         let cancellation = CancellationToken::new();
         let mut job = SummaryJob {
@@ -503,8 +516,11 @@ impl SummaryJobs {
         let id = session.clone();
         let queue = services.ai.enqueue(Box::pin(async move {
             check_eligible(&runtime, id.clone()).await?;
-            let (base, context) =
-                context::load_summary(&runtime, id.clone(), target, template).await?;
+            let Some((base, context)) =
+                context::load_summary(&runtime, id.clone(), target, template, if_empty).await?
+            else {
+                return Ok(SummaryOutcome::Skipped);
+            };
             let used_template = context.user.template.is_some();
             let prefs = crate::meeting::config::preferences(&runtime).await.ok();
             let provider = prefs
@@ -548,7 +564,10 @@ impl SummaryJobs {
                     .unwrap_or_default(),
                 Err(_) => String::new(),
             };
-            Ok((saved.id, title))
+            Ok(SummaryOutcome::Completed {
+                document: saved.id,
+                title,
+            })
         }));
         self.jobs.insert(session.clone(), job);
         self.poll_jobs(cx);
@@ -559,7 +578,7 @@ impl SummaryJobs {
             };
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok((document, title)) => {
+                    Ok(SummaryOutcome::Completed { document, title }) => {
                         this.jobs.remove(&session);
                         cx.emit(SummaryEvent::Completed {
                             session,
@@ -567,7 +586,7 @@ impl SummaryJobs {
                             title,
                         });
                     }
-                    Err(desktop_runtime::ServiceError::Cancelled) => {
+                    Ok(SummaryOutcome::Skipped) | Err(desktop_runtime::ServiceError::Cancelled) => {
                         this.jobs.remove(&session);
                     }
                     Err(error) => {
@@ -599,7 +618,14 @@ impl SummaryJobs {
             let decision = auto_summary(&runtime, session.clone(), if_empty, pro).await;
             let _ = this.update(cx, |this, cx| match decision {
                 Ok(AutoSummary::Generate) => {
-                    this.generate(runtime, session.clone(), None, None, true, cx);
+                    this.generate(
+                        runtime,
+                        session.clone(),
+                        None,
+                        None,
+                        SummaryTrigger::Auto { if_empty },
+                        cx,
+                    );
                     cx.emit(SummaryEvent::AutoStarted(session));
                 }
                 Ok(AutoSummary::TooShort(reason)) => crate::application::toasts::show(
@@ -682,7 +708,14 @@ impl NoteView {
         }
         let runtime = self.runtime.clone();
         SummaryJobs::global(cx).update(cx, |jobs, cx| {
-            jobs.generate(runtime, session, target, template, false, cx);
+            jobs.generate(
+                runtime,
+                session,
+                target,
+                template,
+                SummaryTrigger::Manual,
+                cx,
+            );
         });
     }
 
@@ -1504,5 +1537,307 @@ mod tests {
                 (0, 0, "Done.".into())
             ]
         );
+    }
+
+    #[gpui::test]
+    fn auto_summary_skips_when_user_saves_content_before_job_loads_base(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use desktop_runtime::{DocumentSnapshot, SaveDocument};
+        use futures::StreamExt;
+        use tokio::sync::oneshot;
+
+        cx.executor().allow_parking();
+
+        struct CountingProvider {
+            calls: Arc<AtomicUsize>,
+        }
+
+        impl crate::meeting::ai::ProviderAdapter for CountingProvider {
+            fn stream(
+                &self,
+                _request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<
+                    futures::stream::BoxStream<'static, Result<crate::meeting::ai::ProviderEvent>>,
+                >,
+            > {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async move {
+                    Ok(futures::stream::once(async {
+                        Ok(crate::meeting::ai::ProviderEvent::Text(
+                            "# Regenerated\n\n- Replacement summary".into(),
+                        ))
+                    })
+                    .boxed())
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    let start_ms = index as i64 * 100;
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": start_ms,
+                        "end_ms": start_ms + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        sql("INSERT INTO sessions(id,title) VALUES ('s','Sync')", vec![]);
+        sql(
+            "INSERT INTO transcripts(id,session_id,words_json) VALUES ('t','s',?)",
+            vec![json!(transcript)],
+        );
+        sql(
+            "INSERT INTO templates(id,title,description,sections_json) VALUES ('tpl-1','Standup','Daily sync','[{\"title\":\"Notes\"}]')",
+            vec![],
+        );
+        sql(
+            "INSERT INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"'),('selected_template_id','\"tpl-1\"')",
+            vec![],
+        );
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        sql(
+            "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES ('d','s','summary','','Summary','prosemirror_json',?)",
+            vec![json!(empty_body)],
+        );
+
+        let initial_row = sql(
+            "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = 'd'",
+            vec![],
+        )
+        .into_iter()
+        .next()
+        .unwrap();
+        let initial_base = DocumentSnapshot {
+            id: DocumentId(initial_row["id"].as_str().unwrap().into()),
+            session_id: SessionId(initial_row["session_id"].as_str().unwrap().into()),
+            body_format: initial_row["body_format"].as_str().unwrap().into(),
+            body: initial_row["body"].as_str().unwrap().into(),
+            updated_at: initial_row["updated_at"].as_str().unwrap().into(),
+        };
+
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> = Arc::new(CountingProvider {
+            calls: provider_calls.clone(),
+        });
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let (gate_tx, gate_rx) = oneshot::channel::<()>();
+        let gate_done = ai
+            .enqueue(Box::pin(async move {
+                let _ = gate_rx.await;
+                Ok(())
+            }))
+            .unwrap();
+
+        let events = Arc::new(Mutex::new(Vec::<SummaryEvent>::new()));
+        let events_sub = events.clone();
+        let toast_updates = Arc::new(AtomicUsize::new(0));
+        let toast_updates_sub = toast_updates.clone();
+        let (jobs, _subs) = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai: ai.clone(),
+                context: context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            let toasts = crate::application::toasts::install(cx);
+            let toast_sub = cx.observe(&toasts, move |_, _| {
+                toast_updates_sub.fetch_add(1, Ordering::SeqCst);
+            });
+            let jobs = SummaryJobs::global(cx);
+            let event_sub = cx.subscribe(&jobs, move |_, event, _| {
+                events_sub.lock().unwrap().push(event.clone());
+            });
+            (jobs, (toast_sub, event_sub))
+        });
+
+        let session = SessionId("s".into());
+        cx.update(|cx| {
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.capture_transcribed(session.clone(), cx);
+            });
+            jobs.update(cx, |jobs, cx| {
+                jobs.claim_auto_summary(runtime.clone(), session.clone(), cx);
+            });
+        });
+
+        fn wait_until(
+            cx: &mut gpui::TestAppContext,
+            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+        ) {
+            for _ in 0..1000 {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.run_until_parked();
+                if ready(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("condition did not become true before timeout");
+        }
+
+        wait_until(cx, |cx| {
+            cx.read(|cx| jobs.read(cx).job(&session).is_some_and(SummaryJob::running))
+        });
+
+        // While the auto-summary job waits behind the gate in the AI queue, the user saves
+        // their own summary content to the previously empty document.
+        let user_body = json!({
+            "type": "doc",
+            "content": [{
+                "type": "paragraph",
+                "content": [{"type": "text", "text": "User handwritten summary"}]
+            }]
+        })
+        .to_string();
+        let user_saved = futures::executor::block_on(
+            runtime
+                .save_document(SaveDocument {
+                    base: initial_base,
+                    body: user_body.into(),
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let _ = gate_tx.send(());
+        let _ = futures::executor::block_on(gate_done);
+
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(error) = jobs
+                    .read(cx)
+                    .job(&session)
+                    .and_then(|job| job.error.as_deref())
+                {
+                    panic!("auto-summary skip failed unexpectedly: {error}");
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(toast_updates.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            events.lock().unwrap().as_slice(),
+            [SummaryEvent::AutoStarted(session.clone())]
+        );
+        let after_skip = sql(
+            "SELECT kind, template_id, title, body, updated_at FROM session_documents WHERE id = 'd'",
+            vec![],
+        )
+        .into_iter()
+        .next()
+        .unwrap();
+        assert_eq!(after_skip["body"].as_str(), Some(user_saved.body.as_ref()));
+        assert_eq!(after_skip["kind"].as_str(), Some("summary"));
+        assert_eq!(after_skip["template_id"].as_str(), Some(""));
+        assert_eq!(after_skip["title"].as_str(), Some("Summary"));
+        assert_eq!(
+            after_skip["updated_at"].as_str(),
+            Some(user_saved.updated_at.as_ref())
+        );
+
+        // Explicit regeneration still replaces the non-empty summary and applies template metadata.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                jobs.generate(
+                    runtime.clone(),
+                    session.clone(),
+                    Some(DocumentId("d".into())),
+                    None,
+                    SummaryTrigger::Manual,
+                    cx,
+                );
+            });
+        });
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                if let Some(error) = jobs
+                    .read(cx)
+                    .job(&session)
+                    .and_then(|job| job.error.as_deref())
+                {
+                    panic!("explicit regeneration failed unexpectedly: {error}");
+                }
+                !jobs.read(cx).has_job(&session)
+            })
+        });
+
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(toast_updates.load(Ordering::SeqCst), 0);
+        assert!(events.lock().unwrap().iter().any(|event| matches!(
+            event,
+            SummaryEvent::Completed {
+                session: completed_session,
+                document,
+                ..
+            } if completed_session == &session && document.0.as_ref() == "d"
+        )));
+        let after_regen = sql(
+            "SELECT kind, template_id, body FROM session_documents WHERE id = 'd'",
+            vec![],
+        )
+        .into_iter()
+        .next()
+        .unwrap();
+        assert_eq!(after_regen["kind"].as_str(), Some("template_output"));
+        assert_eq!(after_regen["template_id"].as_str(), Some("tpl-1"));
+        assert!(
+            after_regen["body"]
+                .as_str()
+                .is_some_and(|body| body.contains("Replacement summary"))
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

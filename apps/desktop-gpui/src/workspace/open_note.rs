@@ -308,7 +308,7 @@ fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) ->
 }
 
 /// Shipping's `hasSummaryContent`: text or non-text content beyond a synthesized title heading.
-fn summary_has_content(body: &str, title: &str) -> bool {
+pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
     const TEXT_CONTAINER_TYPES: &[&str] = &[
         "doc",
         "heading",
