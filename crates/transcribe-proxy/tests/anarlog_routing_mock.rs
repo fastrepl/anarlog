@@ -451,7 +451,7 @@ async fn streaming_failover_recovers_from_deferred_session_init_failure_and_time
                 ..Default::default()
             })
             .with_upstream_url(Provider::Soniox, failing_sox_url)
-            .with_upstream_url(Provider::Gladia, gladia_init_url)
+            .with_session_init_url(Provider::Gladia, gladia_init_url)
             .with_upstream_url(Provider::Deepgram, dg_url);
         let proxy = start_server(config).await;
 
@@ -582,5 +582,552 @@ async fn streaming_failover_recovers_from_retryable_soniox_startup_error_and_rep
         ),
         "expected Soniox 400 error response, got {:?}",
         result.responses
+    );
+}
+
+#[tokio::test]
+async fn streaming_gladia_http_upstream_url_routes_directly_to_websocket_gateway() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = listener.accept().await {
+            let captured_uri = Arc::new(std::sync::Mutex::new(String::new()));
+            let captured_uri_clone = captured_uri.clone();
+            if let Ok(mut ws) = accept_hdr_async(stream, move |req: &Request, resp: Response| {
+                *captured_uri_clone.lock().unwrap() = req.uri().to_string();
+                Ok(resp)
+            })
+            .await
+            {
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Binary(bytes) = msg {
+                        let uri = captured_uri.lock().unwrap().clone();
+                        let _ = tx.send((uri, bytes.to_vec()));
+                        let payload = serde_json::json!({
+                            "type": "transcript",
+                            "session_id": "gladia-direct-ws",
+                            "data": {
+                                "id": "u1",
+                                "is_final": true,
+                                "utterance": {
+                                    "text": "hello from gladia direct gateway",
+                                    "start": 0.0,
+                                    "end": 0.5,
+                                    "channel": 0,
+                                    "words": []
+                                }
+                            }
+                        })
+                        .to_string();
+                        let _ = ws.send(Message::Text(payload.into())).await;
+                        let _ = ws
+                            .send(Message::Close(Some(CloseFrame {
+                                code: CloseCode::Normal,
+                                reason: "normal".into(),
+                            })))
+                            .await;
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.gladia_api_key = Some("test-key".to_string());
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::Gladia],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::Gladia, format!("http://{addr}"));
+    let proxy = start_server(config).await;
+
+    let responses = collect_streaming_via_client(proxy, "cloud", english(), TIMEOUT).await;
+    let (uri, audio) = tokio::time::timeout(TIMEOUT, rx)
+        .await
+        .expect("timed out waiting for direct Gladia WS gateway upgrade")
+        .expect("Gladia capture channel closed");
+    assert_eq!(uri, "/listen");
+    assert_eq!(audio, vec![0u8, 1, 2, 3]);
+    assert_eq!(responses.len(), 1);
+    match &responses[0] {
+        StreamResponse::TranscriptResponse { channel, .. } => {
+            assert_eq!(
+                channel.alternatives[0].transcript,
+                "hello from gladia direct gateway"
+            );
+        }
+        other => panic!("expected transcript response, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn streaming_channel_split_failover_interrupts_backpressured_upstream_write() {
+    use std::sync::atomic::AtomicBool;
+
+    const CHUNK_BYTES: usize = 8;
+    const MAX_CHUNKS: usize = 48_000; // 384 KiB < 512 KiB MAX_STARTUP_REPLAY_BYTES; >3.3 MiB on wire via ElevenLabs JSON wrapping
+
+    let first_audio = split_test_audio_frame();
+    let chunk_audio = vec![0xAAu8, 0xBB, 0xCC, 0xDD, 0x11, 0x22, 0x33, 0x44];
+    let tail_sentinel = vec![0xDEu8, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE];
+
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    let _ = socket.set_recv_buffer_size(4096);
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let primary_listener = socket.listen(16).unwrap();
+    let primary_addr = primary_listener.local_addr().unwrap();
+
+    let (ready_tx, mut ready_rx) = tokio::sync::mpsc::channel::<()>(2);
+    let failover_triggered = Arc::new(AtomicBool::new(false));
+    let failover_triggered_for_server = failover_triggered.clone();
+    let stalled_during_write = Arc::new(AtomicBool::new(false));
+    let stalled_during_write_for_server = stalled_during_write.clone();
+    let frames_seen_before_error = Arc::new(AtomicUsize::new(0));
+    let frames_seen_for_server = frames_seen_before_error.clone();
+
+    tokio::spawn(async move {
+        let mut conn_idx = 0usize;
+        while let Ok((stream, _)) = primary_listener.accept().await {
+            let is_stalled_channel = conn_idx == 0;
+            conn_idx += 1;
+            let ready_tx = ready_tx.clone();
+            let failover_triggered = failover_triggered_for_server.clone();
+            let stalled_during_write = stalled_during_write_for_server.clone();
+            let frames_seen = frames_seen_for_server.clone();
+
+            tokio::spawn(async move {
+                let Ok(mut ws) = accept_async(stream).await else {
+                    return;
+                };
+                let _ = ready_tx.send(()).await;
+
+                if is_stalled_channel {
+                    // Never drain frames on this channel so its TCP window fills and blocks writes.
+                    futures_util::future::pending::<()>().await;
+                } else {
+                    let mut count = 0usize;
+                    let mut stalled = false;
+                    while count < MAX_CHUNKS + 2 {
+                        let next = if count == 0 {
+                            tokio::time::timeout(TIMEOUT, ws.next()).await
+                        } else {
+                            tokio::time::timeout(Duration::from_millis(150), ws.next()).await
+                        };
+                        match next {
+                            Ok(Some(Ok(Message::Text(_) | Message::Binary(_)))) => {
+                                count += 1;
+                            }
+                            Ok(Some(Ok(_))) => {}
+                            Err(_) => {
+                                stalled = true;
+                                break;
+                            }
+                            Ok(None) | Ok(Some(Err(_))) => break,
+                        }
+                    }
+                    frames_seen.store(count, Ordering::SeqCst);
+                    stalled_during_write.store(stalled, Ordering::Release);
+                    failover_triggered.store(true, Ordering::Release);
+                    let _ = ws
+                        .send(Message::Close(Some(CloseFrame {
+                            code: CloseCode::Error,
+                            reason: "server error".into(),
+                        })))
+                        .await;
+                }
+            });
+        }
+    });
+
+    // Deepgram fallback mock reads all stereo audio through tail_sentinel, emits transcript,
+    // and stays open until the client finishes reading and closes.
+    let dg_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dg_addr = dg_listener.local_addr().unwrap();
+    let sentinel_for_dg = tail_sentinel.clone();
+    let (dg_tx, dg_rx) = tokio::sync::oneshot::channel();
+
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = dg_listener.accept().await {
+            let captured_uri = Arc::new(std::sync::Mutex::new(String::new()));
+            let captured_uri_clone = captured_uri.clone();
+            if let Ok(mut ws) = accept_hdr_async(stream, move |req: &Request, resp: Response| {
+                *captured_uri_clone.lock().unwrap() = req.uri().to_string();
+                Ok(resp)
+            })
+            .await
+            {
+                let mut received = Vec::new();
+                while let Some(Ok(msg)) = ws.next().await {
+                    if let Message::Binary(bytes) = msg {
+                        received.extend_from_slice(&bytes);
+                        if received.ends_with(&sentinel_for_dg) {
+                            let uri = captured_uri.lock().unwrap().clone();
+                            let _ = dg_tx.send((uri, received));
+                            let payload = serde_json::to_string(&sample_response(
+                                "stereo deepgram after backpressured channel split",
+                            ))
+                            .unwrap();
+                            let _ = ws.send(Message::Text(payload.into())).await;
+                            // Keep socket open until the client closes after reading the transcript.
+                            let _ = tokio::time::timeout(TIMEOUT, async {
+                                while let Some(Ok(msg)) = ws.next().await {
+                                    if matches!(msg, Message::Close(_)) {
+                                        break;
+                                    }
+                                }
+                            })
+                            .await;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.elevenlabs_api_key = Some("test-key".to_string());
+    env.stt.deepgram_api_key = Some("test-key".to_string());
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::ElevenLabs, Provider::Deepgram],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::ElevenLabs, format!("ws://{primary_addr}"))
+        .with_upstream_url(Provider::Deepgram, format!("ws://{dg_addr}"));
+    let proxy = start_server(config).await;
+
+    let ws = connect_to_url(&stereo_listen_url(proxy, "model=cloud&language=en")).await;
+    for _ in 0..2 {
+        tokio::time::timeout(TIMEOUT, ready_rx.recv())
+            .await
+            .expect("timed out waiting for split upstream channels to connect")
+            .expect("ready channel closed");
+    }
+
+    let (mut client_tx, mut client_rx) = ws.split();
+    let failover_triggered_for_sender = failover_triggered.clone();
+
+    let send_task = tokio::spawn(async move {
+        let mut expected_audio = Vec::with_capacity(CHUNK_BYTES * 8192);
+        client_tx
+            .send(Message::Binary(first_audio.clone().into()))
+            .await
+            .expect("client first stereo frame send failed");
+        expected_audio.extend_from_slice(&first_audio);
+
+        for i in 0..MAX_CHUNKS {
+            if failover_triggered_for_sender.load(Ordering::Acquire) {
+                break;
+            }
+            client_tx
+                .send(Message::Binary(chunk_audio.clone().into()))
+                .await
+                .expect("client stereo chunk send failed");
+            expected_audio.extend_from_slice(&chunk_audio);
+            if i % 256 == 255 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+
+        client_tx
+            .send(Message::Binary(tail_sentinel.clone().into()))
+            .await
+            .expect("client tail stereo frame send failed");
+        expected_audio.extend_from_slice(&tail_sentinel);
+        (client_tx, expected_audio)
+    });
+
+    let transcript = tokio::time::timeout(TIMEOUT, async {
+        while let Some(Ok(msg)) = client_rx.next().await {
+            if let Message::Text(text) = msg
+                && let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text)
+                && let Some(t) = parsed["channel"]["alternatives"][0]["transcript"].as_str()
+                && !t.is_empty()
+            {
+                return t.to_string();
+            }
+        }
+        panic!("client stream ended before receiving fallback transcript");
+    })
+    .await
+    .expect("timed out waiting for stereo fallback transcript after backpressured write");
+
+    let (mut client_tx, expected_audio) = tokio::time::timeout(TIMEOUT, send_task)
+        .await
+        .expect("timed out waiting for client frame sender")
+        .expect("client frame sender panicked");
+    let _ = client_tx.send(Message::Close(None)).await;
+
+    assert_eq!(
+        transcript,
+        "stereo deepgram after backpressured channel split"
+    );
+    assert!(
+        stalled_during_write.load(Ordering::Acquire),
+        "expected backpressured split channel to stall writes before failover"
+    );
+    assert!(
+        frames_seen_before_error.load(Ordering::SeqCst) >= 1,
+        "non-stalled split channel should have received audio before triggering failover"
+    );
+
+    let (dg_req, dg_audio) = tokio::time::timeout(TIMEOUT, dg_rx)
+        .await
+        .expect("timed out waiting for replayed stereo audio on Deepgram")
+        .expect("Deepgram capture channel closed");
+    assert!(
+        dg_req.contains("channels=2") && dg_req.contains("multichannel=true"),
+        "{dg_req}"
+    );
+    assert_eq!(
+        dg_audio, expected_audio,
+        "Deepgram fallback must receive every byte of buffered and in-flight stereo audio"
+    );
+}
+
+#[tokio::test]
+async fn streaming_failover_recovers_after_empty_startup_results_and_retryable_close() {
+    let dg_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dg_addr = dg_listener.local_addr().unwrap();
+    let dg_attempts = Arc::new(AtomicUsize::new(0));
+    let dg_attempts_clone = dg_attempts.clone();
+
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = dg_listener.accept().await
+            && let Ok(mut ws) = accept_async(stream).await
+        {
+            while let Some(Ok(msg)) = ws.next().await {
+                if matches!(msg, Message::Binary(_)) {
+                    dg_attempts_clone.fetch_add(1, Ordering::SeqCst);
+                    let empty_initial = serde_json::to_string(&sample_response("")).unwrap();
+                    let _ = ws.send(Message::Text(empty_initial.into())).await;
+                    let _ = ws
+                        .send(Message::Close(Some(CloseFrame {
+                            code: CloseCode::Error,
+                            reason: "upstream startup failure".into(),
+                        })))
+                        .await;
+                    break;
+                }
+            }
+        }
+    });
+
+    let sox_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let sox_addr = sox_listener.local_addr().unwrap();
+    let (sox_tx, sox_rx) = tokio::sync::oneshot::channel();
+
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = sox_listener.accept().await
+            && let Ok(mut ws) = accept_async(stream).await
+        {
+            let mut saw_config = false;
+            while let Some(Ok(msg)) = ws.next().await {
+                match msg {
+                    Message::Text(_) if !saw_config => {
+                        saw_config = true;
+                    }
+                    Message::Binary(bytes) if saw_config => {
+                        let _ = sox_tx.send(bytes.to_vec());
+                        let payload = serde_json::json!({
+                            "tokens": [
+                                {
+                                    "text": "recovered after empty deepgram result",
+                                    "start_ms": 0,
+                                    "end_ms": 100,
+                                    "confidence": 1.0,
+                                    "is_final": true
+                                }
+                            ],
+                            "finished": true
+                        })
+                        .to_string();
+                        let _ = ws.send(Message::Text(payload.into())).await;
+                        let _ = ws
+                            .send(Message::Close(Some(CloseFrame {
+                                code: CloseCode::Normal,
+                                reason: "normal".into(),
+                            })))
+                            .await;
+                        break;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    });
+
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.deepgram_api_key = Some("test-key".to_string());
+    env.stt.soniox_api_key = Some("test-key".to_string());
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::Deepgram, Provider::Soniox],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::Deepgram, format!("ws://{dg_addr}"))
+        .with_upstream_url(Provider::Soniox, format!("ws://{sox_addr}"));
+    let proxy = start_server(config).await;
+
+    let responses = collect_streaming_via_client(proxy, "cloud", english(), TIMEOUT).await;
+    assert_eq!(
+        dg_attempts.load(Ordering::SeqCst),
+        1,
+        "Deepgram should have received audio and sent empty startup result before 1011 close"
+    );
+
+    let replayed_audio = tokio::time::timeout(TIMEOUT, sox_rx)
+        .await
+        .expect("timed out waiting for replayed audio on Soniox backup")
+        .expect("Soniox capture channel closed");
+    assert_eq!(replayed_audio, vec![0u8, 1, 2, 3]);
+    assert!(
+        responses.iter().any(|response| matches!(
+            response,
+            StreamResponse::TranscriptResponse { channel, .. }
+                if channel
+                    .alternatives
+                    .first()
+                    .is_some_and(|alt| alt.transcript == "recovered after empty deepgram result")
+        )),
+        "expected fallback transcript after empty startup result, got {responses:?}"
+    );
+}
+
+#[tokio::test]
+async fn streaming_failover_does_not_replay_after_deliverable_transcript() {
+    let start_soniox_transcript_then_503 = || async {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    if let Ok(mut ws) = accept_async(stream).await {
+                        let mut saw_config = false;
+                        while let Some(Ok(msg)) = ws.next().await {
+                            match msg {
+                                Message::Text(_) if !saw_config => {
+                                    saw_config = true;
+                                }
+                                Message::Binary(_) if saw_config => {
+                                    let transcript = serde_json::json!({
+                                        "tokens": [
+                                            {
+                                                "text": "delivered words",
+                                                "start_ms": 0,
+                                                "end_ms": 100,
+                                                "confidence": 1.0,
+                                                "is_final": true
+                                            }
+                                        ],
+                                        "finished": false
+                                    })
+                                    .to_string();
+                                    let error_payload = serde_json::json!({
+                                        "error_code": 503,
+                                        "error_message": "Cannot continue request (code 1).",
+                                    })
+                                    .to_string();
+                                    let _ = ws.send(Message::Text(transcript.into())).await;
+                                    let _ = ws.send(Message::Text(error_payload.into())).await;
+                                    let _ = ws
+                                        .send(Message::Close(Some(CloseFrame {
+                                            code: CloseCode::Error,
+                                            reason: "server error".into(),
+                                        })))
+                                        .await;
+                                    break;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        format!("ws://{addr}")
+    };
+
+    // 1. Mono: retryable 503 after deliverable transcript must NOT fail over to Deepgram.
+    let sox_url = start_soniox_transcript_then_503().await;
+    let dg_unused = start_mock_ws().await;
+    let proxy = start_proxy(Some(&dg_unused.ws_url()), Some(&sox_url)).await;
+
+    let result = collect_streaming_via_client_result(proxy, "cloud", english(), TIMEOUT).await;
+    assert!(
+        dg_unused.captured_requests().is_empty(),
+        "retryable 503 after deliverable transcript must leave backup unused"
+    );
+    assert!(
+        result.responses.iter().any(|response| matches!(
+            response,
+            StreamResponse::TranscriptResponse { channel, .. }
+                if channel
+                    .alternatives
+                    .first()
+                    .is_some_and(|alt| alt.transcript == "delivered words")
+        )),
+        "expected initial deliverable transcript before error, got {:?}",
+        result.responses
+    );
+    assert!(
+        result.responses.iter().any(|response| matches!(
+            response,
+            StreamResponse::ErrorResponse {
+                error_code: Some(503),
+                provider,
+                ..
+            } if provider == "soniox"
+        )),
+        "expected Soniox 503 error response after transcript, got {:?}",
+        result.responses
+    );
+
+    // 2. Stereo ChannelSplit: retryable 503 after deliverable transcript must NOT fail over.
+    let sox_stereo_url = start_soniox_transcript_then_503().await;
+    let dg_stereo_unused = start_mock_ws().await;
+    let proxy = start_proxy(Some(&dg_stereo_unused.ws_url()), Some(&sox_stereo_url)).await;
+
+    let mut ws = connect_to_url(&stereo_listen_url(proxy, "model=cloud&language=en")).await;
+    ws.send(Message::Binary(split_test_audio_frame().into()))
+        .await
+        .expect("failed to send stereo frame");
+    let (messages, _) = collect_json_messages(ws, TIMEOUT).await;
+
+    assert!(
+        dg_stereo_unused.captured_requests().is_empty(),
+        "stereo retryable 503 after deliverable transcript must leave backup unused"
+    );
+    assert!(
+        messages.iter().any(|msg| {
+            msg["type"] == "Results"
+                && msg["channel"]["alternatives"][0]["transcript"] == "delivered words"
+        }),
+        "expected stereo deliverable transcript in {messages:?}"
     );
 }

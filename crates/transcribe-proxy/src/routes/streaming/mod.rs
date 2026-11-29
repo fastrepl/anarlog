@@ -451,7 +451,8 @@ pub async fn handler(
         for (idx, selected) in provider_chain.into_iter().enumerate() {
             let provider = selected.provider();
             let remaining = total - idx - 1;
-            let needs_remote_session_init = session::session_init_url(&selected).is_some();
+            let needs_remote_session_init =
+                session::session_init_url(&state.config, &selected).is_some();
 
             // Defer remote session init for fallback candidates so normal sessions do not
             // open unused upstream sessions on providers we never fall back to.

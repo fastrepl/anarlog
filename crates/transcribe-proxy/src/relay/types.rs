@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use axum::extract::ws::{Message as AxumMessage, WebSocket};
 use futures_util::stream::{SplitSink, SplitStream};
+use owhisper_interface::stream::StreamResponse;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub const DEFAULT_CLOSE_CODE: u16 = 1011;
@@ -169,8 +170,14 @@ impl StartupReplayBuffer {
     }
 
     pub(crate) fn record_or_disable(&mut self, msg: &AxumMessage, failover: &StartupFailoverState) {
+        if failover.is_triggered() {
+            self.bytes += client_message_byte_len(msg);
+            self.messages.push(msg.clone());
+            return;
+        }
+
         if !failover.is_armed() {
-            if !failover.is_triggered() && !self.messages.is_empty() {
+            if !self.messages.is_empty() {
                 self.clear();
             }
             return;
@@ -180,6 +187,9 @@ impl StartupReplayBuffer {
         if self.bytes + len > MAX_STARTUP_REPLAY_BYTES {
             if failover.disable() {
                 self.clear();
+            } else if failover.is_triggered() {
+                self.bytes += len;
+                self.messages.push(msg.clone());
             }
             return;
         }
@@ -196,6 +206,40 @@ impl StartupReplayBuffer {
     pub(crate) fn into_messages(self) -> Vec<AxumMessage> {
         self.messages
     }
+}
+
+pub(crate) fn stream_response_commits_upstream(response: &StreamResponse) -> bool {
+    match response {
+        StreamResponse::TranscriptResponse { channel, .. } => {
+            channel.alternatives.iter().any(|alt| {
+                !alt.transcript.trim().is_empty()
+                    || alt.words.iter().any(|word| {
+                        !word.word.trim().is_empty()
+                            || word
+                                .punctuated_word
+                                .as_deref()
+                                .is_some_and(|punctuated| !punctuated.trim().is_empty())
+                    })
+            })
+        }
+        StreamResponse::ErrorResponse { .. } => true,
+        StreamResponse::TerminalResponse { .. }
+        | StreamResponse::SpeechStartedResponse { .. }
+        | StreamResponse::UtteranceEndResponse { .. } => false,
+        _ => false,
+    }
+}
+
+pub(crate) fn text_commits_upstream(text: &str) -> bool {
+    if let Ok(response) = serde_json::from_str::<StreamResponse>(text) {
+        return stream_response_commits_upstream(&response);
+    }
+
+    if let Ok(responses) = serde_json::from_str::<Vec<StreamResponse>>(text) {
+        return responses.iter().any(stream_response_commits_upstream);
+    }
+
+    false
 }
 
 pub(crate) fn is_retryable_startup_error(error: &owhisper_client::ProviderError) -> bool {
@@ -306,6 +350,132 @@ mod tests {
         let flat = UpstreamEvent::new("type", "session.created");
         assert!(flat.matches(r#"{"type":"session.created"}"#));
         assert!(!flat.matches(r#"{"type":"other"}"#));
+    }
+
+    #[test]
+    fn stream_response_commits_upstream_only_on_deliverable_content() {
+        use owhisper_interface::stream::{Alternatives, Channel, Metadata, Word};
+
+        let empty_results = StreamResponse::TranscriptResponse {
+            start: 0.0,
+            duration: 0.0,
+            is_final: false,
+            speech_final: false,
+            from_finalize: false,
+            channel: Channel {
+                alternatives: vec![Alternatives {
+                    transcript: "   ".to_string(),
+                    words: vec![],
+                    confidence: 0.0,
+                    languages: vec![],
+                }],
+            },
+            metadata: Metadata::default(),
+            channel_index: vec![0, 1],
+        };
+        assert!(!stream_response_commits_upstream(&empty_results));
+
+        let metadata = StreamResponse::TerminalResponse {
+            request_id: "req".to_string(),
+            created: String::new(),
+            duration: 0.0,
+            channels: 1,
+        };
+        assert!(!stream_response_commits_upstream(&metadata));
+        assert!(!stream_response_commits_upstream(
+            &StreamResponse::SpeechStartedResponse {
+                channel: vec![0],
+                timestamp: 0.0,
+            }
+        ));
+        assert!(!stream_response_commits_upstream(
+            &StreamResponse::UtteranceEndResponse {
+                channel: vec![0],
+                last_word_end: 0.0,
+            }
+        ));
+
+        let text_results = StreamResponse::TranscriptResponse {
+            start: 0.0,
+            duration: 0.5,
+            is_final: false,
+            speech_final: false,
+            from_finalize: false,
+            channel: Channel {
+                alternatives: vec![Alternatives {
+                    transcript: "hello".to_string(),
+                    words: vec![],
+                    confidence: 0.9,
+                    languages: vec![],
+                }],
+            },
+            metadata: Metadata::default(),
+            channel_index: vec![0, 1],
+        };
+        assert!(stream_response_commits_upstream(&text_results));
+
+        let words_only_results = StreamResponse::TranscriptResponse {
+            start: 0.0,
+            duration: 0.5,
+            is_final: false,
+            speech_final: false,
+            from_finalize: false,
+            channel: Channel {
+                alternatives: vec![Alternatives {
+                    transcript: String::new(),
+                    words: vec![Word {
+                        word: String::new(),
+                        start: 0.0,
+                        end: 0.2,
+                        confidence: 0.9,
+                        speaker: None,
+                        punctuated_word: Some("Hello.".to_string()),
+                        language: None,
+                    }],
+                    confidence: 0.9,
+                    languages: vec![],
+                }],
+            },
+            metadata: Metadata::default(),
+            channel_index: vec![0, 1],
+        };
+        assert!(stream_response_commits_upstream(&words_only_results));
+        assert!(stream_response_commits_upstream(
+            &StreamResponse::ErrorResponse {
+                error_code: Some(400),
+                error_message: "bad request".to_string(),
+                provider: "soniox".to_string(),
+            }
+        ));
+
+        let empty_json = serde_json::to_string(&empty_results).unwrap();
+        let metadata_json = serde_json::to_string(&metadata).unwrap();
+        let text_json = serde_json::to_string(&text_results).unwrap();
+        let non_committing_batch =
+            serde_json::to_string(&vec![empty_results.clone(), metadata]).unwrap();
+        let committing_batch = serde_json::to_string(&vec![empty_results, text_results]).unwrap();
+
+        assert!(!text_commits_upstream(&empty_json));
+        assert!(!text_commits_upstream(&metadata_json));
+        assert!(!text_commits_upstream(r#"{"type":"KeepAlive"}"#));
+        assert!(!text_commits_upstream(&non_committing_batch));
+        assert!(text_commits_upstream(&text_json));
+        assert!(text_commits_upstream(&committing_batch));
+    }
+
+    #[test]
+    fn startup_replay_buffer_preserves_frame_popped_after_failover_trigger() {
+        let failover = StartupFailoverState::new(true);
+        let mut replay = StartupReplayBuffer::new(Vec::new());
+
+        let first = AxumMessage::Binary(vec![1, 2, 3, 4].into());
+        let concurrent = AxumMessage::Binary(vec![5, 6, 7, 8].into());
+
+        replay.record_or_disable(&first, &failover);
+        assert!(failover.trigger("upstream_startup_error"));
+        replay.record_or_disable(&concurrent, &failover);
+
+        assert_eq!(replay.into_messages(), vec![first, concurrent]);
     }
 
     #[test]

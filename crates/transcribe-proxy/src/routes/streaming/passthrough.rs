@@ -77,7 +77,7 @@ pub async fn build_proxy(
 ) -> Result<WebSocketProxy, ProxyBuildError> {
     let provider = selected.provider();
 
-    if session_init_url(selected).is_some()
+    if session_init_url(&state.config, selected).is_some()
         && let Auth::SessionInit { header_name } = provider.auth()
     {
         let url = init_session(state, selected, header_name, params)

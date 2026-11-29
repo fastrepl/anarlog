@@ -446,7 +446,9 @@ pub async fn build_proxy(
         .unwrap_or(provider.default_api_base());
 
     match provider.auth() {
-        Auth::SessionInit { header_name } if session_init_url(selected).is_some() => {
+        Auth::SessionInit { header_name }
+            if session_init_url(&state.config, selected).is_some() =>
+        {
             let mut session_params = params.clone();
             session_params.insert(
                 "channels".to_string(),

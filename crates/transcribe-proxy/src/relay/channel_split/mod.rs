@@ -25,6 +25,7 @@ use super::types::{
     ClientBinaryMessageMapper, ClientMessageFilter, DEFAULT_CLOSE_CODE, InitialMessage,
     OnCloseCallback, ResponseTransformer, ShutdownSignal, StartupFailoverState,
     StreamingRunOutcome, UpstreamEvent, convert, is_retryable_startup_error, ready_channel,
+    text_commits_upstream,
 };
 
 fn proxy_debug_enabled() -> bool {
@@ -438,7 +439,12 @@ impl ChannelSplitProxy {
                     for action in actions {
                         match action {
                             CoordinatorAction::ForwardText(text) => {
-                                if !startup_failover.disable() {
+                                if text_commits_upstream(&text) {
+                                    if !startup_failover.disable() {
+                                        should_break = true;
+                                        break;
+                                    }
+                                } else if startup_failover.is_triggered() {
                                     should_break = true;
                                     break;
                                 }
@@ -452,10 +458,16 @@ impl ChannelSplitProxy {
                                 }
                             }
                             CoordinatorAction::ForwardRewritten(response) => {
+                                let commits_upstream = response.commits_upstream();
                                 let Some(text) = response.into_text() else {
                                     continue;
                                 };
-                                if !startup_failover.disable() {
+                                if commits_upstream {
+                                    if !startup_failover.disable() {
+                                        should_break = true;
+                                        break;
+                                    }
+                                } else if startup_failover.is_triggered() {
                                     should_break = true;
                                     break;
                                 }

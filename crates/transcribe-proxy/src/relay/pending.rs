@@ -1,7 +1,7 @@
 use futures_util::SinkExt;
 use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
-use super::types::UpstreamSender;
+use super::types::{ShutdownSignal, UpstreamSender};
 
 pub const MAX_PENDING_QUEUE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 
@@ -9,6 +9,7 @@ pub const MAX_PENDING_QUEUE_BYTES: usize = 5 * 1024 * 1024; // 5 MiB
 pub enum FlushError {
     SendFailed,
     InvalidUtf8,
+    Shutdown,
 }
 
 #[derive(Debug, Clone)]
@@ -46,7 +47,11 @@ impl PendingState {
         Ok(())
     }
 
-    pub async fn flush_to(&mut self, sender: &mut UpstreamSender) -> Result<(), FlushError> {
+    pub async fn flush_to(
+        &mut self,
+        sender: &mut UpstreamSender,
+        shutdown_rx: &mut tokio::sync::broadcast::Receiver<ShutdownSignal>,
+    ) -> Result<(), FlushError> {
         // Take ownership of messages, but don't reset bytes yet
         let control = std::mem::take(&mut self.control_messages);
         let data = std::mem::take(&mut self.data_messages);
@@ -70,7 +75,15 @@ impl PendingState {
             } else {
                 TungsteniteMessage::Binary(queued.data.into())
             };
-            if sender.send(msg).await.is_err() {
+            let send_result = tokio::select! {
+                biased;
+                _ = shutdown_rx.recv() => {
+                    self.bytes = 0;
+                    return Err(FlushError::Shutdown);
+                }
+                result = sender.send(msg) => result,
+            };
+            if send_result.is_err() {
                 // Reset state since we failed (remaining messages are lost, but state is consistent)
                 self.bytes = 0;
                 return Err(FlushError::SendFailed);

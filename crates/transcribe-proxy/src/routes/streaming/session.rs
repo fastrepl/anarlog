@@ -1,5 +1,6 @@
 use owhisper_client::{Auth, Provider};
 
+use crate::config::SttProxyConfig;
 use crate::provider_selector::SelectedProvider;
 use crate::query_params::QueryParams;
 use crate::routes::AppState;
@@ -12,16 +13,23 @@ pub struct InitResponse {
     pub url: String,
 }
 
-pub fn session_init_url(selected: &SelectedProvider) -> Option<&str> {
+pub fn session_init_url<'a>(
+    config: &'a SttProxyConfig,
+    selected: &SelectedProvider,
+) -> Option<&'a str> {
     if !matches!(selected.provider().auth(), Auth::SessionInit { .. }) {
         return None;
     }
 
-    match selected.upstream_url() {
-        Some(url) if url.starts_with("http://") || url.starts_with("https://") => Some(url),
-        Some(_) => None,
-        None => selected.provider().default_api_url(),
+    if selected.upstream_url().is_some() {
+        return None;
     }
+
+    config
+        .session_init_urls
+        .get(&selected.provider())
+        .map(String::as_str)
+        .or_else(|| selected.provider().default_api_url())
 }
 
 pub fn build_session_config(
@@ -50,7 +58,7 @@ pub async fn init_session(
     params: &QueryParams,
 ) -> Result<String, String> {
     let provider = selected.provider();
-    let init_url = session_init_url(selected)
+    let init_url = session_init_url(&state.config, selected)
         .ok_or_else(|| format!("{:?} does not support session init", provider))?;
 
     let config = build_session_config(provider, params)?;
@@ -95,4 +103,72 @@ pub async fn init_session(
     );
 
     Ok(init.url)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_config() -> SttProxyConfig {
+        let mut env = crate::Env::default();
+        env.stt.gladia_api_key = Some("gladia-key".to_string());
+        env.stt.deepgram_api_key = Some("deepgram-key".to_string());
+        let supabase = anlg_api_env::SupabaseEnv {
+            supabase_url: String::new(),
+            supabase_anon_key: String::new(),
+            supabase_service_role_key: String::new(),
+        };
+        SttProxyConfig::new(&env, &supabase)
+    }
+
+    #[test]
+    fn session_init_url_preserves_upstream_overrides_and_supports_explicit_init_urls() {
+        let default_config = test_config();
+        let gladia = default_config
+            .provider_selector()
+            .select(Some(Provider::Gladia))
+            .unwrap();
+        assert_eq!(
+            session_init_url(&default_config, &gladia),
+            Provider::Gladia.default_api_url()
+        );
+
+        let custom_init_config =
+            test_config().with_session_init_url(Provider::Gladia, "http://127.0.0.1:9000/v2/live");
+        let gladia = custom_init_config
+            .provider_selector()
+            .select(Some(Provider::Gladia))
+            .unwrap();
+        assert_eq!(
+            session_init_url(&custom_init_config, &gladia),
+            Some("http://127.0.0.1:9000/v2/live")
+        );
+
+        for gateway_url in [
+            "http://gateway.example.com",
+            "https://gateway.example.com",
+            "wss://gateway.example.com/v2/live",
+        ] {
+            let gateway_config = test_config()
+                .with_upstream_url(Provider::Gladia, gateway_url)
+                .with_session_init_url(Provider::Gladia, "http://127.0.0.1:9000/v2/live");
+            let gladia = gateway_config
+                .provider_selector()
+                .select(Some(Provider::Gladia))
+                .unwrap();
+            assert_eq!(
+                session_init_url(&gateway_config, &gladia),
+                None,
+                "upstream_url override {gateway_url} must bypass session init"
+            );
+        }
+
+        let deepgram_config = test_config()
+            .with_session_init_url(Provider::Deepgram, "http://127.0.0.1:9000/v1/listen");
+        let deepgram = deepgram_config
+            .provider_selector()
+            .select(Some(Provider::Deepgram))
+            .unwrap();
+        assert_eq!(session_init_url(&deepgram_config, &deepgram), None);
+    }
 }
