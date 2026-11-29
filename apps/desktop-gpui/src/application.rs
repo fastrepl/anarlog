@@ -101,6 +101,8 @@ pub struct ApplicationView {
     native: Option<NativeServices>,
     editor_vault: PathBuf,
     writers_paused: bool,
+    #[cfg(test)]
+    host_effects: Arc<Effects>,
     background_cancel: desktop_runtime::CancellationToken,
     lifecycle: lifecycle::Lifecycle,
     toasts: Entity<toasts::Toasts>,
@@ -327,6 +329,8 @@ impl ApplicationView {
             None => lifecycle::TraySettings::File(profile.join("tray.json")),
         };
         let (effects, mut commands) = Effects::channel(runtime.clone());
+        #[cfg(test)]
+        let host_effects = effects.clone();
         let flush_effects = effects.clone();
         let instruction = cx.new(|cx| instruction::Instruction::new(window.window_handle(), cx));
         subscriptions.push(
@@ -583,6 +587,8 @@ impl ApplicationView {
             native: None,
             editor_vault,
             writers_paused: false,
+            #[cfg(test)]
+            host_effects,
             background_cancel: desktop_runtime::CancellationToken::new(),
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
@@ -2448,24 +2454,31 @@ mod attachment_pause_tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("stalled import worker should enter reader");
 
-        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let host_effects = cx.read(|cx| Arc::clone(&app_entity.read(cx).host_effects));
         let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
         cx.spawn(async move |_| {
-            let _ = pause_done_tx.send(pause.await);
+            let result = crate::product::local::HostEffects::pause_writers(&*host_effects).await;
+            let _ = pause_done_tx.send(result);
         })
         .detach();
         cx.run_until_parked();
 
+        assert!(
+            cx.read(|cx| app_entity.read(cx).writers_paused),
+            "HostCommand::Pause must enter paused state before waiting for import drain"
+        );
         cx.executor().advance_clock(Duration::from_secs(11));
         cx.run_until_parked();
-        let pause_result = pause_done_rx
-            .try_recv()
-            .unwrap()
-            .expect("pause_writers must time out instead of hanging forever on a stalled import");
+        let pause_result = pause_done_rx.try_recv().unwrap().expect(
+            "HostCommand::Pause must time out instead of hanging forever on a stalled import",
+        );
         assert!(pause_result.is_err());
 
-        // Host resumes writers on pause error so subsequent imports and edits recover.
-        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        // HostCommand::Pause automatically resumes writers on drain timeout without manual recovery.
+        assert!(
+            !cx.read(|cx| app_entity.read(cx).writers_paused),
+            "HostCommand::Pause must automatically clear writers_paused when drain fails"
+        );
         let recovered = futures::executor::block_on(service.import_bytes(
             session_id,
             "recovered.txt".into(),

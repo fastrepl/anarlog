@@ -486,6 +486,18 @@ impl Core {
         scope: &Scope,
         state: &Publication,
     ) -> Result<Value> {
+        self.draft_with_legacy_fingerprint(services, lease, scope, state)
+            .await
+            .map(|(draft, _)| draft)
+    }
+
+    async fn draft_with_legacy_fingerprint(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        scope: &Scope,
+        state: &Publication,
+    ) -> Result<(Value, String)> {
         let session = scope
             .session_id
             .as_ref()
@@ -496,6 +508,13 @@ impl Core {
             .iter()
             .map(|attachment| text(attachment, "id").and_then(uuid))
             .collect::<Result<Vec<_>>>()?;
+        let legacy_raw_fingerprint = fingerprint(&json!({
+            "title": source.title,
+            "body": source.body,
+            "attachmentIds": ids,
+            "participants": source.participants,
+            "meetingAt": source.meeting_at,
+        }));
         let body = super::shared_attachments::rewrite_body_for_published_attachments(
             services.db.pool(),
             session.0.as_ref(),
@@ -503,9 +522,10 @@ impl Core {
             &state.attachments,
         )
         .await?;
-        Ok(
+        Ok((
             json!({"baseRevision": state.revision, "mutationId": uuid::Uuid::new_v4().to_string(), "title": source.title, "body": body, "attachmentIds": ids, "participants": source.participants, "meetingAt": source.meeting_at}),
-        )
+            legacy_raw_fingerprint,
+        ))
     }
 
     pub(super) async fn publish(
@@ -529,8 +549,12 @@ impl Core {
         loop {
             let retried = state.pending.is_some();
             if !retried {
-                let pending = self.draft(services, lease, scope, &state).await?;
-                if state.source.as_deref() == Some(fingerprint(&pending).as_str()) {
+                let (pending, legacy_raw_fingerprint) = self
+                    .draft_with_legacy_fingerprint(services, lease, scope, &state)
+                    .await?;
+                if state.source.as_deref() == Some(fingerprint(&pending).as_str())
+                    || state.source.as_deref() == Some(legacy_raw_fingerprint.as_str())
+                {
                     return Ok(());
                 }
                 state.pending = Some(pending);

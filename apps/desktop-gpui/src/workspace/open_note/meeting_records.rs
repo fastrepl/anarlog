@@ -48,6 +48,7 @@ pub struct MeetingRecords {
     attachments: AttachmentService,
     session: SessionId,
     _watch: Task<()>,
+    _sync_subscription: gpui::Subscription,
 }
 
 impl MeetingRecords {
@@ -57,6 +58,18 @@ impl MeetingRecords {
         session: SessionId,
         cx: &mut Context<Self>,
     ) -> Self {
+        let sync_subscription = cx
+            .observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(|this, cx| {
+                let missing: Vec<String> = this
+                    .screens
+                    .iter()
+                    .filter(|record| !this.sources.contains_key(&record.attachment_id))
+                    .map(|record| record.attachment_id.clone())
+                    .collect();
+                for id in missing {
+                    this.resolve(id, cx);
+                }
+            });
         let reply = runtime.watch_query(QUERY.into(), vec![json!(session)]);
         let watch = cx.spawn(async move |this, cx| {
             let Ok(mut watch) = async { reply?.receive().await }.await else {
@@ -83,6 +96,7 @@ impl MeetingRecords {
             attachments,
             session,
             _watch: watch,
+            _sync_subscription: sync_subscription,
         }
     }
 

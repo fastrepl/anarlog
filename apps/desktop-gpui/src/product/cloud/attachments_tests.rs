@@ -4639,3 +4639,231 @@ async fn publish_after_shared_image_audio_toggle_preserves_shared_attachment_ids
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn legacy_keep_web_journal_with_inline_attachment_is_not_overwritten_by_copy_link_and_web_edit_toggle_journals_conflict()
+ {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("legacy-keep-web-and-conflict.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let session = seed_session_with_workspace(&runtime, "Desktop Note").await;
+
+    let local_img_id = Uuid::new_v4().to_string();
+    let local_audio_id = Uuid::new_v4().to_string();
+    let shared_audio_id = Uuid::new_v4().to_string();
+    let audio_bytes = b"OggS-conflict-audio".to_vec();
+    let audio_sha = sha256_hex(&audio_bytes);
+
+    let local_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Unchanged local draft"}]},
+            {"type": "image", "attrs": {"attachmentId": local_img_id, "alt": "photo.png"}}
+        ]
+    });
+    let web_v5_doc = json!({
+        "type": "doc",
+        "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Collaborator web edit rev 5"}]}]
+    });
+    let shared_audio_json = json!({
+        "id": shared_audio_id,
+        "filename": "audio.ogg",
+        "contentType": "audio/ogg",
+        "sizeBytes": audio_bytes.len(),
+        "sha256": audio_sha
+    });
+
+    {
+        let sess = session.clone();
+        let local_doc = local_doc.clone();
+        let web_v5_doc = web_v5_doc.clone();
+        let local_audio_id = local_audio_id.clone();
+        let audio_sha = audio_sha.clone();
+        let audio_bytes = audio_bytes.clone();
+        let shared_audio_json = shared_audio_json.clone();
+        let shared_audio_id = shared_audio_id.clone();
+        runtime
+            .submit(move |services| async move {
+                let session_dir = FsSyncCore::new((*services.vault).clone())
+                    .resolve_session_dir(sess.0.as_ref())
+                    .unwrap();
+                std::fs::create_dir_all(&session_dir).unwrap();
+                std::fs::write(session_dir.join("audio.ogg"), &audio_bytes).unwrap();
+                let meeting_at: String =
+                    sqlx::query_scalar("SELECT created_at FROM sessions WHERE id = ?")
+                        .bind(sess.0.as_ref())
+                        .fetch_one(services.db.pool())
+                        .await
+                        .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, body)
+                     VALUES (?, ?, ?, 'summary', ?)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'audio.ogg', 'audio.ogg', 'audio/ogg',
+                               ?, ?, 'local_file', '', 0, 'session_audio', 'primary')",
+                )
+                .bind(&local_audio_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(audio_bytes.len() as i64)
+                .bind(&audio_sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'audio.ogg', 'present')",
+                )
+                .bind(&local_audio_id)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                // Legacy Keep Web journal: `source` fingerprinted raw `local_doc` (with attachmentId)
+                // before rewritten-body fingerprinting existed.
+                let legacy_raw_fp = super::sharing::fingerprint(&json!({
+                    "title": "Desktop Note",
+                    "body": local_doc,
+                    "attachmentIds": [shared_audio_id],
+                    "participants": [],
+                    "meetingAt": meeting_at,
+                }));
+                let journal = json!({
+                    "share_id": SHARE_ID,
+                    "workspace_id": ACCOUNT,
+                    "revision": 4,
+                    "pending": null,
+                    "conflict": null,
+                    "attachments": [shared_audio_json],
+                    "source": legacy_raw_fp
+                });
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                    .bind(format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref()))
+                    .bind(journal.to_string())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                // Collaborator edited web copy to rev 5, replacing the accepted rev 4 cache row.
+                sqlx::query(
+                    "INSERT INTO shared_session_cache (
+                       share_id, viewer_user_id, workspace_id, session_id, schema_version,
+                       content_revision, title, body_json, attachments_json, capability,
+                       manage_access, access_version, web_editable,
+                       web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json,
+                       published_at
+                     ) VALUES (?, ?, ?, ?, 1, 5, 'Web Title Rev 5', ?, ?, 'editor', 1, 1, 1,
+                               4, 'Desktop Note', ?, '2026-01-05T00:00:00Z')",
+                )
+                .bind(SHARE_ID)
+                .bind(ACCOUNT)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(web_v5_doc.to_string())
+                .bind(json!([shared_audio_json]).to_string())
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session.clone()),
+        ..Scope::default()
+    };
+
+    // 1. CopyLink recognizes the legacy raw-draft fingerprint and must NOT overwrite the kept web copy.
+    let forbid_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let copy_link_rpc = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_session_share_workspace_slug"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "workspace_share_slug": "team-notes"
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let _ = cloud
+        .share_command(scope.clone(), super::sharing::ShareCommand::CopyLink)
+        .await
+        .unwrap();
+    drop(copy_link_rpc);
+    drop(forbid_put);
+
+    // 2. Turning audio off when sync has cached collaborator web edits (rev 5) fetches and
+    // journals the conflict snapshot so conflict_review surfaces it immediately.
+    let read_v5_rpc = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE_ID,
+            "workspace_id": ACCOUNT,
+            "session_id": session.0.as_ref(),
+            "schema_version": 1,
+            "content_revision": 5,
+            "access_version": 1,
+            "capability": "editor",
+            "manage_access": true,
+            "published_at": "2026-01-05T00:00:00Z",
+            "title": "Web Title Rev 5",
+            "body_json": web_v5_doc,
+            "attachments_json": [shared_audio_json],
+            "web_editable": true,
+            "web_edit_base_content_revision": 4,
+            "web_edit_base_title": "Desktop Note",
+            "web_edit_base_body_json": local_doc
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let toggle_err = cloud
+        .toggle_shared_attachment_with_paths(
+            scope.clone(),
+            local_audio_id,
+            false,
+            paths,
+            test_tus_config(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    drop(read_v5_rpc);
+    assert!(matches!(toggle_err, ServiceError::Conflict));
+
+    let review = cloud
+        .conflict_review(scope)
+        .await
+        .unwrap()
+        .expect("conflict_review must surface the journaled web edit conflict");
+    assert_eq!(review.remote_revision, 5);
+    assert_eq!(review.remote_title, "Web Title Rev 5");
+
+    runtime.shutdown().await.unwrap();
+}

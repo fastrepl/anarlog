@@ -434,7 +434,9 @@ impl SharePopover {
                     if cancel.is_cancelled() {
                         return;
                     }
-                    let refreshed = if result.is_ok() {
+                    let refreshed = if result.is_ok()
+                        || matches!(result, Err(desktop_runtime::ServiceError::Conflict))
+                    {
                         Some(cloud.share_overview(scope).await)
                     } else {
                         None
@@ -471,7 +473,14 @@ impl SharePopover {
                                 }
                                 this.exclude_invited(cx);
                             }
-                            Err(_) => this.error = Some(failure_message(&command).into()),
+                            Err(error) => {
+                                if matches!(error, desktop_runtime::ServiceError::Conflict)
+                                    && let Some(Ok(share)) = refreshed
+                                {
+                                    remember(this.session.clone(), share, cx);
+                                }
+                                this.error = Some(failure_message(&command).into());
+                            }
                         }
                         cx.notify();
                     });

@@ -1571,9 +1571,11 @@ impl super::Core {
         &self,
         services: &Services,
         lease: &AuthLease,
-        share_id: &str,
-        expected_revision: u64,
+        session: &SessionId,
+        publication: &mut Publication,
     ) -> Result<(String, Value)> {
+        let share_id = publication.share_id.clone();
+        let expected_revision = publication.revision;
         let response = self
             .rpc(
                 lease,
@@ -1589,13 +1591,24 @@ impl super::Core {
                 "Cannot verify the published shared snapshot. Retry once reconnected.",
             ));
         };
-        if !row["web_edit_base_content_revision"].is_null() {
-            return Err(failure(
-                "The web copy changed. Reconcile the shared note before updating shared attachments.",
-            ));
+        let snapshot = super::shared_view::conflict_snapshot_from_row(row, &share_id)?;
+        let remote_revision = snapshot["contentRevision"]
+            .as_u64()
+            .ok_or_else(|| failure("Invalid shared-note snapshot"))?;
+        let has_web_edits = !row["web_edit_base_content_revision"].is_null();
+        if has_web_edits || remote_revision > expected_revision {
+            if let Ok(account_id) = account(lease)
+                && let Err(error) =
+                    super::shared_view::cache_snapshot(services.db.pool(), account_id, row).await
+            {
+                tracing::warn!(%error, share_id, "failed to cache conflicting shared snapshot during attachment toggle");
+            }
+            publication.conflict = Some(snapshot);
+            self.save_share_state(services, lease, session, publication)
+                .await?;
+            return Err(ServiceError::Conflict);
         }
-        let snapshot = super::shared_view::conflict_snapshot_from_row(row, share_id)?;
-        if snapshot["contentRevision"].as_u64() != Some(expected_revision) {
+        if remote_revision != expected_revision {
             return Err(failure(
                 "The shared note changed before updating attachments. Refresh and try again.",
             ));
@@ -1764,13 +1777,8 @@ impl super::Core {
                 // Recover and validate the accepted snapshot from the server when ephemeral cache
                 // rows were evicted (for example after switching accounts) instead of falling back
                 // to the rejected desktop draft.
-                self.fetch_accepted_remote_snapshot(
-                    services,
-                    lease,
-                    &publication.share_id,
-                    publication.revision,
-                )
-                .await?
+                self.fetch_accepted_remote_snapshot(services, lease, session, &mut publication)
+                    .await?
             };
             if accepted_title != source.title
                 || (accepted_body != source.body && accepted_body != prev_rewritten_body)
