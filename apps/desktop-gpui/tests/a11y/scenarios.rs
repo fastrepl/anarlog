@@ -942,6 +942,10 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let go_home = tree.find(Role::Button, "Go home");
     assert_eq!(region_heading.effective_language(), Some("ko"));
     assert_eq!(main_language_group.effective_language(), Some("ko"));
+    assert_eq!(
+        main_language_group.items(Role::ComboBox)[0].effective_language(),
+        Some("ko")
+    );
     assert_eq!(autostart_switch.effective_language(), Some("ko"));
     assert_eq!(general_heading.effective_language(), Some("en"));
     assert_eq!(updates_switch.effective_language(), Some("en"));

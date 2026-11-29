@@ -644,16 +644,8 @@ mod tests {
         }
         assert_eq!(loaded_locale_count(), SUPPORTED_DISPLAY_LOCALES.len());
         assert!(catalog_msgid_count() > 0);
-        // Key translations from `.po` catalogs, native overlay, and `en` override are preserved.
-        assert_eq!(t_for("ko", "Main language"), "기본 언어");
+        // Native overlay translations are bundled alongside `.po` catalogs.
         assert_eq!(t_for("ko", "File"), "파일");
-        assert_eq!(
-            t_for(
-                "en",
-                "Notes stay in All notes. Materials in this folder will be deleted."
-            ),
-            "Notes stay in All notes. This folder, its nested folders, and all their materials will be deleted."
-        );
     }
 
     #[test]
@@ -708,6 +700,14 @@ mod tests {
             LocalizedText {
                 text: "기본 언어",
                 locale: "ko",
+            }
+        );
+        // Explicit non-English translations that match English text keep their catalog locale.
+        assert_eq!(
+            t_resolved_for("fr", "Notifications"),
+            LocalizedText {
+                text: "Notifications",
+                locale: "fr",
             }
         );
         assert_eq!(

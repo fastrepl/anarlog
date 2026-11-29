@@ -147,7 +147,12 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
             ],
         ),
         menu(
-            tr("Window"),
+            // GPUI's macOS backend calls `NSApp.setWindowsMenu:` only when the title is literally "Window".
+            if cfg!(target_os = "macos") {
+                "Window".into()
+            } else {
+                tr("Window")
+            },
             vec![
                 MenuItem::action(tr("Minimize"), Minimize),
                 MenuItem::action(tr("Zoom"), Zoom),
@@ -1069,7 +1074,14 @@ mod tests {
         assert_eq!(ko_menus[1].name, "파일");
         assert_eq!(ko_menus[2].name, "편집");
         assert_eq!(ko_menus[3].name, "보기");
-        assert_eq!(ko_menus[4].name, "윈도우");
+        assert_eq!(
+            ko_menus[4].name,
+            if cfg!(target_os = "macos") {
+                "Window"
+            } else {
+                "윈도우"
+            }
+        );
         assert_eq!(ko_menus[5].name, "도움말");
         assert_ne!(ko_menus[1].name, en_menus[1].name);
         assert_eq!(ja_menus[1].name, "ファイル");

@@ -385,14 +385,7 @@ fn bundle_i18n_catalogs() {
         })
         .collect();
 
-    let en_catalog = catalogs.get("en").expect("en catalog");
-    fn en_effective<'a>(en_catalog: &'a BTreeMap<String, String>, msgid: &'a str) -> &'a str {
-        en_catalog
-            .get(msgid)
-            .filter(|value| !value.is_empty())
-            .map(String::as_str)
-            .unwrap_or(msgid)
-    }
+    assert!(catalogs.contains_key("en"), "en catalog");
 
     let mut raw = Vec::new();
     raw.extend_from_slice(b"ANLG");
@@ -427,7 +420,9 @@ fn bundle_i18n_catalogs() {
             let keep = if locale == "en" {
                 msgstr != msgid
             } else {
-                msgstr.as_str() != en_effective(en_catalog, msgid)
+                // Keep explicit non-empty translations even when identical to English (e.g. French
+                // "Notifications") so resolved-language metadata reports the catalog locale.
+                true
             };
             if keep {
                 sparse.push((msgid_indices[msgid.as_str()], msgstr.as_str()));

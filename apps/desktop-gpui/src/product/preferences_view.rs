@@ -406,6 +406,9 @@ impl PreferencesView {
                     }
                     Err(error) => {
                         this.desired.remove(&key);
+                        if key == "ai_language" {
+                            crate::i18n::set_locale(&this.text("ai_language"), cx);
+                        }
                         this.fail(error, cx);
                     }
                 }
@@ -585,7 +588,11 @@ impl PreferencesView {
         let selected_option = options
             .iter()
             .find(|option| option.value.as_ref() == selected);
-        let trigger_locale = selected_option.map_or(placeholder.locale, |option| option.locale);
+        let trigger_locale = if placeholder.text.is_empty() {
+            crate::i18n::SOURCE_LOCALE
+        } else {
+            placeholder.locale
+        };
         let label = selected_option.map(|option| match &option.detail {
             Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
             _ => option.label.clone(),

@@ -203,12 +203,12 @@ fn resolve_time_locale(
     }
 }
 
-/// Resolves the OS regional/time-format locale for week-start defaults.
+/// Resolves the OS locale for week-start defaults.
 ///
 /// On non-macOS Unix (e.g. Linux), `sys_locale::get_locale()` reads message-locale variables
 /// (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`) and ignores `LC_TIME`, so POSIX time-format
-/// precedence (`LC_ALL`, `LC_TIME`, `LANG`) runs first. On macOS and Windows, the OS regional
-/// format locale takes precedence with env fallback.
+/// precedence (`LC_ALL`, `LC_TIME`, `LANG`) runs first. On macOS and Windows, `sys_locale`
+/// takes precedence with POSIX env fallback.
 pub fn system_time_locale() -> Option<String> {
     resolve_time_locale(
         cfg!(all(unix, not(target_os = "macos"))),
