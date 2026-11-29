@@ -369,6 +369,7 @@ impl EditorPane {
             return;
         }
 
+        let supports_underline = self.supports_mark("underline");
         let Some(model) = &mut self.model else {
             return;
         };
@@ -382,7 +383,11 @@ impl EditorPane {
                 model.toggle_mark("italic")
             }
             "u" if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt => {
-                model.toggle_mark("underline")
+                if supports_underline {
+                    model.toggle_mark("underline")
+                } else {
+                    Ok(())
+                }
             }
             "`" if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt => {
                 model.toggle_mark("code")

@@ -189,7 +189,16 @@ export async function repackLinuxAppImage({
 
   const signature = `${appImage}.sig`;
   await rm(signature, { force: true });
-  await run("pnpm", ["-F", "desktop", "tauri", "signer", "sign", appImage]);
+  await run("cargo", [
+    "run",
+    "--locked",
+    "-p",
+    "updater-core",
+    "--bin",
+    "sign-updater-artifact",
+    "--",
+    appImage,
+  ]);
 
   const signatureStat = await stat(signature);
   if (signatureStat.size === 0) {

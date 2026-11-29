@@ -24,7 +24,10 @@ import { useAudioPlayer } from "~/audio-player";
 import { useSessionEventParticipants } from "~/calendar/queries";
 import { AppLinkView } from "~/editor-bridge/app-link-view";
 import { useMentionConfig } from "~/editor-bridge/mention-config";
-import { openEditorLink } from "~/editor-bridge/open-editor-link";
+import {
+  openEditorAttachment,
+  openEditorLink,
+} from "~/editor-bridge/open-editor-link";
 import { sessionMentionDropConfig } from "~/editor-bridge/session-mention-drop";
 import { SessionNodeView } from "~/editor-bridge/session-view";
 import { useSessionCommentAnchors } from "~/session-sharing/comment-anchors";
@@ -323,6 +326,7 @@ export const RawEditor = forwardRef<
               sessionMentionDropConfig={sessionMentionDropConfig}
               onNavigateToTitle={onNavigateToTitle}
               onLinkOpen={openEditorLink}
+              onOpenAttachment={openEditorAttachment}
               fileHandlerConfig={fileHandlerConfig}
               taskSource={taskSource}
               extraNodeViews={extraNodeViews}

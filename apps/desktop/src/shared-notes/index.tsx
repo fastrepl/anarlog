@@ -15,7 +15,10 @@ import { useMountEffect } from "@anlg/ui/hooks/use-mount-effect";
 
 import { trackAnalyticsEvent } from "~/analytics";
 import { useAuth } from "~/auth";
-import { openEditorLink } from "~/editor-bridge/open-editor-link";
+import {
+  openEditorAttachment,
+  openEditorLink,
+} from "~/editor-bridge/open-editor-link";
 import {
   SessionCommentsLayer,
   useSharedSessionComments,
@@ -360,6 +363,7 @@ function SharedNoteBody({
               : undefined
           }
           onLinkOpen={openEditorLink}
+          onOpenAttachment={openEditorAttachment}
           onViewDisposed={
             comments ? commentController.onViewDisposed : undefined
           }

@@ -96,6 +96,7 @@ pub struct EditorModel {
     pub revision: u64,
     pub last_mapping: Option<Mapping>,
     pub read_only: bool,
+    pub allow_underline: bool,
     stored_marks: Option<Vec<Value>>,
     undo: VecDeque<HistoryEntry>,
     redo: Vec<HistoryEntry>,
@@ -114,6 +115,7 @@ impl EditorModel {
             revision: 0,
             last_mapping: None,
             read_only: false,
+            allow_underline: true,
             stored_marks: None,
             undo: VecDeque::new(),
             redo: Vec::new(),
@@ -1013,7 +1015,8 @@ impl EditorModel {
         }
 
         // HTML underline: `<u>content</u>$` (case-insensitive)
-        if text == ">"
+        if self.allow_underline
+            && text == ">"
             && candidate.len() >= 8
             && candidate.as_bytes()[candidate.len() - 4..].eq_ignore_ascii_case(b"</u>")
         {
@@ -1397,6 +1400,9 @@ impl EditorModel {
     }
 
     pub fn toggle_mark(&mut self, kind: &str) -> EditResult<()> {
+        if kind == "underline" && !self.allow_underline {
+            return Ok(());
+        }
         self.apply_mark(kind, None)
     }
 

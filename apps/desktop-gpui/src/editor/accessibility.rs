@@ -52,15 +52,25 @@ struct A11yEditorRunSpan {
     id: accesskit::NodeId,
     /// ProseMirror UTF-16 document position before each grapheme, plus one after the last.
     char_doc_positions: Vec<usize>,
+    /// True on the final chunk of a non-final soft-wrapped visual row.
+    soft_wrap_end: bool,
 }
 
 impl A11yEditorMap {
-    pub fn resolve(&self, position: accesskit::TextPosition) -> Option<usize> {
+    pub fn resolve_with_affinity(
+        &self,
+        position: accesskit::TextPosition,
+    ) -> Option<(usize, bool)> {
         let span = self.runs.iter().find(|span| span.id == position.node)?;
-        let index = position
-            .character_index
-            .min(span.char_doc_positions.len().saturating_sub(1));
-        span.char_doc_positions.get(index).copied()
+        let last = span.char_doc_positions.len().saturating_sub(1);
+        let index = position.character_index.min(last);
+        let doc_pos = span.char_doc_positions.get(index).copied()?;
+        let wrap_end = span.soft_wrap_end && index == last;
+        Some((doc_pos, wrap_end))
+    }
+
+    pub fn resolve(&self, position: accesskit::TextPosition) -> Option<usize> {
+        self.resolve_with_affinity(position).map(|(pos, _)| pos)
     }
 }
 
@@ -297,6 +307,7 @@ struct EmittedRun {
     byte_start: usize,
     char_lengths: Vec<usize>,
     char_doc_positions: Vec<usize>,
+    soft_wrap_end: bool,
 }
 
 struct RunGeometry<'a> {
@@ -304,6 +315,7 @@ struct RunGeometry<'a> {
     row_top: Pixels,
     line_height: Pixels,
     scale: f32,
+    soft_wrap_end: bool,
     x_at: &'a dyn Fn(usize) -> Pixels,
 }
 
@@ -323,7 +335,9 @@ fn push_block_run_chunks<B: A11yTreeSink>(
         graphemes.chunks(u8::MAX as usize).collect()
     };
     let first = runs.len();
-    for chunk in chunks {
+    let chunk_count = chunks.len();
+    let row_soft_wrap_end = geometry.as_ref().is_some_and(|g| g.soft_wrap_end);
+    for (chunk_ix, chunk) in chunks.into_iter().enumerate() {
         let start = chunk.first().map_or(0, |(offset, _)| *offset);
         let end = chunk.last().map_or(0, |(offset, g)| offset + g.len());
         let mut node = accesskit::Node::new(Role::TextRun);
@@ -352,6 +366,7 @@ fn push_block_run_chunks<B: A11yTreeSink>(
             line_height,
             scale,
             x_at,
+            ..
         }) = geometry
             && scale > 0.0
             && line_height > px(0.)
@@ -407,6 +422,7 @@ fn push_block_run_chunks<B: A11yTreeSink>(
             byte_start: slice_global_start + start,
             char_lengths,
             char_doc_positions,
+            soft_wrap_end: row_soft_wrap_end && chunk_ix + 1 == chunk_count,
         });
     }
 }
@@ -415,10 +431,26 @@ fn push_block_run_chunks<B: A11yTreeSink>(
 /// current frame's laid-out `VisibleLayout`s) plus structural `Role::List` and `Role::Link`
 /// nodes, sets `text_selection` on the editor node, and returns the `A11yEditorMap` used to
 /// map `Action::SetTextSelection` requests back to ProseMirror document positions.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
     builder: &mut B,
     document: &Document,
     selection: Selection,
+    layouts: &HashMap<NodeId, VisibleLayout>,
+    scale: f32,
+    read_only: bool,
+) -> A11yEditorMap {
+    emit_editor_a11y_with_affinity(
+        builder, document, selection, false, layouts, scale, read_only,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
+    builder: &mut B,
+    document: &Document,
+    selection: Selection,
+    focus_wrap_end: bool,
     layouts: &HashMap<NodeId, VisibleLayout>,
     scale: f32,
     read_only: bool,
@@ -459,6 +491,7 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
                             row_top: bounds.top(),
                             line_height,
                             scale,
+                            soft_wrap_end: false,
                             x_at: &zero,
                         }),
                     );
@@ -507,6 +540,7 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
                                 row_top: line_top + line_height * vrow.row_ix as f32,
                                 line_height,
                                 scale,
+                                soft_wrap_end: vrow.row_ix < last_vrow_ix,
                                 x_at: &measure,
                             }),
                         );
@@ -536,6 +570,7 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
                             row_top,
                             line_height,
                             scale,
+                            soft_wrap_end: false,
                             x_at: &zero,
                         }),
                     );
@@ -576,6 +611,7 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
                                     row_top: row_y,
                                     line_height: lh,
                                     scale,
+                                    soft_wrap_end: false,
                                     x_at: &measure,
                                 }),
                             );
@@ -607,7 +643,18 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
     } else {
         selection.head
     };
-    let byte_to_text_pos = |offset: usize| {
+    let byte_to_text_pos = |offset: usize, prefer_wrap_end: bool| {
+        if prefer_wrap_end
+            && let Some(run) = runs.iter().find(|run| {
+                run.soft_wrap_end
+                    && run.byte_start + run.char_lengths.iter().sum::<usize>() == offset
+            })
+        {
+            return Some(accesskit::TextPosition {
+                node: run.id,
+                character_index: run.char_lengths.len(),
+            });
+        }
         let run = runs
             .iter()
             .rev()
@@ -631,8 +678,10 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
     if let (Some(a_byte), Some(h_byte)) = (
         doc_pos_to_byte(&blocks, &full_text, norm_anchor),
         doc_pos_to_byte(&blocks, &full_text, norm_head),
-    ) && let (Some(anchor), Some(focus)) = (byte_to_text_pos(a_byte), byte_to_text_pos(h_byte))
-    {
+    ) && let (Some(anchor), Some(focus)) = (
+        byte_to_text_pos(a_byte, false),
+        byte_to_text_pos(h_byte, focus_wrap_end),
+    ) {
         builder
             .parent_node()
             .set_text_selection(accesskit::TextSelection { anchor, focus });
@@ -644,6 +693,7 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
         spans.push(A11yEditorRunSpan {
             id: run.id,
             char_doc_positions: run.char_doc_positions,
+            soft_wrap_end: run.soft_wrap_end,
         });
     }
 

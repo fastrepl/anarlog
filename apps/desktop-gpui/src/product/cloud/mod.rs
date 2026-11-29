@@ -175,6 +175,10 @@ impl CloudServices {
         &self.core.download_control
     }
 
+    pub fn shared_attachment_resolver(&self) -> shared_attachments::SharedAttachmentResolver {
+        shared_attachments::SharedAttachmentResolver::new(self.clone(), &self.core.vault)
+    }
+
     pub fn clear_preview_attachment_scopes(&self) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {

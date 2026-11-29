@@ -736,7 +736,8 @@ jobs:
         run: |
           $signaturePath = "$env:INSTALLER_PATH.sig"
           Remove-Item $signaturePath -Force -ErrorAction SilentlyContinue
-          pnpm -F desktop tauri signer sign $env:INSTALLER_PATH
+          cargo run --locked -p updater-core --bin sign-updater-artifact -- `
+            $env:INSTALLER_PATH
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $signaturePath)) {
             throw "Could not create the Windows updater signature"
           }

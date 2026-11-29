@@ -37,8 +37,7 @@ use super::{
     },
     auth::{AuthLease, SecureAuthProvider},
     shared_view::{
-        SharedNoteAttachment, SharedSnapshot, parse_attachments,
-        persist_published_snapshot_with_attachments, validate_shared_attachment,
+        SharedNoteAttachment, SharedSnapshot, parse_attachments, validate_shared_attachment,
     },
     sharing::{
         KeptWebSnapshot, LocalSourceBaseline, Publication, ShareSource, fingerprint,
@@ -52,6 +51,7 @@ use crate::product::{
         SessionShareAttachment, add_shared_attachment_ids, attachment_metadata_matches,
         derive_shared_attachment_refs, hydrate_shared_attachment_attrs, is_attachment_shareable,
         match_shared_attachments_to_local, normalize_shared_content_type,
+        restore_local_attachment_ids,
     },
 };
 
@@ -650,6 +650,8 @@ pub struct SharedAttachmentResolver {
     paths: TransferPaths,
 }
 
+impl Global for SharedAttachmentResolver {}
+
 impl SharedAttachmentResolver {
     pub fn new(cloud: CloudServices, vault: &Path) -> Self {
         Self::with_paths(cloud, default_transfer_paths(vault))
@@ -855,6 +857,16 @@ impl SharedAttachmentResolver {
             })?
             .receive()
             .await
+    }
+
+    /// Schedules asynchronous cleanup of one handoff preview scope without blocking `Drop`.
+    pub fn clear_preview_detached(&self, lease_id: String) {
+        let this = self.clone();
+        let _ = self.cloud.runtime().service(move |_| async move {
+            let _ =
+                clear_preview_scope(this.cloud.download_control(), &this.paths, &lease_id).await;
+            Ok(())
+        });
     }
 }
 
@@ -1429,6 +1441,28 @@ pub(super) async fn rewrite_body_for_published_attachments(
     ))
 }
 
+pub(super) async fn restore_body_for_local_attachments(
+    pool: &SqlitePool,
+    session_id: &str,
+    remote_body: &Value,
+    local_body: &Value,
+    attachments: &[Value],
+) -> Result<std::result::Result<Value, String>> {
+    let Ok(current_shared) = parse_attachments(&Value::Array(attachments.to_vec())) else {
+        return Ok(Err("Shared attachment manifest is malformed".to_owned()));
+    };
+    let local_attachments = load_session_share_attachments(pool, session_id)
+        .await
+        .map_err(|_| failure("Cannot load session attachments"))?;
+    let local_to_shared = match_shared_attachments_to_local(&local_attachments, &current_shared);
+    Ok(restore_local_attachment_ids(
+        remote_body,
+        local_body,
+        &local_attachments,
+        &local_to_shared,
+    ))
+}
+
 pub(super) async fn published_source_fingerprint(
     pool: &SqlitePool,
     session_id: &str,
@@ -1525,44 +1559,81 @@ impl super::Core {
         validate_published_snapshot(&snapshot, &publication.share_id)?;
         let published_attachments = parse_attachments(&snapshot["attachments"])?;
 
-        persist_published_snapshot_with_attachments(
-            services.db.pool(),
-            account(lease)?,
-            session,
-            &publication.workspace_id,
-            &snapshot,
-            &published_attachments,
-        )
-        .await?;
-
-        let pending = publication.pending.take();
-        let pending_local_baseline = publication.pending_local_baseline.take();
-        publication.revision = snapshot["contentRevision"]
+        let mut next_publication = publication.clone();
+        let pending = next_publication.pending.take();
+        let pending_local_baseline = next_publication.pending_local_baseline.take();
+        let pending_summary_id = next_publication.pending_summary_id.take();
+        next_publication.conflict = None;
+        next_publication.revision = snapshot["contentRevision"]
             .as_u64()
             .ok_or_else(|| failure("Invalid published revision"))?;
-        publication.attachments = snapshot["attachments"]
+        next_publication.attachments = snapshot["attachments"]
             .as_array()
             .cloned()
             .ok_or_else(|| failure("Invalid attachment list"))?;
-        publication.source = published_source_fingerprint(
+        if let Some(summary_id) = pending_summary_id {
+            next_publication.summary_id = Some(summary_id);
+        }
+        next_publication.source = published_source_fingerprint(
             services.db.pool(),
             session.0.as_ref(),
             pending.as_ref(),
             pending_local_baseline.as_ref(),
-            &publication.attachments,
+            &next_publication.attachments,
         )
         .await?;
-        publication.kept_web_snapshot = if pending_local_baseline.is_some() {
+        next_publication.kept_web_snapshot = if pending_local_baseline.is_some() {
             Some(KeptWebSnapshot {
-                revision: publication.revision,
+                revision: next_publication.revision,
                 title: snapshot["title"].as_str().unwrap_or_default().to_owned(),
                 body: snapshot["body"].clone(),
             })
         } else {
             None
         };
-        self.save_share_state(services, lease, session, publication)
-            .await?;
+        let baseline_hash = match pending_local_baseline.as_ref() {
+            Some(baseline) => {
+                self.projected_local_hash(
+                    services,
+                    session,
+                    &baseline.title,
+                    &baseline.body,
+                    &next_publication.attachments,
+                )
+                .await?
+            }
+            None => {
+                let (baseline_title, baseline_body) = match pending.as_ref() {
+                    Some(pending) => (
+                        pending["title"].as_str().unwrap_or_default(),
+                        &pending["body"],
+                    ),
+                    None => (
+                        snapshot["title"].as_str().unwrap_or_default(),
+                        &snapshot["body"],
+                    ),
+                };
+                self.projected_local_hash(
+                    services,
+                    session,
+                    baseline_title,
+                    baseline_body,
+                    &next_publication.attachments,
+                )
+                .await?
+            }
+        };
+        self.commit_publication_receipt(
+            services,
+            lease,
+            session,
+            &next_publication,
+            &snapshot,
+            &baseline_hash,
+            false,
+        )
+        .await?;
+        *publication = next_publication;
 
         Ok(published_attachments)
     }
@@ -1664,6 +1735,8 @@ impl super::Core {
                     conflict: None,
                     attachments: Vec::new(),
                     source: None,
+                    summary_id: None,
+                    pending_summary_id: None,
                     kept_web_snapshot: None,
                 };
                 self.save_share_state(services, lease, session, &state)
@@ -1685,7 +1758,9 @@ impl super::Core {
                 .await?;
         }
 
-        let source = self.share_source(services, lease, scope).await?;
+        let source = self
+            .share_source_for_summary(services, lease, scope, publication.summary_id.as_deref())
+            .await?;
         let local_attachments = load_session_share_attachments(pool, session.0.as_ref())
             .await
             .map_err(|_| failure("Cannot load session attachments"))?;
@@ -1841,6 +1916,7 @@ impl super::Core {
         });
         publication.pending = Some(pending);
         publication.pending_local_baseline = preserved_local_source.map(LocalSourceBaseline::from);
+        publication.pending_summary_id = Some(source.summary_id.clone());
         self.save_share_state(services, lease, session, &publication)
             .await?;
 

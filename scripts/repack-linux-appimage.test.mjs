@@ -151,8 +151,17 @@ test("removes Wayland libraries, repacks, and regenerates the signature", async 
   assert.equal(commands[0].options.env.ARCH, "x86_64");
   assert.equal(commands[0].options.env.OUTPUT, fixture.appImage);
   assert.deepEqual(commands[1], {
-    command: "pnpm",
-    args: ["-F", "desktop", "tauri", "signer", "sign", fixture.appImage],
+    command: "cargo",
+    args: [
+      "run",
+      "--locked",
+      "-p",
+      "updater-core",
+      "--bin",
+      "sign-updater-artifact",
+      "--",
+      fixture.appImage,
+    ],
     options: undefined,
   });
 });
@@ -247,7 +256,7 @@ test("repacks a hook-only fix and preserves explicit GTK backend preferences", a
   });
   assert.deepEqual(result.removedLibraries, []);
   assert.equal(result.updatedGtkHook, true);
-  assert.deepEqual(commands, [fixture.plugin, "pnpm"]);
+  assert.deepEqual(commands, [fixture.plugin, "cargo"]);
 
   for (const [preference, expected] of [
     [undefined, "x11,wayland"],

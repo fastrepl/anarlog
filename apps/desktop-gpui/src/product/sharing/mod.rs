@@ -3,6 +3,7 @@
 
 pub mod assets;
 pub mod attachments;
+pub mod comments;
 pub mod folder_access;
 mod model;
 pub mod popover;
