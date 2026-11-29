@@ -123,6 +123,7 @@ pub fn apply_stored_preferences(runtime: &RuntimeHandle, cx: &mut gpui::App) {
                     .to_owned()
             };
             apply_theme(&text("theme"), cx);
+            crate::i18n::set_locale(&text("ai_language"), cx);
             if cfg!(target_os = "macos") {
                 let icon = crate::platform::system_settings::dock_icon(
                     &text("app_icon"),

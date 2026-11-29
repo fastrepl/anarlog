@@ -136,6 +136,7 @@ fn main() -> anyhow::Result<()> {
         let ids = AppIds::current();
         cx.set_app_identity(ids.app_user_model_id, ids.name);
         cx.set_global(zoom);
+        cx.set_global(desktop_gpui::i18n::LocaleState::default());
         UiFonts::init(cx);
         use desktop_gpui::platform::system_settings::{Installed, NativeSettings};
         match NativeSettings::for_profile(storage.channel, &login_profile) {
@@ -161,15 +162,15 @@ fn main() -> anyhow::Result<()> {
                 .options(None, cx)
                 .expect("valid default window"),
             move |window, cx| {
-                let root =
+                let app =
                     cx.new(|cx| ApplicationView::new(runtime.clone(), ready, storage, window, cx));
-                let root_weak = root.downgrade();
+                let app_weak = app.downgrade();
                 // Like shipping, closing the main window hides it; the app keeps running.
                 window.on_window_should_close(cx, move |window, cx| {
-                    let _ = root_weak.update(cx, |root, cx| root.close_main(window, cx));
+                    let _ = app_weak.update(cx, |root, cx| root.close_main(window, cx));
                     false
                 });
-                root
+                cx.new(|cx| desktop_gpui::i18n::LocalizedRoot::new(app, cx))
             },
         );
         match result {
@@ -180,12 +181,15 @@ fn main() -> anyhow::Result<()> {
                             .timer(std::time::Duration::from_millis(100))
                             .await;
                         let done = cx.update(|cx| {
-                            let Ok((tray, update)) = main.update(cx, |view, _, cx| {
-                                view.native_tick(cx);
-                                (view.tray_model(), view.update_menu())
+                            let Ok((tray, update)) = main.update(cx, |root, _, cx| {
+                                root.inner().update(cx, |view, cx| {
+                                    view.native_tick(cx);
+                                    (view.tray_model(), view.update_menu())
+                                })
                             }) else {
                                 return true;
                             };
+                            let locale = desktop_gpui::i18n::current_locale(cx);
                             let fullscreen = cx
                                 .active_window()
                                 .and_then(|window| {
@@ -194,11 +198,13 @@ fn main() -> anyhow::Result<()> {
                                         .ok()
                                 })
                                 .unwrap_or(false);
+                            handles.set_update_menu(update.clone());
                             events.sync_menus(
                                 &mut handles,
                                 MenuState {
-                                    update: (update.label(), update.enabled()),
+                                    update: (update.label_for(locale).into(), update.enabled()),
                                     fullscreen,
+                                    locale,
                                 },
                                 cx,
                             );

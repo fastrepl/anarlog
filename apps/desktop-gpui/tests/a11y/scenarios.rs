@@ -4,6 +4,33 @@ use gpui::Role;
 
 use crate::Harness;
 
+/// Pins `ai_language` in SQLite and `LocaleState` so English accessibility assertions do not
+/// depend on ambient locale state.
+fn pin_language(app: &Harness, locale: &str) {
+    let value_json = serde_json::json!(locale).to_string();
+    let reply = app
+        .runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO app_settings (id, value_json, updated_at) VALUES ('ai_language', ?1, 'fixture')
+                     ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at"
+                        .into(),
+                    vec![serde_json::json!(value_json)],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+    app.app.update(|cx| {
+        desktop_gpui::i18n::set_locale(locale, cx);
+    });
+    app.settle();
+}
+
 #[test]
 fn note_editor_and_title_expose_their_text_and_caret() {
     let app = Harness::start();
@@ -214,6 +241,7 @@ fn chat_panel_names_its_toolbar_history_and_composer() {
 #[test]
 fn settings_navigation_and_controls_are_named() {
     let app = Harness::start();
+    pin_language(&app, "en");
     app.open(Route::Settings("app".into()));
     let tree = app.tree();
     let nav = tree.find(Role::Navigation, "Settings");
@@ -879,4 +907,154 @@ fn zoomed_accesskit_bounds_are_scaled_once_not_double_scaled() {
             y1: 225.,
         })
     );
+}
+
+#[test]
+fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() {
+    use desktop_gpui::{
+        i18n,
+        native_events::{MenuState, app_menus},
+        platform::tray::{TrayItem, TrayModel, TrayState, UpdateMenu},
+    };
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    let tree = app.tree();
+    tree.find(Role::Heading, "Language & Region");
+    let language = tree.find(Role::Group, "Main language");
+    tree.find(Role::Switch, "Start Anarlog at login");
+
+    // Pick Korean through the live searchable Main language dropdown.
+    let select = language.items(Role::ComboBox)[0];
+    app.press(select.id);
+    app.keys(&["k", "o", "r", "e", "a", "n"]);
+    let korean_option = app.tree().find(Role::ListBoxOption, "Korean").id;
+    app.press(korean_option);
+
+    assert_eq!(app.app.update(|cx| i18n::current_locale(cx)), "ko");
+    let tree = app.tree();
+    tree.find(Role::Heading, "언어 및 지역");
+    tree.find(Role::Group, "기본 언어");
+    tree.find(Role::Switch, "로그인 시 Anarlog 시작");
+
+    app.open(Route::Settings("notifications".into()));
+    app.tree().find(Role::Heading, "알림");
+
+    app.open(Route::Settings("meetings".into()));
+    let tree = app.tree();
+    tree.find(Role::Heading, "회의");
+    tree.find(Role::Switch, "회의 시작 시 시작");
+    tree.find(Role::Switch, "회의 종료 시 중지");
+
+    // Verify native app menus and tray model build cleanly for Korean and English.
+    let ko_menu_state = MenuState {
+        update: (UpdateMenu::CheckForUpdate.label_for("ko").into(), true),
+        fullscreen: false,
+        locale: "ko",
+    };
+    let ko_menus = app_menus(&ko_menu_state);
+    assert_eq!(ko_menus.len(), 6);
+    assert_eq!(ko_menus[1].name, i18n::t_for_shared("ko", "File"));
+    let ko_tray = TrayModel::new_for_locale(&TrayState::default(), 0., "ko");
+    assert!(ko_tray.items.iter().any(|item| matches!(
+        item,
+        TrayItem::Item { id, label, .. }
+            if id == "anlg_tray_settings" && label == i18n::t_static("ko", "Settings")
+    )));
+
+    // Switching back to English restores English headings immediately.
+    pin_language(&app, "en");
+    app.open(Route::Settings("app".into()));
+    let tree = app.tree();
+    tree.find(Role::Heading, "Language & Region");
+    tree.find(Role::Switch, "Start Anarlog at login");
+}
+
+#[test]
+fn localized_root_sets_accesskit_language_and_rtl_direction() {
+    use desktop_gpui::{i18n, ui::a11y::Accessible};
+    use gpui::{
+        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, Window, WindowBounds, WindowOptions, accesskit, div, point, px, size,
+    };
+
+    struct Probe;
+
+    impl Render for Probe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(
+                div()
+                    .id("probe-label")
+                    .a11y_heading(i18n::t("Main language", cx), 1),
+            )
+        }
+    }
+
+    let platform = crate::platform::A11yPlatform::new();
+    platform.dispatcher.allow_parking();
+    let app = gpui::Application::with_platform(platform.clone()).run_embedded(|_| {});
+    app.update(|cx| cx.set_global(i18n::LocaleState::default()));
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(400.), px(300.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| {
+                let inner = cx.new(|_| Probe);
+                cx.new(|cx| i18n::LocalizedRoot::new(inner, cx))
+            },
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    let draw = || {
+        for _ in 0..2 {
+            app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap()
+            });
+            platform.dispatcher.run_until_parked();
+        }
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+
+    let tree = draw();
+    let container = tree.root().items(Role::GenericContainer)[0];
+    assert_eq!(container.raw().language(), Some("en"));
+    assert_eq!(
+        container.raw().text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+    tree.find(Role::Heading, "Main language");
+
+    app.update(|cx| i18n::set_locale("ko", cx));
+    platform.dispatcher.run_until_parked();
+    let tree = draw();
+    let container = tree.root().items(Role::GenericContainer)[0];
+    assert_eq!(container.raw().language(), Some("ko"));
+    assert_eq!(
+        container.raw().text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+    tree.find(Role::Heading, "기본 언어");
+
+    app.update(|cx| i18n::set_locale("ar", cx));
+    platform.dispatcher.run_until_parked();
+    let tree = draw();
+    let container = tree.root().items(Role::GenericContainer)[0];
+    assert_eq!(container.raw().language(), Some("ar"));
+    assert_eq!(
+        container.raw().text_direction(),
+        Some(accesskit::TextDirection::RightToLeft)
+    );
+    tree.find(Role::Heading, "اللغة الرئيسية");
 }

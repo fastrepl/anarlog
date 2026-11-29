@@ -12,7 +12,10 @@ use std::{
 
 use desktop_runtime::Result;
 use futures::StreamExt;
-use gpui::{App, Application, KeyBinding, Keystroke, Menu, MenuItem, OsAction, Task, WindowHandle};
+use gpui::{
+    App, Application, KeyBinding, Keystroke, Menu, MenuItem, OsAction, SharedString, Subscription,
+    Task, WindowHandle,
+};
 
 use crate::{
     application::ApplicationView,
@@ -77,84 +80,86 @@ pub enum NativeEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuState {
     /// The update item's label and whether it is enabled; download progress never rebuilds menus.
-    pub update: (&'static str, bool),
+    pub update: (SharedString, bool),
     pub fullscreen: bool,
+    pub locale: &'static str,
 }
 
 /// Shipping's macOS app menu (`plugins/tray/src/ext.rs` `build_app_menu`).
 pub fn app_menus(state: &MenuState) -> Vec<Menu> {
-    let menu = |name: &str, items: Vec<MenuItem>| Menu {
-        name: name.to_string().into(),
+    let tr = |msgid: &'static str| crate::i18n::t_for_shared(state.locale, msgid);
+    let menu = |name: SharedString, items: Vec<MenuItem>| Menu {
+        name,
         items,
         disabled: false,
     };
     vec![
         menu(
-            "Anarlog",
+            SharedString::new_static("Anarlog"),
             vec![
-                MenuItem::action("About Anarlog", About),
-                MenuItem::action(state.update.0, CheckUpdate).disabled(!state.update.1),
-                MenuItem::action("Settings", Settings),
+                MenuItem::action(tr("About Anarlog"), About),
+                MenuItem::action(state.update.0.clone(), CheckUpdate).disabled(!state.update.1),
+                MenuItem::action(tr("Settings"), Settings),
                 MenuItem::separator(),
-                MenuItem::os_submenu("Services", gpui::SystemMenuType::Services),
+                MenuItem::os_submenu(tr("Services"), gpui::SystemMenuType::Services),
                 MenuItem::separator(),
-                MenuItem::action("Hide Anarlog", HideApp),
-                MenuItem::action("Hide Others", HideOthers),
-                MenuItem::action("Show All", ShowAll),
+                MenuItem::action(tr("Hide Anarlog"), HideApp),
+                MenuItem::action(tr("Hide Others"), HideOthers),
+                MenuItem::action(tr("Show All"), ShowAll),
                 MenuItem::separator(),
-                MenuItem::action("Quit", Quit),
+                MenuItem::action(tr("Quit"), Quit),
             ],
         ),
         menu(
-            "File",
+            tr("File"),
             vec![
-                MenuItem::action("New Note", NewNote),
-                MenuItem::action("Close Window", CloseWindow),
+                MenuItem::action(tr("New Note"), NewNote),
+                MenuItem::action(tr("Close Window"), CloseWindow),
             ],
         ),
         menu(
-            "Edit",
+            tr("Edit"),
             vec![
-                MenuItem::os_action("Undo", Undo, OsAction::Undo),
-                MenuItem::os_action("Redo", Redo, OsAction::Redo),
+                MenuItem::os_action(tr("Undo"), Undo, OsAction::Undo),
+                MenuItem::os_action(tr("Redo"), Redo, OsAction::Redo),
                 MenuItem::separator(),
-                MenuItem::os_action("Cut", Cut, OsAction::Cut),
-                MenuItem::os_action("Copy", Copy, OsAction::Copy),
-                MenuItem::os_action("Paste", Paste, OsAction::Paste),
-                MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+                MenuItem::os_action(tr("Cut"), Cut, OsAction::Cut),
+                MenuItem::os_action(tr("Copy"), Copy, OsAction::Copy),
+                MenuItem::os_action(tr("Paste"), Paste, OsAction::Paste),
+                MenuItem::os_action(tr("Select All"), SelectAll, OsAction::SelectAll),
             ],
         ),
         menu(
-            "View",
+            tr("View"),
             vec![
-                MenuItem::action("Actual Size", ActualSize),
-                MenuItem::action("Zoom In", ZoomIn),
-                MenuItem::action("Zoom Out", ZoomOut),
+                MenuItem::action(tr("Actual Size"), ActualSize),
+                MenuItem::action(tr("Zoom In"), ZoomIn),
+                MenuItem::action(tr("Zoom Out"), ZoomOut),
                 MenuItem::separator(),
                 MenuItem::action(
-                    if state.fullscreen {
+                    tr(if state.fullscreen {
                         "Exit Full Screen"
                     } else {
                         "Enter Full Screen"
-                    },
+                    }),
                     ToggleFullScreen,
                 ),
             ],
         ),
         menu(
-            "Window",
+            tr("Window"),
             vec![
-                MenuItem::action("Minimize", Minimize),
-                MenuItem::action("Zoom", Zoom),
+                MenuItem::action(tr("Minimize"), Minimize),
+                MenuItem::action(tr("Zoom"), Zoom),
                 MenuItem::separator(),
-                MenuItem::action("Close Window", CloseWindow),
+                MenuItem::action(tr("Close Window"), CloseWindow),
             ],
         ),
         menu(
-            "Help",
+            tr("Help"),
             vec![
-                MenuItem::action("Report Bug", ReportBug),
-                MenuItem::action("Suggest Feature", SuggestFeature),
+                MenuItem::action(tr("Report Bug"), ReportBug),
+                MenuItem::action(tr("Suggest Feature"), SuggestFeature),
             ],
         ),
     ]
@@ -225,8 +230,16 @@ pub struct NativeHandles {
     pub tray: Option<NativeTray>,
     _shortcuts: Option<Rc<RefCell<NativeShortcuts>>>,
     _base_shortcuts: Option<Task<()>>,
-    menus: Option<MenuState>,
+    menus: Rc<RefCell<Option<MenuState>>>,
+    update_menu: Rc<RefCell<UpdateMenu>>,
+    _locale_subscription: Option<Subscription>,
     waiting: Waiting,
+}
+
+impl NativeHandles {
+    pub fn set_update_menu(&mut self, update: UpdateMenu) {
+        *self.update_menu.borrow_mut() = update;
+    }
 }
 
 const BASE_SHORTCUT_MAX_RETRIES: u32 = 4;
@@ -632,17 +645,40 @@ impl NativeEvents {
         self.install_menu_actions(cx);
         #[cfg(target_os = "macos")]
         self.install_quit_keys(cx);
-        let menus = MenuState {
-            update: (UpdateMenu::default().label(), true),
+        let locale = crate::i18n::current_locale(cx);
+        let initial_update = UpdateMenu::default();
+        let initial_menus = MenuState {
+            update: (initial_update.label_for(locale).into(), true),
             fullscreen: false,
+            locale,
         };
-        cx.set_menus(app_menus(&menus));
+        cx.set_menus(app_menus(&initial_menus));
+        let menus = Rc::new(RefCell::new(Some(initial_menus)));
+        let update_menu = Rc::new(RefCell::new(initial_update));
+        let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>({
+            let menus = menus.clone();
+            let update_menu = update_menu.clone();
+            move |cx| {
+                let locale = crate::i18n::current_locale(cx);
+                let mut current = menus.borrow_mut();
+                if let Some(state) = current.as_mut()
+                    && state.locale != locale
+                {
+                    let update = update_menu.borrow();
+                    state.update = (update.label_for(locale).into(), update.enabled());
+                    state.locale = locale;
+                    cx.set_menus(app_menus(state));
+                }
+            }
+        });
         (
             NativeHandles {
                 tray,
                 _shortcuts: shortcuts,
                 _base_shortcuts: base_shortcuts,
-                menus: Some(menus),
+                menus,
+                update_menu,
+                _locale_subscription: Some(locale_subscription),
                 waiting: Waiting::default(),
             },
             errors,
@@ -731,11 +767,12 @@ impl NativeEvents {
         .detach();
     }
 
-    /// Re-applies the app menu when its update item or the full-screen title changes.
+    /// Re-applies the app menu when its update item, full-screen title, or locale changes.
     pub fn sync_menus(&self, handles: &mut NativeHandles, state: MenuState, cx: &mut App) {
-        if handles.menus.as_ref() != Some(&state) {
+        let mut current = handles.menus.borrow_mut();
+        if current.as_ref() != Some(&state) {
             cx.set_menus(app_menus(&state));
-            handles.menus = Some(state);
+            *current = Some(state);
         }
     }
 
@@ -743,11 +780,11 @@ impl NativeEvents {
         &self,
         handles: &mut NativeHandles,
         model: &TrayModel,
-        main: WindowHandle<ApplicationView>,
+        main: WindowHandle<crate::i18n::LocalizedRoot<ApplicationView>>,
         cx: &mut App,
     ) {
         let ready = main
-            .update(cx, |view, _, _| view.native_ready())
+            .update(cx, |root, _, cx| root.inner().read(cx).native_ready())
             .unwrap_or(false);
         let mut incoming = Vec::new();
         if let Some(tray) = &mut handles.tray {
@@ -775,7 +812,10 @@ impl NativeEvents {
                 NativeEvent::DeepLink { id, .. } => Some(*id),
                 _ => None,
             };
-            let _ = main.update(cx, |view, window, cx| view.native_event(event, window, cx));
+            let _ = main.update(cx, |root, window, cx| {
+                root.inner()
+                    .update(cx, |view, cx| view.native_event(event, window, cx))
+            });
             if let Some(id) = id {
                 let _ = self.links.acknowledge(id);
             }
@@ -1001,5 +1041,28 @@ mod tests {
             BaseShortcutAction::None
         );
         assert!(!monitor.take_retry_due(false));
+    }
+
+    #[test]
+    fn app_menus_builds_localized_structure_and_tracks_locale_in_state() {
+        let en = MenuState {
+            update: (UpdateMenu::CheckForUpdate.label_for("en").into(), true),
+            fullscreen: false,
+            locale: "en",
+        };
+        let ko = MenuState {
+            update: (UpdateMenu::CheckForUpdate.label_for("ko").into(), true),
+            fullscreen: false,
+            locale: "ko",
+        };
+        assert_ne!(en, ko, "locale changes must trigger a menu rebuild");
+        let en_menus = app_menus(&en);
+        let ko_menus = app_menus(&ko);
+        assert_eq!(en_menus.len(), 6);
+        assert_eq!(ko_menus.len(), 6);
+        assert_eq!(en_menus[0].name, "Anarlog");
+        assert_eq!(ko_menus[0].name, "Anarlog");
+        assert_eq!(en_menus[1].name, "File");
+        assert_eq!(ko_menus[1].name, crate::i18n::t_for_shared("ko", "File"));
     }
 }
