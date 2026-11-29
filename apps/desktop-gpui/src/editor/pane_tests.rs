@@ -1648,3 +1648,337 @@ fn partial_cut_across_image_only_first_cell_preserves_table_columns_and_failed_c
     assert_eq!(doc["content"][0]["type"], "futureWidget");
     assert_eq!(doc["content"][1]["content"][0]["text"], "ab");
 }
+
+#[gpui::test]
+fn external_backend_supports_read_only_and_editable_modes_without_journal(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::ui::theme::UiFonts::init);
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("external.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+
+    let doc = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Shared read-only")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let context = LaneContext {
+        runtime: runtime.clone(),
+    };
+    let (editor, cx) = cx.add_window_view(|window, cx| {
+        EditorPane::external(context, doc, true, cx.focus_handle(), window, cx)
+    });
+    assert!(editor.read_with(cx, |e, _| e.is_loaded()));
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.backend()),
+        super::pane::EditorBackend::External
+    );
+    assert!(editor.read_with(cx, |e, _| e.journal.is_none()));
+
+    let changed = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let changed_ref = changed.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(
+            &editor,
+            move |_, event: &super::comment_anchors::EditorExternalEvent, _| {
+                let super::comment_anchors::EditorExternalEvent::Changed { revision } = event;
+                changed_ref.borrow_mut().push(*revision);
+            },
+        )
+        .detach();
+    });
+
+    // Read-only external editor refuses edits.
+    editor.update(cx, |e, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let res = model.replace(1..1, "blocked");
+        assert!(res.is_err());
+        e.edited(before, res, cx);
+    });
+    assert!(changed.borrow().is_empty());
+
+    // Switching to editable external document allows edits and emits EditorExternalEvent::Changed.
+    let editable_doc = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Editable body")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    editor.update(cx, |e, cx| {
+        e.replace_external_document(editable_doc, false, cx);
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let res = model.replace(1..1, "Live ");
+        assert!(res.is_ok());
+        e.edited(before, res, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(changed.borrow().len(), 1);
+    assert!(editor.read_with(cx, |e, _| e.is_dirty()));
+    assert_eq!(texts(&editor, cx), ["Live Editable body"]);
+
+    let rev = changed.borrow()[0];
+    editor.update(cx, |e, cx| e.mark_external_clean(rev, cx));
+    assert!(!editor.read_with(cx, |e, _| e.is_dirty()));
+
+    drop(editor);
+    block_on(runtime.shutdown()).unwrap();
+}
+
+#[gpui::test]
+fn comment_anchor_highlight_click_and_selection_comment_action_emit_events(
+    cx: &mut TestAppContext,
+) {
+    use super::comment_anchors::{EditorCommentEvent, ResolvedCommentAnchor};
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Alpha beta gamma")]);
+    let editor = fixture.editor.clone();
+    let p_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::<EditorCommentEvent>::new()));
+    let events_ref = events.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&editor, move |_, event: &EditorCommentEvent, _| {
+            events_ref.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+
+    // Anchored on "beta" (pos 7..11 in "Alpha beta gamma").
+    editor.update(cx, |e, cx| {
+        e.set_can_comment(true, cx);
+        e.set_comment_anchors(
+            vec![ResolvedCommentAnchor {
+                comment_id: "c-beta".into(),
+                from: 7,
+                to: 11,
+            }],
+            cx,
+        );
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.layouts.contains_key(&p_id))
+    });
+
+    // Click geometrically inside the highlighted "beta" rect -> activates thread and emits AnchorClicked.
+    let beta_point = editor.read_with(cx, |e, _| {
+        let layout = e.layouts.get(&p_id).expect("row layout");
+        let rect = layout.line_rects(7, 11).into_iter().next().expect("rect");
+        rect.center()
+    });
+    cx.simulate_mouse_down(beta_point, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(beta_point, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+
+    assert_eq!(
+        editor.read_with(cx, |e, _| e
+            .active_comment_id()
+            .map(|id| id.as_ref().to_owned())),
+        Some("c-beta".into())
+    );
+    assert!(events.borrow().iter().any(|event| matches!(
+        event,
+        EditorCommentEvent::AnchorClicked { comment_ids, .. }
+            if comment_ids.first().map(|s| s.as_ref()) == Some("c-beta")
+    )));
+
+    // Selecting "gamma" (pos 12..17) and invoking comment action emits CommentSelectionRequested.
+    editor.update(cx, |e, cx| {
+        e.model.as_mut().unwrap().select(super::model::Selection {
+            anchor: 12,
+            head: 17,
+        });
+        assert!(e.request_comment_on_selection(cx));
+    });
+    cx.run_until_parked();
+    assert!(events.borrow().iter().any(|event| matches!(
+        event,
+        EditorCommentEvent::CommentSelectionRequested(anchor)
+            if anchor.quote_exact == "gamma" && anchor.from_hint == Some(12) && anchor.to_hint == Some(17)
+    )));
+
+    // Editing before the anchor shifts it cleanly via Mapping::map_anchor.
+    editor.update(cx, |e, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let res = model.replace(1..1, "Lead ");
+        e.edited(before, res, cx);
+    });
+    let remapped = editor.read_with(cx, |e, _| e.comment_anchors().to_vec());
+    assert_eq!(remapped.len(), 1);
+    assert_eq!((remapped[0].from, remapped[0].to), (12, 16));
+}
+
+#[gpui::test]
+fn a11y_editor_map_preserves_soft_wrap_end_affinity_round_trip(cx: &mut TestAppContext) {
+    use crate::ui::a11y::TestA11ySink;
+
+    let long_line = "word ".repeat(45);
+    let (fixture, cx) = fixture(cx, vec![paragraph(long_line.trim_end())]);
+    let editor = fixture.editor.clone();
+    let p_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.layouts.contains_key(&p_id))
+    });
+
+    let (run0_id, run0_len, run1_id, wrap_doc_pos) = editor.read_with(cx, |editor, _| {
+        let model = editor.model.as_ref().unwrap();
+        let mut sink = TestA11ySink::new(gpui::Role::MultilineTextInput);
+        let map = super::accessibility::emit_editor_a11y_with_affinity(
+            &mut sink,
+            &model.document,
+            model.selection,
+            false,
+            &editor.layouts,
+            1.0,
+            false,
+        );
+        sink.assert_valid_tree();
+        let children = sink.parent.children();
+        assert!(
+            children.len() >= 2,
+            "expected wrapped paragraph to emit >= 2 TextRuns, got {}",
+            children.len()
+        );
+        let run0 = children[0];
+        let run1 = children[1];
+        let run0_len = sink
+            .nodes
+            .get(&run0)
+            .expect("run0 node")
+            .character_lengths()
+            .len();
+        let (pos0, wrap0) = map
+            .resolve_with_affinity(gpui::accesskit::TextPosition {
+                node: run0,
+                character_index: run0_len,
+            })
+            .expect("resolve wrap end");
+        let (pos1, wrap1) = map
+            .resolve_with_affinity(gpui::accesskit::TextPosition {
+                node: run1,
+                character_index: 0,
+            })
+            .expect("resolve next row start");
+        assert_eq!(pos0, pos1, "soft-wrap boundary shares one document offset");
+        assert!(wrap0, "end of nonfinal wrapped row must set wrap_end");
+        assert!(!wrap1, "start of next wrapped row must clear wrap_end");
+        (run0, run0_len, run1, pos0)
+    });
+
+    // Install map and drive EditorPane::apply_a11y_selection targeting the end of row 0.
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_ref().unwrap();
+        let mut sink = TestA11ySink::new(gpui::Role::MultilineTextInput);
+        let map = super::accessibility::emit_editor_a11y_with_affinity(
+            &mut sink,
+            &model.document,
+            model.selection,
+            false,
+            &editor.layouts,
+            1.0,
+            false,
+        );
+        *editor.a11y_map.borrow_mut() = map;
+        let pos = gpui::accesskit::TextPosition {
+            node: run0_id,
+            character_index: run0_len,
+        };
+        editor.apply_a11y_selection(
+            gpui::accesskit::TextSelection {
+                anchor: pos,
+                focus: pos,
+            },
+            cx,
+        );
+    });
+    editor.read_with(cx, |editor, _| {
+        assert!(
+            editor.wrap_end,
+            "apply_a11y_selection must preserve wrap_end"
+        );
+        assert_eq!(editor.model.as_ref().unwrap().selection.head, wrap_doc_pos);
+
+        // Re-emitting with focus_wrap_end == true lands focus on run0 end, not run1 start.
+        let model = editor.model.as_ref().unwrap();
+        let mut sink = TestA11ySink::new(gpui::Role::MultilineTextInput);
+        super::accessibility::emit_editor_a11y_with_affinity(
+            &mut sink,
+            &model.document,
+            model.selection,
+            editor.wrap_end,
+            &editor.layouts,
+            1.0,
+            false,
+        );
+        let emitted = sink.parent.text_selection().expect("emitted selection");
+        assert_eq!(
+            emitted.focus,
+            gpui::accesskit::TextPosition {
+                node: run0_id,
+                character_index: run0_len,
+            }
+        );
+    });
+
+    // Targeting start of row 1 clears wrap_end and re-emits focus on run1 start.
+    editor.update(cx, |editor, cx| {
+        let pos = gpui::accesskit::TextPosition {
+            node: run1_id,
+            character_index: 0,
+        };
+        editor.apply_a11y_selection(
+            gpui::accesskit::TextSelection {
+                anchor: pos,
+                focus: pos,
+            },
+            cx,
+        );
+    });
+    editor.read_with(cx, |editor, _| {
+        assert!(!editor.wrap_end);
+        let model = editor.model.as_ref().unwrap();
+        let mut sink = TestA11ySink::new(gpui::Role::MultilineTextInput);
+        super::accessibility::emit_editor_a11y_with_affinity(
+            &mut sink,
+            &model.document,
+            model.selection,
+            editor.wrap_end,
+            &editor.layouts,
+            1.0,
+            false,
+        );
+        let emitted = sink.parent.text_selection().expect("emitted selection");
+        assert_eq!(
+            emitted.focus,
+            gpui::accesskit::TextPosition {
+                node: run1_id,
+                character_index: 0,
+            }
+        );
+    });
+}

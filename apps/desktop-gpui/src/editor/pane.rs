@@ -8,7 +8,9 @@ use std::{
     sync::Arc,
 };
 
-use desktop_runtime::{AttachmentId, CancellationToken, DocumentSnapshot, HumanId, ServiceError};
+use desktop_runtime::{
+    AttachmentId, CancellationToken, DocumentId, DocumentSnapshot, HumanId, ServiceError, SessionId,
+};
 use futures::{StreamExt, channel::oneshot};
 use gpui::{
     App, ClipboardItem, Context, DispatchPhase, ElementInputHandler, Entity, EventEmitter,
@@ -18,6 +20,10 @@ use gpui::{
 
 use super::{
     clipboard,
+    comment_anchors::{
+        CommentAnchor, EditorCommentEvent, EditorExternalEvent, ResolvedCommentAnchor,
+        capture_comment_anchor, remap_anchors_through_mapping,
+    },
     document::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label, image_width,
     },
@@ -42,9 +48,17 @@ use crate::{
     },
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditorBackend {
+    LocalJournal,
+    External,
+}
+
 pub struct EditorPane {
     pub context: LaneContext,
     pub init: EditorInit,
+    backend: EditorBackend,
+    external_emitted_revision: u64,
     pub(super) model: Option<EditorModel>,
     pub(super) focus: FocusHandle,
     pub(super) caret: Entity<Caret>,
@@ -121,6 +135,9 @@ pub struct EditorPane {
     a11y_layouts: Rc<RefCell<HashMap<u64, VisibleLayout>>>,
     a11y_scale: Rc<Cell<f32>>,
     pub(super) a11y_map: Rc<RefCell<super::accessibility::A11yEditorMap>>,
+    pub(super) comment_anchors: Vec<ResolvedCommentAnchor>,
+    pub(super) active_comment_id: Option<Arc<str>>,
+    can_comment: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -237,6 +254,119 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) -> Self {
         Self::create(context, init, Some(title), window, cx)
+    }
+
+    /// An editor backed by an external persistence layer (such as a shared note edited via
+    /// web-edit CAS): no `SaveJournal`, no SQLite watcher, and no `NoteHolds` read-only override.
+    pub fn external(
+        context: LaneContext,
+        mut document: Document,
+        read_only: bool,
+        return_focus: FocusHandle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        document.ensure_image_trailing_paragraphs();
+        let focus = cx.focus_handle();
+        cx.on_focus(&focus, window, |this, _, _| this.focused = true)
+            .detach();
+        cx.on_blur(&focus, window, |this, _, cx| {
+            this.focused = false;
+            this.resize = None;
+            this.dragging = false;
+            this.drag_scroll = None;
+            this.spell_menu = None;
+            this.dismiss_mention();
+            cx.notify();
+        })
+        .detach();
+        let caret = Caret::new(&focus, window, cx);
+        let list_count = document.root.children.render_blocks();
+        let list = ListState::new(list_count, ListAlignment::Top, px(400.));
+        let mut model = EditorModel::new(document);
+        model.read_only = read_only;
+        let init = EditorInit {
+            session_id: SessionId("external-shared-note".into()),
+            document: DocumentSnapshot {
+                id: DocumentId("external-shared-note".into()),
+                session_id: SessionId("external-shared-note".into()),
+                body: EMPTY_PROSEMIRROR_DOC.into(),
+                body_format: "prosemirror_json".into(),
+                updated_at: "".into(),
+            },
+            return_focus,
+        };
+        Self {
+            context,
+            init,
+            backend: EditorBackend::External,
+            external_emitted_revision: 0,
+            focus,
+            model: Some(model),
+            journal: None,
+            dirty: false,
+            save_failed: false,
+            message: String::new(),
+            list,
+            list_count,
+            projection: HashMap::new(),
+            projecting: HashSet::new(),
+            layouts: HashMap::new(),
+            slash: None,
+            slash_dismissed: None,
+            placeholder: (!read_only).then(|| "Start writing...".into()),
+            title: None,
+            mention: None,
+            mention_results: MentionResults::default(),
+            mention_enabled: false,
+            external_mention_provider: false,
+            mention_cancel: None,
+            focused: false,
+            caret,
+            read_only,
+            locked: read_only,
+            dragging: false,
+            drag_mode: EditorDragMode::Character,
+            drag_position: None,
+            drag_scroll: None,
+            wrap_end: false,
+            preferred_x: None,
+            viewport: None,
+            pending_reveal: None,
+            clipboard_generation: 0,
+            external_generation: 0,
+            external: None,
+            watch_cancel: CancellationToken::new(),
+            link_input: None,
+            attachment_service: None,
+            footer: None,
+            attachment_previews: HashMap::new(),
+            attachment_loading: HashSet::new(),
+            pending_attachment: None,
+            attachment_importing: false,
+            find: None,
+            find_center: None,
+            drop_cursor: None,
+            drop_block_mode: false,
+            drop_declined: false,
+            hovered_image: None,
+            selected_image: None,
+            image_widths: HashMap::new(),
+            image_container_widths: HashMap::new(),
+            image_bounds: HashMap::new(),
+            resize: None,
+            spell_checker: crate::platform::spellcheck::shared(),
+            spell_cache: HashMap::new(),
+            spell_pending: HashMap::new(),
+            spell_generation: 0,
+            spell_menu: None,
+            a11y_layouts: Rc::new(RefCell::new(HashMap::new())),
+            a11y_scale: Rc::new(Cell::new(1.0)),
+            a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
+            comment_anchors: Vec::new(),
+            active_comment_id: None,
+            can_comment: false,
+        }
     }
 
     fn create(
@@ -387,6 +517,8 @@ impl EditorPane {
         Self {
             context,
             init,
+            backend: EditorBackend::LocalJournal,
+            external_emitted_revision: 0,
             focus,
             model: None,
             journal: None,
@@ -449,6 +581,9 @@ impl EditorPane {
             a11y_layouts: Rc::new(RefCell::new(HashMap::new())),
             a11y_scale: Rc::new(Cell::new(1.0)),
             a11y_map: Rc::new(RefCell::new(super::accessibility::A11yEditorMap::default())),
+            comment_anchors: Vec::new(),
+            active_comment_id: None,
+            can_comment: false,
         }
     }
 
@@ -1298,6 +1433,171 @@ impl EditorPane {
         self.edited(before, result, cx);
     }
 
+    pub fn backend(&self) -> EditorBackend {
+        self.backend
+    }
+
+    pub fn document_value(&self) -> Option<serde_json::Value> {
+        self.model.as_ref().map(|model| model.document.root.value())
+    }
+
+    pub fn document(&self) -> Option<&Document> {
+        self.model.as_ref().map(|model| &model.document)
+    }
+
+    pub fn model_revision(&self) -> Option<u64> {
+        self.model.as_ref().map(|model| model.revision)
+    }
+
+    pub fn replace_external_document(
+        &mut self,
+        mut document: Document,
+        read_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        document.ensure_image_trailing_paragraphs();
+        let list_count = document.root.children.render_blocks();
+        let mut model = EditorModel::new(document);
+        model.read_only = read_only;
+        self.list_count = list_count;
+        self.list.reset(self.list_rows());
+        self.model = Some(model);
+        self.locked = read_only;
+        self.read_only = read_only;
+        self.dirty = false;
+        self.external_emitted_revision = 0;
+        self.projection.clear();
+        self.layouts.clear();
+        self.spell_menu = None;
+        self.invalidate_spellcheck();
+        self.placeholder = (!read_only).then(|| "Start writing...".into());
+        cx.notify();
+    }
+
+    pub fn mark_external_clean(&mut self, revision: u64, cx: &mut Context<Self>) {
+        if self.backend == EditorBackend::External
+            && self
+                .model
+                .as_ref()
+                .is_some_and(|model| model.revision == revision && !model.composing())
+        {
+            self.dirty = false;
+            cx.notify();
+        }
+    }
+
+    pub fn set_comment_anchors(
+        &mut self,
+        anchors: Vec<ResolvedCommentAnchor>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.comment_anchors != anchors {
+            self.comment_anchors = anchors;
+            cx.notify();
+        }
+    }
+
+    pub fn comment_anchors(&self) -> &[ResolvedCommentAnchor] {
+        &self.comment_anchors
+    }
+
+    pub fn set_active_comment_id(&mut self, id: Option<Arc<str>>, cx: &mut Context<Self>) {
+        if self.active_comment_id != id {
+            self.active_comment_id = id;
+            cx.notify();
+        }
+    }
+
+    pub fn active_comment_id(&self) -> Option<&Arc<str>> {
+        self.active_comment_id.as_ref()
+    }
+
+    pub fn set_can_comment(&mut self, can_comment: bool, cx: &mut Context<Self>) {
+        if self.can_comment != can_comment {
+            self.can_comment = can_comment;
+            cx.notify();
+        }
+    }
+
+    pub fn can_comment(&self) -> bool {
+        self.can_comment
+    }
+
+    pub fn capture_selection_comment_anchor(&self) -> Option<CommentAnchor> {
+        let model = self.model.as_ref()?;
+        if model.selection.is_empty() || model.composing() {
+            return None;
+        }
+        let range = model.selection.range();
+        capture_comment_anchor(&model.document, range.start, range.end)
+    }
+
+    pub fn request_comment_on_selection(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.can_comment {
+            return false;
+        }
+        let Some(anchor) = self.capture_selection_comment_anchor() else {
+            return false;
+        };
+        cx.emit(EditorCommentEvent::CommentSelectionRequested(anchor));
+        true
+    }
+
+    pub fn scroll_to_comment(&mut self, comment_id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(anchor) = self
+            .comment_anchors
+            .iter()
+            .find(|anchor| anchor.comment_id.as_ref() == comment_id)
+            .cloned()
+        else {
+            return false;
+        };
+        self.active_comment_id = Some(anchor.comment_id);
+        self.find_center = Some(anchor.from);
+        if !self
+            .layouts
+            .values()
+            .any(|layout| layout.bounds_for(anchor.from..anchor.from).is_some())
+            && let Some(model) = &self.model
+            && let Some(index) = surface::block_index(&model.document, anchor.from)
+        {
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+        }
+        cx.notify();
+        true
+    }
+
+    fn comment_anchors_at_point(&self, point: Point<Pixels>) -> Vec<Arc<str>> {
+        if self.comment_anchors.is_empty() {
+            return Vec::new();
+        }
+        let mut ids = Vec::new();
+        for layout in self.layouts.values() {
+            if !layout.layout.bounds().contains(&point) {
+                continue;
+            }
+            let row_start = layout.block_start + layout.row.start;
+            let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+            for anchor in &self.comment_anchors {
+                if anchor.to <= row_start || anchor.from >= row_end {
+                    continue;
+                }
+                if layout
+                    .line_rects(anchor.from.max(row_start), anchor.to.min(row_end))
+                    .into_iter()
+                    .any(|rect| rect.contains(&point))
+                    && !ids.iter().any(|seen| seen == &anchor.comment_id)
+                {
+                    ids.push(anchor.comment_id.clone());
+                }
+            }
+        }
+        ids
+    }
+
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
         self.locked = read_only;
         self.apply_read_only(cx);
@@ -1305,11 +1605,19 @@ impl EditorPane {
 
     #[cfg(test)]
     pub(crate) fn is_loaded(&self) -> bool {
-        self.model.is_some() && self.journal.is_some()
+        match self.backend {
+            EditorBackend::LocalJournal => self.model.is_some() && self.journal.is_some(),
+            EditorBackend::External => self.model.is_some(),
+        }
     }
 
     fn apply_read_only(&mut self, cx: &mut Context<Self>) {
-        self.read_only = self.locked || NoteHolds::held(cx, &self.init.session_id);
+        self.read_only = match self.backend {
+            EditorBackend::LocalJournal => {
+                self.locked || NoteHolds::held(cx, &self.init.session_id)
+            }
+            EditorBackend::External => self.locked,
+        };
         if let Some(model) = &mut self.model {
             model.read_only = self.read_only;
         }
@@ -1348,17 +1656,35 @@ impl EditorPane {
         };
         if model.revision != before {
             self.spell_menu = None;
+            if !self.comment_anchors.is_empty()
+                && let Some(mapping) = &model.last_mapping
+            {
+                self.comment_anchors =
+                    remap_anchors_through_mapping(&self.comment_anchors, mapping);
+            }
             model.ensure_image_trailing_paragraphs();
             self.dirty = true;
-            if !model.composing()
-                && let Some(journal) = &self.journal
-            {
-                journal.publish(model.revision, model.document.clone());
+            match self.backend {
+                EditorBackend::LocalJournal => {
+                    if !model.composing()
+                        && let Some(journal) = &self.journal
+                    {
+                        journal.publish(model.revision, model.document.clone());
+                    }
+                    cx.emit(EditorEvent::Dirty {
+                        session_id: self.init.session_id.clone(),
+                        dirty: true,
+                    });
+                }
+                EditorBackend::External => {
+                    if !model.composing() {
+                        self.external_emitted_revision = model.revision;
+                        cx.emit(EditorExternalEvent::Changed {
+                            revision: model.revision,
+                        });
+                    }
+                }
             }
-            cx.emit(EditorEvent::Dirty {
-                session_id: self.init.session_id.clone(),
-                dirty: true,
-            });
             let count = model.document.root.children.render_blocks();
             if count != self.list_count {
                 self.list_count = count;
@@ -2802,24 +3128,24 @@ impl EditorPane {
         self.start_drag_scroll(cx);
     }
 
-    fn apply_a11y_selection(
+    pub(super) fn apply_a11y_selection(
         &mut self,
         selection: accesskit::TextSelection,
         cx: &mut Context<Self>,
     ) {
         let map = self.a11y_map.borrow();
-        let Some(anchor) = map.resolve(selection.anchor) else {
+        let Some((anchor, _)) = map.resolve_with_affinity(selection.anchor) else {
             return;
         };
-        let Some(head) = map.resolve(selection.focus) else {
+        let Some((raw_head, focus_wrap_end)) = map.resolve_with_affinity(selection.focus) else {
             return;
         };
         drop(map);
         if let Some(model) = &mut self.model {
             let anchor = model.normalize_endpoint(anchor, false);
-            let head = model.normalize_endpoint(head, false);
+            let head = model.normalize_endpoint(raw_head, false);
             model.select(Selection { anchor, head });
-            self.wrap_end = false;
+            self.wrap_end = focus_wrap_end && head == raw_head;
             self.preferred_x = None;
             self.reveal_caret();
             Caret::reset_entity(&self.caret, cx);
@@ -3076,6 +3402,8 @@ impl EditorPane {
 
 impl EventEmitter<EditorEvent> for EditorPane {}
 impl EventEmitter<EditorRequest> for EditorPane {}
+impl EventEmitter<EditorCommentEvent> for EditorPane {}
+impl EventEmitter<EditorExternalEvent> for EditorPane {}
 impl Focusable for EditorPane {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -3108,6 +3436,16 @@ impl Render for EditorPane {
             cx,
         );
         self.refresh_find();
+        if self.backend == EditorBackend::External
+            && let Some(model) = &self.model
+            && model.revision != self.external_emitted_revision
+            && !model.composing()
+        {
+            self.external_emitted_revision = model.revision;
+            cx.emit(EditorExternalEvent::Changed {
+                revision: model.revision,
+            });
+        }
         if !cx.has_active_drag() {
             self.drop_cursor = None;
             self.drop_block_mode = false;
@@ -3528,13 +3866,15 @@ impl Render for EditorPane {
                 let a11y_layouts = self.a11y_layouts.clone();
                 let a11y_scale = self.a11y_scale.clone();
                 let a11y_map = self.a11y_map.clone();
+                let focus_wrap_end = self.wrap_end;
                 view.aria_value(text)
                     .a11y_synthetic_children(move |builder| {
                         if let Some((document, selection)) = doc_and_sel {
-                            let map = super::accessibility::emit_editor_a11y(
+                            let map = super::accessibility::emit_editor_a11y_with_affinity(
                                 builder,
                                 &document,
                                 selection,
+                                focus_wrap_end,
                                 &a11y_layouts.borrow(),
                                 a11y_scale.get(),
                                 read_only,
@@ -3657,6 +3997,16 @@ impl Render for EditorPane {
                                 this.drag_mode = EditorDragMode::Character;
                                 this.dragging = true;
                                 this.drag_position = Some(event.position);
+                                if !event.modifiers.shift {
+                                    let clicked = this.comment_anchors_at_point(event.position);
+                                    if !clicked.is_empty() {
+                                        this.active_comment_id = clicked.first().cloned();
+                                        cx.emit(EditorCommentEvent::AnchorClicked {
+                                            comment_ids: clicked,
+                                            position,
+                                        });
+                                    }
+                                }
                             }
                         }
                     }
@@ -3696,17 +4046,25 @@ impl Render for EditorPane {
                 )
             })
             .when(
-                !self.read_only
-                    && self
+                {
+                    let has_selection = self
                         .model
                         .as_ref()
-                        .is_some_and(|model| !model.selection.is_empty() && !model.composing()),
+                        .is_some_and(|model| !model.selection.is_empty() && !model.composing());
+                    has_selection
+                        && (!self.read_only
+                            || (self.can_comment
+                                && self.capture_selection_comment_anchor().is_some()))
+                },
                 |view| {
                     let active = |kind: &str| {
                         self.model
                             .as_ref()
                             .is_some_and(|model| model.mark_active(kind))
                     };
+                    let can_comment_selection =
+                        self.can_comment && self.capture_selection_comment_anchor().is_some();
+                    let read_only = self.read_only;
                     view.child(gpui::deferred(
                         div()
                             .id("format-toolbar")
@@ -3722,73 +4080,117 @@ impl Render for EditorPane {
                             .border_color(colors.border)
                             .bg(colors.popover)
                             .shadow_lg()
-                            .children(
-                                [
-                                    ("bold", "editor/TextBoldIcon.svg", "Bold"),
-                                    ("italic", "editor/TextItalicIcon.svg", "Italic"),
-                                    ("underline", "editor/TextUnderlineIcon.svg", "Underline"),
-                                    (
-                                        "strike",
-                                        "editor/TextStrikethroughIcon.svg",
-                                        "Strikethrough",
+                            .when(!read_only, |bar| {
+                                bar.children(
+                                    [
+                                        ("bold", "editor/TextBoldIcon.svg", "Bold"),
+                                        ("italic", "editor/TextItalicIcon.svg", "Italic"),
+                                        ("underline", "editor/TextUnderlineIcon.svg", "Underline"),
+                                        (
+                                            "strike",
+                                            "editor/TextStrikethroughIcon.svg",
+                                            "Strikethrough",
+                                        ),
+                                        ("code", "editor/CodeIcon.svg", "Code"),
+                                        ("highlight", "editor/HighlighterIcon.svg", "Highlight"),
+                                    ]
+                                    .into_iter()
+                                    .map(
+                                        |(kind, icon, label)| {
+                                            let on = active(kind);
+                                            div()
+                                                .id(kind)
+                                                // Shipping's toggle buttons (`aria-pressed`).
+                                                .a11y_button(label)
+                                                .aria_toggled(crate::ui::a11y::toggled(on))
+                                                .a11y_press(cx, move |this, _, cx| {
+                                                    if let Some(model) = &mut this.model {
+                                                        let before = model.revision;
+                                                        let result = model.toggle_mark(kind);
+                                                        this.edited(before, result, cx);
+                                                    }
+                                                })
+                                                .group(kind)
+                                                .size(px(28.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .when_else(
+                                                    on,
+                                                    |view| view.bg(colors.primary),
+                                                    |view| {
+                                                        view.hover(|style| style.bg(colors.accent))
+                                                    },
+                                                )
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |this, _, _, cx| {
+                                                        if let Some(model) = &mut this.model {
+                                                            let before = model.revision;
+                                                            let result = model.toggle_mark(kind);
+                                                            this.edited(before, result, cx);
+                                                        }
+                                                        cx.stop_propagation();
+                                                    }),
+                                                )
+                                                .child(
+                                                    gpui::svg()
+                                                        .path(icon)
+                                                        .size(px(16.))
+                                                        .text_color(if on {
+                                                            colors.primary_foreground
+                                                        } else {
+                                                            colors.muted_foreground
+                                                        })
+                                                        .when(!on, |svg| {
+                                                            svg.group_hover(kind, |style| {
+                                                                style.text_color(
+                                                                    colors.accent_foreground,
+                                                                )
+                                                            })
+                                                        }),
+                                                )
+                                        },
                                     ),
-                                    ("code", "editor/CodeIcon.svg", "Code"),
-                                    ("highlight", "editor/HighlighterIcon.svg", "Highlight"),
-                                ]
-                                .into_iter()
-                                .map(|(kind, icon, label)| {
-                                    let on = active(kind);
+                                )
+                            })
+                            .when(can_comment_selection && !read_only, |bar| {
+                                bar.child(div().mx_1().w(px(1.)).h(px(18.)).bg(colors.border))
+                            })
+                            .when(can_comment_selection, |bar| {
+                                bar.child(
                                     div()
-                                        .id(kind)
-                                        // Shipping's toggle buttons (`aria-pressed`).
-                                        .a11y_button(label)
-                                        .aria_toggled(crate::ui::a11y::toggled(on))
-                                        .a11y_press(cx, move |this, _, cx| {
-                                            if let Some(model) = &mut this.model {
-                                                let before = model.revision;
-                                                let result = model.toggle_mark(kind);
-                                                this.edited(before, result, cx);
-                                            }
+                                        .id("comment-selection")
+                                        .a11y_button("Comment")
+                                        .a11y_press(cx, |this, _, cx| {
+                                            this.request_comment_on_selection(cx);
                                         })
-                                        .group(kind)
-                                        .size(px(28.))
+                                        .h(px(28.))
+                                        .px_2()
                                         .flex()
                                         .items_center()
-                                        .justify_center()
+                                        .gap(px(4.))
                                         .cursor_pointer()
-                                        .when_else(
-                                            on,
-                                            |view| view.bg(colors.primary),
-                                            |view| view.hover(|style| style.bg(colors.accent)),
-                                        )
+                                        .text_xs()
+                                        .text_color(colors.popover_foreground)
+                                        .hover(|style| style.bg(colors.accent))
                                         .on_mouse_down(
                                             MouseButton::Left,
-                                            cx.listener(move |this, _, _, cx| {
-                                                if let Some(model) = &mut this.model {
-                                                    let before = model.revision;
-                                                    let result = model.toggle_mark(kind);
-                                                    this.edited(before, result, cx);
-                                                }
+                                            cx.listener(|this, _, _, cx| {
+                                                this.request_comment_on_selection(cx);
                                                 cx.stop_propagation();
                                             }),
                                         )
                                         .child(
                                             gpui::svg()
-                                                .path(icon)
-                                                .size(px(16.))
-                                                .text_color(if on {
-                                                    colors.primary_foreground
-                                                } else {
-                                                    colors.muted_foreground
-                                                })
-                                                .when(!on, |svg| {
-                                                    svg.group_hover(kind, |style| {
-                                                        style.text_color(colors.accent_foreground)
-                                                    })
-                                                }),
+                                                .path("editor/QuotesIcon.svg")
+                                                .size(px(14.))
+                                                .text_color(colors.muted_foreground),
                                         )
-                                }),
-                            ),
+                                        .child("Comment"),
+                                )
+                            }),
                     ))
                 },
             )

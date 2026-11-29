@@ -54,7 +54,17 @@ use crate::{
         upload::{self, Job, UploadEvent, Uploads},
         widgets::{dancing_sticks, spinner},
     },
-    product::sharing::{self, SharePopover, SharePopoverEvent},
+    product::{
+        account,
+        sharing::{
+            self, SharePopover, SharePopoverEvent, SharingCloud,
+            comments::{
+                CommentsController, CommentsEvent, CommentsPopover, CommentsPopoverEvent,
+                ManagedShareSnapshotInput, WebEditBase, anchor_comments,
+            },
+            shared_note::SharedNotesSynced,
+        },
+    },
     ui::{
         input::{InputEvent, TextInput},
         theme::{Theme, theme},
@@ -105,6 +115,11 @@ pub struct NoteView {
     details_task: Option<Task<()>>,
     compact_folder: bool,
     share: Option<(SessionId, Entity<SharePopover>, Subscription)>,
+    share_comments: Option<(SessionId, String, Entity<CommentsController>, Subscription)>,
+    comments_open: bool,
+    comments_popover: Option<(Entity<CommentsPopover>, Subscription)>,
+    share_lookup_cancel: CancellationToken,
+    auto_publish_task: Option<Task<()>>,
     /// Summary generations by session; they outlive switching notes, as shipping's tasks do.
     jobs: HashMap<SessionId, summary::SummaryJob>,
     job_poll: Option<Task<()>>,
@@ -431,6 +446,8 @@ impl NoteView {
             blur,
             cx.observe_global::<MeetingServices>(|this, cx| this.load_audio(cx)),
             cx.observe_global::<NoteHolds>(|this, cx| this.hold_title(cx)),
+            cx.observe_global::<account::Account>(|this, cx| this.load_active_share(cx)),
+            cx.observe_global::<SharedNotesSynced>(|this, cx| this.load_active_share(cx)),
             cx.observe(&uploads, |this, _, cx| this.sync_batch(cx)),
             cx.subscribe(&uploads, |this, _, event, cx| match event {
                 UploadEvent::AudioChanged(session) => {
@@ -501,6 +518,11 @@ impl NoteView {
             details_task: None,
             compact_folder: false,
             share: None,
+            share_comments: None,
+            comments_open: false,
+            comments_popover: None,
+            share_lookup_cancel: CancellationToken::new(),
+            auto_publish_task: None,
             jobs: HashMap::new(),
             job_poll: None,
             model: None,
@@ -554,10 +576,221 @@ impl NoteView {
             if let SharePopoverEvent::Open(route) = event {
                 cx.emit(WorkspaceEvent::Product(route.clone()));
             }
+            this.load_active_share(cx);
             cx.notify();
         });
         self.share = Some((session, popover, subscription));
         cx.notify();
+    }
+
+    fn toggle_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.share_comments.is_none() {
+            return;
+        }
+        self.comments_open = !self.comments_open;
+        if self.comments_open {
+            self.ensure_comments_popover(window, cx);
+            if let Some((_, _, controller, _)) = &self.share_comments {
+                controller.update(cx, |ctrl, cx| ctrl.refresh(cx));
+            }
+        } else {
+            self.comments_popover = None;
+        }
+        cx.notify();
+    }
+
+    fn ensure_comments_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.comments_open {
+            self.comments_popover = None;
+            return;
+        }
+        if self.comments_popover.is_some() {
+            return;
+        }
+        let Some((_, _, controller, _)) = &self.share_comments else {
+            return;
+        };
+        let controller = controller.clone();
+        let popover = cx.new(|cx| CommentsPopover::new(controller, window, cx));
+        let sub = cx.subscribe(&popover, |this, _, event: &CommentsPopoverEvent, cx| {
+            if matches!(event, CommentsPopoverEvent::Dismiss) {
+                this.comments_open = false;
+                this.comments_popover = None;
+                cx.notify();
+            }
+        });
+        self.comments_popover = Some((popover, sub));
+    }
+
+    fn attach_share_comments_to_summary(&mut self, cx: &mut Context<Self>) {
+        let Some((_, _, controller, _)) = &self.share_comments else {
+            return;
+        };
+        let primary_summary_id = self
+            .details
+            .summaries
+            .first()
+            .map(|summary| summary.id.clone());
+        let editor = primary_summary_id
+            .and_then(|id| self.summary_editors.get(&id))
+            .or_else(|| self.summary_editors.values().next())
+            .map(|summary| summary.editor.clone());
+        if let Some(editor) = editor {
+            controller.update(cx, |ctrl, cx| ctrl.attach_editor(&editor, cx));
+        }
+    }
+
+    fn load_active_share(&mut self, cx: &mut Context<Self>) {
+        self.share_lookup_cancel.cancel();
+        let Some(session_id) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
+            self.share_comments = None;
+            self.comments_open = false;
+            self.comments_popover = None;
+            return;
+        };
+        let Some(viewer) = account::current(cx).user.map(|u| u.id) else {
+            self.share_comments = None;
+            self.comments_open = false;
+            self.comments_popover = None;
+            return;
+        };
+        let cached_managed = sharing::managed(&session_id, cx).map(|m| m.share_id.to_string());
+        self.share_lookup_cancel = CancellationToken::new();
+        let cancel = self.share_lookup_cancel.clone();
+        let session_for_sql = session_id.clone();
+        let reply = self.runtime.read(cancel.clone(), move |services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT share_id, workspace_id, content_revision, title, body_json, attachments_json,
+                            web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json
+                     FROM shared_session_cache
+                     WHERE viewer_user_id = ? AND session_id = ? AND manage_access = 1
+                     LIMIT 1"
+                        .into(),
+                    vec![json!(viewer), json!(session_for_sql)],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        });
+        cx.spawn(async move |this, cx| {
+            let row = match reply {
+                Ok(reply) => reply
+                    .receive()
+                    .await
+                    .ok()
+                    .and_then(|rows| rows.into_iter().next()),
+                Err(_) => None,
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.current.as_ref().map(|s| &s.summary.id) != Some(&session_id) {
+                    return;
+                }
+                let resolved = if let Some(ref row) = row {
+                    row["share_id"]
+                        .as_str()
+                        .map(|id| (id.to_owned(), row["content_revision"].as_u64()))
+                } else {
+                    cached_managed.map(|id| (id, None))
+                };
+
+                if let Some((share_id, content_revision)) = resolved {
+                    let same = this
+                        .share_comments
+                        .as_ref()
+                        .is_some_and(|(sid, sh, _, _)| sid == &session_id && sh == &share_id);
+                    if same {
+                        if let Some((_, _, controller, _)) = &this.share_comments {
+                            controller.update(cx, |ctrl, cx| {
+                                ctrl.update_access(true, true, content_revision, cx);
+                            });
+                        }
+                    } else {
+                        let controller = cx.new(|cx| {
+                            CommentsController::new(
+                                share_id.clone(),
+                                true,
+                                true,
+                                content_revision,
+                                cx,
+                            )
+                        });
+                        let sub =
+                            cx.subscribe(&controller, |this, _, event: &CommentsEvent, cx| {
+                                if matches!(event, CommentsEvent::OpenRequested) {
+                                    this.comments_open = true;
+                                    cx.notify();
+                                }
+                            });
+                        this.share_comments = Some((session_id.clone(), share_id, controller, sub));
+                        this.comments_popover = None;
+                    }
+                    this.attach_share_comments_to_summary(cx);
+
+                    if let Some(row) = row
+                        && let Some(base_rev) = row["web_edit_base_content_revision"].as_u64()
+                        && let Some(base_title) = row["web_edit_base_title"].as_str()
+                        && let Some(base_body) = row["web_edit_base_body_json"]
+                            .as_str()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        && let Some(body) = row["body_json"]
+                            .as_str()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        && let Some(cloud) = cx.try_global::<SharingCloud>().map(|c| c.0.clone())
+                    {
+                        let attachments = row["attachments_json"]
+                            .as_str()
+                            .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+                            .unwrap_or_default();
+                        let input = ManagedShareSnapshotInput {
+                            share_id: row["share_id"].as_str().unwrap_or_default().to_owned(),
+                            session_id: session_id.0.to_string(),
+                            workspace_id: row["workspace_id"]
+                                .as_str()
+                                .unwrap_or_default()
+                                .to_owned(),
+                            content_revision: row["content_revision"].as_u64().unwrap_or(1).max(1),
+                            title: row["title"].as_str().unwrap_or_default().to_owned(),
+                            body,
+                            attachments,
+                            web_edit_base: Some(WebEditBase {
+                                content_revision: base_rev,
+                                title: base_title.to_owned(),
+                                body: base_body,
+                            }),
+                        };
+                        cx.spawn(async move |_, _| {
+                            let _ = cloud.reconcile_managed_share_snapshot(input).await;
+                        })
+                        .detach();
+                    }
+                } else {
+                    this.share_comments = None;
+                    this.comments_open = false;
+                    this.comments_popover = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn schedule_owner_auto_publish(&mut self, session_id: SessionId, cx: &mut Context<Self>) {
+        if self.share_comments.is_none() {
+            return;
+        }
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|c| c.0.clone()) else {
+            return;
+        };
+        self.auto_publish_task = Some(cx.spawn(async move |_, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1000))
+                .await;
+            let _ = cloud.publish_managed_share_if_changed(session_id).await;
+        }));
     }
 
     pub fn has_unsaved_title(&self, cx: &gpui::App) -> bool {
@@ -712,6 +945,11 @@ impl NoteView {
         self.picker = None;
         self.versions = Default::default();
         self.brief = None;
+        self.share_lookup_cancel.cancel();
+        self.share_comments = None;
+        self.comments_open = false;
+        self.comments_popover = None;
+        self.auto_publish_task = None;
     }
 
     fn restore_title(&mut self, cx: &mut Context<Self>) {
@@ -878,6 +1116,7 @@ impl NoteView {
         self.load_audio(cx);
         self.load_model(cx);
         self.load_brief(cx);
+        self.load_active_share(cx);
         cx.notify();
     }
 
@@ -2021,6 +2260,7 @@ impl NoteView {
                 _subscriptions: subscriptions,
             },
         );
+        self.attach_share_comments_to_summary(cx);
         editor
     }
 
@@ -2029,6 +2269,9 @@ impl NoteView {
             // Shipping renames the note from the summary's first line when it is edited.
             EditorEvent::Saved(_) => {
                 self.apply_saved_summary_headings(false, cx);
+                if let Some(session_id) = self.current.as_ref().map(|s| s.summary.id.clone()) {
+                    self.schedule_owner_auto_publish(session_id, cx);
+                }
                 cx.notify();
             }
             EditorEvent::Dirty { .. } | EditorEvent::SaveFailed { .. } => cx.notify(),
@@ -2613,7 +2856,18 @@ impl NoteView {
     }
 
     fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_comments_popover(window, cx);
         let colors = theme(window);
+        let has_share_comments = self.share_comments.is_some();
+        let comment_count = self
+            .share_comments
+            .as_ref()
+            .map_or(0, |(_, _, ctrl, _)| ctrl.read(cx).count());
+        let comments_open = self.comments_open;
+        let comments_popover = self
+            .comments_popover
+            .as_ref()
+            .map(|(popover, _)| popover.clone());
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
@@ -2693,6 +2947,46 @@ impl NoteView {
                     .items_center()
                     .when(!breadcrumb, |view| {
                         view.child(self.folder_chip(true, colors, cx))
+                    })
+                    .when(has_share_comments, |view| {
+                        let tint = if comments_open {
+                            colors.foreground
+                        } else {
+                            colors.muted_foreground
+                        };
+                        view.child(
+                            div()
+                                .relative()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id("note-comments")
+                                        .a11y_button("Comments")
+                                        .aria_expanded(comments_open)
+                                        .h(px(28.))
+                                        .px(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .text_xs()
+                                        .text_color(tint)
+                                        .when(comments_open, |btn| btn.bg(colors.accent))
+                                        .hover(|btn| {
+                                            btn.bg(colors.accent).text_color(colors.foreground)
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_comments(window, cx)
+                                        }))
+                                        .child(icon("editor/QuotesIcon.svg", 15., tint))
+                                        .when(comment_count > 0, |btn| {
+                                            btn.child(comment_count.to_string())
+                                        }),
+                                )
+                                .when_some(comments_popover, |holder, popover| {
+                                    holder.child(anchor_comments(popover))
+                                }),
+                        )
                     })
                     .children(self.meeting_control(colors, cx))
                     .child(
