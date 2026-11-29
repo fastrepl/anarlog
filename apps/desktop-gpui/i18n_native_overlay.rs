@@ -70,6 +70,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "데스크톱에 키보드 취소 단축키가 지정되어 있지 않습니다. 받아쓰기를 취소하려면 취소 버튼을 사용하세요.",
             ),
             ("Press ⌘Q again to Quit", "종료하려면 ⌘Q를 다시 누르세요"),
+            ("Local only", "로컬 전용"),
+            ("Removing…", "제거 중…"),
+            ("Backup failed", "백업 실패"),
+            ("Removal failed", "제거 실패"),
+            ("Back up attachment to cloud", "첨부 파일을 클라우드에 백업"),
+            (
+                "Remove attachment from cloud backup",
+                "클라우드 백업에서 첨부 파일 제거",
+            ),
         ],
     ),
     (
@@ -139,6 +148,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Press ⌘Q again to Quit",
                 "終了するにはもう一度⌘Qを押してください",
+            ),
+            ("Local only", "ローカルのみ"),
+            ("Removing…", "削除中…"),
+            ("Backup failed", "バックアップに失敗しました"),
+            ("Removal failed", "削除に失敗しました"),
+            (
+                "Back up attachment to cloud",
+                "添付ファイルをクラウドにバックアップ",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "クラウドバックアップから添付ファイルを削除",
             ),
         ],
     ),
@@ -213,6 +234,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Tu escritorio no tiene asignado un atajo de teclado para cancelar. Usa el botón Cancelar para cancelar el dictado.",
             ),
             ("Press ⌘Q again to Quit", "Pulsa ⌘Q otra vez para salir"),
+            ("Local only", "Solo local"),
+            ("Removing…", "Quitando…"),
+            ("Backup failed", "Error en la copia"),
+            ("Removal failed", "Error al quitar"),
+            (
+                "Back up attachment to cloud",
+                "Hacer copia de seguridad del adjunto en la nube",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Quitar adjunto de la copia de seguridad en la nube",
+            ),
         ],
     ),
     (
@@ -289,6 +322,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Press ⌘Q again to Quit",
                 "Appuyez de nouveau sur ⌘Q pour quitter",
             ),
+            ("Local only", "Local uniquement"),
+            ("Removing…", "Suppression…"),
+            ("Backup failed", "Échec de la sauvegarde"),
+            ("Removal failed", "Échec de la suppression"),
+            (
+                "Back up attachment to cloud",
+                "Sauvegarder la pièce jointe dans le cloud",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Retirer la pièce jointe de la sauvegarde cloud",
+            ),
         ],
     ),
     (
@@ -362,6 +407,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Ihr Desktop hat keinen Tastaturkurzbefehl zum Abbrechen zugewiesen. Verwenden Sie zum Abbrechen des Diktats die Schaltfläche „Abbrechen“.",
             ),
             ("Press ⌘Q again to Quit", "Zum Beenden erneut ⌘Q drücken"),
+            ("Local only", "Nur lokal"),
+            ("Removing…", "Wird entfernt…"),
+            ("Backup failed", "Backup fehlgeschlagen"),
+            ("Removal failed", "Entfernen fehlgeschlagen"),
+            ("Back up attachment to cloud", "Anhang in der Cloud sichern"),
+            (
+                "Remove attachment from cloud backup",
+                "Anhang aus Cloud-Backup entfernen",
+            ),
         ],
     ),
     (
@@ -426,6 +480,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "您的桌面未分配键盘取消快捷键。请使用“取消”按钮取消听写。",
             ),
             ("Press ⌘Q again to Quit", "再次按下 ⌘Q 以退出"),
+            ("Local only", "仅本地"),
+            ("Removing…", "正在移除…"),
+            ("Backup failed", "备份失败"),
+            ("Removal failed", "移除失败"),
+            ("Back up attachment to cloud", "将附件备份到云端"),
+            (
+                "Remove attachment from cloud backup",
+                "从云端备份中移除附件",
+            ),
         ],
     ),
     (
@@ -499,6 +562,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "O atalho de teclado para cancelar não está atribuído pela área de trabalho. Use o botão Cancelar para cancelar o ditado.",
             ),
             ("Press ⌘Q again to Quit", "Pressione ⌘Q novamente para sair"),
+            ("Local only", "Somente local"),
+            ("Removing…", "Removendo…"),
+            ("Backup failed", "Falha no backup"),
+            ("Removal failed", "Falha ao remover"),
+            (
+                "Back up attachment to cloud",
+                "Fazer backup do anexo na nuvem",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Remover anexo do backup na nuvem",
+            ),
         ],
     ),
     (
@@ -572,6 +647,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "La scorciatoia da tastiera per annullare non è assegnata dal desktop. Usa il pulsante Annulla per annullare la dettatura.",
             ),
             ("Press ⌘Q again to Quit", "Premi di nuovo ⌘Q per uscire"),
+            ("Local only", "Solo locale"),
+            ("Removing…", "Rimozione…"),
+            ("Backup failed", "Backup non riuscito"),
+            ("Removal failed", "Rimozione non riuscita"),
+            (
+                "Back up attachment to cloud",
+                "Esegui il backup dell'allegato nel cloud",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Rimuovi allegato dal backup cloud",
+            ),
         ],
     ),
     (
@@ -645,6 +732,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Press ⌘Q again to Quit",
                 "Нажмите ⌘Q ещё раз, чтобы завершить",
             ),
+            ("Local only", "Только локально"),
+            ("Removing…", "Удаление…"),
+            ("Backup failed", "Ошибка копирования"),
+            ("Removal failed", "Ошибка удаления"),
+            ("Back up attachment to cloud", "Сохранить вложение в облаке"),
+            (
+                "Remove attachment from cloud backup",
+                "Удалить вложение из облачной копии",
+            ),
         ],
     ),
     (
@@ -709,6 +805,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "لم يقم سطح المكتب بتعيين اختصار لوحة مفاتيح للإلغاء. استخدم زر الإلغاء لإلغاء الإملاء.",
             ),
             ("Press ⌘Q again to Quit", "اضغط على ⌘Q مرة أخرى للإنهاء"),
+            ("Local only", "محلي فقط"),
+            ("Removing…", "جارٍ الإزالة…"),
+            ("Backup failed", "فشل النسخ الاحتياطي"),
+            ("Removal failed", "فشل الإزالة"),
+            (
+                "Back up attachment to cloud",
+                "نسخ المرفق احتياطيًا إلى السحابة",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "إزالة المرفق من النسخ الاحتياطي السحابي",
+            ),
         ],
     ),
     (
@@ -781,6 +889,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             (
                 "Press ⌘Q again to Quit",
                 "Druk nogmaals op ⌘Q om te stoppen",
+            ),
+            ("Local only", "Alleen lokaal"),
+            ("Removing…", "Verwijderen…"),
+            ("Backup failed", "Back-up mislukt"),
+            ("Removal failed", "Verwijderen mislukt"),
+            (
+                "Back up attachment to cloud",
+                "Maak cloudback-up van bijlage",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Verwijder bijlage uit cloudback-up",
             ),
         ],
     ),
@@ -855,6 +975,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Press ⌘Q again to Quit",
                 "Naciśnij ponownie ⌘Q, aby zakończyć",
             ),
+            ("Local only", "Tylko lokalnie"),
+            ("Removing…", "Usuwanie…"),
+            ("Backup failed", "Błąd kopii zapasowej"),
+            ("Removal failed", "Błąd usuwania"),
+            (
+                "Back up attachment to cloud",
+                "Utwórz kopię załącznika w chmurze",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Usuń załącznik z kopii w chmurze",
+            ),
         ],
     ),
     (
@@ -928,6 +1060,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Masaüstünüz tarafından klavye iptal kısayolu atanmamış. Dikteyi iptal etmek için İptal düğmesini kullanın.",
             ),
             ("Press ⌘Q again to Quit", "Çıkmak için tekrar ⌘Q'ya basın"),
+            ("Local only", "Yalnızca yerel"),
+            ("Removing…", "Kaldırılıyor…"),
+            ("Backup failed", "Yedekleme başarısız"),
+            ("Removal failed", "Kaldırma başarısız"),
+            ("Back up attachment to cloud", "Eki buluta yedekle"),
+            (
+                "Remove attachment from cloud backup",
+                "Eki bulut yedeklemesinden kaldır",
+            ),
         ],
     ),
     (
@@ -1001,6 +1142,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Môi trường máy tính của bạn chưa gán phím tắt hủy. Hãy dùng nút Hủy để hủy đọc chính tả.",
             ),
             ("Press ⌘Q again to Quit", "Nhấn ⌘Q lần nữa để thoát"),
+            ("Local only", "Chỉ lưu cục bộ"),
+            ("Removing…", "Đang xóa…"),
+            ("Backup failed", "Sao lưu thất bại"),
+            ("Removal failed", "Xóa thất bại"),
+            (
+                "Back up attachment to cloud",
+                "Sao lưu tệp đính kèm lên đám mây",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Xóa tệp đính kèm khỏi bản sao lưu đám mây",
+            ),
         ],
     ),
     (
@@ -1071,6 +1224,18 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Inget kortkommando för att avbryta har tilldelats av skrivbordet. Använd knappen Avbryt för att avbryta dikteringen.",
             ),
             ("Press ⌘Q again to Quit", "Tryck på ⌘Q igen för att avsluta"),
+            ("Local only", "Endast lokalt"),
+            ("Removing…", "Tar bort…"),
+            ("Backup failed", "Säkerhetskopiering misslyckades"),
+            ("Removal failed", "Borttagning misslyckades"),
+            (
+                "Back up attachment to cloud",
+                "Säkerhetskopiera bilaga till molnet",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Ta bort bilaga från molnsäkerhetskopia",
+            ),
         ],
     ),
     (
@@ -1138,6 +1303,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "У вашому робочому середовищі не призначено комбінацію клавіш для скасування. Використовуйте кнопку «Скасувати», щоб скасувати диктування.",
             ),
             ("Press ⌘Q again to Quit", "Натисніть ⌘Q ще раз, щоб вийти"),
+            ("Local only", "Лише локально"),
+            ("Removing…", "Видалення…"),
+            ("Backup failed", "Помилка резервного копіювання"),
+            ("Removal failed", "Помилка видалення"),
+            ("Back up attachment to cloud", "Зберегти вкладення у хмарі"),
+            (
+                "Remove attachment from cloud backup",
+                "Видалити вкладення з хмарної копії",
+            ),
         ],
     ),
     (
@@ -1208,6 +1382,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Pintasan keyboard untuk membatalkan belum ditetapkan oleh desktop Anda. Gunakan tombol Batal untuk membatalkan dikte.",
             ),
             ("Press ⌘Q again to Quit", "Tekan ⌘Q lagi untuk keluar"),
+            ("Local only", "Hanya lokal"),
+            ("Removing…", "Menghapus…"),
+            ("Backup failed", "Pencadangan gagal"),
+            ("Removal failed", "Penghapusan gagal"),
+            ("Back up attachment to cloud", "Cadangkan lampiran ke cloud"),
+            (
+                "Remove attachment from cloud backup",
+                "Hapus lampiran dari cadangan cloud",
+            ),
         ],
     ),
     (
@@ -1275,6 +1458,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "เดสก์ท็อปของคุณไม่ได้กำหนดปุ่มลัดแป้นพิมพ์สำหรับยกเลิก ใช้ปุ่มยกเลิกเพื่อยกเลิกการเขียนตามคำบอก",
             ),
             ("Press ⌘Q again to Quit", "กด ⌘Q อีกครั้งเพื่อออก"),
+            ("Local only", "ในเครื่องเท่านั้น"),
+            ("Removing…", "กำลังลบ…"),
+            ("Backup failed", "การสำรองข้อมูลล้มเหลว"),
+            ("Removal failed", "การลบล้มเหลว"),
+            ("Back up attachment to cloud", "สำรองไฟล์แนบไปยังคลาวด์"),
+            (
+                "Remove attachment from cloud backup",
+                "ลบไฟล์แนบออกจากการสำรองบนคลาวด์",
+            ),
         ],
     ),
     (
@@ -1339,6 +1531,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "आपके डेस्कटॉप द्वारा कीबोर्ड रद्द शॉर्टकट असाइन नहीं किया गया है। श्रुतलेख रद्द करने के लिए रद्द करें बटन का उपयोग करें।",
             ),
             ("Press ⌘Q again to Quit", "बंद करने के लिए ⌘Q फिर से दबाएँ"),
+            ("Local only", "केवल लोकल"),
+            ("Removing…", "हटाया जा रहा है…"),
+            ("Backup failed", "बैकअप विफल"),
+            ("Removal failed", "हटाना विफल"),
+            ("Back up attachment to cloud", "अटैचमेंट का क्लाउड बैकअप लें"),
+            (
+                "Remove attachment from cloud backup",
+                "क्लाउड बैकअप से अटैचमेंट हटाएँ",
+            ),
         ],
     ),
 ];

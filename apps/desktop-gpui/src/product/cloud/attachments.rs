@@ -17,13 +17,15 @@ use anlg_attachment_sync_core::{
     DownloadOperation, Error as CoreError, GrantAttachmentBackupUploadRequest, LocalAttachment,
     PrivateAttachmentUpload, PromoteAttachmentBackupRequest, ReserveAttachmentBackupRequest,
     RestoredAttachment, ScheduledAttachmentBackupDelete, TransferPaths, TusUploadConfig,
-    claim_next_transfer_job, cleanup_transfer_cache, commit_delete_guard,
-    complete_cancelled_delete_transfer, complete_upload, complete_without_transfer,
-    defer_delete_for_preservation, describe_upload, download_and_restore, fail_transfer_job,
-    is_delete_cancelled, is_delete_too_late, is_dependency_appeared, mark_transfer_phase,
-    prepare_delete_guard, prepare_delete_transfer, prepare_upload, read_upload_range,
-    reconcile_delete_guards, reconcile_transfer_jobs, recover_interrupted_transfers,
-    reset_process_local_attempts, retry_transfer_job, set_download_grant, set_upload_reservation,
+    claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_transfer_cache,
+    commit_delete_guard, complete_cancelled_delete_transfer, complete_upload,
+    complete_without_transfer, defer_delete_for_preservation, describe_upload,
+    download_and_restore_with_commit_lock, fail_transfer_job, is_delete_cancelled,
+    is_delete_too_late, is_dependency_appeared, list_due_delete_transfer_workspace_ids,
+    mark_transfer_phase, prepare_delete_guard, prepare_delete_transfer, prepare_upload,
+    read_upload_range, reconcile_delete_guards, reconcile_delete_transfer_jobs,
+    reconcile_transfer_jobs, recover_interrupted_transfers, reset_process_local_attempts,
+    retry_transfer_job, set_download_grant, set_upload_reservation,
     upload_private_attachment_with_config, valid_sha256, validate_attachment_relative_path,
 };
 use anlg_e2ee::WorkspaceKey;
@@ -37,18 +39,132 @@ use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use super::{CloudServices, auth::SecureAuthProvider, transport::failure};
+use crate::meeting::retention::SessionAudioLocks;
 
 pub const MAX_JOBS_PER_PASS: usize = 4;
 const STALE_ACTIVE_MINUTES: i64 = 15;
 const MAX_RETRY_DELAY_MS: u64 = 15 * 60 * 1000;
 const DELETE_GUARD_RECONCILE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
-/// Generation counter bumped whenever one or more cloud attachments finish downloading locally
-/// so open editors and audio players can re-resolve their attachment paths.
+/// Generation counter bumped whenever one or more cloud attachments finish syncing or change
+/// private backup state so open editors and audio players can re-resolve their attachments.
 #[derive(Default)]
 pub struct AttachmentsSynced(pub u64);
 
 impl Global for AttachmentsSynced {}
+
+/// Wakes the background attachment sync watcher immediately after a user-driven change such as
+/// toggling per-file cloud backup.
+#[derive(Clone)]
+pub struct AttachmentSyncTrigger(pub futures::channel::mpsc::UnboundedSender<()>);
+
+impl Global for AttachmentSyncTrigger {}
+
+/// Cached device-wide `cloud_sync_enabled` preference (defaults to `true` to match
+/// `Sync::enabled`). Updated whenever cloud sync loads, refreshes, or is toggled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloudSyncPreference(pub bool);
+
+impl Default for CloudSyncPreference {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+impl Global for CloudSyncPreference {}
+
+pub fn cloud_sync_enabled(cx: &gpui::App) -> bool {
+    cx.try_global::<CloudSyncPreference>()
+        .is_none_or(|pref| pref.0)
+}
+
+pub fn set_cloud_sync_enabled(enabled: bool, cx: &mut gpui::App) {
+    if cx.try_global::<CloudSyncPreference>().map(|pref| pref.0) != Some(enabled) {
+        cx.set_global(CloudSyncPreference(enabled));
+    }
+}
+
+/// Bumps `AttachmentsSynced` and updates `AttachmentService`'s process-wide generation so open
+/// editors and audio players refresh their attachment state.
+pub fn bump_attachments_synced(cx: &mut gpui::App) -> u64 {
+    let current = cx
+        .try_global::<AttachmentsSynced>()
+        .map_or(0, |global| global.0);
+    let next = crate::editor::AttachmentService::bump_sync_generation(current);
+    cx.set_global(AttachmentsSynced(next));
+    next
+}
+
+/// Bumps `AttachmentsSynced` and wakes the background attachment sync runner after a user-driven
+/// attachment backup change.
+pub fn notify_attachment_sync_changed(cx: &mut gpui::App) -> u64 {
+    let next = bump_attachments_synced(cx);
+    if let Some(trigger) = cx.try_global::<AttachmentSyncTrigger>() {
+        let _ = trigger.0.unbounded_send(());
+    }
+    next
+}
+
+/// Visual state of a catalogued note attachment's private cloud backup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentBackupStatus {
+    LocalOnly,
+    Syncing,
+    BackedUp,
+    Removing,
+    Failed,
+}
+
+/// Private cloud backup state for a local owner `session_attachments` record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentCloudBackup {
+    /// Primary key (`session_attachments.id`) used by `set_attachment_cloud_sync_enabled`.
+    pub catalog_id: String,
+    pub enabled: bool,
+    pub backed_up: bool,
+    pub uploading: bool,
+    pub upload_failed: bool,
+    pub removing: bool,
+    pub delete_failed: bool,
+}
+
+impl AttachmentCloudBackup {
+    pub fn status(&self) -> AttachmentBackupStatus {
+        if !self.enabled {
+            if self.backed_up {
+                if self.delete_failed && !self.removing {
+                    AttachmentBackupStatus::Failed
+                } else {
+                    AttachmentBackupStatus::Removing
+                }
+            } else {
+                AttachmentBackupStatus::LocalOnly
+            }
+        } else if self.backed_up && !self.uploading {
+            AttachmentBackupStatus::BackedUp
+        } else if self.upload_failed && !self.uploading {
+            AttachmentBackupStatus::Failed
+        } else {
+            AttachmentBackupStatus::Syncing
+        }
+    }
+
+    /// True when an opt-out cloud backup removal (or its required preservation download)
+    /// reached a terminal failure while the remote backup is still present.
+    pub fn removal_failed(&self) -> bool {
+        !self.enabled && self.backed_up && self.delete_failed && !self.removing
+    }
+}
+
+/// Execution mode for `AttachmentSyncRunner::run_pass_with_mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentSyncPassMode {
+    /// Full upload, hydration download, and delete-guarded removal pass.
+    Full,
+    /// Processes only pending remote delete / opt-out cleanup jobs (e.g. after downgrading from Pro
+    /// or while device-wide cloud sync is disabled).
+    DeleteOnly,
+}
 
 /// Cloud hydration status of a catalogued session attachment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,12 +185,16 @@ pub struct AttachmentResolution {
     pub size: u64,
     pub state: AttachmentHydrationState,
     pub path: Option<Arc<PathBuf>>,
+    pub backup: Option<AttachmentCloudBackup>,
 }
 
 /// Summary of one `AttachmentSyncRunner::run_pass` execution.
 #[derive(Clone, Debug, Default)]
 pub struct AttachmentSyncPassReport {
     pub processed: usize,
+    pub uploaded: usize,
+    pub deleted: usize,
+    pub failed: usize,
     pub restored: Vec<RestoredAttachment>,
 }
 
@@ -228,6 +348,7 @@ pub struct AttachmentSyncRunner {
     vault: Arc<PathBuf>,
     paths: TransferPaths,
     tus_config: TusUploadConfig,
+    session_audio_locks: SessionAudioLocks,
     initialized: Arc<AtomicBool>,
     last_guard_reconcile: Arc<Mutex<Option<Instant>>>,
     active_attempts: Arc<Mutex<HashMap<(String, i64), usize>>>,
@@ -245,10 +366,16 @@ impl AttachmentSyncRunner {
             vault: Arc::new(vault),
             paths,
             tus_config: TusUploadConfig::default(),
+            session_audio_locks: SessionAudioLocks::default(),
             initialized: Arc::new(AtomicBool::new(false)),
             last_guard_reconcile: Arc::new(Mutex::new(None)),
             active_attempts: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn with_session_audio_locks(mut self, session_audio_locks: SessionAudioLocks) -> Self {
+        self.session_audio_locks = session_audio_locks;
+        self
     }
 
     pub fn with_tus_config(mut self, tus_config: TusUploadConfig) -> Self {
@@ -261,15 +388,21 @@ impl AttachmentSyncRunner {
     }
 
     pub async fn run_pass(&self, cancel: &CancellationToken) -> Result<AttachmentSyncPassReport> {
+        self.run_pass_with_mode(AttachmentSyncPassMode::Full, cancel)
+            .await
+    }
+
+    pub async fn run_pass_with_mode(
+        &self,
+        mode: AttachmentSyncPassMode,
+        cancel: &CancellationToken,
+    ) -> Result<AttachmentSyncPassReport> {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
         }
         let Some(account_id) = self.cloud.identity().account_id else {
             return Ok(AttachmentSyncPassReport::default());
         };
-        if !self.cloud.e2ee_unlocked() {
-            return Ok(AttachmentSyncPassReport::default());
-        }
         let runner = self.clone();
         let cancel = cancel.clone();
         self.cloud
@@ -280,21 +413,11 @@ impl AttachmentSyncRunner {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                if !runner.cloud.core.sync.enabled(&services).await? {
+                let sync_enabled = runner.cloud.core.sync.enabled(&services).await?;
+                let delete_only = mode == AttachmentSyncPassMode::DeleteOnly || !sync_enabled;
+                if !delete_only && !runner.cloud.e2ee_unlocked() {
                     return Ok(AttachmentSyncPassReport::default());
                 }
-                let lease = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
-                    lease = runner.cloud.core.auth.lease(&account_id, false) => lease?,
-                };
-                if cancel.is_cancelled() {
-                    return Err(ServiceError::Cancelled);
-                }
-                let access_token = lease.access_token()?.to_owned();
-                let client =
-                    AttachmentBackupClient::new(runner.cloud.api_url().as_str(), access_token)
-                        .map_err(|error| failure(&error.to_string()))?;
                 let pool = services.db.pool();
 
                 runner.ensure_startup_maintenance(pool).await?;
@@ -308,16 +431,69 @@ impl AttachmentSyncRunner {
                 recover_interrupted_transfers(pool, &active, &stale_before)
                     .await
                     .map_err(map_core_error)?;
-                reconcile_transfer_jobs(pool)
-                    .await
-                    .map_err(map_core_error)?;
+                let required_remote_workspaces = if delete_only {
+                    reconcile_delete_transfer_jobs(pool)
+                        .await
+                        .map_err(map_core_error)?;
+                    let local_workspaces = list_due_delete_transfer_workspace_ids(pool)
+                        .await
+                        .map_err(map_core_error)?;
+                    if local_workspaces.is_empty() {
+                        return Ok(AttachmentSyncPassReport::default());
+                    }
+                    let mut remote_workspaces = Vec::with_capacity(local_workspaces.len());
+                    for local_ws in local_workspaces {
+                        let remote_ws =
+                            anlg_db_app::local_library_remote_workspace(pool, &local_ws)
+                                .await
+                                .map_err(|error| failure(&error.to_string()))?;
+                        if !remote_workspaces.contains(&remote_ws) {
+                            remote_workspaces.push(remote_ws);
+                        }
+                    }
+                    remote_workspaces
+                } else {
+                    reconcile_transfer_jobs(pool)
+                        .await
+                        .map_err(map_core_error)?;
+                    Vec::new()
+                };
+
+                let lease = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
+                    lease = runner.cloud.core.auth.lease(&account_id, false) => lease?,
+                };
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
+                if delete_only
+                    && !runner
+                        .cloud
+                        .core
+                        .sync
+                        .ensure_attachment_cleanup_keys(
+                            &runner.cloud.core,
+                            &lease,
+                            &required_remote_workspaces,
+                        )
+                        .await?
+                {
+                    return Ok(AttachmentSyncPassReport::default());
+                }
+                let access_token = lease.access_token()?.to_owned();
+                let client =
+                    AttachmentBackupClient::new(runner.cloud.api_url().as_str(), access_token)
+                        .map_err(|error| failure(&error.to_string()))?;
 
                 let mut report = AttachmentSyncPassReport::default();
                 while report.processed < MAX_JOBS_PER_PASS && !cancel.is_cancelled() {
-                    let Some(job) = claim_next_transfer_job(pool)
-                        .await
-                        .map_err(map_core_error)?
-                    else {
+                    let next_job = if delete_only {
+                        claim_next_delete_transfer_job(pool).await
+                    } else {
+                        claim_next_transfer_job(pool).await
+                    };
+                    let Some(job) = next_job.map_err(map_core_error)? else {
                         break;
                     };
                     let _attempt = ActiveAttemptGuard::register(
@@ -326,8 +502,19 @@ impl AttachmentSyncRunner {
                         job.attempt_count,
                     );
                     match runner.run_job(pool, &client, &job, &cancel).await {
-                        Ok(Some(restored)) => report.restored.push(restored),
-                        Ok(None) => {}
+                        Ok(JobOutcome::Restored(restored)) => {
+                            report.restored.push(restored);
+                            if delete_only {
+                                // A preservation download restored the local copy; immediately
+                                // reconcile so its deferred remote delete can finish cleanly.
+                                reconcile_delete_transfer_jobs(pool)
+                                    .await
+                                    .map_err(map_core_error)?;
+                            }
+                        }
+                        Ok(JobOutcome::Uploaded) => report.uploaded += 1,
+                        Ok(JobOutcome::Deleted) => report.deleted += 1,
+                        Ok(JobOutcome::NoOp) => {}
                         Err(error) => {
                             if let TransferError::Core(CoreError::Gateway { status: 409, .. }) =
                                 &error
@@ -340,8 +527,11 @@ impl AttachmentSyncRunner {
                                     ],
                                 );
                             }
-                            persist_transfer_failure(pool, &job, &error, cancel.is_cancelled())
-                                .await;
+                            if persist_transfer_failure(pool, &job, &error, cancel.is_cancelled())
+                                .await
+                            {
+                                report.failed += 1;
+                            }
                         }
                     }
                     report.processed += 1;
@@ -402,21 +592,30 @@ impl AttachmentSyncRunner {
         client: &AttachmentBackupClient,
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
-    ) -> std::result::Result<Option<RestoredAttachment>, TransferError> {
+    ) -> std::result::Result<JobOutcome, TransferError> {
         if cancel.is_cancelled() {
             return Err(TransferError::Core(CoreError::Cancelled));
         }
         match job.direction {
             AttachmentTransferDirection::Upload => {
-                self.run_upload(pool, client, job, cancel).await?;
-                Ok(None)
+                if self.run_upload(pool, client, job, cancel).await? {
+                    Ok(JobOutcome::Uploaded)
+                } else {
+                    Ok(JobOutcome::NoOp)
+                }
             }
             AttachmentTransferDirection::Download => {
-                self.run_download(pool, client, job, cancel).await
+                match self.run_download(pool, client, job, cancel).await? {
+                    Some(restored) => Ok(JobOutcome::Restored(restored)),
+                    None => Ok(JobOutcome::NoOp),
+                }
             }
             AttachmentTransferDirection::Delete => {
-                self.run_delete(pool, client, job, cancel).await?;
-                Ok(None)
+                if self.run_delete(pool, client, job, cancel).await? {
+                    Ok(JobOutcome::Deleted)
+                } else {
+                    Ok(JobOutcome::NoOp)
+                }
             }
         }
     }
@@ -427,14 +626,14 @@ impl AttachmentSyncRunner {
         client: &AttachmentBackupClient,
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
-    ) -> std::result::Result<(), TransferError> {
+    ) -> std::result::Result<bool, TransferError> {
         if !job.cloud_sync_enabled
             || job.attachment_deleted
             || !job.local_present
             || !job.attachment_version_matches
         {
             complete_without_transfer(pool, job).await?;
-            return Ok(());
+            return Ok(false);
         }
 
         let descriptor = describe_upload(
@@ -476,7 +675,7 @@ impl AttachmentSyncRunner {
                     .await?
                 };
                 complete_upload(pool, job, &object_key).await?;
-                Ok::<(), TransferError>(())
+                Ok::<bool, TransferError>(true)
             }
             .await;
             cleanup_cache_best_effort(pool, &self.paths, job, &job.cache_id).await;
@@ -565,7 +764,7 @@ impl AttachmentSyncRunner {
             )
             .await?;
             complete_upload(pool, job, &object_key).await?;
-            Ok::<(), TransferError>(())
+            Ok::<bool, TransferError>(true)
         }
         .await;
 
@@ -612,12 +811,24 @@ impl AttachmentSyncRunner {
         let (operation, _cancel_bridge) =
             start_controlled_operation(self.cloud.download_control(), None, cancel)?;
         let supabase_url = self.cloud.supabase_url();
-        let restored = download_and_restore(
+        let session_audio_locks = self.session_audio_locks.clone();
+        let restored = download_and_restore_with_commit_lock(
             pool,
             &self.paths,
             Some(supabase_url.as_str()),
             |att| resolve_restore_destination_path(&self.vault, att),
             |ws| self.workspace_key_or_err(ws),
+            move |att| {
+                let locks = session_audio_locks.clone();
+                let session_id =
+                    (att.source_type == "session_audio").then(|| att.session_id.clone());
+                async move {
+                    match session_id {
+                        Some(id) => Some(locks.lock(&id).await),
+                        None => None,
+                    }
+                }
+            },
             &operation,
             &job.id,
             job.attempt_count,
@@ -716,7 +927,7 @@ impl AttachmentSyncRunner {
         client: &AttachmentBackupClient,
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
-    ) -> std::result::Result<(), TransferError> {
+    ) -> std::result::Result<bool, TransferError> {
         let should_delete = prepare_delete_transfer(pool, job).await?;
         let (prepare_op, _prepare_bridge) =
             start_controlled_operation(self.cloud.download_control(), None, cancel)?;
@@ -744,12 +955,12 @@ impl AttachmentSyncRunner {
         if !should_delete {
             client.cancel_delete(&request, cancel).await?;
             complete_cancelled_delete_transfer(pool, job).await?;
-            return Ok(());
+            return Ok(false);
         }
         if matches!(guard.outcome, DeleteGuardOutcome::Skip) {
             client.cancel_delete(&request, cancel).await?;
             defer_delete_for_preservation(pool, job).await?;
-            return Ok(());
+            return Ok(false);
         }
 
         match client.schedule_delete(&request, cancel).await {
@@ -757,7 +968,7 @@ impl AttachmentSyncRunner {
             Ok(None) => {}
             Err(error) if is_delete_cancelled(&error) => {
                 complete_cancelled_delete_transfer(pool, job).await?;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) if is_dependency_appeared(&error) => {
                 // Another device or restored reference depends on this backup; commit_delete_guard
@@ -772,7 +983,20 @@ impl AttachmentSyncRunner {
         };
         let (commit_op, _commit_bridge) =
             start_controlled_operation(self.cloud.download_control(), None, cancel)?;
+        let is_session_audio: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+               SELECT 1 FROM session_attachments
+               WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
+             )",
+        )
+        .bind(&job.attachment_id)
+        .bind(&job.session_id)
+        .fetch_one(pool)
+        .await
+        .map_err(CoreError::from)?;
         let write_guard = self.cloud.synced_write_guard();
+        let session_audio_locks = self.session_audio_locks.clone();
+        let audio_session_id = is_session_audio.then(|| job.session_id.clone());
         commit_delete_guard(
             pool,
             &self.paths,
@@ -780,7 +1004,16 @@ impl AttachmentSyncRunner {
             |ws| self.workspace_key_or_err(ws),
             move || {
                 let lock = write_guard.clone();
-                async move { lock.read_owned().await }
+                let audio_locks = session_audio_locks.clone();
+                let audio_session_id = audio_session_id.clone();
+                async move {
+                    // Lock order matches retention: session audio lock -> synced write guard -> SQLite.
+                    let audio_guard = match audio_session_id {
+                        Some(id) => Some(audio_locks.lock(&id).await),
+                        None => None,
+                    };
+                    (audio_guard, lock.read_owned().await)
+                }
             },
             &commit_op,
             &job.id,
@@ -788,8 +1021,15 @@ impl AttachmentSyncRunner {
             guard_id,
         )
         .await?;
-        Ok(())
+        Ok(true)
     }
+}
+
+enum JobOutcome {
+    Uploaded,
+    Deleted,
+    Restored(RestoredAttachment),
+    NoOp,
 }
 
 async fn promote_upload(
@@ -874,24 +1114,30 @@ async fn persist_transfer_failure(
     job: &AttachmentTransferJob,
     error: &TransferError,
     aborted: bool,
-) {
+) -> bool {
     let message = error.to_string();
-    let result = if aborted || matches!(error, TransferError::Core(CoreError::Cancelled)) {
-        let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
-        retry_transfer_job(pool, job, "Attachment transfer paused.", &now).await
-    } else if is_permanent_failure(error) {
-        fail_transfer_job(pool, job, &message).await
-    } else {
-        let next = retry_at_iso8601(job.attempt_count, error);
-        retry_transfer_job(pool, job, &message, &next).await
-    };
+    let (terminal, result) =
+        if aborted || matches!(error, TransferError::Core(CoreError::Cancelled)) {
+            let now = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+            (
+                false,
+                retry_transfer_job(pool, job, "Attachment transfer paused.", &now).await,
+            )
+        } else if is_permanent_failure(error) {
+            (true, fail_transfer_job(pool, job, &message).await)
+        } else {
+            let next = retry_at_iso8601(job.attempt_count, error);
+            (false, retry_transfer_job(pool, job, &message, &next).await)
+        };
     if let Err(persist_error) = result {
         tracing::warn!(
             %persist_error,
             job_id = %job.id,
             "failed to persist attachment transfer failure"
         );
+        return false;
     }
+    terminal
 }
 
 fn is_permanent_failure(error: &TransferError) -> bool {

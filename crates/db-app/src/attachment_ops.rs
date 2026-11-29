@@ -242,6 +242,8 @@ pub async fn upsert_attachment_local_state_by_path(
           session_id,
           relative_path,
           availability,
+          absent_sha256,
+          pending_unlink,
           updated_at
         )
         SELECT
@@ -249,6 +251,8 @@ pub async fn upsert_attachment_local_state_by_path(
           attachment.session_id,
           attachment.relative_path,
           'present',
+          '',
+          0,
           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         FROM session_attachments AS attachment
         WHERE attachment.session_id = ?
@@ -260,6 +264,8 @@ pub async fn upsert_attachment_local_state_by_path(
           session_id = excluded.session_id,
           relative_path = excluded.relative_path,
           availability = excluded.availability,
+          absent_sha256 = '',
+          pending_unlink = 0,
           updated_at = excluded.updated_at",
     )
     .bind(session_id)
@@ -280,6 +286,8 @@ pub async fn upsert_attachment_local_state_by_id(
           session_id,
           relative_path,
           availability,
+          absent_sha256,
+          pending_unlink,
           updated_at
         )
         SELECT
@@ -287,6 +295,8 @@ pub async fn upsert_attachment_local_state_by_id(
           attachment.session_id,
           attachment.relative_path,
           'present',
+          '',
+          0,
           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         FROM session_attachments AS attachment
         WHERE attachment.id = ?
@@ -296,6 +306,8 @@ pub async fn upsert_attachment_local_state_by_id(
           session_id = excluded.session_id,
           relative_path = excluded.relative_path,
           availability = excluded.availability,
+          absent_sha256 = '',
+          pending_unlink = 0,
           updated_at = excluded.updated_at",
     )
     .bind(attachment_id)
@@ -495,6 +507,26 @@ pub async fn complete_attachment_delete_jobs(
         WHERE attachment_id = ?
           AND direction IN ('delete')
           AND phase IN ('queued', 'retry_wait', 'failed')",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(attachment_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+pub async fn complete_failed_attachment_delete_jobs(
+    conn: &mut SqliteConnection,
+    now: &str,
+    attachment_id: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE attachment_transfer_jobs
+        SET phase = 'completed', completed_at = ?, updated_at = ?, last_error = ''
+        WHERE attachment_id = ?
+          AND direction = 'delete'
+          AND phase = 'failed'",
     )
     .bind(now)
     .bind(now)
@@ -709,6 +741,7 @@ async fn set_attachment_cloud_sync_enabled_in_tx(
         .await?;
     } else {
         complete_attachment_upload_download_jobs(conn, now, attachment_id).await?;
+        complete_failed_attachment_delete_jobs(conn, now, attachment_id).await?;
         enqueue_attachment_download_job_disabled(
             conn,
             &uuid::Uuid::new_v4().to_string(),

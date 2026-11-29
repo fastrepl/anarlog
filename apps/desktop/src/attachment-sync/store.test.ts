@@ -1,4 +1,10 @@
+import { createRequire } from "node:module";
+import type { SQLInputValue } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const { DatabaseSync } = createRequire(import.meta.url)(
+  "node:sqlite",
+) as typeof import("node:sqlite");
 
 const mocks = vi.hoisted(() => ({
   execute: vi.fn(),
@@ -149,6 +155,132 @@ describe("attachment transfer reconciliation", () => {
     const [statement] = mocks.executeTransaction.mock.calls[0]![0];
     expect(statement.params[4]).toBe("download");
     expect(statement.params[7]).toBe("owner/current.anb1");
+  });
+
+  it("scopes session_audio retention exclusion to matching absent_sha256 so newer cloud recordings hydrate", async () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE session_attachments (
+        id TEXT PRIMARY KEY NOT NULL,
+        workspace_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        cloud_object_key TEXT NOT NULL DEFAULT '',
+        cloud_sync_enabled INTEGER NOT NULL DEFAULT 0,
+        source_type TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT '2026-07-18T00:00:00.000Z',
+        deleted_at TEXT
+      );
+      CREATE TABLE attachment_local_state (
+        attachment_id TEXT PRIMARY KEY NOT NULL,
+        session_id TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        availability TEXT NOT NULL DEFAULT 'present',
+        absent_sha256 TEXT NOT NULL DEFAULT '',
+        pending_unlink INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL DEFAULT '2026-07-18T00:00:00.000Z'
+      );
+      CREATE TABLE attachment_transfer_jobs (
+        id TEXT PRIMARY KEY NOT NULL,
+        attachment_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        direction TEXT NOT NULL,
+        expected_sha256 TEXT NOT NULL,
+        expected_size_bytes INTEGER NOT NULL DEFAULT 0,
+        object_key TEXT NOT NULL DEFAULT '',
+        phase TEXT NOT NULL DEFAULT 'queued',
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT '2026-07-18T00:00:00.000Z',
+        updated_at TEXT NOT NULL DEFAULT '2026-07-18T00:00:00.000Z',
+        completed_at TEXT
+      );
+      CREATE UNIQUE INDEX idx_attachment_transfer_jobs_live_version
+        ON attachment_transfer_jobs (attachment_id, expected_sha256, expected_size_bytes)
+        WHERE direction IN ('upload', 'download') AND phase <> 'completed';
+    `);
+
+    const shaOld = "a".repeat(64);
+    const shaNew = "b".repeat(64);
+    const shaFresh = "c".repeat(64);
+    db.prepare(
+      `INSERT INTO session_attachments (
+        id, workspace_id, session_id, sha256, size_bytes,
+        cloud_object_key, cloud_sync_enabled, source_type
+      ) VALUES
+        ('session-audio:evicted-on', 'workspace-1', 's1', ?, 512, 'owner/old-on.anb1', 1, 'session_audio'),
+        ('session-audio:evicted-off', 'workspace-1', 's2', ?, 512, 'owner/old-off.anb1', 0, 'session_audio'),
+        ('session-audio:pending-unlink', 'workspace-1', 's3', ?, 512, 'owner/pending.anb1', 1, 'session_audio'),
+        ('session-audio:replaced', 'workspace-1', 's4', ?, 512, 'owner/new-mobile-recording.anb1', 1, 'session_audio'),
+        ('session-audio:fresh-remote', 'workspace-1', 's5', ?, 512, 'owner/fresh.anb1', 1, 'session_audio')`,
+    ).run(shaOld, shaOld, shaOld, shaNew, shaFresh);
+    db.prepare(
+      `INSERT INTO attachment_local_state (
+        attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink
+      ) VALUES
+        ('session-audio:evicted-on', 's1', 'audio.mp3', 'absent', ?, 0),
+        ('session-audio:evicted-off', 's2', 'audio.mp3', 'absent', ?, 0),
+        ('session-audio:pending-unlink', 's3', 'audio.mp3', 'absent', ?, 1),
+        ('session-audio:replaced', 's4', 'audio.mp3', 'absent', ?, 0)`,
+    ).run(shaOld, shaOld, shaOld, shaOld);
+
+    let nextJob = 0;
+    const { id: idMock } = await import("~/shared/utils");
+    vi.mocked(idMock).mockImplementation(() => `sqlite-job-${++nextJob}`);
+
+    mocks.execute.mockImplementation(
+      async (sql: string, params: unknown[] = []) =>
+        db.prepare(sql).all(...(params as SQLInputValue[])),
+    );
+    mocks.executeTransaction.mockImplementation(
+      async (statements: Array<{ sql: string; params: unknown[] }>) => {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const counts = statements.map((stmt) =>
+            Number(
+              db.prepare(stmt.sql).run(...(stmt.params as SQLInputValue[]))
+                .changes,
+            ),
+          );
+          db.exec("COMMIT");
+          return counts;
+        } catch (error) {
+          db.exec("ROLLBACK");
+          throw error;
+        }
+      },
+    );
+
+    try {
+      await expect(reconcileAttachmentTransferJobs()).resolves.toBe(2);
+
+      const jobs = db
+        .prepare(
+          `SELECT attachment_id, direction, expected_sha256, object_key
+           FROM attachment_transfer_jobs
+           ORDER BY attachment_id`,
+        )
+        .all();
+      expect(jobs).toEqual([
+        {
+          attachment_id: "session-audio:fresh-remote",
+          direction: "download",
+          expected_sha256: shaFresh,
+          object_key: "owner/fresh.anb1",
+        },
+        {
+          attachment_id: "session-audio:replaced",
+          direction: "download",
+          expected_sha256: shaNew,
+          object_key: "owner/new-mobile-recording.anb1",
+        },
+      ]);
+    } finally {
+      vi.mocked(idMock).mockImplementation(() => "new-job-id");
+      db.close();
+    }
   });
 
   it("invalidates active process-local attempts immediately after startup", async () => {

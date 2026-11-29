@@ -31,7 +31,17 @@ export async function reconcileAttachmentTransferJobs(): Promise<number> {
           attachment.cloud_object_key <> ''
           AND (
             attachment.deleted_at IS NOT NULL
-            OR attachment.cloud_sync_enabled = 0
+            OR (
+              attachment.cloud_sync_enabled = 0
+              AND NOT (
+                attachment.source_type = 'session_audio'
+                AND (
+                  COALESCE(local.availability, '') = 'absent'
+                  OR COALESCE(local.pending_unlink, 0) <> 0
+                )
+                AND COALESCE(local.absent_sha256, '') = attachment.sha256
+              )
+            )
           )
         )
         OR (
@@ -45,6 +55,14 @@ export async function reconcileAttachmentTransferJobs(): Promise<number> {
             OR (
               attachment.cloud_object_key <> ''
               AND COALESCE(local.availability, 'absent') <> 'present'
+              AND NOT (
+                attachment.source_type = 'session_audio'
+                AND (
+                  COALESCE(local.availability, '') = 'absent'
+                  OR COALESCE(local.pending_unlink, 0) <> 0
+                )
+                AND COALESCE(local.absent_sha256, '') = attachment.sha256
+              )
             )
           )
         )

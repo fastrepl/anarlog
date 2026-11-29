@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use anlg_listener_core::actors::recorder::{
-    RecoveryAudioChunk, acknowledge_recovery_chunk, delete_capture_audio,
-    delete_transcribed_capture_audio, list_recovery_chunks, recover_interrupted_captures,
+    RecoveryAudioChunk, acknowledge_recovery_chunk, delete_transcribed_capture_audio_with,
+    list_recovery_chunks, recover_interrupted_captures,
 };
 use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
@@ -386,14 +386,83 @@ pub async fn recover_startup(
                 return Err(error);
             }
             // "Don't save" audio goes only once every chunk is transcribed.
+            // Invalidate any in-flight restore before unlinking local audio.
             let unresolved = if retained {
-                unreadable_partial(directory).await?
+                unreadable_partial(directory.clone()).await?
             } else {
-                !delete_transcribed(directory).await?
+                let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
+                let target_sha = super::upload::resolve_session_audio_eviction_sha(
+                    runtime,
+                    directory.clone(),
+                    session.clone(),
+                )
+                .await?;
+                if let Some(ref sha) = target_sha {
+                    super::upload::begin_session_audio_unlink(
+                        runtime,
+                        session.clone(),
+                        sha.clone(),
+                    )
+                    .await?;
+                }
+                let deleted = delete_transcribed(directory.clone(), target_sha.clone()).await?;
+                if deleted && let Some(sha) = target_sha {
+                    super::upload::finish_session_audio_unlink(runtime, session.clone(), sha)
+                        .await?;
+                }
+                !deleted
             };
             if unresolved {
                 return Err(failure("Unreadable audio from the interrupted recording is kept until you discard it."));
             }
+            if retained {
+                let audio_dir = directory.clone();
+                let vault_for_audio = vault.clone();
+                let session_for_audio = session.clone();
+                let validated_audio = match tokio::task::spawn_blocking(move || {
+                    let Some(raw_path) = anlg_fs_sync_core::audio::path(&audio_dir) else {
+                        return Ok(None);
+                    };
+                    super::retention::validate_session_audio_path(
+                        &vault_for_audio,
+                        &session_for_audio,
+                        &raw_path,
+                    )
+                    .map(Some)
+                })
+                .await
+                .map_err(failure)?
+                {
+                    Ok(validated) => validated,
+                    Err(validation_error) => {
+                        tracing::warn!(
+                            session_id = %session.0,
+                            %validation_error,
+                            "ignoring invalid or symlinked recovered audio path"
+                        );
+                        None
+                    }
+                };
+                if let Some(validated_path) = validated_audio
+                    && let Err(catalog_error) = super::upload::catalog_session_audio_file(
+                        runtime,
+                        validated_path,
+                        session.clone(),
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        session_id = %session.0,
+                        %catalog_error,
+                        "failed to catalog recovered audio"
+                    );
+                }
+            }
+            // Settle any existing `processing` primary audio catalog row even when the local
+            // recording is absent or ignored, so completed transcript recovery never leaves a
+            // previously cataloged row stuck in `processing`.
+            super::upload::mark_session_audio_transcription_complete(runtime, session.clone())
+                .await?;
             let extra_transcripts: Vec<Arc<str>> = prepared
                 .iter()
                 .cloned()
@@ -431,6 +500,7 @@ pub async fn recover_startup(
                 session.clone(),
                 primary.transcript.clone(),
                 prepared.contains(&primary.transcript),
+                false,
             )
             .await
         }.await;
@@ -455,20 +525,42 @@ pub async fn discard(
     retained: bool,
 ) -> Result<()> {
     let directory = session_directory(vault, &session)?;
+    let target_sha = if !retained {
+        let sha = super::upload::resolve_session_audio_eviction_sha(
+            runtime,
+            directory.clone(),
+            session.clone(),
+        )
+        .await?;
+        if let Some(ref sha) = sha {
+            super::upload::begin_session_audio_unlink(runtime, session.clone(), sha.clone())
+                .await?;
+        }
+        sha
+    } else {
+        None
+    };
+    let unlink_sha = target_sha.clone();
     tokio::task::spawn_blocking(move || {
         if !retained {
-            return delete_capture_audio(&directory);
+            return super::retention::unlink_session_audio_version(
+                &directory,
+                unlink_sha.as_deref(),
+            )
+            .map(|_| ());
         }
         // A retained capture keeps its recording; only its recovery chunks and partials go.
         match std::fs::remove_dir_all(directory.join(RECOVERY_DIR)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result,
+            result => result.map_err(failure),
         }
     })
     .await
-    .map_err(failure)?
-    .map_err(failure)?;
-    finalize_marker(runtime, session, transcript, false).await
+    .map_err(failure)??;
+    if let Some(sha) = target_sha {
+        super::upload::finish_session_audio_unlink(runtime, session.clone(), sha).await?;
+    }
+    finalize_marker(runtime, session, transcript, false, retained).await
 }
 
 /// The recorder's chunk directory, where it leaves a partial chunk it can't decode in place.
@@ -532,11 +624,18 @@ pub async fn release(directory: &Path, chunk: String) -> Result<()> {
 }
 
 /// Deletes "Don't save" audio once no chunk awaits transcription; false while one still does.
-pub async fn delete_transcribed(directory: PathBuf) -> Result<bool> {
-    tokio::task::spawn_blocking(move || delete_transcribed_capture_audio(&directory))
-        .await
-        .map_err(failure)?
-        .map_err(failure)
+pub async fn delete_transcribed(
+    directory: PathBuf,
+    expected_sha256: Option<String>,
+) -> Result<bool> {
+    tokio::task::spawn_blocking(move || {
+        delete_transcribed_capture_audio_with(&directory, |dir| {
+            anlg_fs_sync_core::audio::delete_version(dir, expected_sha256.as_deref()).map(|_| ())
+        })
+    })
+    .await
+    .map_err(failure)?
+    .map_err(failure)
 }
 
 pub async fn acknowledge_finalization(
@@ -544,7 +643,7 @@ pub async fn acknowledge_finalization(
     session: SessionId,
     transcript: Arc<str>,
 ) -> Result<()> {
-    finalize_marker(runtime, session, transcript, true).await
+    finalize_marker(runtime, session, transcript, true, false).await
 }
 
 async fn finalize_marker(
@@ -552,14 +651,38 @@ async fn finalize_marker(
     session: SessionId,
     transcript: Arc<str>,
     require_transcript: bool,
+    discard_processing_audio: bool,
 ) -> Result<()> {
     runtime.submit(move |services| async move {
-        services.executor.execute_transaction(vec![
+        let mut statements = vec![
             statement("UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST(unixepoch('now') * 1000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
                 vec![json!(transcript), json!(session)], require_transcript.then_some(1)),
             statement("DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
                 vec![json!(format!("capture_lifecycle_pending:{}", session.0)), json!(transcript)], Some(1)),
-        ]).await.map_err(failure)?;
+        ];
+        if discard_processing_audio {
+            // Move a cataloged retained recording out of `processing` without implying complete
+            // transcription so age-based retention can expire it after recovery is discarded.
+            statements.push(statement(
+                "UPDATE session_attachments \
+                 SET metadata_json = json_set( \
+                     CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, \
+                     '$.transcript_status', \
+                     'discarded' \
+                 ), \
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+                 WHERE id = ? \
+                   AND session_id = ? \
+                   AND source_type = 'session_audio' \
+                   AND source_id = 'primary' \
+                   AND deleted_at IS NULL \
+                   AND json_valid(metadata_json) \
+                   AND json_extract(metadata_json, '$.transcript_status') = 'processing'",
+                vec![json!(format!("session-audio:{}", session.0)), json!(session)],
+                None,
+            ));
+        }
+        services.executor.execute_transaction(statements).await.map_err(failure)?;
         Ok(())
     })?.receive().await
 }

@@ -13,6 +13,7 @@ use anlg_e2ee::{
 use sha2::{Digest, Sha256};
 use sqlx::FromRow;
 use tauri::Runtime;
+use tauri_plugin_fs_sync::FsSyncPluginExt;
 use tauri_plugin_settings::SettingsPluginExt;
 use uuid::{Uuid, Version};
 
@@ -576,7 +577,8 @@ pub async fn download_and_restore<R: Runtime>(
         )
         .await?;
 
-        let destination = resolve_attachment_path(app, &record.local_attachment(), false)?;
+        let local_attachment = record.local_attachment();
+        let initial_destination = resolve_attachment_path(app, &local_attachment, false)?;
         let context = AttachmentBlobContext::new(
             remote_workspace_id.clone(),
             record.attachment_id.clone(),
@@ -591,7 +593,7 @@ pub async fn download_and_restore<R: Runtime>(
             )?,
         };
         let cache_path_for_open = cache_path.clone();
-        let destination_parent = destination
+        let destination_parent = initial_destination
             .parent()
             .ok_or(Error::LocalAttachmentUnavailable)?
             .to_path_buf();
@@ -606,6 +608,19 @@ pub async fn download_and_restore<R: Runtime>(
         })
         .await
         .map_err(|_| Error::CacheUnavailable)??;
+
+        let _audio_guard = if record.source_type == "session_audio" {
+            let fs_sync = app.fs_sync();
+            tokio::select! {
+                biased;
+                () = operation.cancellation().cancelled() => return Err(Error::Cancelled),
+                guard = fs_sync.try_lock_session_audio(&record.session_id) => guard,
+            }
+        } else {
+            None
+        };
+        operation.ensure_active()?;
+        let destination = resolve_attachment_path(app, &local_attachment, false)?;
 
         let mut transaction = state.pool().begin_with("BEGIN IMMEDIATE").await?;
         let canonical: bool = sqlx::query_scalar(
@@ -650,9 +665,9 @@ pub async fn download_and_restore<R: Runtime>(
 
         let local_state = sqlx::query(
             "INSERT INTO attachment_local_state (
-               attachment_id, session_id, relative_path, availability, updated_at
+               attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink, updated_at
              )
-             SELECT id, session_id, relative_path, 'present',
+             SELECT id, session_id, relative_path, 'present', '', 0,
                     strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              FROM session_attachments
              WHERE id = ? AND session_id = ? AND workspace_id = ?
@@ -663,6 +678,8 @@ pub async fn download_and_restore<R: Runtime>(
                session_id = excluded.session_id,
                relative_path = excluded.relative_path,
                availability = excluded.availability,
+               absent_sha256 = '',
+               pending_unlink = 0,
                updated_at = excluded.updated_at",
         )
         .bind(&record.attachment_id)

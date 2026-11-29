@@ -57,7 +57,7 @@ impl EditorPane {
                 {
                     this.message = "The draft changed meanwhile; choose again.".into();
                 } else {
-                    match parsed.and_then(|document| this.replace_model(remote, document)) {
+                    match parsed.and_then(|document| this.replace_model(remote, document, cx)) {
                         Ok(()) => this.message.clear(),
                         Err(error) => this.message = error,
                     }
@@ -120,6 +120,7 @@ impl EditorPane {
         &mut self,
         remote: DocumentSnapshot,
         document: Document,
+        cx: &mut Context<Self>,
     ) -> Result<(), String> {
         let model = self.model.as_ref().ok_or("The note is still loading.")?;
         if model.composing() || model.read_only {
@@ -135,8 +136,8 @@ impl EditorPane {
         model.revision = next;
         model.read_only = self.read_only;
         self.list_count = model.document.root.children.render_blocks();
-        self.list.reset(self.list_count);
         self.model = Some(model);
+        self.reset_list(cx);
         self.init.document = remote;
         self.external = None;
         self.projection.clear();

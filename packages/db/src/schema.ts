@@ -475,6 +475,8 @@ export const attachmentLocalState = sqliteTable(
     sessionId: text("session_id").notNull().default(""),
     relativePath: text("relative_path").notNull().default(""),
     availability: text("availability").notNull().default("present"),
+    absentSha256: text("absent_sha256").notNull().default(""),
+    pendingUnlink: integer("pending_unlink").notNull().default(0),
     updatedAt: text("updated_at").notNull().default(currentTimestamp),
   },
   (table) => [

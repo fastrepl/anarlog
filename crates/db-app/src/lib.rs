@@ -623,6 +623,11 @@ pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
         scope: anlg_db_migrate::MigrationScope::Plain,
         sql: include_str!("../migrations/20261117120500_local_meeting_notice_claims.sql"),
     },
+    anlg_db_migrate::MigrationStep {
+        id: "20261129120000_attachment_local_state_absent_version",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261129120000_attachment_local_state_absent_version.sql"),
+    },
 ];
 
 pub fn schema() -> anlg_db_migrate::DbSchema {
@@ -630,6 +635,25 @@ pub fn schema() -> anlg_db_migrate::DbSchema {
         steps: APP_MIGRATION_STEPS,
         validate_cloudsync_table: cloudsync_alter_guard_required,
     }
+}
+
+/// Applies all `APP_MIGRATION_STEPS` strictly preceding `stop_before_id`.
+pub async fn migrate_before_step(
+    db: &anlg_db_core::Db,
+    stop_before_id: &str,
+) -> Result<(), anlg_db_migrate::MigrateError> {
+    let index = APP_MIGRATION_STEPS
+        .iter()
+        .position(|step| step.id == stop_before_id)
+        .unwrap_or(APP_MIGRATION_STEPS.len());
+    anlg_db_migrate::migrate(
+        db,
+        anlg_db_migrate::DbSchema {
+            steps: &APP_MIGRATION_STEPS[..index],
+            validate_cloudsync_table: cloudsync_alter_guard_required,
+        },
+    )
+    .await
 }
 
 const SHARED_SESSION_CACHE_MIGRATION_VERSION: i64 = 20260716173000;

@@ -84,8 +84,44 @@ pub async fn get_session_audio_retention_candidate(
     .await
 }
 
-/// Sessions whose primary audio attachment is tombstoned but may still exist
-/// on this device.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct SessionAudioEvictionState {
+    pub catalog_sha256: String,
+    pub deleted: bool,
+    pub local_present: bool,
+    pub absent_sha256: String,
+    pub pending_unlink: bool,
+}
+
+/// Reads the current catalog and local-state eviction metadata for a session's
+/// primary audio attachment, if one is cataloged.
+pub async fn get_session_audio_eviction_state(
+    pool: &SqlitePool,
+    session_id: &str,
+) -> Result<Option<SessionAudioEvictionState>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT
+           attachment.sha256 AS catalog_sha256,
+           attachment.deleted_at IS NOT NULL AS deleted,
+           COALESCE(local.availability, '') = 'present' AS local_present,
+           COALESCE(local.absent_sha256, '') AS absent_sha256,
+           COALESCE(local.pending_unlink, 0) != 0 AS pending_unlink
+         FROM session_attachments AS attachment
+         LEFT JOIN attachment_local_state AS local
+           ON local.attachment_id = attachment.id
+         WHERE attachment.session_id = ?
+           AND attachment.source_type = 'session_audio'
+           AND attachment.source_id = 'primary'
+         ORDER BY attachment.updated_at DESC, attachment.id
+         LIMIT 1",
+    )
+    .bind(session_id)
+    .fetch_optional(pool)
+    .await
+}
+
+/// Sessions whose primary audio attachment is tombstoned or has an unfinished
+/// local unlink that may still exist on this device.
 pub async fn list_logically_deleted_session_audio(
     pool: &SqlitePool,
 ) -> Result<Vec<String>, sqlx::Error> {
@@ -96,8 +132,16 @@ pub async fn list_logically_deleted_session_audio(
            ON local.attachment_id = attachment.id
          WHERE attachment.source_type = 'session_audio'
            AND attachment.source_id = 'primary'
-           AND attachment.deleted_at IS NOT NULL
-           AND COALESCE(local.availability, 'present') != 'absent'
+           AND (
+             (
+               attachment.deleted_at IS NOT NULL
+               AND (
+                 COALESCE(local.availability, 'present') != 'absent'
+                 OR COALESCE(local.pending_unlink, 0) != 0
+               )
+             )
+             OR COALESCE(local.pending_unlink, 0) != 0
+           )
          ORDER BY attachment.session_id",
     )
     .fetch_all(pool)
@@ -112,18 +156,23 @@ pub async fn session_audio_is_logically_deleted(
         "SELECT EXISTS(
            SELECT 1
            FROM session_attachments AS attachment
-           WHERE attachment.id = ?
-             AND attachment.session_id = ?
-             AND attachment.deleted_at IS NOT NULL
-             AND NOT EXISTS(
-               SELECT 1
-               FROM attachment_local_state AS local
-               WHERE local.attachment_id = attachment.id
-                 AND local.availability = 'absent'
+           LEFT JOIN attachment_local_state AS local
+             ON local.attachment_id = attachment.id
+           WHERE attachment.session_id = ?
+             AND attachment.source_type = 'session_audio'
+             AND attachment.source_id = 'primary'
+             AND (
+               (
+                 attachment.deleted_at IS NOT NULL
+                 AND (
+                   COALESCE(local.availability, 'present') != 'absent'
+                   OR COALESCE(local.pending_unlink, 0) != 0
+                 )
+               )
+               OR COALESCE(local.pending_unlink, 0) != 0
              )
          )",
     )
-    .bind(session_audio_attachment_id(session_id))
     .bind(session_id)
     .fetch_one(pool)
     .await
@@ -161,23 +210,184 @@ pub async fn session_audio_is_processed(
     .await
 }
 
+async fn record_session_audio_absence(
+    pool: &SqlitePool,
+    session_id: &str,
+    expected_sha256: &str,
+    pending_unlink: bool,
+) -> Result<bool, sqlx::Error> {
+    let attachment_id = session_audio_attachment_id(session_id);
+    let pending_flag = i64::from(pending_unlink);
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    // Only record a versioned absence marker for the specific version selected for eviction,
+    // never overwriting an earlier eviction marker with a newer replacement catalog hash on an
+    // empty/stale sweep and never suppressing future recordings on text-only notes.
+    let marked = sqlx::query(
+        "INSERT INTO attachment_local_state (
+           attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink, updated_at
+         )
+         SELECT
+           attachment.id,
+           attachment.session_id,
+           attachment.relative_path,
+           'absent',
+           ?2,
+           ?3,
+           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         FROM session_attachments AS attachment
+         WHERE attachment.session_id = ?1
+           AND attachment.source_type = 'session_audio'
+           AND attachment.source_id = 'primary'
+           AND (
+             (
+               ?2 <> ''
+               AND (
+                 attachment.sha256 = ?2
+                 OR attachment.sha256 = ''
+                 OR attachment.deleted_at IS NOT NULL
+                 OR EXISTS (
+                   SELECT 1
+                   FROM attachment_local_state AS existing
+                   WHERE existing.attachment_id = attachment.id
+                     AND (
+                       existing.availability = 'present'
+                       OR existing.absent_sha256 = ?2
+                     )
+                 )
+               )
+             )
+             OR (
+               ?2 = ''
+               AND attachment.sha256 = ''
+               AND (
+                 attachment.deleted_at IS NOT NULL
+                 OR NOT EXISTS (
+                   SELECT 1
+                   FROM attachment_local_state AS existing
+                   WHERE existing.attachment_id = attachment.id
+                     AND existing.availability = 'absent'
+                     AND existing.absent_sha256 <> ''
+                 )
+               )
+             )
+           )
+         ON CONFLICT(attachment_id) DO UPDATE SET
+           session_id = excluded.session_id,
+           relative_path = excluded.relative_path,
+           availability = excluded.availability,
+           absent_sha256 = excluded.absent_sha256,
+           pending_unlink = excluded.pending_unlink,
+           updated_at = excluded.updated_at
+         WHERE attachment_local_state.availability != excluded.availability
+            OR attachment_local_state.absent_sha256 != excluded.absent_sha256
+            OR attachment_local_state.pending_unlink != excluded.pending_unlink
+            OR attachment_local_state.relative_path != excluded.relative_path",
+    )
+    .bind(session_id)
+    .bind(expected_sha256)
+    .bind(pending_flag)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    // Invalidate queued, retrying, failed, and active (preparing/ready/transferring/finalizing)
+    // downloads for the exact evicted version and bump `attempt_count` so an in-flight restore
+    // commit cannot publish that file back after unlink, without cancelling downloads for newer
+    // replacement versions.
+    sqlx::query(
+        "UPDATE attachment_transfer_jobs
+         SET phase = 'completed',
+             attempt_count = attempt_count + 1,
+             cache_id = '',
+             completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+             last_error = '',
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE session_id = ?1
+           AND direction = 'download'
+           AND phase <> 'completed'
+           AND (
+             (?2 <> '' AND expected_sha256 = ?2)
+             OR EXISTS (
+               SELECT 1
+               FROM session_attachments AS attachment
+               WHERE attachment.id = attachment_transfer_jobs.attachment_id
+                 AND attachment.session_id = ?1
+                 AND attachment.source_type = 'session_audio'
+                 AND attachment.source_id = 'primary'
+                 AND attachment.deleted_at IS NOT NULL
+             )
+           )
+           AND (
+             attachment_id = ?3
+             OR attachment_id IN (
+               SELECT id FROM session_attachments
+               WHERE session_id = ?1
+                 AND source_type = 'session_audio'
+                 AND source_id = 'primary'
+             )
+           )",
+    )
+    .bind(session_id)
+    .bind(expected_sha256)
+    .bind(&attachment_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(marked > 0)
+}
+
+/// Commits the pre-unlink restore fence (`availability = 'absent'`, `pending_unlink = 1`) and
+/// invalidates in-flight download jobs for `expected_sha256` before unlinking on disk.
+/// Call `finish_session_audio_unlink` only after unlink succeeds or confirms the file is absent.
+pub async fn begin_session_audio_unlink(
+    pool: &SqlitePool,
+    session_id: &str,
+    expected_sha256: &str,
+) -> Result<bool, sqlx::Error> {
+    record_session_audio_absence(pool, session_id, expected_sha256, true).await
+}
+
+/// Clears `pending_unlink` once local audio unlink succeeds or confirms no file remains on disk.
+pub async fn finish_session_audio_unlink(
+    pool: &SqlitePool,
+    session_id: &str,
+    expected_sha256: &str,
+) -> Result<bool, sqlx::Error> {
+    let attachment_id = session_audio_attachment_id(session_id);
+    let updated = sqlx::query(
+        "UPDATE attachment_local_state
+         SET pending_unlink = 0,
+             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE session_id = ?1
+           AND availability = 'absent'
+           AND pending_unlink = 1
+           AND absent_sha256 = ?2
+           AND (
+             attachment_id = ?3
+             OR attachment_id IN (
+               SELECT id FROM session_attachments
+               WHERE session_id = ?1
+                 AND source_type = 'session_audio'
+                 AND source_id = 'primary'
+             )
+           )",
+    )
+    .bind(session_id)
+    .bind(expected_sha256)
+    .bind(&attachment_id)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    Ok(updated > 0)
+}
+
+/// Records confirmed local absence (`pending_unlink = 0`) for `expected_sha256` and invalidates
+/// any in-flight downloads for that version.
 pub async fn mark_session_audio_absent(
     pool: &SqlitePool,
     session_id: &str,
+    expected_sha256: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO attachment_local_state (
-           attachment_id, session_id, relative_path, availability, updated_at
-         ) VALUES (?, ?, '', 'absent', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-         ON CONFLICT(attachment_id) DO UPDATE SET
-           session_id = excluded.session_id,
-           availability = excluded.availability,
-           updated_at = excluded.updated_at",
-    )
-    .bind(session_audio_attachment_id(session_id))
-    .bind(session_id)
-    .execute(pool)
-    .await?;
+    record_session_audio_absence(pool, session_id, expected_sha256, false).await?;
     Ok(())
 }
 
