@@ -20,12 +20,13 @@ use anlg_attachment_sync_core::{
     claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_transfer_cache,
     commit_delete_guard, complete_cancelled_delete_transfer, complete_upload,
     complete_without_transfer, defer_delete_for_preservation, describe_upload,
-    download_and_restore, fail_transfer_job, has_due_delete_transfer_job, is_delete_cancelled,
-    is_delete_too_late, is_dependency_appeared, mark_transfer_phase, prepare_delete_guard,
-    prepare_delete_transfer, prepare_upload, read_upload_range, reconcile_delete_guards,
-    reconcile_delete_transfer_jobs, reconcile_transfer_jobs, recover_interrupted_transfers,
-    reset_process_local_attempts, retry_transfer_job, set_download_grant, set_upload_reservation,
-    upload_private_attachment_with_config, valid_sha256, validate_attachment_relative_path,
+    download_and_restore, fail_transfer_job, is_delete_cancelled, is_delete_too_late,
+    is_dependency_appeared, list_due_delete_transfer_workspace_ids, mark_transfer_phase,
+    prepare_delete_guard, prepare_delete_transfer, prepare_upload, read_upload_range,
+    reconcile_delete_guards, reconcile_delete_transfer_jobs, reconcile_transfer_jobs,
+    recover_interrupted_transfers, reset_process_local_attempts, retry_transfer_job,
+    set_download_grant, set_upload_reservation, upload_private_attachment_with_config,
+    valid_sha256, validate_attachment_relative_path,
 };
 use anlg_e2ee::WorkspaceKey;
 use anlg_fs_sync_core::FsSyncCore;
@@ -122,13 +123,19 @@ pub struct AttachmentCloudBackup {
     pub backed_up: bool,
     pub uploading: bool,
     pub upload_failed: bool,
+    pub removing: bool,
+    pub delete_failed: bool,
 }
 
 impl AttachmentCloudBackup {
     pub fn status(&self) -> AttachmentBackupStatus {
         if !self.enabled {
             if self.backed_up {
-                AttachmentBackupStatus::Removing
+                if self.delete_failed && !self.removing {
+                    AttachmentBackupStatus::Failed
+                } else {
+                    AttachmentBackupStatus::Removing
+                }
             } else {
                 AttachmentBackupStatus::LocalOnly
             }
@@ -139,6 +146,12 @@ impl AttachmentCloudBackup {
         } else {
             AttachmentBackupStatus::Syncing
         }
+    }
+
+    /// True when an opt-out cloud backup removal (or its required preservation download)
+    /// reached a terminal failure while the remote backup is still present.
+    pub fn removal_failed(&self) -> bool {
+        !self.enabled && self.backed_up && self.delete_failed && !self.removing
     }
 }
 
@@ -382,9 +395,6 @@ impl AttachmentSyncRunner {
         let Some(account_id) = self.cloud.identity().account_id else {
             return Ok(AttachmentSyncPassReport::default());
         };
-        if !self.cloud.e2ee_unlocked() {
-            return Ok(AttachmentSyncPassReport::default());
-        }
         let runner = self.clone();
         let cancel = cancel.clone();
         self.cloud
@@ -397,6 +407,9 @@ impl AttachmentSyncRunner {
                 }
                 let sync_enabled = runner.cloud.core.sync.enabled(&services).await?;
                 let delete_only = mode == AttachmentSyncPassMode::DeleteOnly || !sync_enabled;
+                if !delete_only && !runner.cloud.e2ee_unlocked() {
+                    return Ok(AttachmentSyncPassReport::default());
+                }
                 let pool = services.db.pool();
 
                 runner.ensure_startup_maintenance(pool).await?;
@@ -410,21 +423,33 @@ impl AttachmentSyncRunner {
                 recover_interrupted_transfers(pool, &active, &stale_before)
                     .await
                     .map_err(map_core_error)?;
-                if delete_only {
+                let required_remote_workspaces = if delete_only {
                     reconcile_delete_transfer_jobs(pool)
                         .await
                         .map_err(map_core_error)?;
-                    if !has_due_delete_transfer_job(pool)
+                    let local_workspaces = list_due_delete_transfer_workspace_ids(pool)
                         .await
-                        .map_err(map_core_error)?
-                    {
+                        .map_err(map_core_error)?;
+                    if local_workspaces.is_empty() {
                         return Ok(AttachmentSyncPassReport::default());
                     }
+                    let mut remote_workspaces = Vec::with_capacity(local_workspaces.len());
+                    for local_ws in local_workspaces {
+                        let remote_ws =
+                            anlg_db_app::local_library_remote_workspace(pool, &local_ws)
+                                .await
+                                .map_err(|error| failure(&error.to_string()))?;
+                        if !remote_workspaces.contains(&remote_ws) {
+                            remote_workspaces.push(remote_ws);
+                        }
+                    }
+                    remote_workspaces
                 } else {
                     reconcile_transfer_jobs(pool)
                         .await
                         .map_err(map_core_error)?;
-                }
+                    Vec::new()
+                };
 
                 let lease = tokio::select! {
                     biased;
@@ -433,6 +458,20 @@ impl AttachmentSyncRunner {
                 };
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
+                }
+                if delete_only
+                    && !runner
+                        .cloud
+                        .core
+                        .sync
+                        .ensure_attachment_cleanup_keys(
+                            &runner.cloud.core,
+                            &lease,
+                            &required_remote_workspaces,
+                        )
+                        .await?
+                {
+                    return Ok(AttachmentSyncPassReport::default());
                 }
                 let access_token = lease.access_token()?.to_owned();
                 let client =
@@ -455,12 +494,19 @@ impl AttachmentSyncRunner {
                         job.attempt_count,
                     );
                     match runner.run_job(pool, &client, &job, &cancel).await {
-                        Ok(Some(restored)) => report.restored.push(restored),
-                        Ok(None) => match job.direction {
-                            AttachmentTransferDirection::Upload => report.uploaded += 1,
-                            AttachmentTransferDirection::Delete => report.deleted += 1,
-                            AttachmentTransferDirection::Download => {}
-                        },
+                        Ok(JobOutcome::Restored(restored)) => {
+                            report.restored.push(restored);
+                            if delete_only {
+                                // A preservation download restored the local copy; immediately
+                                // reconcile so its deferred remote delete can finish cleanly.
+                                reconcile_delete_transfer_jobs(pool)
+                                    .await
+                                    .map_err(map_core_error)?;
+                            }
+                        }
+                        Ok(JobOutcome::Uploaded) => report.uploaded += 1,
+                        Ok(JobOutcome::Deleted) => report.deleted += 1,
+                        Ok(JobOutcome::NoOp) => {}
                         Err(error) => {
                             if let TransferError::Core(CoreError::Gateway { status: 409, .. }) =
                                 &error
@@ -538,21 +584,30 @@ impl AttachmentSyncRunner {
         client: &AttachmentBackupClient,
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
-    ) -> std::result::Result<Option<RestoredAttachment>, TransferError> {
+    ) -> std::result::Result<JobOutcome, TransferError> {
         if cancel.is_cancelled() {
             return Err(TransferError::Core(CoreError::Cancelled));
         }
         match job.direction {
             AttachmentTransferDirection::Upload => {
-                self.run_upload(pool, client, job, cancel).await?;
-                Ok(None)
+                if self.run_upload(pool, client, job, cancel).await? {
+                    Ok(JobOutcome::Uploaded)
+                } else {
+                    Ok(JobOutcome::NoOp)
+                }
             }
             AttachmentTransferDirection::Download => {
-                self.run_download(pool, client, job, cancel).await
+                match self.run_download(pool, client, job, cancel).await? {
+                    Some(restored) => Ok(JobOutcome::Restored(restored)),
+                    None => Ok(JobOutcome::NoOp),
+                }
             }
             AttachmentTransferDirection::Delete => {
-                self.run_delete(pool, client, job, cancel).await?;
-                Ok(None)
+                if self.run_delete(pool, client, job, cancel).await? {
+                    Ok(JobOutcome::Deleted)
+                } else {
+                    Ok(JobOutcome::NoOp)
+                }
             }
         }
     }
@@ -563,14 +618,14 @@ impl AttachmentSyncRunner {
         client: &AttachmentBackupClient,
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
-    ) -> std::result::Result<(), TransferError> {
+    ) -> std::result::Result<bool, TransferError> {
         if !job.cloud_sync_enabled
             || job.attachment_deleted
             || !job.local_present
             || !job.attachment_version_matches
         {
             complete_without_transfer(pool, job).await?;
-            return Ok(());
+            return Ok(false);
         }
 
         let descriptor = describe_upload(
@@ -612,7 +667,7 @@ impl AttachmentSyncRunner {
                     .await?
                 };
                 complete_upload(pool, job, &object_key).await?;
-                Ok::<(), TransferError>(())
+                Ok::<bool, TransferError>(true)
             }
             .await;
             cleanup_cache_best_effort(pool, &self.paths, job, &job.cache_id).await;
@@ -701,7 +756,7 @@ impl AttachmentSyncRunner {
             )
             .await?;
             complete_upload(pool, job, &object_key).await?;
-            Ok::<(), TransferError>(())
+            Ok::<bool, TransferError>(true)
         }
         .await;
 
@@ -852,7 +907,7 @@ impl AttachmentSyncRunner {
         client: &AttachmentBackupClient,
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
-    ) -> std::result::Result<(), TransferError> {
+    ) -> std::result::Result<bool, TransferError> {
         let should_delete = prepare_delete_transfer(pool, job).await?;
         let (prepare_op, _prepare_bridge) =
             start_controlled_operation(self.cloud.download_control(), None, cancel)?;
@@ -880,12 +935,12 @@ impl AttachmentSyncRunner {
         if !should_delete {
             client.cancel_delete(&request, cancel).await?;
             complete_cancelled_delete_transfer(pool, job).await?;
-            return Ok(());
+            return Ok(false);
         }
         if matches!(guard.outcome, DeleteGuardOutcome::Skip) {
             client.cancel_delete(&request, cancel).await?;
             defer_delete_for_preservation(pool, job).await?;
-            return Ok(());
+            return Ok(false);
         }
 
         match client.schedule_delete(&request, cancel).await {
@@ -893,7 +948,7 @@ impl AttachmentSyncRunner {
             Ok(None) => {}
             Err(error) if is_delete_cancelled(&error) => {
                 complete_cancelled_delete_transfer(pool, job).await?;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) if is_dependency_appeared(&error) => {
                 // Another device or restored reference depends on this backup; commit_delete_guard
@@ -924,8 +979,15 @@ impl AttachmentSyncRunner {
             guard_id,
         )
         .await?;
-        Ok(())
+        Ok(true)
     }
+}
+
+enum JobOutcome {
+    Uploaded,
+    Deleted,
+    Restored(RestoredAttachment),
+    NoOp,
 }
 
 async fn promote_upload(

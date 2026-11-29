@@ -30,6 +30,28 @@ use crate::product::{
 
 const PASS_INTERVAL: Duration = Duration::from_secs(20);
 
+/// Selects the attachment sync pass mode for the current signed-in state. Full sync runs only
+/// while signed in, Pro, device-wide Cloud Sync enabled, and replica E2EE unlocked. Signed-in
+/// owners with paused Cloud Sync or downgraded plans still run `DeleteOnly` cleanup (which
+/// unlocks attachment keys on demand when delete/preservation jobs are due, without restarting
+/// replica sync).
+pub(crate) async fn resolve_pass_mode(
+    cloud: &CloudServices,
+    paused: bool,
+    pro: bool,
+) -> (Option<bool>, Option<AttachmentSyncPassMode>) {
+    let sync_enabled = cloud.cloud_sync_enabled().await.ok();
+    if paused || cloud.identity().account_id.is_none() {
+        return (sync_enabled, None);
+    }
+    let mode = if pro && sync_enabled.unwrap_or(true) && cloud.e2ee_unlocked() {
+        AttachmentSyncPassMode::Full
+    } else {
+        AttachmentSyncPassMode::DeleteOnly
+    };
+    (sync_enabled, Some(mode))
+}
+
 pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<ApplicationView>) {
     let runner = AttachmentSyncRunner::new(cloud.clone(), vault);
     watch_passes(
@@ -40,25 +62,15 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
             move |this, mut cx| {
                 let cloud = cloud.clone();
                 Box::pin(async move {
-                    let sync_enabled = match cloud.cloud_sync_enabled().await {
-                        Ok(enabled) => {
-                            cx.update(|cx| set_cloud_sync_enabled(enabled, cx));
-                            enabled
-                        }
-                        Err(_) => true,
-                    };
                     let paused = this
                         .update(&mut cx, |this, _| this.writers_paused || this.closing)
                         .unwrap_or(true);
-                    if paused || cloud.identity().account_id.is_none() || !cloud.e2ee_unlocked() {
-                        return None;
-                    }
                     let pro = cx.update(|cx| account::is_pro(cx));
-                    Some(if pro && sync_enabled {
-                        AttachmentSyncPassMode::Full
-                    } else {
-                        AttachmentSyncPassMode::DeleteOnly
-                    })
+                    let (sync_enabled, mode) = resolve_pass_mode(&cloud, paused, pro).await;
+                    if let Some(enabled) = sync_enabled {
+                        cx.update(|cx| set_cloud_sync_enabled(enabled, cx));
+                    }
+                    mode
                 })
             }
         },
@@ -68,7 +80,7 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
                 let paused = this
                     .update(cx, |this, _| this.writers_paused || this.closing)
                     .unwrap_or(true);
-                !paused && cloud.e2ee_unlocked()
+                !paused && cloud.identity().account_id.is_some()
             }
         },
         |this, cx| this.update(cx, |this, _| this.background_cancel()).ok(),

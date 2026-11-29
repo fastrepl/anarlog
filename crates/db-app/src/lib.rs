@@ -637,6 +637,25 @@ pub fn schema() -> anlg_db_migrate::DbSchema {
     }
 }
 
+/// Applies all `APP_MIGRATION_STEPS` strictly preceding `stop_before_id`.
+pub async fn migrate_before_step(
+    db: &anlg_db_core::Db,
+    stop_before_id: &str,
+) -> Result<(), anlg_db_migrate::MigrateError> {
+    let index = APP_MIGRATION_STEPS
+        .iter()
+        .position(|step| step.id == stop_before_id)
+        .unwrap_or(APP_MIGRATION_STEPS.len());
+    anlg_db_migrate::migrate(
+        db,
+        anlg_db_migrate::DbSchema {
+            steps: &APP_MIGRATION_STEPS[..index],
+            validate_cloudsync_table: cloudsync_alter_guard_required,
+        },
+    )
+    .await
+}
+
 const SHARED_SESSION_CACHE_MIGRATION_VERSION: i64 = 20260716173000;
 const LEGACY_SHARED_SESSION_CACHE_CHECKSUM: &str = "4813db532e44e6db8a3ba85e0b248ff99a927ec40b6aa971210452b588bcb2361d3661bd23d045a32ac3a9fcbed99b4a";
 const CURRENT_SHARED_SESSION_CACHE_CHECKSUM: &str = "84376d223c0b1ca3298810b101fef7f599d50267dca4e5693feaddd481e4a082b87a12d37360e11b94b3cb39e8c58dee";

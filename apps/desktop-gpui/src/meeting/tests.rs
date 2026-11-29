@@ -2313,6 +2313,168 @@ async fn retention_cleanup_invalidates_transferring_download_and_records_evicted
 }
 
 #[tokio::test]
+async fn failed_unlink_stays_retryable_under_forever_while_blocking_restore_and_preserving_newer_version()
+ {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("audio.wav"), b"RIFF-tombstone-retry").unwrap();
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        directory.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+    let audio_rows = fixture
+        .sql(
+            "SELECT id, workspace_id, sha256, size_bytes FROM session_attachments
+             WHERE session_id = ? AND source_type = 'session_audio'",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    let att_id = audio_rows[0]["id"].as_str().unwrap().to_owned();
+    let ws_id = audio_rows[0]["workspace_id"].as_str().unwrap().to_owned();
+    let sha_a = audio_rows[0]["sha256"].as_str().unwrap().to_owned();
+    let size_a = audio_rows[0]["size_bytes"].as_i64().unwrap();
+
+    // Tombstone the recording and seed an in-flight download for version A.
+    fixture
+        .sql(
+            "UPDATE session_attachments
+             SET cloud_object_key = 'ws/a.anb1', storage_kind = 'private_cloud',
+                 deleted_at = '2026-07-18T00:00:00.000Z'
+             WHERE id = ?",
+            vec![json!(&att_id)],
+        )
+        .await;
+    fixture
+        .sql(
+            "INSERT INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+             ) VALUES ('dl-tomb-a', ?, ?, ?, 'download', ?, ?, 'ws/a.anb1', 'cache-a', 'transferring', 1)",
+            vec![
+                json!(&att_id),
+                json!(fixture.session),
+                json!(&ws_id),
+                json!(&sha_a),
+                json!(size_a),
+            ],
+        )
+        .await;
+
+    // 1. First Forever sweep fails during unlink: pre-unlink fence must invalidate dl-tomb-a and
+    // leave pending_unlink = 1 so the local recording stays eligible for retry.
+    let err = super::retention::cleanup_with_unlinker(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Forever,
+        i64::MAX,
+        |_| Err(super::model::failure("simulated unlink failure")),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("simulated unlink failure"));
+    assert!(directory.join("audio.wav").exists());
+    let dl_rows = fixture
+        .sql(
+            "SELECT phase, attempt_count FROM attachment_transfer_jobs WHERE id = 'dl-tomb-a'",
+            vec![],
+        )
+        .await;
+    assert_eq!(dl_rows[0]["phase"], "completed");
+    assert_eq!(dl_rows[0]["attempt_count"], 2);
+    let local_rows = fixture
+        .sql(
+            "SELECT availability, absent_sha256, pending_unlink FROM attachment_local_state WHERE attachment_id = ?",
+            vec![json!(&att_id)],
+        )
+        .await;
+    assert_eq!(local_rows[0]["availability"], "absent");
+    assert_eq!(local_rows[0]["absent_sha256"], sha_a);
+    assert_eq!(local_rows[0]["pending_unlink"], 1);
+
+    // 2. Subsequent Forever sweep retries unlink, removes the file, and clears pending_unlink.
+    let retried = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Forever,
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert_eq!(retried, vec![fixture.session.clone()]);
+    assert!(!directory.join("audio.wav").exists());
+    let local_after = fixture
+        .sql(
+            "SELECT availability, absent_sha256, pending_unlink FROM attachment_local_state WHERE attachment_id = ?",
+            vec![json!(&att_id)],
+        )
+        .await;
+    assert_eq!(local_after[0]["availability"], "absent");
+    assert_eq!(local_after[0]["absent_sha256"], sha_a);
+    assert_eq!(local_after[0]["pending_unlink"], 0);
+
+    // 3. Replacement version B syncs under the same attachment id with a queued download while
+    // nothing is on disk: an empty expired sweep must NOT replace A's marker or cancel B's download.
+    let sha_b = "b".repeat(64);
+    fixture
+        .sql(
+            "UPDATE session_attachments
+             SET sha256 = ?, cloud_object_key = 'ws/b.anb1', deleted_at = NULL,
+                 metadata_json = '{\"transcript_status\":\"complete\"}'
+             WHERE id = ?",
+            vec![json!(&sha_b), json!(&att_id)],
+        )
+        .await;
+    fixture
+        .sql(
+            "INSERT INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes, object_key, phase
+             ) VALUES ('dl-version-b', ?, ?, ?, 'download', ?, ?, 'ws/b.anb1', 'queued')",
+            vec![
+                json!(&att_id),
+                json!(fixture.session),
+                json!(&ws_id),
+                json!(&sha_b),
+                json!(size_a),
+            ],
+        )
+        .await;
+
+    let empty_sweep = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(1),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert!(empty_sweep.is_empty());
+    let local_b = fixture
+        .sql(
+            "SELECT absent_sha256 FROM attachment_local_state WHERE attachment_id = ?",
+            vec![json!(&att_id)],
+        )
+        .await;
+    assert_eq!(local_b[0]["absent_sha256"], sha_a);
+    let dl_b = fixture
+        .sql(
+            "SELECT phase FROM attachment_transfer_jobs WHERE id = 'dl-version-b'",
+            vec![],
+        )
+        .await;
+    assert_eq!(dl_b[0]["phase"], "queued");
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn cleanup_preserves_audio_owned_by_durable_finalization_marker() {
     let fixture = Fixture::new().await;
     let directory =

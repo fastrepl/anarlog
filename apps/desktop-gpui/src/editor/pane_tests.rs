@@ -1719,6 +1719,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     let upload_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let delete_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let fail_next_upload = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let fail_next_delete = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let (release_upload_tx, release_upload_rx) = futures::channel::oneshot::channel::<()>();
     let (release_delete_tx, release_delete_rx) = futures::channel::oneshot::channel::<()>();
     let release_upload = std::sync::Arc::new(std::sync::Mutex::new(Some(release_upload_rx)));
@@ -1729,6 +1730,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     let watcher_upload_seen = upload_seen.clone();
     let watcher_delete_seen = delete_seen.clone();
     let watcher_fail_upload = fail_next_upload.clone();
+    let watcher_fail_delete = fail_next_delete.clone();
     harness.update(cx, |_, cx| {
         crate::application::attachment_sync::watch_passes(
             Duration::from_secs(60),
@@ -1759,6 +1761,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                 let upload_seen = watcher_upload_seen.clone();
                 let delete_seen = watcher_delete_seen.clone();
                 let fail_upload = watcher_fail_upload.clone();
+                let fail_delete = watcher_fail_delete.clone();
                 let release_upload = release_upload.clone();
                 let release_delete = release_delete.clone();
                 Box::pin(async move {
@@ -1857,6 +1860,33 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                             )
                         }
                         Some("delete") => {
+                            if fail_delete.swap(false, std::sync::atomic::Ordering::AcqRel) {
+                                let fail_id = catalog_id.clone();
+                                runtime
+                                    .submit(move |services| async move {
+                                        sqlx::query(
+                                            "UPDATE attachment_transfer_jobs
+                                             SET phase = 'failed', last_error = 'HTTP 400 delete rejected'
+                                             WHERE attachment_id = ? AND direction = 'delete' AND phase = 'queued'",
+                                        )
+                                        .bind(&fail_id)
+                                        .execute(services.db.pool())
+                                        .await
+                                        .unwrap();
+                                        Ok(())
+                                    })?
+                                    .receive()
+                                    .await?;
+                                return Ok(
+                                    crate::product::cloud::attachments::AttachmentSyncPassReport {
+                                        processed: 1,
+                                        uploaded: 0,
+                                        deleted: 0,
+                                        failed: 1,
+                                        restored: Vec::new(),
+                                    },
+                                );
+                            }
                             delete_seen.store(true, std::sync::atomic::Ordering::Release);
                             let rx = release_delete.lock().unwrap().take();
                             if let Some(rx) = rx {
@@ -2150,6 +2180,10 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         "downgraded signed-in owner must retain an interactive removal switch for an existing backup"
     );
 
+    // 5a. If removal hits a terminal failure (e.g. HTTP 400 on downgraded owner delete), the
+    // card surfaces `Failed` (`removal_failed() == true`) instead of staying stuck in `Removing…`,
+    // and keeps an interactive retry control that retries removal without enabling backup again.
+    fail_next_delete.store(true, std::sync::atomic::Ordering::Release);
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
     });
@@ -2158,7 +2192,46 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
             !editor.attachment_backup_pending(&doc_id)
                 && editor
                     .attachment_backup_state(&doc_id)
-                    .is_some_and(|backup| !backup.enabled)
+                    .is_some_and(|backup| {
+                        backup.status() == super::AttachmentBackupStatus::Failed
+                            && backup.removal_failed()
+                    })
+        })
+    });
+    frame(cx);
+    let failed_removal = editor
+        .read_with(cx, |editor, _| {
+            editor.attachment_backup_state(&doc_id).cloned()
+        })
+        .expect("failed removal state");
+    assert!(!failed_removal.enabled);
+    assert!(failed_removal.backed_up);
+    assert!(failed_removal.delete_failed);
+    assert!(editor.read_with(cx, |editor, cx| {
+        editor.can_toggle_cloud_backup_for(&failed_removal, cx)
+    }));
+    assert_eq!(
+        editor
+            .read_with(cx, |editor, _| editor
+                .rendered_attachment_backup_focus_handles())
+            .len(),
+        1,
+        "downgraded signed-in owner must retain an interactive retry control when backup removal fails"
+    );
+
+    // Retrying removal (`enabled = false`) queues a fresh delete job without re-enabling backup,
+    // enters `Removing`, and drains to `LocalOnly`.
+    editor.update(cx, |editor, cx| {
+        editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| {
+            !editor.attachment_backup_pending(&doc_id)
+                && editor
+                    .attachment_backup_state(&doc_id)
+                    .is_some_and(|backup| {
+                        backup.status() == super::AttachmentBackupStatus::Removing
+                    })
         }) && delete_seen.load(std::sync::atomic::Ordering::Acquire)
     });
 

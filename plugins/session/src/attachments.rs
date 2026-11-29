@@ -269,7 +269,20 @@ pub async fn mark_session_audio_absent(
     pool: &SqlitePool,
     request: SessionAudioRequest,
 ) -> Result<(), String> {
-    anlg_db_app::mark_session_audio_absent(pool, &request.session_id)
+    let Some(state) = anlg_db_app::get_session_audio_eviction_state(pool, &request.session_id)
+        .await
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(());
+    };
+    let expected_sha256 = if state.pending_unlink {
+        state.absent_sha256
+    } else if state.local_present || state.deleted {
+        state.catalog_sha256
+    } else {
+        return Ok(());
+    };
+    anlg_db_app::mark_session_audio_absent(pool, &request.session_id, &expected_sha256)
         .await
         .map_err(|error| error.to_string())
 }

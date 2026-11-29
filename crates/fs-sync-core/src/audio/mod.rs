@@ -52,6 +52,20 @@ pub fn exists(session_dir: &Path) -> std::io::Result<bool> {
         })
 }
 
+pub fn has_artifacts(session_dir: &Path) -> std::io::Result<bool> {
+    if std::fs::exists(session_dir.join("audio-recovery"))?
+        || std::fs::exists(session_dir.join(".delete-audio-on-stop"))?
+    {
+        return Ok(true);
+    }
+    AUDIO_ARTIFACTS
+        .iter()
+        .map(|artifact| session_dir.join(artifact))
+        .try_fold(false, |acc, path| {
+            std::fs::exists(&path).map(|exists| acc || exists)
+        })
+}
+
 pub fn delete(session_dir: &Path) -> std::io::Result<bool> {
     let recovery_deleted = match std::fs::remove_dir_all(session_dir.join("audio-recovery")) {
         Ok(()) => true,

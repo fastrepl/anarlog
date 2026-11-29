@@ -163,6 +163,8 @@ struct CatalogAttachment {
     cloud_sync_enabled: bool,
     active_upload: bool,
     failed_upload: bool,
+    active_removal: bool,
+    failed_removal: bool,
     updated_at: String,
     local_availability: String,
     other_live_present: bool,
@@ -176,6 +178,8 @@ impl CatalogAttachment {
             backed_up: !self.cloud_object_key.is_empty(),
             uploading: self.active_upload,
             upload_failed: self.failed_upload,
+            removing: self.active_removal,
+            delete_failed: self.failed_removal,
         }
     }
 }
@@ -864,6 +868,8 @@ impl AttachmentService {
                     backed_up: false,
                     uploading: false,
                     upload_failed: false,
+                    removing: false,
+                    delete_failed: false,
                 });
                 Ok(preview)
             })
@@ -1182,6 +1188,36 @@ async fn load_catalog_attachment(
                     ) AS failed_upload,
                     EXISTS(
                       SELECT 1
+                      FROM attachment_transfer_jobs AS job
+                      WHERE job.attachment_id = a.id
+                        AND job.session_id = a.session_id
+                        AND (
+                          job.direction = 'delete'
+                          OR (a.cloud_sync_enabled = 0 AND job.direction = 'download')
+                        )
+                        AND a.cloud_object_key <> ''
+                        AND job.object_key = a.cloud_object_key
+                        AND job.expected_sha256 = a.sha256
+                        AND job.expected_size_bytes = a.size_bytes
+                        AND job.phase NOT IN ('completed', 'failed')
+                    ) AS active_removal,
+                    EXISTS(
+                      SELECT 1
+                      FROM attachment_transfer_jobs AS job
+                      WHERE job.attachment_id = a.id
+                        AND job.session_id = a.session_id
+                        AND (
+                          job.direction = 'delete'
+                          OR (a.cloud_sync_enabled = 0 AND job.direction = 'download')
+                        )
+                        AND a.cloud_object_key <> ''
+                        AND job.object_key = a.cloud_object_key
+                        AND job.expected_sha256 = a.sha256
+                        AND job.expected_size_bytes = a.size_bytes
+                        AND job.phase = 'failed'
+                    ) AS failed_removal,
+                    EXISTS(
+                      SELECT 1
                       FROM session_attachments AS other
                       LEFT JOIN attachment_local_state AS other_local
                         ON other_local.attachment_id = other.id
@@ -1227,6 +1263,10 @@ async fn load_catalog_attachment(
         || row["active_upload"].as_bool().unwrap_or(false);
     let failed_upload = row["failed_upload"].as_i64().unwrap_or(0) != 0
         || row["failed_upload"].as_bool().unwrap_or(false);
+    let active_removal = row["active_removal"].as_i64().unwrap_or(0) != 0
+        || row["active_removal"].as_bool().unwrap_or(false);
+    let failed_removal = row["failed_removal"].as_i64().unwrap_or(0) != 0
+        || row["failed_removal"].as_bool().unwrap_or(false);
     let other_live_present = row["other_live_present"].as_i64().unwrap_or(0) != 0
         || row["other_live_present"].as_bool().unwrap_or(false);
     Ok(CatalogAttachment {
@@ -1244,6 +1284,8 @@ async fn load_catalog_attachment(
         cloud_sync_enabled,
         active_upload,
         failed_upload,
+        active_removal,
+        failed_removal,
         updated_at: row["updated_at"].as_str().unwrap_or_default().to_owned(),
         local_availability: row["local_availability"]
             .as_str()
@@ -1981,6 +2023,120 @@ mod tests {
             failed.backup.as_ref().unwrap().status(),
             AttachmentBackupStatus::Failed
         );
+
+        // Simulate a backed-up attachment opted out (`enabled = false`, `backed_up = true`):
+        // retrying delete stays `Removing`, terminal failed delete surfaces `Failed`
+        // (`removal_failed() == true`), and retrying via `set_cloud_sync_enabled(..., false)`
+        // replaces the failed job without re-enabling backup.
+        let obj_key = format!("ws/{}.anb1", uuid::Uuid::new_v4());
+        let att_for_backup = catalog_id.clone();
+        let key_for_backup = obj_key.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE session_attachments
+                     SET storage_kind = 'private_cloud', cloud_object_key = ?
+                     WHERE id = ?",
+                )
+                .bind(&key_for_backup)
+                .bind(&att_for_backup)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(
+            service
+                .set_cloud_sync_enabled(session.clone(), catalog_id.clone(), false)
+                .await
+                .unwrap()
+        );
+
+        let att_for_retry = catalog_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET phase = 'retry_wait', last_error = 'temporary timeout'
+                     WHERE attachment_id = ? AND direction = 'delete'",
+                )
+                .bind(&att_for_retry)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let retrying_delete = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let retrying_backup = retrying_delete.backup.as_ref().unwrap();
+        assert_eq!(retrying_backup.status(), AttachmentBackupStatus::Removing);
+        assert!(!retrying_backup.removal_failed());
+
+        let att_for_fail = catalog_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET phase = 'failed', last_error = 'HTTP 400 delete rejected'
+                     WHERE attachment_id = ? AND direction = 'delete'",
+                )
+                .bind(&att_for_fail)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let failed_delete = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let failed_backup = failed_delete.backup.as_ref().unwrap();
+        assert_eq!(failed_backup.status(), AttachmentBackupStatus::Failed);
+        assert!(failed_backup.removal_failed());
+        assert!(!failed_backup.enabled);
+        assert!(failed_backup.backed_up);
+
+        // Retrying removal without re-enabling completes the failed delete job and queues a new one.
+        assert!(
+            service
+                .set_cloud_sync_enabled(session.clone(), catalog_id.clone(), false)
+                .await
+                .unwrap()
+        );
+        let retried_delete = service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let retried_backup = retried_delete.backup.as_ref().unwrap();
+        assert_eq!(retried_backup.status(), AttachmentBackupStatus::Removing);
+        assert!(!retried_backup.removal_failed());
+        assert!(!retried_backup.enabled);
 
         runtime.shutdown().await.unwrap();
     }

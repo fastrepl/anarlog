@@ -432,16 +432,91 @@ pub(crate) async fn mark_session_audio_transcription_complete(
         .await
 }
 
-/// Marks this device's local state for `session-audio:{session_id}` as absent.
-pub(crate) async fn mark_session_audio_absent(
+/// Resolves the specific primary audio version (`sha256`) targeted for eviction on this device,
+/// preferring the on-disk recording's hash so an empty or stale sweep never overwrites an earlier
+/// eviction marker with a newer replacement catalog hash.
+pub(crate) async fn resolve_session_audio_eviction_sha(
+    runtime: &RuntimeHandle,
+    directory: PathBuf,
+    session: SessionId,
+) -> Result<Option<String>> {
+    let disk_sha = tokio::task::spawn_blocking(move || {
+        if std::fs::symlink_metadata(&directory)
+            .is_ok_and(|metadata| metadata.file_type().is_symlink())
+        {
+            return Ok(None);
+        }
+        if let Some(audio_path) = anlg_fs_sync_core::audio::path(&directory)
+            && std::fs::symlink_metadata(&audio_path)
+                .is_ok_and(|metadata| metadata.file_type().is_file())
+        {
+            return anlg_fs_sync_core::audio::metadata(&directory)
+                .map_err(failure)
+                .map(|meta| meta.map(|meta| meta.sha256));
+        }
+        Ok(None)
+    })
+    .await
+    .map_err(failure)??;
+    if disk_sha.is_some() {
+        return Ok(disk_sha);
+    }
+    let state = runtime
+        .submit(move |services| async move {
+            anlg_db_app::get_session_audio_eviction_state(services.db.pool(), &session.0)
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    Ok(state.and_then(|state| {
+        if state.pending_unlink {
+            Some(state.absent_sha256)
+        } else if state.local_present || state.deleted {
+            Some(state.catalog_sha256)
+        } else {
+            None
+        }
+    }))
+}
+
+/// Commits the pre-unlink restore fence for `expected_sha256` before removing local audio files.
+pub(crate) async fn begin_session_audio_unlink(
     runtime: &RuntimeHandle,
     session: SessionId,
+    expected_sha256: String,
 ) -> Result<()> {
     runtime
         .submit(move |services| async move {
-            anlg_db_app::mark_session_audio_absent(services.db.pool(), &session.0)
-                .await
-                .map_err(failure)
+            anlg_db_app::begin_session_audio_unlink(
+                services.db.pool(),
+                &session.0,
+                &expected_sha256,
+            )
+            .await
+            .map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await
+}
+
+/// Clears `pending_unlink` once local audio files have been removed or confirmed missing.
+pub(crate) async fn finish_session_audio_unlink(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    expected_sha256: String,
+) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            anlg_db_app::finish_session_audio_unlink(
+                services.db.pool(),
+                &session.0,
+                &expected_sha256,
+            )
+            .await
+            .map_err(failure)?;
+            Ok(())
         })?
         .receive()
         .await
@@ -905,20 +980,28 @@ pub async fn delete_audio(
     delete_local_audio(runtime, directory, session).await
 }
 
-/// Marks `attachment_local_state` absent (invalidating in-flight restores) and removes local
-/// audio files on this device without tombstoning `session_attachments` (matching
-/// `plugins/transcription/src/audio_retention.rs`).
+/// Commits the pre-unlink restore fence, removes local audio files on this device without
+/// tombstoning `session_attachments`, and clears `pending_unlink` only after unlink succeeds
+/// (matching `plugins/transcription/src/audio_retention.rs`).
 async fn delete_local_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
     session: SessionId,
 ) -> Result<()> {
-    mark_session_audio_absent(runtime, session).await?;
+    let target_sha =
+        resolve_session_audio_eviction_sha(runtime, directory.clone(), session.clone()).await?;
+    if let Some(ref sha) = target_sha {
+        begin_session_audio_unlink(runtime, session.clone(), sha.clone()).await?;
+    }
     tokio::task::spawn_blocking(move || {
         anlg_listener_core::actors::recorder::delete_capture_audio(&directory).map_err(failure)
     })
     .await
-    .map_err(failure)?
+    .map_err(failure)??;
+    if let Some(sha) = target_sha {
+        finish_session_audio_unlink(runtime, session, sha).await?;
+    }
+    Ok(())
 }
 
 /// Shipping's `deleteProcessedAudioForRetention`: with "Don't save audio", the transcribed

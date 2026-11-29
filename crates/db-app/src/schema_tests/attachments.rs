@@ -743,9 +743,48 @@ async fn attachment_local_state_absent_version_migration_is_plain_and_downgrade_
     .await
     .unwrap();
 
+    let sha_evicted = "a".repeat(64);
+    let sha_preserving = "b".repeat(64);
+    let sha_note = "c".repeat(64);
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES
+           ('session-audio:evicted', 'ws1', 'evicted', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            128, ?, 'private_cloud', 'ws1/evicted.anb1', 1, 'session_audio', 'primary'),
+           ('session-audio:preserving', 'ws1', 'preserving', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            128, ?, 'private_cloud', 'ws1/preserving.anb1', 0, 'session_audio', 'primary'),
+           ('att-note', 'ws1', 'note', 'deck.pdf', 'attachments/deck.pdf', 'application/pdf',
+            128, ?, 'private_cloud', 'ws1/deck.anb1', 1, 'note_upload', 'deck.pdf')",
+    )
+    .bind(&sha_evicted)
+    .bind(&sha_preserving)
+    .bind(&sha_note)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, phase
+         ) VALUES (
+           'job-preserve', 'session-audio:preserving', 'preserving', 'ws1', 'download',
+           ?, 128, 'ws1/preserving.anb1', 'queued'
+         )",
+    )
+    .bind(&sha_preserving)
+    .execute(db.pool())
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
-         VALUES ('session-audio:s1', 's1', 'audio.mp3', 'absent')",
+         VALUES
+           ('session-audio:s1', 's1', 'audio.mp3', 'absent'),
+           ('session-audio:evicted', 'evicted', 'audio.mp3', 'absent'),
+           ('session-audio:preserving', 'preserving', 'audio.mp3', 'absent'),
+           ('att-note', 'note', 'attachments/deck.pdf', 'absent')",
     )
     .execute(db.pool())
     .await
@@ -753,15 +792,28 @@ async fn attachment_local_state_absent_version_migration_is_plain_and_downgrade_
 
     prepare_schema(&db).await.unwrap();
 
-    let existing_sha: String = sqlx::query_scalar(
-        "SELECT absent_sha256 FROM attachment_local_state WHERE attachment_id = 'session-audio:s1'",
+    // Uncataloged rows, ordinary note uploads, and preservation downloads stay blank, while
+    // legacy retention-evicted primary session audio backfills its catalog sha256.
+    let states: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT attachment_id, absent_sha256, pending_unlink
+         FROM attachment_local_state
+         ORDER BY attachment_id",
     )
-    .fetch_one(db.pool())
+    .fetch_all(db.pool())
     .await
     .unwrap();
-    assert_eq!(existing_sha, "");
+    assert_eq!(
+        states,
+        vec![
+            ("att-note".to_string(), "".to_string(), 0),
+            ("session-audio:evicted".to_string(), sha_evicted, 0),
+            ("session-audio:preserving".to_string(), "".to_string(), 0),
+            ("session-audio:s1".to_string(), "".to_string(), 0),
+        ]
+    );
 
-    // Older builds inserting without specifying `absent_sha256` continue to succeed via DEFAULT ''.
+    // Older builds inserting without specifying `absent_sha256` or `pending_unlink` continue to
+    // succeed via column defaults.
     sqlx::query(
         "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
          VALUES ('session-audio:s2', 's2', 'audio.mp3', 'present')",

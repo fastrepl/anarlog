@@ -138,7 +138,10 @@ impl CloudServices {
     }
 
     pub fn workspace_key(&self, remote_ws_id: &str) -> Option<anlg_e2ee::WorkspaceKey> {
-        self.core.sync.workspace_key(remote_ws_id)
+        let account_id = self.core.auth.identity().account_id;
+        self.core
+            .sync
+            .workspace_key(account_id.as_deref(), remote_ws_id)
     }
 
     pub fn synced_write_guard(&self) -> Arc<RwLock<()>> {
@@ -204,10 +207,12 @@ impl CloudServices {
         workspace_id: &str,
         recovery_key: &anlg_e2ee::RecoveryKey,
     ) -> std::result::Result<(), anlg_e2ee::Error> {
-        self.core
-            .sync
-            .hook
-            .set_personal_workspace(workspace_id, recovery_key)
+        let account_id = self.core.auth.identity().account_id;
+        self.core.sync.set_test_workspace_key(
+            account_id.as_deref().unwrap_or(workspace_id),
+            workspace_id,
+            recovery_key,
+        )
     }
 
     pub fn auth_provider(&self) -> Arc<dyn SecureAuthProvider> {

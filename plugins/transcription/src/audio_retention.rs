@@ -199,16 +199,14 @@ enum Eligibility {
     LogicallyDeleted,
 }
 
-async fn delete_local_audio<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
+async fn evict_session_audio_with_unlinker(
     pool: &SqlitePool,
     session_id: &str,
     eligibility: Eligibility,
+    disk_state: tauri_plugin_fs_sync::SessionAudioDiskState,
+    mut emit: impl FnMut(SessionAudioRetentionPhase),
+    unlink: impl FnOnce() -> Result<bool, String>,
 ) -> Result<bool, String> {
-    let _guard = app.fs_sync().lock_session_audio(session_id).await;
-    if !session_audio_is_idle(app, session_id).await {
-        return Ok(false);
-    }
     let eligible = match eligibility {
         Eligibility::Expired => session_audio_is_expired(pool, session_id).await?,
         Eligibility::Processed => anlg_db_app::session_audio_is_processed(pool, session_id)
@@ -224,24 +222,76 @@ async fn delete_local_audio<R: tauri::Runtime>(
         return Ok(false);
     }
 
-    let emit = |phase| {
-        let _ = SessionAudioRetentionEvent {
-            session_id: session_id.to_string(),
-            phase,
-        }
-        .emit(app);
-    };
-    emit(SessionAudioRetentionPhase::Deleting);
-    // Invalidate in-flight restores and record the removed recording version before unlinking
-    // so a concurrent restore commit cannot publish the recording back after deletion.
-    anlg_db_app::mark_session_audio_absent(pool, session_id)
+    let db_state = anlg_db_app::get_session_audio_eviction_state(pool, session_id)
         .await
         .map_err(|e| e.to_string())?;
-    let deleted = app.fs_sync().delete_session_audio_locked(session_id)?;
+    let target_sha256 = if let Some(sha) = disk_state.sha256 {
+        Some(sha)
+    } else if let Some(state) = db_state {
+        if state.pending_unlink {
+            Some(state.absent_sha256)
+        } else if state.local_present
+            || (matches!(eligibility, Eligibility::LogicallyDeleted) && state.deleted)
+        {
+            Some(state.catalog_sha256)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if !disk_state.has_artifacts && target_sha256.is_none() {
+        return Ok(false);
+    }
+
+    emit(SessionAudioRetentionPhase::Deleting);
+    // Invalidate in-flight restores and record pending unlink for the exact evicted version
+    // before unlinking on disk so a concurrent restore commit cannot publish the recording back
+    // while failed or interrupted unlinks stay retryable on subsequent sweeps.
+    if let Some(ref target_sha) = target_sha256 {
+        anlg_db_app::begin_session_audio_unlink(pool, session_id, target_sha)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let deleted = unlink()?;
+    if let Some(ref target_sha) = target_sha256 {
+        anlg_db_app::finish_session_audio_unlink(pool, session_id, target_sha)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
     if deleted {
         emit(SessionAudioRetentionPhase::Deleted);
     }
     Ok(deleted)
+}
+
+async fn delete_local_audio<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    pool: &SqlitePool,
+    session_id: &str,
+    eligibility: Eligibility,
+) -> Result<bool, String> {
+    let _guard = app.fs_sync().lock_session_audio(session_id).await;
+    if !session_audio_is_idle(app, session_id).await {
+        return Ok(false);
+    }
+    let disk_state = app.fs_sync().inspect_session_audio_locked(session_id)?;
+    evict_session_audio_with_unlinker(
+        pool,
+        session_id,
+        eligibility,
+        disk_state,
+        |phase| {
+            let _ = SessionAudioRetentionEvent {
+                session_id: session_id.to_string(),
+                phase,
+            }
+            .emit(app);
+        },
+        || app.fs_sync().delete_session_audio_locked(session_id),
+    )
+    .await
 }
 
 async fn sweep<R: tauri::Runtime>(
@@ -397,5 +447,155 @@ mod tests {
         assert!(batch_session_belongs_to("s1", "s1"));
         assert!(batch_session_belongs_to("s1:recovery", "s1"));
         assert!(!batch_session_belongs_to("s10", "s1"));
+    }
+
+    #[tokio::test]
+    async fn failed_unlink_stays_retryable_while_blocking_inflight_restore_and_empty_sweep_preserves_newer_version()
+     {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        anlg_db_app::prepare_schema(&db).await.unwrap();
+        let pool = db.pool();
+        let sha_a = "a".repeat(64);
+        let sha_b = "b".repeat(64);
+
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, created_at)
+             VALUES ('s-tomb', 'ws1', '2020-01-01T00:00:00.000Z'),
+                    ('s-exp', 'ws1', '2020-01-01T00:00:00.000Z')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO app_settings (id, value_json) VALUES ('audio_retention', '\"oneDay\"')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, filename, relative_path, content_type,
+               size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+               source_type, source_id, deleted_at
+             ) VALUES
+               ('session-audio:s-tomb', 'ws1', 's-tomb', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                128, ?, 'private_cloud', 'ws1/a.anb1', 1, 'session_audio', 'primary',
+                '2026-07-18T00:00:00.000Z'),
+               ('session-audio:s-exp', 'ws1', 's-exp', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                128, ?, 'private_cloud', 'ws1/b.anb1', 1, 'session_audio', 'primary', NULL)",
+        )
+        .bind(&sha_a)
+        .bind(&sha_b)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_local_state (
+               attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink
+             ) VALUES
+               ('session-audio:s-tomb', 's-tomb', 'audio.mp3', 'present', '', 0),
+               ('session-audio:s-exp', 's-exp', 'audio.mp3', 'absent', ?, 0)",
+        )
+        .bind(&sha_a)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes, object_key, phase, attempt_count
+             ) VALUES
+               ('dl-tomb-a', 'session-audio:s-tomb', 's-tomb', 'ws1', 'download', ?, 128, 'ws1/a.anb1', 'transferring', 1),
+               ('dl-exp-b', 'session-audio:s-exp', 's-exp', 'ws1', 'download', ?, 128, 'ws1/b.anb1', 'queued', 0)",
+        )
+        .bind(&sha_a)
+        .bind(&sha_b)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        // 1. Failed unlink invalidates in-flight restore for A and keeps s-tomb retryable.
+        let disk_a = tauri_plugin_fs_sync::SessionAudioDiskState {
+            sha256: Some(sha_a.clone()),
+            has_artifacts: true,
+        };
+        let err = evict_session_audio_with_unlinker(
+            pool,
+            "s-tomb",
+            Eligibility::LogicallyDeleted,
+            disk_a.clone(),
+            |_| {},
+            || Err("transient unlink error".to_string()),
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("transient unlink error"));
+        let (phase_a, attempt_a): (String, i64) = sqlx::query_as(
+            "SELECT phase, attempt_count FROM attachment_transfer_jobs WHERE id = 'dl-tomb-a'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(phase_a, "completed");
+        assert_eq!(attempt_a, 2);
+        assert_eq!(
+            anlg_db_app::list_logically_deleted_session_audio(pool)
+                .await
+                .unwrap(),
+            vec!["s-tomb".to_string()]
+        );
+
+        // Retry sweep succeeds and clears pending_unlink.
+        assert!(
+            evict_session_audio_with_unlinker(
+                pool,
+                "s-tomb",
+                Eligibility::LogicallyDeleted,
+                disk_a,
+                |_| {},
+                || Ok(true),
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            anlg_db_app::list_logically_deleted_session_audio(pool)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        // 2. Empty expired sweep on s-exp (A already evicted, B synced with no file on disk)
+        // must NOT overwrite A's absent_sha256 with B's hash or cancel B's download.
+        let empty_disk = tauri_plugin_fs_sync::SessionAudioDiskState {
+            sha256: None,
+            has_artifacts: false,
+        };
+        assert!(
+            !evict_session_audio_with_unlinker(
+                pool,
+                "s-exp",
+                Eligibility::Expired,
+                empty_disk,
+                |_| {},
+                || Ok(false),
+            )
+            .await
+            .unwrap()
+        );
+        let absent_sha: String = sqlx::query_scalar(
+            "SELECT absent_sha256 FROM attachment_local_state
+             WHERE attachment_id = 'session-audio:s-exp'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(absent_sha, sha_a);
+        let phase_b: String =
+            sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'dl-exp-b'")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(phase_b, "queued");
     }
 }

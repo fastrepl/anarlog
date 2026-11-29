@@ -457,10 +457,10 @@ pub async fn commit_delete_guard<R: Runtime>(
             .ok_or(Error::DeleteGuardChanged)?;
         let local_state = sqlx::query(
             "INSERT INTO attachment_local_state (
-               attachment_id, session_id, relative_path, availability, absent_sha256, updated_at
+               attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink, updated_at
              )
              SELECT attachment.id, attachment.session_id, attachment.relative_path,
-                    'present', '', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    'present', '', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              FROM session_attachments AS attachment
              JOIN attachment_transfer_jobs AS job
                ON job.id = ? AND job.attempt_count = ?
@@ -481,6 +481,7 @@ pub async fn commit_delete_guard<R: Runtime>(
                relative_path = excluded.relative_path,
                availability = excluded.availability,
                absent_sha256 = '',
+               pending_unlink = 0,
                updated_at = excluded.updated_at",
         )
         .bind(job_id)

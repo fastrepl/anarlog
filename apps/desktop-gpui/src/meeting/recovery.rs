@@ -390,8 +390,26 @@ pub async fn recover_startup(
             let unresolved = if retained {
                 unreadable_partial(directory.clone()).await?
             } else {
-                super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
-                !delete_transcribed(directory.clone()).await?
+                let target_sha = super::upload::resolve_session_audio_eviction_sha(
+                    runtime,
+                    directory.clone(),
+                    session.clone(),
+                )
+                .await?;
+                if let Some(ref sha) = target_sha {
+                    super::upload::begin_session_audio_unlink(
+                        runtime,
+                        session.clone(),
+                        sha.clone(),
+                    )
+                    .await?;
+                }
+                let deleted = delete_transcribed(directory.clone()).await?;
+                if deleted && let Some(sha) = target_sha {
+                    super::upload::finish_session_audio_unlink(runtime, session.clone(), sha)
+                        .await?;
+                }
+                !deleted
             };
             if unresolved {
                 return Err(failure("Unreadable audio from the interrupted recording is kept until you discard it."));
@@ -507,9 +525,21 @@ pub async fn discard(
     retained: bool,
 ) -> Result<()> {
     let directory = session_directory(vault, &session)?;
-    if !retained {
-        super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
-    }
+    let target_sha = if !retained {
+        let sha = super::upload::resolve_session_audio_eviction_sha(
+            runtime,
+            directory.clone(),
+            session.clone(),
+        )
+        .await?;
+        if let Some(ref sha) = sha {
+            super::upload::begin_session_audio_unlink(runtime, session.clone(), sha.clone())
+                .await?;
+        }
+        sha
+    } else {
+        None
+    };
     tokio::task::spawn_blocking(move || {
         if !retained {
             return delete_capture_audio(&directory);
@@ -523,6 +553,9 @@ pub async fn discard(
     .await
     .map_err(failure)?
     .map_err(failure)?;
+    if let Some(sha) = target_sha {
+        super::upload::finish_session_audio_unlink(runtime, session.clone(), sha).await?;
+    }
     finalize_marker(runtime, session, transcript, false, retained).await
 }
 

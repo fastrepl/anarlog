@@ -1,5 +1,11 @@
 use tauri_plugin_settings::SettingsPluginExt;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionAudioDiskState {
+    pub sha256: Option<String>,
+    pub has_artifacts: bool,
+}
+
 pub struct FsSync<'a, R: tauri::Runtime, M: tauri::Manager<R>> {
     manager: &'a M,
     _runtime: std::marker::PhantomData<fn() -> R>,
@@ -23,6 +29,27 @@ impl<'a, R: tauri::Runtime, M: tauri::Manager<R>> FsSync<'a, R, M> {
             .state::<crate::SessionAudioLocks>()
             .lock(session_id)
             .await
+    }
+
+    /// Inspects the session's local audio files and version hash. Callers must hold `lock_session_audio`.
+    pub fn inspect_session_audio_locked(
+        &self,
+        session_id: &str,
+    ) -> Result<SessionAudioDiskState, String> {
+        let app = self.manager.app_handle();
+        let session_dir = crate::commands::resolve_session_dir(app, session_id)?;
+        let sha256 = crate::audio::metadata(&session_dir)
+            .map_err(|e| e.to_string())?
+            .map(|meta| meta.sha256);
+        let has_artifacts = if sha256.is_some() {
+            true
+        } else {
+            crate::audio::has_artifacts(&session_dir).map_err(|e| e.to_string())?
+        };
+        Ok(SessionAudioDiskState {
+            sha256,
+            has_artifacts,
+        })
     }
 
     /// Deletes the session's local audio. Callers must hold `lock_session_audio`.

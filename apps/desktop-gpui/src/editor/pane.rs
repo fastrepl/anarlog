@@ -2515,7 +2515,7 @@ impl EditorPane {
         backup: &super::AttachmentCloudBackup,
         cx: &App,
     ) -> bool {
-        if backup.enabled {
+        if backup.enabled || backup.removal_failed() {
             self.can_disable_cloud_backup(cx)
         } else {
             self.can_enable_cloud_backup(cx)
@@ -2786,7 +2786,11 @@ impl EditorPane {
             super::AttachmentBackupStatus::Failed => (
                 "product/AlertCircleIcon.svg",
                 colors.destructive,
-                crate::i18n::t("Backup failed", cx),
+                if backup.removal_failed() {
+                    crate::i18n::t("Removal failed", cx)
+                } else {
+                    crate::i18n::t("Backup failed", cx)
+                },
             ),
             super::AttachmentBackupStatus::LocalOnly => (
                 "product/CloudOffIcon.svg",
@@ -2829,12 +2833,13 @@ impl EditorPane {
             .borrow_mut()
             .insert(node_id);
         let focused = focus.is_focused(window);
-        let action_label = if backup.enabled {
+        let retrying_removal = backup.removal_failed();
+        let action_label = if backup.enabled || retrying_removal {
             crate::i18n::t("Remove attachment from cloud backup", cx)
         } else {
             crate::i18n::t("Back up attachment to cloud", cx)
         };
-        let next_enabled = !backup.enabled;
+        let next_enabled = !(backup.enabled || retrying_removal);
         let catalog_id = backup.catalog_id.clone();
         let doc_id_press = doc_id.clone();
         let catalog_id_press = catalog_id.clone();
@@ -2846,7 +2851,11 @@ impl EditorPane {
         div()
             .id(("attachment-cloud-backup", node_id))
             .track_focus(&focus)
-            .a11y_switch(action_label, backup.enabled)
+            .when_else(
+                retrying_removal,
+                |view| view.a11y_button(action_label),
+                |view| view.a11y_switch(action_label, backup.enabled),
+            )
             .a11y_disabled(pending)
             .flex()
             .flex_shrink_0()
