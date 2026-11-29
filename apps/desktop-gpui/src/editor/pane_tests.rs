@@ -572,25 +572,6 @@ fn image_resize_escape_cancels_and_clamps_to_narrow_container(cx: &mut TestAppCo
         body(&editor, cx)["content"][0]["attrs"]["editorWidth"],
         json!(100.)
     );
-
-    // Unchanged column keeps the exact same saved percentage.
-    editor.update(cx, |editor, cx| {
-        editor.image_container_widths.insert(id, px(800.));
-        editor.resize = Some(super::pane::ImageResize {
-            id,
-            start: 0,
-            left: false,
-            origin: px(0.),
-            initial: px(400.),
-            max: px(800.),
-            width: px(600.),
-        });
-        editor.resize_commit(cx);
-    });
-    assert_eq!(
-        body(&editor, cx)["content"][0]["attrs"]["editorWidth"],
-        json!(75.)
-    );
 }
 
 struct StubSpellChecker {

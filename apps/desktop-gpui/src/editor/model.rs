@@ -330,18 +330,8 @@ impl EditorModel {
         if from.path != to.path {
             super::transform::removable_inline(&to.node.children, 0..to.offset)?;
         }
-        let from_cell = from.path.iter().enumerate().find_map(|(index, _)| {
-            self.document
-                .node(&from.path[..=index])
-                .filter(|node| matches!(node.kind(), "tableCell" | "tableHeader"))
-                .map(|_| &from.path[..=index])
-        });
-        let to_cell = to.path.iter().enumerate().find_map(|(index, _)| {
-            self.document
-                .node(&to.path[..=index])
-                .filter(|node| matches!(node.kind(), "tableCell" | "tableHeader"))
-                .map(|_| &to.path[..=index])
-        });
+        let from_cell = self.enclosing_table_cell(&from.path);
+        let to_cell = self.enclosing_table_cell(&to.path);
         let effective_start = if remove_leading { 0 } else { range.start };
         let effective_end = if remove_trailing {
             original_units
@@ -364,6 +354,7 @@ impl EditorModel {
                 &self.document,
                 mapped_old.clone(),
                 &from,
+                from_cell.is_none(),
                 text,
                 &from_fields,
             )?;
@@ -3140,9 +3131,29 @@ impl EditorModel {
         Err("Selection is not in a task".into())
     }
 
+    fn enclosing_table_cell<'a>(&self, path: &'a [usize]) -> Option<&'a [usize]> {
+        path.iter().enumerate().find_map(|(index, _)| {
+            self.document
+                .node(&path[..=index])
+                .filter(|node| matches!(node.kind(), "tableCell" | "tableHeader"))
+                .map(|_| &path[..=index])
+        })
+    }
+
     pub fn delete(&mut self, forward: bool) -> EditResult<()> {
         if self.selection.is_empty() {
+            let before = self.selection;
             self.move_grapheme(forward, true)?;
+            if self.selection.is_empty() {
+                return Ok(());
+            }
+            let range = self.selection.range();
+            let from = self.document.resolve(range.start)?;
+            let to = self.document.resolve(range.end)?;
+            if self.enclosing_table_cell(&from.path) != self.enclosing_table_cell(&to.path) {
+                self.selection = before;
+                return Ok(());
+            }
         }
         self.replace(self.selection.range(), "")
     }

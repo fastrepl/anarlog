@@ -2549,3 +2549,57 @@ fn toggle_list_converts_compatible_bullet_and_ordered_wrappers_in_place() {
         "taskList"
     );
 }
+
+#[test]
+fn backspace_at_cell_start_does_not_erase_neighboring_image_only_cell() {
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"table","content":[
+            {"type":"tableRow","content":[
+                {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"A"}]}]},
+                {"type":"tableCell","content":[{"type":"image","attrs":{"attachmentId":"att-1","src":"attachment://att-1"}}]},
+                {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"B"}]}]}
+            ]}
+        ]}
+    ]}));
+    let before_b = caret_at(&editor, &[0, 0, 2, 0], 0);
+    editor.select(Selection::caret(before_b));
+    editor.backspace_smart(false).unwrap();
+    let row = &editor.document.root.value()["content"][0]["content"][0]["content"];
+    assert_eq!(row[0]["content"][0]["content"][0]["text"], "A");
+    assert_eq!(row[1]["content"][0]["type"], "image");
+    assert_eq!(row[2]["content"][0]["content"][0]["text"], "B");
+    assert_eq!(editor.selection, Selection::caret(before_b));
+}
+
+#[test]
+fn replace_from_opening_paragraph_into_table_keeps_text_before_table() {
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"image","attrs":{"attachmentId":"att-0","src":"attachment://att-0"}},
+        {"type":"paragraph","content":[{"type":"text","text":"Intro"}]},
+        {"type":"table","content":[
+            {"type":"tableRow","content":[
+                {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"A"}]}]},
+                {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"B"}]}]}
+            ]}
+        ]}
+    ]}));
+    editor.select(Selection {
+        anchor: 0,
+        head: editor.document.units(),
+    });
+    editor.move_grapheme(false, true).unwrap();
+    editor.replace(editor.selection.range(), "X").unwrap();
+    let value = editor.document.root.value();
+    // Leading atom before the paragraph is cleared, replacement lands before the table,
+    // and table columns stay intact with the unselected trailing cell content preserved.
+    assert_eq!(value["content"][0]["type"], "paragraph");
+    assert_eq!(value["content"][0]["content"][0]["text"], "X");
+    assert_eq!(value["content"][1]["type"], "table");
+    let row = &value["content"][1]["content"][0]["content"];
+    assert_eq!(row.as_array().unwrap().len(), 2);
+    assert_eq!(
+        row[0]["content"],
+        json!([{"type": "paragraph", "content": []}])
+    );
+    assert_eq!(row[1]["content"][0]["content"][0]["text"], "B");
+}

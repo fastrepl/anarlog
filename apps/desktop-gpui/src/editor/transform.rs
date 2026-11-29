@@ -186,6 +186,7 @@ pub(super) fn replace_preserving_table(
     document: &Document,
     range: Range<usize>,
     from: &Resolved,
+    preserve_from: bool,
     text: &str,
     from_fields: &Arc<Map<String, Value>>,
 ) -> EditResult<(NodeRef, Option<(NodeId, usize)>)> {
@@ -217,6 +218,7 @@ pub(super) fn replace_preserving_table(
         start: usize,
         range: &Range<usize>,
         from: &Resolved,
+        preserve_from: bool,
         text: &str,
         from_fields: &Arc<Map<String, Value>>,
         plain_fields: &Arc<Map<String, Value>>,
@@ -230,13 +232,14 @@ pub(super) fn replace_preserving_table(
             return Err("This selection contains a future node; original content retained".into());
         }
         let is_cell = matches!(node.kind(), "tableCell" | "tableHeader");
+        let contains_from = preserve_from && from.start >= start && from.start < end;
         if node.kind() != "doc" && start >= range.start && end <= range.end {
             if is_cell {
                 removable(node)?;
                 let para = fresh_cell_paragraph(text, plain_fields, caret_target);
                 return Ok(Some(node.with_children(Sequence::one(para))));
             }
-            if node.kind() != "tableRow" {
+            if node.kind() != "tableRow" && !contains_from {
                 removable(node)?;
                 return Ok(None);
             }
@@ -287,6 +290,7 @@ pub(super) fn replace_preserving_table(
                 child_start,
                 range,
                 from,
+                preserve_from,
                 text,
                 from_fields,
                 plain_fields,
@@ -323,6 +327,7 @@ pub(super) fn replace_preserving_table(
         0,
         &range,
         from,
+        preserve_from,
         text,
         from_fields,
         &plain_fields,
