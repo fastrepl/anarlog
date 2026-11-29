@@ -263,10 +263,14 @@ pub async fn fetch_models(
                 }
                 let native_url = lmstudio_native_models_url(trimmed_base);
                 let compat_url = format!("{trimmed_base}/models");
-                let (native_body, compat_body) = tokio::join!(
-                    get_json(&native_url, &headers),
-                    get_json(&compat_url, &headers)
-                );
+                let (native_body, compat_body) = if compat_url == native_url {
+                    (get_json(&native_url, &headers).await, None)
+                } else {
+                    tokio::join!(
+                        get_json(&native_url, &headers),
+                        get_json(&compat_url, &headers)
+                    )
+                };
                 parse_lmstudio_models(native_body.as_ref(), compat_body.as_ref())
             }
             "ollama" => {
@@ -292,6 +296,7 @@ pub async fn fetch_models(
                 let filter = match provider {
                     "openai" => Some(is_openai_chat_item as fn(&str, &Value) -> bool),
                     "mistral" => Some(is_mistral_chat_item as fn(&str, &Value) -> bool),
+                    "together" => Some(is_together_chat_item as fn(&str, &Value) -> bool),
                     _ => None,
                 };
                 parse_openai_like_models(&body, filter)
@@ -496,13 +501,11 @@ fn parse_lmstudio_models(
 ) -> Vec<ModelEntry> {
     let mut embedding_ids = HashSet::new();
     let mut native_entries = Vec::new();
-    let mut has_native_catalog = false;
 
     if let Some(items) = native_body
         .and_then(|body| body.get("models"))
         .and_then(Value::as_array)
     {
-        has_native_catalog = true;
         for item in items {
             let key = item
                 .get("key")
@@ -553,22 +556,16 @@ fn parse_lmstudio_models(
         native_entries = dedupe_entries(native_entries);
     }
 
-    if let Some(body) = compat_body {
-        let compat_entries: Vec<ModelEntry> =
-            parse_openai_like_models(body, Some(is_lmstudio_chat_item))
-                .into_iter()
-                .filter(|entry| !embedding_ids.contains(&entry.id))
-                .collect();
-        if !compat_entries.is_empty() {
-            return compat_entries;
-        }
+    // Treat a valid /v1/models catalog (even when empty) as authoritative so
+    // unloaded models from /api/v1/models are not offered when JIT loading is off.
+    if let Some(body) = compat_body.filter(|body| openai_like_items(body).is_some()) {
+        return parse_openai_like_models(body, Some(is_lmstudio_chat_item))
+            .into_iter()
+            .filter(|entry| !embedding_ids.contains(&entry.id))
+            .collect();
     }
 
-    if has_native_catalog {
-        native_entries
-    } else {
-        Vec::new()
-    }
+    native_entries
 }
 
 fn is_lmstudio_chat_item(_id: &str, item: &Value) -> bool {
@@ -816,16 +813,19 @@ fn is_non_chat_cf_id(id: &str) -> bool {
     .any(|needle| lower.contains(needle))
 }
 
+fn openai_like_items(body: &Value) -> Option<&[Value]> {
+    body.get("data")
+        .or_else(|| body.get("models"))
+        .and_then(Value::as_array)
+        .or_else(|| body.as_array())
+        .map(Vec::as_slice)
+}
+
 fn parse_openai_like_models(
     body: &Value,
     filter: Option<fn(&str, &Value) -> bool>,
 ) -> Vec<ModelEntry> {
-    let items = body
-        .get("data")
-        .or_else(|| body.get("models"))
-        .and_then(Value::as_array)
-        .or_else(|| body.as_array());
-    let Some(items) = items else {
+    let Some(items) = openai_like_items(body) else {
         return Vec::new();
     };
     let entries = items
@@ -883,6 +883,18 @@ fn is_mistral_chat_item(id: &str, item: &Value) -> bool {
         .and_then(Value::as_bool)
     {
         return flag;
+    }
+    !is_vertex_non_chat_id(id)
+}
+
+fn is_together_chat_item(id: &str, item: &Value) -> bool {
+    if let Some(model_type) = item
+        .get("type")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        return model_type.eq_ignore_ascii_case("chat");
     }
     !is_vertex_non_chat_id(id)
 }
@@ -1595,6 +1607,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn together_llm_filters_by_chat_type_and_non_chat_ids() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/models"))
+            .and(header("authorization", "Bearer tg-key"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                {
+                    "id": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                    "type": "chat",
+                    "display_name": "Llama 3.3 70B"
+                },
+                { "id": "openai/whisper-large-v3", "type": "transcribe" },
+                { "id": "cartesia/sonic", "type": "audio" },
+                { "id": "togethercomputer/m2-bert-80M-8k-retrieval", "type": "embedding" },
+                { "id": "black-forest-labs/FLUX.1-schnell", "type": "image" },
+                { "id": "Salesforce/Llama-Rank-V1", "type": "rerank" },
+                { "id": "meta-llama/Llama-Guard-4-12B", "type": "moderation" },
+                { "id": "meta-llama/Meta-Llama-3-8B", "type": "language" },
+                { "id": "custom/untyped-chat-model" },
+                { "id": "custom/untyped-whisper" }
+            ])))
+            .mount(&server)
+            .await;
+
+        let models = fetch_models(
+            ProviderKind::Llm,
+            "together",
+            &server.uri(),
+            Some("tg-key"),
+            None,
+        )
+        .await;
+        assert_eq!(
+            models,
+            vec![
+                ModelEntry {
+                    id: "meta-llama/Llama-3.3-70B-Instruct-Turbo".into(),
+                    label: "Llama 3.3 70B".into(),
+                },
+                ModelEntry {
+                    id: "custom/untyped-chat-model".into(),
+                    label: "custom/untyped-chat-model".into(),
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn lmstudio_excludes_embeddings_and_keeps_untyped_openai_models() {
         assert!(!supports_live_models(ProviderKind::Llm, "azure_openai"));
 
@@ -1731,6 +1791,56 @@ mod tests {
                 label: "meeting-assistant".into(),
             }]
         );
+    }
+
+    #[tokio::test]
+    async fn lmstudio_empty_compat_catalog_does_not_offer_unloaded_models() {
+        let native_body = serde_json::json!({
+            "models": [
+                {
+                    "type": "llm",
+                    "key": "qwen2.5-7b-instruct",
+                    "loaded_instances": []
+                },
+                {
+                    "type": "embedding",
+                    "key": "bge-m3",
+                    "loaded_instances": [{ "id": "bge-m3" }]
+                }
+            ]
+        });
+
+        for compat_data in [
+            serde_json::json!([]),
+            serde_json::json!([{ "id": "bge-m3" }]),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/api/v1/models"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(native_body.clone()))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/v1/models"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "object": "list",
+                    "data": compat_data
+                })))
+                .mount(&server)
+                .await;
+
+            assert!(
+                fetch_models(
+                    ProviderKind::Llm,
+                    "lmstudio",
+                    &format!("{}/v1", server.uri()),
+                    None,
+                    None,
+                )
+                .await
+                .is_empty()
+            );
+        }
     }
 
     #[tokio::test]
