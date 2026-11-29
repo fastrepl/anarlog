@@ -386,9 +386,30 @@ impl ApplicationView {
                                 });
                                 return;
                             }
-                            let created = match runtime.create_note("".into()) {
-                                Ok(reply) => reply.receive().await,
-                                Err(error) => Err(error),
+                            let created_reply = this.update(cx, |this, _| {
+                                if this.extension_start_blocked() {
+                                    return Err("Anarlog is busy. Try again shortly.".to_string());
+                                }
+                                Ok(this.runtime.create_note("".into()))
+                            });
+                            let created = match created_reply {
+                                Ok(Ok(Ok(reply))) => reply.receive().await,
+                                Ok(Ok(Err(error))) => Err(error),
+                                Ok(Err(message)) => {
+                                    starts.reply(StartReply::Refused {
+                                        request_id: request.request_id,
+                                        message,
+                                    });
+                                    return;
+                                }
+                                Err(_) => {
+                                    starts.reply(StartReply::Refused {
+                                        request_id: request.request_id,
+                                        message: "Open Anarlog, then click the extension again."
+                                            .to_string(),
+                                    });
+                                    return;
+                                }
                             };
                             match created {
                                 Ok(session) => {
@@ -1167,9 +1188,51 @@ fn spawn_post_disclosure(
                     }
                 }
             }
+            if notices.as_ref().is_some_and(|notices| !notices.is_enabled()) {
+                if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
+                    active_claim
+                        .settle(
+                            capture,
+                            NoticeOutcome::CancelledBeforeDispatch,
+                            target.0,
+                            "cancelled",
+                        )
+                        .await;
+                }
+                record_disclosure(
+                    &runtime,
+                    &session,
+                    target,
+                    Delivery::Cancelled,
+                    "consent_disabled",
+                )
+                .await;
+                return;
+            }
             let sent = match apps.mic_apps().await {
                 Err(error) => Err(apps::ChatSendError::BeforeSend(error)),
                 Ok(mic) => {
+                    if notices.as_ref().is_some_and(|notices| !notices.is_enabled()) {
+                        if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
+                            active_claim
+                                .settle(
+                                    capture,
+                                    NoticeOutcome::CancelledBeforeDispatch,
+                                    target.0,
+                                    "cancelled",
+                                )
+                                .await;
+                        }
+                        record_disclosure(
+                            &runtime,
+                            &session,
+                            target,
+                            Delivery::Cancelled,
+                            "consent_disabled",
+                        )
+                        .await;
+                        return;
+                    }
                     let mut ids: Vec<String> = mic
                         .into_iter()
                         .map(|app| app.id.trim().to_owned())
@@ -1467,6 +1530,7 @@ mod tests {
                 futures::channel::oneshot::Receiver<()>,
             )>,
         >,
+        on_mic: Option<Arc<dyn Fn() + Send + Sync>>,
     }
 
     impl StubDisclosureApps {
@@ -1477,6 +1541,7 @@ mod tests {
                 mic_fail: false,
                 send_outcome: StubSendOutcome::Sent,
                 send_gate: std::sync::Mutex::new(None),
+                on_mic: None,
             }
         }
 
@@ -1535,6 +1600,9 @@ mod tests {
         fn mic_apps(&self) -> apps::Reply<Vec<MicApp>> {
             self.mic_calls
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            if let Some(on_mic) = &self.on_mic {
+                on_mic();
+            }
             let result = if self.mic_fail {
                 Err("microphone enumeration unavailable".into())
             } else {
@@ -2828,6 +2896,89 @@ mod tests {
         drop(capture);
         let _ = window.update(cx, |_, window, _| window.remove_window());
         cx.run_until_parked();
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn disabling_disclosure_consent_before_dispatch_cancels_and_releases_claim(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let meeting =
+            anlg_transcription_core::meeting::MeetingRuntime::new(directory.path().join("staging"));
+        let notices = NoticeCoordinator::new(runtime.clone());
+        notices.set_enabled(true);
+
+        let capture_1 = meeting
+            .begin_recording("acct-1", "s-consent-off", None)
+            .unwrap();
+        let disable_notices = notices.clone();
+        let apps = Arc::new(StubDisclosureApps {
+            on_mic: Some(Arc::new(move || disable_notices.set_enabled(false))),
+            ..StubDisclosureApps::succeeding()
+        });
+        let done = Arc::new(AtomicBool::new(false));
+        let sent = Arc::new(AtomicBool::new(false));
+        let done_flag = done.clone();
+        let sent_flag = sent.clone();
+        let _task = cx.update(|cx| {
+            let inner = spawn_post_disclosure(
+                runtime.clone(),
+                Some(notices.clone()),
+                Some(meeting.clone()),
+                Some(capture_1.clone()),
+                SessionId("s-consent-off".into()),
+                apps.clone(),
+                |_| true,
+                move |_| sent_flag.store(true, Ordering::SeqCst),
+                |_| {},
+                cx,
+            );
+            cx.spawn(async move |_| {
+                inner.await;
+                done_flag.store(true, Ordering::SeqCst);
+            })
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if done.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(done.load(Ordering::SeqCst));
+        assert!(!sent.load(Ordering::SeqCst));
+        assert_eq!(apps.send_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            notice_claim_state(&runtime, "acct-1", "s-consent-off"),
+            None
+        );
+        meeting.finish(
+            &capture_1,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        // Re-enabling consent lets a subsequent recording claim the notice.
+        notices.set_enabled(true);
+        let capture_2 = meeting
+            .begin_recording("acct-1", "s-consent-off", None)
+            .unwrap();
+        assert!(matches!(
+            block_on(notices.claim_native(&capture_2, meeting.as_ref())),
+            NativeClaimOutcome::Claimed(_)
+        ));
+        meeting.finish(
+            &capture_2,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
         block_on(runtime.shutdown()).unwrap();
     }
 }
