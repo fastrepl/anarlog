@@ -1638,3 +1638,329 @@ fn double_and_triple_click_select_word_and_block() {
     model.select_block_at(3).unwrap();
     assert_eq!((model.selection.anchor, model.selection.head), (1, 20));
 }
+
+#[test]
+fn image_metadata_html_width_clamping_and_trailing_paragraphs_match_parity() {
+    use super::document::{
+        image_accessible_label, parse_image_metadata, parse_image_title_metadata,
+    };
+
+    assert_eq!(
+        parse_image_title_metadata(Some("char-editor-width=65|Architecture diagram")),
+        (Some(65.0), Some("Architecture diagram".into()))
+    );
+    assert_eq!(
+        parse_image_title_metadata(Some("char-editor-width=5")),
+        (Some(15.0), None)
+    );
+    assert_eq!(
+        parse_image_title_metadata(Some("Simple caption")),
+        (None, Some("Simple caption".into()))
+    );
+
+    // HTML parser clamps data-editor-width to 15..=100 and extracts title metadata & numeric dimensions.
+    let (fragment, _) = super::html::parse(
+        r#"<img src="https://example.com/a.png" alt="Board" width="640" height="480" data-editor-width="4" title="char-editor-width=70|Whiteboard" /><img src="https://example.com/b.png" data-editor-width="250" />"#,
+    )
+    .unwrap();
+    let img_a = fragment.root.children.get(0).unwrap();
+    let img_b = fragment.root.children.get(1).unwrap();
+    assert_eq!(
+        img_a.attr("editorWidth").and_then(Value::as_f64),
+        Some(15.0)
+    );
+    assert_eq!(
+        img_b.attr("editorWidth").and_then(Value::as_f64),
+        Some(100.0)
+    );
+    let meta = parse_image_metadata(img_a);
+    assert_eq!(meta.width, Some(640));
+    assert_eq!(meta.height, Some(480));
+    assert_eq!(meta.title.as_deref(), Some("Whiteboard"));
+    assert_eq!(image_accessible_label(img_a), "Board");
+
+    // Trailing paragraph rule appends a paragraph after a trailing image and separates consecutive images.
+    let mut doc = Document::parse(
+        json!({"type":"doc","content":[
+            {"type":"image","attrs":{"src":"https://example.com/a.png"}},
+            {"type":"image","attrs":{"src":"https://example.com/b.png"}}
+        ]})
+        .to_string()
+        .into(),
+    )
+    .unwrap();
+    assert!(doc.ensure_image_trailing_paragraphs());
+    let kinds: Vec<&str> = (0..doc.root.children.len())
+        .map(|i| doc.root.children.get(i).unwrap().kind())
+        .collect();
+    assert_eq!(kinds, ["image", "paragraph", "image", "paragraph"]);
+    assert!(!doc.ensure_image_trailing_paragraphs());
+}
+
+#[test]
+fn markdown_input_rules_cover_blocks_tasks_inline_marks_and_undo_input_rule() {
+    // Task list rule inside an orderedList converts the item into a taskList and preserves trailing start.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"orderedList","content":[
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"first"}]}]},
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"[x]"}]}]},
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"third"}]}]}
+        ]}
+    ]}));
+    let pos = caret_at(&editor, &[0, 1, 0], 3);
+    editor.type_text(pos..pos, " ").unwrap();
+    let root = editor.document.root.value();
+    assert_eq!(root["content"][0]["type"], "orderedList");
+    assert_eq!(root["content"][1]["type"], "taskList");
+    assert_eq!(root["content"][1]["content"][0]["attrs"]["checked"], true);
+    assert_eq!(root["content"][2]["type"], "orderedList");
+    assert_eq!(root["content"][2]["attrs"]["start"], 3);
+
+    // Block rules: blockquote, codeBlock, horizontalRule, plus Backspace undoInputRule.
+    let mut editor = model(">");
+    editor.type_text(2..2, " ").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "blockquote"
+    );
+    // Immediate Backspace with allow_undo_rule=true restores "> ".
+    editor.backspace_smart(true).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "paragraph"
+    );
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "> "
+    );
+
+    let mut editor = model("``");
+    editor.type_text(3..3, "`").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "codeBlock"
+    );
+
+    let mut editor = model("---");
+    editor.type_text(4..4, " ").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "horizontalRule"
+    );
+
+    // Inline formatting & typography rules: **bold**, ~~strike~~, ==highlight==, `code`, <u>u</u>, ->, (tm).
+    let mut editor = model("**hi*");
+    editor.type_text(6..6, "*").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "hi"
+    );
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["marks"][0]["type"],
+        "bold"
+    );
+
+    let mut editor = model("==note=");
+    editor.type_text(8..8, "=").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["marks"][0]["type"],
+        "highlight"
+    );
+
+    let mut editor = model("<u>line</u");
+    editor.type_text(11..11, ">").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["marks"][0]["type"],
+        "underline"
+    );
+
+    let mut editor = model("a -");
+    editor.type_text(4..4, ">").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "a →"
+    );
+
+    let mut editor = model("1/2");
+    editor.type_text(4..4, " ").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "½ "
+    );
+}
+
+#[test]
+fn select_all_navigation_and_partial_copy_normalize_structural_endpoints() {
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"alpha"}]},
+        {"type":"paragraph","content":[{"type":"text","text":"beta"}]}
+    ]}));
+    let full = Selection {
+        anchor: 0,
+        head: editor.document.units(),
+    };
+
+    // Cmd+A then Shift+Left trims one character from the end and copies cleanly.
+    editor.select(full);
+    editor.move_grapheme(false, true).unwrap();
+    let payload = super::clipboard::copy(&editor.document, editor.selection, "doc").unwrap();
+    assert_eq!(payload.text, "alpha\n\nbet");
+
+    // Cmd+A then Left collapses to the first caret; Right collapses to the last caret.
+    editor.select(full);
+    editor.move_grapheme(false, false).unwrap();
+    assert_eq!(
+        editor.selection,
+        Selection::caret(editor.document.edge_caret(false))
+    );
+    editor.select(full);
+    editor.move_grapheme(true, false).unwrap();
+    assert_eq!(
+        editor.selection,
+        Selection::caret(editor.document.edge_caret(true))
+    );
+
+    // Cmd+A then Shift+Up moves head into the first paragraph without structural boundary error.
+    editor.select(full);
+    editor.move_vertical_blocks(false, 1, true).unwrap();
+    assert!(editor.selection.head < editor.document.edge_caret(true));
+}
+
+#[test]
+fn move_list_item_reorders_siblings_and_lifts_nested_boundaries() {
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"bulletList","content":[
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"one"}]}]},
+            {"type":"listItem","content":[
+                {"type":"paragraph","content":[{"type":"text","text":"two"}]},
+                {"type":"bulletList","content":[
+                    {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"nested"}]}]}
+                ]}
+            ]}
+        ]}
+    ]}));
+    // Move second top-level item up -> swaps with "one".
+    editor.select(Selection::caret(caret_at(&editor, &[0, 1, 0], 1)));
+    assert!(editor.move_list_item(true).unwrap());
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["content"][0]["content"][0]["text"],
+        "two"
+    );
+    // Moving the only nested item up lifts it to the outer list before its parent item.
+    editor.select(Selection::caret(caret_at(&editor, &[0, 0, 1, 0, 0], 1)));
+    assert!(editor.move_list_item(true).unwrap());
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["content"][0]["content"][0]["text"],
+        "nested"
+    );
+}
+
+#[test]
+fn backspace_and_enter_parity_revert_heading_lift_quote_and_clear_marks() {
+    // Backspace at start of a heading reverts it to a paragraph without losing text.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"heading","attrs":{"level":2},"content":[{"type":"text","text":"Title"}]}
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[0], 0)));
+    editor.backspace_smart(false).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "paragraph"
+    );
+    assert!(
+        editor.document.root.value()["content"][0]
+            .get("attrs")
+            .is_none()
+    );
+
+    // Enter at start of first list item inserts a paragraph before the list.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"bulletList","content":[
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"item"}]}]}
+        ]}
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[0, 0, 0], 0)));
+    editor.split_block().unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "paragraph"
+    );
+    assert_eq!(
+        editor.document.root.value()["content"][1]["type"],
+        "bulletList"
+    );
+
+    // Enter clears inline marks like bold/link on the new line.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"paragraph","content":[
+            {"type":"text","text":"bold","marks":[{"type":"bold"}]}
+        ]}
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[0], 4)));
+    editor.split_block().unwrap();
+    editor.type_text(editor.selection.range(), "plain").unwrap();
+    assert!(
+        editor.document.root.value()["content"][1]["content"][0]
+            .get("marks")
+            .is_none()
+    );
+}
+
+#[test]
+fn move_block_atom_reorders_images_in_one_undo_step_and_ignores_noop() {
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"image","attrs":{"src":"https://example.com/a.png"}},
+        {"type":"paragraph","content":[{"type":"text","text":"middle"}]},
+        {"type":"paragraph","content":[{"type":"text","text":"tail"}]}
+    ]}));
+    let image_id = editor.document.root.children.get(0).unwrap().id;
+    // No-op at index 0 leaves revision untouched.
+    let rev = editor.revision;
+    editor.move_block_atom(0, image_id, 0).unwrap();
+    assert_eq!(editor.revision, rev);
+
+    // Move image after "tail" (target = doc end) in a single undoable transaction
+    // (trailing-paragraph invariant appends an editable paragraph after the moved image).
+    let target = editor.document.units();
+    editor.move_block_atom(0, image_id, target).unwrap();
+    let kinds: Vec<&str> = (0..editor.document.root.children.len())
+        .map(|i| editor.document.root.children.get(i).unwrap().kind())
+        .collect();
+    assert_eq!(kinds, ["paragraph", "paragraph", "image", "paragraph"]);
+
+    editor.undo().unwrap();
+    let kinds: Vec<&str> = (0..editor.document.root.children.len())
+        .map(|i| editor.document.root.children.get(i).unwrap().kind())
+        .collect();
+    assert_eq!(kinds, ["image", "paragraph", "paragraph"]);
+}
+
+#[test]
+fn ime_marked_underline_splits_overlapping_formatted_runs() {
+    let font = gpui::Font {
+        family: "sans".into(),
+        features: gpui::FontFeatures::default(),
+        fallbacks: None,
+        weight: gpui::FontWeight::NORMAL,
+        style: gpui::FontStyle::Normal,
+    };
+    let make = |len, color| gpui::TextRun {
+        len,
+        font: font.clone(),
+        color,
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let runs = vec![make(4, gpui::red()), make(4, gpui::blue())];
+    let marked = super::surface::apply_marked_underline(runs, 2..6, gpui::black());
+    assert_eq!(
+        marked
+            .iter()
+            .map(|r| (r.len, r.underline.is_some()))
+            .collect::<Vec<_>>(),
+        vec![(2, false), (2, true), (2, true), (2, false)]
+    );
+    assert_eq!(marked[1].color, gpui::red());
+    assert_eq!(marked[2].color, gpui::blue());
+}

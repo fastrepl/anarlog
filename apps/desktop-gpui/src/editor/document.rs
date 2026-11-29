@@ -536,6 +536,45 @@ impl Document {
         self.edge_caret(false)
     }
 
+    /// Maps structural boundaries (`0`, `units()`, or non-textblock positions) to the nearest
+    /// valid editable caret so navigation/selection extension after Select All never errors.
+    pub fn normalize_caret(&self, position: usize, prefer_end: bool) -> usize {
+        if self.resolve(position).is_ok() {
+            return position;
+        }
+        if position == 0 {
+            self.first_caret()
+        } else if position >= self.units() || prefer_end {
+            self.edge_caret(true)
+        } else {
+            self.first_caret()
+        }
+    }
+
+    /// Shipping's `ensureImageTrailingParagraphs`: ensures every top-level `image` block is
+    /// followed by a `paragraph` so the user can always place a caret below an image.
+    pub fn ensure_image_trailing_paragraphs(&mut self) -> bool {
+        let len = self.root.children.len();
+        let mut next = Vec::with_capacity(len);
+        let mut changed = false;
+        for index in 0..len {
+            let child = self.root.children.get(index).expect("child").clone();
+            let is_image = child.kind() == "image";
+            next.push(child);
+            if is_image {
+                let after = self.root.children.get(index + 1);
+                if !after.is_some_and(|node| node.kind() == "paragraph") {
+                    next.push(Node::fresh("paragraph", Sequence::default()));
+                    changed = true;
+                }
+            }
+        }
+        if changed {
+            self.root = self.root.with_children(Sequence::from_items(next));
+        }
+        changed
+    }
+
     pub fn edge_caret(&self, end: bool) -> usize {
         fn edge(node: &NodeRef, start: usize, end: bool) -> Option<usize> {
             if node.is_textblock() {
@@ -624,4 +663,126 @@ pub fn concat_inline(left: &Sequence<NodeRef>, right: &Sequence<NodeRef>) -> Seq
             .concat(&right.split(1).1);
     }
     left.concat(right)
+}
+
+pub const MIN_IMAGE_WIDTH: f64 = 15.0;
+pub const MAX_IMAGE_WIDTH: f64 = 100.0;
+pub const DEFAULT_IMAGE_WIDTH: f64 = 80.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ImageMetadata {
+    pub editor_width: Option<f64>,
+    pub title: Option<String>,
+    pub alt: Option<String>,
+    pub src: Option<String>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+/// Shipping's `parseImageMetadata` / `parseImageTitleMetadata`:
+/// parses `^char-editor-width=(\d{1,3})(?:\|(.*))?$` (dotall), clamping width to `15..=100`.
+pub fn parse_image_title_metadata(title: Option<&str>) -> (Option<f64>, Option<String>) {
+    let Some(title) = title.filter(|title| !title.is_empty()) else {
+        return (None, None);
+    };
+    const PREFIX: &str = "char-editor-width=";
+    if let Some(rest) = title.strip_prefix(PREFIX) {
+        let digits_len = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if (1..=3).contains(&digits_len) {
+            let digits = &rest[..digits_len];
+            let remainder = &rest[digits_len..];
+            let caption = if remainder.is_empty() {
+                Some(None)
+            } else {
+                remainder
+                    .strip_prefix('|')
+                    .map(|after_pipe| (!after_pipe.is_empty()).then(|| after_pipe.to_owned()))
+            };
+            if let Some(caption) = caption
+                && let Ok(width) = digits.parse::<f64>()
+            {
+                return (
+                    Some(width.round().clamp(MIN_IMAGE_WIDTH, MAX_IMAGE_WIDTH)),
+                    caption,
+                );
+            }
+        }
+    }
+    (None, Some(title.to_owned()))
+}
+
+fn parse_positive_dimension(value: Option<&Value>) -> Option<u32> {
+    match value? {
+        Value::Number(num) => num
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|&n| n > 0),
+        Value::String(raw) => raw.trim().parse::<u32>().ok().filter(|&n| n > 0),
+        _ => None,
+    }
+}
+
+pub fn parse_image_metadata(node: &NodeRef) -> ImageMetadata {
+    let (title_width, title) =
+        parse_image_title_metadata(node.attr("title").and_then(Value::as_str));
+    let explicit_width = node
+        .attr("editorWidth")
+        .and_then(|value| match value {
+            Value::Number(num) => num.as_f64(),
+            Value::String(raw) => raw.trim().parse::<f64>().ok(),
+            _ => None,
+        })
+        .filter(|width| width.is_finite())
+        .map(|width| width.round().clamp(MIN_IMAGE_WIDTH, MAX_IMAGE_WIDTH));
+    let alt = node
+        .attr("alt")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+    let src = node
+        .attr("src")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .map(str::to_owned);
+    ImageMetadata {
+        editor_width: explicit_width.or(title_width),
+        title,
+        alt,
+        src,
+        width: parse_positive_dimension(node.attr("width")),
+        height: parse_positive_dimension(node.attr("height")),
+    }
+}
+
+pub fn image_width(node: &NodeRef) -> f64 {
+    parse_image_metadata(node)
+        .editor_width
+        .unwrap_or(DEFAULT_IMAGE_WIDTH)
+}
+
+pub fn image_accessible_label(node: &NodeRef) -> String {
+    let meta = parse_image_metadata(node);
+    if let Some(alt) = meta.alt {
+        return alt;
+    }
+    if let Some(title) = meta.title {
+        return title;
+    }
+    if let Some(name) = node
+        .attr("name")
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+    {
+        return name.to_owned();
+    }
+    if let Some(src) = meta.src
+        && let Some(file) = src
+            .rsplit('/')
+            .next()
+            .map(|s| s.split(['?', '#']).next().unwrap_or(s))
+            .filter(|s| !s.trim().is_empty())
+    {
+        return file.to_owned();
+    }
+    "Image".to_owned()
 }

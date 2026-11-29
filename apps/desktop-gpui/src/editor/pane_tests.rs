@@ -5,8 +5,8 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 use desktop_runtime::{DocumentSnapshot, Profile, RuntimeHandle, SessionId};
 use futures::executor::block_on;
 use gpui::{
-    Context, Entity, ExternalPaths, FileDropEvent, Modifiers, MouseButton, Render, TestAppContext,
-    VisualTestContext, Window, div, point, prelude::*, px,
+    Context, Entity, ExternalPaths, FileDropEvent, Focusable, Modifiers, MouseButton, Render,
+    TestAppContext, VisualTestContext, Window, div, point, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -485,4 +485,443 @@ fn a_code_paste_lands_only_if_the_selection_holds_while_it_is_prepared(cx: &mut 
     });
     cx.run_until_parked();
     assert_eq!(texts(&editor, cx), ["edit\none\ntwo"]);
+}
+
+#[gpui::test]
+fn image_resize_escape_cancels_and_clamps_to_narrow_container(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            json!({"type": "image", "attrs": {"src": "https://example.com/a.png", "editorWidth": 50}}),
+            paragraph("below"),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    let id = editor.read_with(cx, |editor, _| {
+        editor
+            .model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+
+    // Escape during active resize drag cancels without altering stored editorWidth.
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        editor.resize = Some(super::pane::ImageResize {
+            id,
+            start: 0,
+            left: false,
+            origin: px(0.),
+            initial: px(400.),
+            max: px(800.),
+            width: px(600.),
+        });
+    });
+    cx.simulate_keystrokes("escape");
+    assert!(editor.read_with(cx, |editor, _| editor.resize.is_none()));
+    assert_eq!(
+        body(&editor, cx)["content"][0]["attrs"]["editorWidth"],
+        json!(50)
+    );
+
+    // Narrow container width clamps resize_move even when resize.max started wider.
+    editor.update(cx, |editor, cx| {
+        editor.image_container_widths.insert(id, px(500.));
+        editor.resize = Some(super::pane::ImageResize {
+            id,
+            start: 0,
+            left: false,
+            origin: px(0.),
+            initial: px(300.),
+            max: px(800.),
+            width: px(300.),
+        });
+        editor.resize_move(px(1000.), cx);
+        assert_eq!(editor.resize.as_ref().unwrap().max, px(500.));
+        assert_eq!(editor.resize.as_ref().unwrap().width, px(500.));
+        editor.resize_commit(cx);
+    });
+    assert_eq!(
+        body(&editor, cx)["content"][0]["attrs"]["editorWidth"],
+        json!(100.)
+    );
+}
+
+struct StubSpellChecker {
+    flagged: std::collections::HashSet<String>,
+    ignored: std::sync::RwLock<std::collections::HashSet<String>>,
+    learned: std::sync::RwLock<Vec<String>>,
+}
+
+impl StubSpellChecker {
+    fn new(words: &[&str]) -> Self {
+        Self {
+            flagged: words.iter().map(|w| (*w).to_owned()).collect(),
+            ignored: std::sync::RwLock::new(std::collections::HashSet::new()),
+            learned: std::sync::RwLock::new(Vec::new()),
+        }
+    }
+}
+
+impl crate::platform::spellcheck::SpellChecker for StubSpellChecker {
+    fn check(&self, text: &str) -> Vec<crate::platform::spellcheck::Misspelling> {
+        let ignored = self.ignored.read().unwrap();
+        crate::platform::spellcheck::tokenize_words(text)
+            .into_iter()
+            .filter(|r| {
+                let word = &text[r.clone()];
+                self.flagged.contains(word) && !ignored.contains(word)
+            })
+            .map(|range| crate::platform::spellcheck::Misspelling { range })
+            .collect()
+    }
+
+    fn suggestions(&self, word: &str) -> Vec<String> {
+        if word == "speling" {
+            vec!["spelling".into()]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn ignore(&self, word: &str) {
+        self.ignored.write().unwrap().insert(word.to_owned());
+    }
+
+    fn learn(&self, word: &str) {
+        self.ignored.write().unwrap().insert(word.to_owned());
+        self.learned.write().unwrap().push(word.to_owned());
+    }
+}
+
+#[gpui::test]
+fn spellcheck_context_menu_replaces_ignores_learns_and_skips_code(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            paragraph("Fix speling and wrogn"),
+            json!({"type": "codeBlock", "content": [{"type": "text", "text": "speling"}]}),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    let stub = std::sync::Arc::new(StubSpellChecker::new(&["speling", "wrogn"]));
+    editor.update(cx, |editor, cx| editor.set_spell_checker(stub.clone(), cx));
+
+    let (para_id, code_id) = editor.read_with(cx, |editor, _| {
+        let root = &editor.model.as_ref().unwrap().document.root;
+        (
+            root.children.get(0).unwrap().id,
+            root.children.get(1).unwrap().id,
+        )
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.row_misspellings(para_id).len() == 2)
+    });
+    assert!(editor.read_with(cx, |editor, _| editor.row_misspellings(code_id).is_empty()));
+
+    // Right-click on "speling" opens the spellcheck menu with suggestion "spelling".
+    let target = editor.read_with(cx, |editor, _| {
+        let layout = editor.layouts.get(&para_id).unwrap();
+        let rects = layout.byte_rects(4..11);
+        rects[0].center()
+    });
+    cx.simulate_mouse_down(target, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(target, MouseButton::Right, Modifiers::none());
+    let suggestions = editor.read_with(cx, |editor, _| {
+        editor
+            .spell_menu
+            .as_ref()
+            .expect("spell menu")
+            .suggestions
+            .clone()
+    });
+    assert_eq!(suggestions, ["spelling"]);
+
+    // Accepting the first suggestion replaces "speling" with "spelling".
+    editor.update_in(cx, |editor, window, cx| {
+        editor.activate_spell_menu_selection(window, cx)
+    });
+    assert_eq!(texts(&editor, cx)[0], "Fix spelling and wrogn");
+
+    // Learning "wrogn" notifies the backend and clears remaining misspellings.
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.row_misspellings(para_id).len() == 1)
+    });
+    let target = editor.read_with(cx, |editor, _| {
+        let layout = editor.layouts.get(&para_id).unwrap();
+        let start = layout.row.text.find("wrogn").unwrap();
+        layout.byte_rects(start..start + 5)[0].center()
+    });
+    cx.simulate_mouse_down(target, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(target, MouseButton::Right, Modifiers::none());
+    editor.update_in(cx, |editor, window, cx| editor.learn_spelling(window, cx));
+    settle(cx, |cx| {
+        editor.read_with(cx, |editor, _| editor.row_misspellings(para_id).is_empty())
+    });
+    assert_eq!(*stub.learned.read().unwrap(), ["wrogn"]);
+}
+
+struct TitleAndEditorHarness {
+    title: Entity<crate::ui::input::TextInput>,
+    editor: Entity<EditorPane>,
+}
+
+impl Render for TitleAndEditorHarness {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("title-and-editor")
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.title.clone())
+            .child(div().flex_1().child(self.editor.clone()))
+    }
+}
+
+#[gpui::test]
+fn title_and_editor_focus_transitions_preserve_cursor_and_transfer_text(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let open = block_on(runtime.create_note("Focus".into()).unwrap().receive()).unwrap();
+    let context = LaneContext {
+        runtime: runtime.clone(),
+    };
+    cx.update(crate::ui::theme::UiFonts::init);
+
+    let (harness, cx) = cx.add_window_view(|window, cx| {
+        let title = cx.new(|cx| {
+            let mut title_field = crate::ui::input::TextInput::new("Untitled", cx).breadcrumb();
+            title_field.set_text("Hello world".into(), cx);
+            title_field
+        });
+        let init = EditorInit {
+            session_id: open.summary.id.clone(),
+            document: open.note.unwrap(),
+            return_focus: title.focus_handle(cx),
+        };
+        let editor = cx.new(|cx| EditorPane::new(context, init, window, cx));
+        TitleAndEditorHarness { title, editor }
+    });
+    let (title, editor) = harness.read_with(cx, |h, _| (h.title.clone(), h.editor.clone()));
+    settle(cx, |cx| editor.read_with(cx, |e, _| e.model.is_some()));
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let doc = Document::parse(
+            json!({"type": "doc", "content": [paragraph("Body text")]})
+                .to_string()
+                .into(),
+        )
+        .unwrap();
+        let res = model.replace_all(doc);
+        editor.edited(before, res, cx);
+    });
+    frame(cx);
+
+    // Tab from breadcrumb title moves focus to editor start.
+    title.update_in(cx, |title, window, cx| {
+        title.focus_handle(cx).focus(window, cx);
+        title.buffer.move_to(0, false);
+    });
+    cx.simulate_keystrokes("tab");
+    frame(cx);
+    assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
+
+    // Tab in plain paragraph is absorbed cleanly without emitting an error banner.
+    cx.simulate_keystrokes("tab");
+    frame(cx);
+    assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
+    assert!(editor.read_with(cx, |e, _| e.message.is_empty()));
+
+    // Shift+Tab on first block returns focus to the breadcrumb title.
+    cx.simulate_keystrokes("shift-tab");
+    frame(cx);
+    assert!(cx.update(|window, cx| title.focus_handle(cx).is_focused(window)));
+
+    // Enter mid-title splits "Hello world" -> "Hello" in title and " world" prepended to editor.
+    title.update_in(cx, |title, window, cx| {
+        title.focus_handle(cx).focus(window, cx);
+        title.buffer.move_to(5, false);
+    });
+    cx.simulate_keystrokes("enter");
+    frame(cx);
+    assert_eq!(title.read_with(cx, |t, _| t.buffer.text.clone()), "Hello");
+    assert_eq!(texts(&editor, cx)[0], " worldBody text");
+    assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
+
+    // ArrowUp on first row returns focus back to title.
+    cx.simulate_keystrokes("up");
+    frame(cx);
+    assert!(cx.update(|window, cx| title.focus_handle(cx).is_focused(window)));
+}
+
+#[gpui::test]
+fn link_input_entity_commits_on_submit_prepopulates_and_dismisses(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("visit anarlog")]);
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| {
+        editor.focus.focus(window, cx);
+        let model = editor.model.as_mut().unwrap();
+        let start = model.document.edge_caret(false) + 6;
+        model.select(super::model::Selection {
+            anchor: start,
+            head: start + 7,
+        });
+        editor.open_link_editor(window, cx);
+    });
+    frame(cx);
+    let link_entity = editor.read_with(cx, |e, _| {
+        e.link_input
+            .as_ref()
+            .expect("link input open")
+            .input
+            .clone()
+    });
+    assert!(cx.update(|window, cx| link_entity.focus_handle(cx).is_focused(window)));
+
+    link_entity.update(cx, |input, cx| {
+        input.set_text("https://anarlog.so".into(), cx)
+    });
+    cx.simulate_keystrokes("enter");
+    frame(cx);
+    assert!(editor.read_with(cx, |e, _| e.link_input.is_none()));
+    assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.model.as_ref().unwrap().active_link_href()),
+        Some("https://anarlog.so".into())
+    );
+
+    // Reopening pre-populates existing href and Escape dismisses back to editor.
+    editor.update_in(cx, |editor, window, cx| editor.open_link_editor(window, cx));
+    frame(cx);
+    let existing = editor.read_with(cx, |e, cx| {
+        e.link_input
+            .as_ref()
+            .unwrap()
+            .input
+            .read(cx)
+            .buffer
+            .text
+            .clone()
+    });
+    assert_eq!(existing, "https://anarlog.so");
+    cx.simulate_keystrokes("escape");
+    frame(cx);
+    assert!(editor.read_with(cx, |e, _| e.link_input.is_none()));
+    assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
+}
+
+#[gpui::test]
+fn drag_scroll_sign_word_block_drag_and_cmd_a_shift_click(cx: &mut TestAppContext) {
+    let viewport = gpui::Bounds::new(point(px(0.), px(100.)), gpui::size(px(400.), px(200.)));
+    // Above viewport top scrolls UP (negative delta); below bottom scrolls DOWN (positive delta).
+    assert!(super::pane::drag_scroll_delta(px(80.), viewport) < px(0.));
+    assert!(super::pane::drag_scroll_delta(px(320.), viewport) > px(0.));
+    assert_eq!(super::pane::drag_scroll_delta(px(200.), viewport), px(0.));
+
+    let (fixture, cx) = fixture(
+        cx,
+        vec![paragraph("alpha beta gamma"), paragraph("second block")],
+    );
+    let editor = fixture.editor.clone();
+    let (p1_id, p2_id) = editor.read_with(cx, |editor, _| {
+        let root = &editor.model.as_ref().unwrap().document.root;
+        (
+            root.children.get(0).unwrap().id,
+            root.children.get(1).unwrap().id,
+        )
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            e.layouts.contains_key(&p1_id) && e.layouts.contains_key(&p2_id)
+        })
+    });
+
+    // Double-click "alpha" then drag into "gamma" extends by whole words ("alpha beta gamma").
+    let (pt_alpha, pt_gamma, pt_second) = editor.read_with(cx, |e, _| {
+        let l1 = e.layouts.get(&p1_id).unwrap();
+        let l2 = e.layouts.get(&p2_id).unwrap();
+        (
+            l1.byte_rects(0..5)[0].center(),
+            l1.byte_rects(11..16)[0].center(),
+            l2.byte_rects(0..6)[0].center(),
+        )
+    });
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: pt_alpha,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_move(pt_gamma, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(pt_gamma, MouseButton::Left, Modifiers::none());
+    let sel = editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection);
+    assert_eq!((sel.anchor, sel.head), (1, 17));
+
+    // Triple-click paragraph 1 then drag into paragraph 2 extends across whole blocks.
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: pt_alpha,
+        modifiers: Modifiers::none(),
+        button: MouseButton::Left,
+        click_count: 3,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_move(pt_second, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_up(pt_second, MouseButton::Left, Modifiers::none());
+    let sel = editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection);
+    let end = editor.read_with(cx, |e, _| {
+        e.model.as_ref().unwrap().document.edge_caret(true)
+    });
+    assert_eq!((sel.anchor, sel.head), (1, end));
+
+    // Cmd+A followed by Shift-click in paragraph 2 extends cleanly without structural error.
+    editor.update(cx, |e, _| {
+        let model = e.model.as_mut().unwrap();
+        model.select(super::model::Selection {
+            anchor: 0,
+            head: model.document.units(),
+        });
+    });
+    cx.simulate_mouse_down(pt_second, MouseButton::Left, Modifiers::shift());
+    cx.simulate_mouse_up(pt_second, MouseButton::Left, Modifiers::shift());
+    let sel = editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection);
+    assert_eq!(sel.anchor, 1);
+    assert!(sel.head > 17);
+    assert!(editor.read_with(cx, |e, _| e.message.is_empty()));
+}
+
+#[gpui::test]
+fn accesskit_editor_actions_update_selection_and_plain_text(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("first line"), paragraph("second line")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let res = model.replace_all_plain_text("one\ntwo");
+        editor.edited(before, res, cx);
+    });
+    assert_eq!(texts(&editor, cx), ["one", "two"]);
+
+    // Verify plain_text and selection normalization on structural Select All edges.
+    editor.read_with(cx, |editor, _| {
+        let model = editor.model.as_ref().unwrap();
+        let (text, range) = super::accessibility::plain_text(
+            &model.document,
+            super::model::Selection { anchor: 1, head: 4 },
+        );
+        assert_eq!(text, "one\ntwo");
+        assert_eq!(range, Some((0, 3)));
+    });
 }

@@ -46,6 +46,33 @@ impl Render for SessionDrag {
     }
 }
 
+/// An editor block (image or file attachment) being dragged to reorder inside the note.
+#[derive(Clone, Debug)]
+pub struct BlockDrag {
+    pub start: usize,
+    pub id: u64,
+    pub label: SharedString,
+}
+
+impl Render for BlockDrag {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme(window);
+        div()
+            .max_w(px(240.))
+            .px_3()
+            .py_2()
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.card)
+            .text_sm()
+            .text_color(colors.foreground)
+            .opacity(0.85)
+            .shadow_md()
+            .truncate()
+            .child(self.label.clone())
+    }
+}
+
 /// Shipping's `AUDIO_EXTENSIONS` plus `qta`, the types a note accepts as its recording.
 const AUDIO: [&str; 9] = [
     "wav", "mp3", "ogg", "mp4", "m4a", "flac", "webm", "aac", "qta",
@@ -66,11 +93,13 @@ pub fn note_audio_drop(paths: &[PathBuf]) -> bool {
 /// Shipping's `getAudioDrop`: the first audio file belongs to the note's recording; every
 /// other file is attached where it was dropped.
 pub fn attachable(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let audio = paths.iter().position(|path| is_audio(path));
+    let audio = paths
+        .iter()
+        .position(|path| !path.is_dir() && is_audio(path));
     paths
         .iter()
         .enumerate()
-        .filter(|(index, _)| Some(*index) != audio)
+        .filter(|(index, path)| Some(*index) != audio && !path.is_dir())
         .map(|(_, path)| path.clone())
         .collect()
 }
