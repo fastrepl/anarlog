@@ -172,12 +172,31 @@ pub fn portal_labels(trigger: &str) -> Vec<String> {
             return parts;
         }
     }
-    trimmed
-        .split('+')
-        .map(str::trim)
-        .filter(|part| !part.is_empty())
-        .map(format_token)
-        .collect()
+    if trimmed == "+" {
+        return vec!["+".to_owned()];
+    }
+    let mut parts = Vec::new();
+    let mut rest = trimmed;
+    while let Some((head, tail)) = rest.split_once('+') {
+        let token = head.trim();
+        if !token.is_empty() {
+            parts.push(format_token(token));
+        }
+        rest = tail.trim_start();
+        if rest == "+" {
+            parts.push("+".to_owned());
+            return parts;
+        }
+    }
+    let last = rest.trim();
+    if !last.is_empty() {
+        parts.push(format_token(last));
+    }
+    if parts.is_empty() {
+        vec![trimmed.to_owned()]
+    } else {
+        parts
+    }
 }
 
 #[cfg(test)]
@@ -211,6 +230,18 @@ mod tests {
         assert_eq!(portal_labels("Meta+Shift+D"), vec!["Super", "Shift", "D"]);
         assert_eq!(
             portal_labels("<Control><Alt>space"),
+            vec!["Ctrl", "Alt", "Space"]
+        );
+    }
+
+    #[test]
+    fn portal_labels_preserve_literal_plus_key() {
+        assert_eq!(portal_labels("Ctrl++"), vec!["Ctrl", "+"]);
+        assert_eq!(portal_labels("Ctrl+Alt++"), vec!["Ctrl", "Alt", "+"]);
+        assert_eq!(portal_labels("Ctrl + +"), vec!["Ctrl", "+"]);
+        assert_eq!(portal_labels("+"), vec!["+"]);
+        assert_eq!(
+            portal_labels("Ctrl+Alt+Space"),
             vec!["Ctrl", "Alt", "Space"]
         );
     }

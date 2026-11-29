@@ -2,17 +2,25 @@ use std::{
     cell::RefCell,
     collections::VecDeque,
     rc::Rc,
-    sync::{Arc, Mutex, mpsc},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    time::Duration,
 };
 
 use desktop_runtime::Result;
-use gpui::{App, Application, KeyBinding, Keystroke, Menu, MenuItem, OsAction, WindowHandle};
+use futures::StreamExt;
+use gpui::{App, Application, KeyBinding, Keystroke, Menu, MenuItem, OsAction, Task, WindowHandle};
 
 use crate::{
     application::ApplicationView,
     platform::{
         deeplinks::NativeDeepLinks,
-        shortcuts::{NativeShortcuts, Shortcut, ShortcutAdapter},
+        shortcuts::{
+            NativeShortcuts, PortalBindingOutcome, ReplaceOutcome, Shortcut, has_bound_trigger,
+        },
         tray::{NativeTray, TrayAction, TrayAdapter, TrayModel, UpdateMenu},
     },
     zoom,
@@ -216,8 +224,149 @@ pub struct NativeEvents {
 pub struct NativeHandles {
     pub tray: Option<NativeTray>,
     _shortcuts: Option<Rc<RefCell<NativeShortcuts>>>,
+    _base_shortcuts: Option<Task<()>>,
     menus: Option<MenuState>,
     waiting: Waiting,
+}
+
+const BASE_SHORTCUT_MAX_RETRIES: u32 = 4;
+const BASE_SHORTCUT_INITIAL_DELAY: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum BaseShortcutAction {
+    None,
+    ScheduleRetry { delay: Duration },
+    Exhausted { message: String },
+}
+
+/// Tracks the base `record` global shortcut through Wayland portal confirmation even when
+/// dictation is disabled, scheduling bounded retries on transient failures/session closures while
+/// never auto-retrying explicit user declines.
+struct BaseShortcutRetry {
+    max_attempts: u32,
+    base_delay: Duration,
+    attempts: u32,
+    declined: bool,
+    confirmed: bool,
+    retry_scheduled: bool,
+}
+
+impl BaseShortcutRetry {
+    fn new(max_attempts: u32, base_delay: Duration) -> Self {
+        Self {
+            max_attempts,
+            base_delay,
+            attempts: 0,
+            declined: false,
+            confirmed: false,
+            retry_scheduled: false,
+        }
+    }
+
+    fn schedule_retry(&mut self, message: String) -> BaseShortcutAction {
+        if self.retry_scheduled {
+            return BaseShortcutAction::None;
+        }
+        if self.attempts >= self.max_attempts {
+            return BaseShortcutAction::Exhausted { message };
+        }
+        let shift = self.attempts.min(10);
+        let delay = self.base_delay.saturating_mul(1u32 << shift);
+        self.attempts += 1;
+        self.retry_scheduled = true;
+        BaseShortcutAction::ScheduleRetry { delay }
+    }
+
+    fn on_outcome(
+        &mut self,
+        outcome: &PortalBindingOutcome,
+        dictation_configured: bool,
+    ) -> BaseShortcutAction {
+        match outcome {
+            PortalBindingOutcome::Bound { shortcuts, .. } => {
+                let bound = has_bound_trigger(shortcuts, "record");
+                self.confirmed = bound;
+                self.attempts = 0;
+                self.declined = false;
+                self.retry_scheduled = false;
+                if !bound && !dictation_configured {
+                    tracing::warn!(
+                        "Desktop portal did not assign a trigger for the meeting recording shortcut"
+                    );
+                }
+                BaseShortcutAction::None
+            }
+            PortalBindingOutcome::Changed { shortcuts } => {
+                let bound = has_bound_trigger(shortcuts, "record");
+                self.confirmed = bound;
+                if bound {
+                    self.attempts = 0;
+                    self.declined = false;
+                }
+                BaseShortcutAction::None
+            }
+            PortalBindingOutcome::Declined { message, .. } => {
+                if dictation_configured {
+                    return BaseShortcutAction::None;
+                }
+                self.confirmed = false;
+                self.declined = true;
+                self.retry_scheduled = false;
+                tracing::warn!(
+                    %message,
+                    "Meeting recording global shortcut approval was declined; not retrying automatically"
+                );
+                BaseShortcutAction::None
+            }
+            PortalBindingOutcome::Failed { message, .. } => {
+                if dictation_configured {
+                    return BaseShortcutAction::None;
+                }
+                self.confirmed = false;
+                if self.declined {
+                    return BaseShortcutAction::None;
+                }
+                tracing::warn!(%message, "Meeting recording global shortcut registration failed");
+                self.schedule_retry(message.clone())
+            }
+            PortalBindingOutcome::SessionClosed => {
+                self.confirmed = false;
+                if dictation_configured || self.declined {
+                    return BaseShortcutAction::None;
+                }
+                tracing::warn!("Wayland global shortcut portal session closed while idle");
+                self.schedule_retry("Desktop closed the global shortcut session.".into())
+            }
+        }
+    }
+
+    fn take_retry_due(&mut self, dictation_configured: bool) -> bool {
+        self.retry_scheduled = false;
+        !dictation_configured && !self.declined && !self.confirmed
+    }
+
+    fn on_retry_result(&mut self, result: Result<ReplaceOutcome>) -> BaseShortcutAction {
+        match result {
+            Ok(ReplaceOutcome::Pending { .. }) => BaseShortcutAction::None,
+            Ok(ReplaceOutcome::Applied { confirmed }) => {
+                self.confirmed = confirmed
+                    .as_deref()
+                    .is_some_and(|list| has_bound_trigger(list, "record"));
+                self.attempts = 0;
+                BaseShortcutAction::None
+            }
+            Ok(ReplaceOutcome::Declined { .. }) => {
+                self.declined = true;
+                self.confirmed = false;
+                BaseShortcutAction::None
+            }
+            Err(error) => {
+                self.confirmed = false;
+                tracing::warn!(%error, "Meeting recording global shortcut retry failed");
+                self.schedule_retry(error.to_string())
+            }
+        }
+    }
 }
 
 impl NativeEvent {
@@ -359,9 +508,9 @@ impl NativeEvents {
         let sender = self.sender.clone();
         let (dictation, dictation_events) = crate::dictation::shortcut::channel();
         let portal_mode = crate::platform::shortcuts::uses_portal();
-        let armed_gate = portal_mode.then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
-        let cancel_active =
-            portal_mode.then(|| Arc::new(std::sync::atomic::AtomicBool::new(false)));
+        let armed_gate = portal_mode.then(|| Arc::new(AtomicBool::new(false)));
+        let cancel_active = portal_mode.then(|| Arc::new(AtomicBool::new(false)));
+        let dictation_configured = portal_mode.then(|| Arc::new(AtomicBool::new(false)));
         let dictation_route = crate::dictation::shortcut::router_with_gates(
             dictation.clone(),
             armed_gate.clone(),
@@ -372,27 +521,97 @@ impl NativeEvents {
             accelerator: "CommandOrControl+Shift+KeyR".into(),
             active_during_capture_only: false,
         }];
-        let shortcuts: Result<NativeShortcuts> = NativeShortcuts::new(move |id, pressed| {
-            if dictation_route(&id, pressed) {
-                return;
-            }
-            if pressed {
-                let action = match id.as_ref() {
-                    "record" => NativeEvent::Action(TrayAction::StartMeeting),
-                    _ => return,
-                };
-                let _ = sender.try_send(action);
-            }
-        })
-        .and_then(|mut shortcuts| {
-            shortcuts.replace(&base)?;
-            Ok(shortcuts)
-        });
-        let shortcuts = match shortcuts {
-            Ok(mut shortcuts) => {
-                let portal_outcomes = shortcuts.take_portal_outcomes();
+        let shortcuts: Result<(NativeShortcuts, ReplaceOutcome)> =
+            NativeShortcuts::new(move |id, pressed| {
+                if dictation_route(&id, pressed) {
+                    return;
+                }
+                if pressed {
+                    let action = match id.as_ref() {
+                        "record" => NativeEvent::Action(TrayAction::StartMeeting),
+                        _ => return,
+                    };
+                    let _ = sender.try_send(action);
+                }
+            })
+            .and_then(|mut shortcuts| {
+                let outcome = shortcuts.replace_with_outcome(&base, false)?;
+                Ok((shortcuts, outcome))
+            });
+        let (shortcuts, base_shortcuts) = match shortcuts {
+            Ok((mut shortcuts, initial_outcome)) => {
+                let raw_portal_outcomes = shortcuts.take_portal_outcomes();
                 // Dictation adds its own keys to the same registration and event handler.
                 let shortcuts = Rc::new(RefCell::new(shortcuts));
+                let (portal_outcomes, base_shortcuts) = match raw_portal_outcomes {
+                    Some(raw_outcomes) => {
+                        let (forward_tx, forward_rx) = futures::channel::mpsc::unbounded();
+                        let monitor_shortcuts = shortcuts.clone();
+                        let monitor_base = base.clone();
+                        let monitor_dictation = dictation_configured
+                            .clone()
+                            .unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+                        let task = cx.spawn(async move |cx| {
+                            let mut monitor = BaseShortcutRetry::new(
+                                BASE_SHORTCUT_MAX_RETRIES,
+                                BASE_SHORTCUT_INITIAL_DELAY,
+                            );
+                            let (retry_tx, retry_rx) = futures::channel::mpsc::unbounded::<()>();
+                            let schedule = |action: BaseShortcutAction,
+                                            cx: &gpui::AsyncApp,
+                                            retry_tx: &futures::channel::mpsc::UnboundedSender<()>| {
+                                match action {
+                                    BaseShortcutAction::None => {}
+                                    BaseShortcutAction::ScheduleRetry { delay } => {
+                                        let retry_tx = retry_tx.clone();
+                                        cx.spawn(async move |cx| {
+                                            cx.background_executor().timer(delay).await;
+                                            let _ = retry_tx.unbounded_send(());
+                                        })
+                                        .detach();
+                                    }
+                                    BaseShortcutAction::Exhausted { message } => {
+                                        tracing::warn!(
+                                            %message,
+                                            "Meeting recording global shortcut failed after bounded retries"
+                                        );
+                                    }
+                                }
+                            };
+                            schedule(monitor.on_retry_result(Ok(initial_outcome)), cx, &retry_tx);
+                            let mut raw_outcomes = raw_outcomes.fuse();
+                            let mut retry_rx = retry_rx.fuse();
+                            loop {
+                                futures::select_biased! {
+                                    outcome = raw_outcomes.next() => {
+                                        let Some(outcome) = outcome else {
+                                            break;
+                                        };
+                                        let _ = forward_tx.unbounded_send(outcome.clone());
+                                        let dict_active = monitor_dictation.load(Ordering::SeqCst);
+                                        let action = monitor.on_outcome(&outcome, dict_active);
+                                        schedule(action, cx, &retry_tx);
+                                    }
+                                    tick = retry_rx.next() => {
+                                        if tick.is_none() {
+                                            break;
+                                        }
+                                        let dict_active = monitor_dictation.load(Ordering::SeqCst);
+                                        if monitor.take_retry_due(dict_active) {
+                                            let result = monitor_shortcuts
+                                                .borrow_mut()
+                                                .replace_with_outcome(&monitor_base, false);
+                                            let action = monitor.on_retry_result(result);
+                                            schedule(action, cx, &retry_tx);
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                        (Some(forward_rx), Some(task))
+                    }
+                    None => (None, None),
+                };
                 cx.set_global(crate::dictation::shortcut::NativeHotkeys {
                     shortcuts: shortcuts.clone(),
                     base,
@@ -401,12 +620,13 @@ impl NativeEvents {
                     portal_outcomes,
                     armed_gate,
                     cancel_active,
+                    dictation_configured,
                 });
-                Some(shortcuts)
+                (Some(shortcuts), base_shortcuts)
             }
             Err(error) => {
                 errors.push(format!("Global shortcuts: {error}"));
-                None
+                (None, None)
             }
         };
         self.install_menu_actions(cx);
@@ -421,6 +641,7 @@ impl NativeEvents {
             NativeHandles {
                 tray,
                 _shortcuts: shortcuts,
+                _base_shortcuts: base_shortcuts,
                 menus: Some(menus),
                 waiting: Waiting::default(),
             },
@@ -693,5 +914,92 @@ mod tests {
             events.sender.try_send(NativeEvent::NewNote).unwrap();
         }
         assert!(!events.relaunched(Vec::new()));
+    }
+
+    #[test]
+    fn base_record_shortcut_retries_transient_failures_with_backoff_but_never_retries_declines() {
+        use crate::platform::shortcuts::BoundShortcut;
+
+        let mut monitor = BaseShortcutRetry::new(2, Duration::from_secs(1));
+
+        // Transient failure while dictation is disabled schedules exponential retries up to limit.
+        assert_eq!(
+            monitor.on_outcome(
+                &PortalBindingOutcome::Failed {
+                    request_id: 1,
+                    message: "portal starting".into(),
+                },
+                false,
+            ),
+            BaseShortcutAction::ScheduleRetry {
+                delay: Duration::from_secs(1),
+            }
+        );
+        assert!(monitor.take_retry_due(false));
+        assert_eq!(
+            monitor.on_outcome(
+                &PortalBindingOutcome::Failed {
+                    request_id: 2,
+                    message: "still starting".into(),
+                },
+                false,
+            ),
+            BaseShortcutAction::ScheduleRetry {
+                delay: Duration::from_secs(2),
+            }
+        );
+        assert!(monitor.take_retry_due(false));
+        assert_eq!(
+            monitor.on_outcome(
+                &PortalBindingOutcome::Failed {
+                    request_id: 3,
+                    message: "unavailable".into(),
+                },
+                false,
+            ),
+            BaseShortcutAction::Exhausted {
+                message: "unavailable".into(),
+            }
+        );
+
+        // Portal recovery resets backoff, and SessionClosed schedules a fresh retry outside dictation.
+        assert_eq!(
+            monitor.on_outcome(
+                &PortalBindingOutcome::Bound {
+                    request_id: 4,
+                    shortcuts: vec![BoundShortcut {
+                        id: "record".into(),
+                        trigger_description: "Ctrl+Shift+R".into(),
+                    }],
+                },
+                false,
+            ),
+            BaseShortcutAction::None
+        );
+        assert_eq!(
+            monitor.on_outcome(&PortalBindingOutcome::SessionClosed, false),
+            BaseShortcutAction::ScheduleRetry {
+                delay: Duration::from_secs(1),
+            }
+        );
+        // If dictation becomes configured before the retry fires, do not overwrite its bindings.
+        assert!(!monitor.take_retry_due(true));
+
+        // Explicit declines must NEVER schedule an automatic retry.
+        assert_eq!(
+            monitor.on_outcome(
+                &PortalBindingOutcome::Declined {
+                    request_id: 5,
+                    message: "user declined".into(),
+                },
+                false,
+            ),
+            BaseShortcutAction::None
+        );
+        assert_eq!(
+            monitor.on_outcome(&PortalBindingOutcome::SessionClosed, false),
+            BaseShortcutAction::None
+        );
+        assert!(!monitor.take_retry_due(false));
     }
 }

@@ -32,7 +32,10 @@ pub enum ShortcutEvent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigureOutcome {
     /// Shortcut is active immediately (native backend or already confirmed by the Wayland portal).
-    Ready { assigned: Option<String> },
+    Ready {
+        assigned: Option<String>,
+        cancel_assigned: Option<String>,
+    },
     /// Wayland portal approval is pending for `request_id` expecting `binding_id`.
     Pending {
         request_id: u64,
@@ -59,6 +62,10 @@ pub trait Shortcuts {
     fn set_portal_confirmed(&mut self, confirmed: bool) {
         let _ = confirmed;
     }
+    /// Updates whether the Wayland portal currently has a confirmed `dictation-cancel` binding.
+    fn set_portal_cancel_confirmed(&mut self, confirmed: bool) {
+        let _ = confirmed;
+    }
     fn uses_portal(&self) -> bool {
         false
     }
@@ -66,7 +73,7 @@ pub trait Shortcuts {
 
 const SHORTCUT_ID: &str = "dictation";
 const PORTAL_SHORTCUT_PREFIX: &str = "dictation-trigger-";
-const CANCEL_ID: &str = "dictation-cancel";
+pub(crate) const CANCEL_ID: &str = "dictation-cancel";
 const MODIFIED_CANCEL_ID: &str = "dictation-cancel-modified";
 
 fn is_dictation_id(id: &str) -> bool {
@@ -243,6 +250,7 @@ pub struct NativeHotkeys {
     pub portal_outcomes: Option<UnboundedReceiver<PortalBindingOutcome>>,
     pub armed_gate: Option<Arc<AtomicBool>>,
     pub cancel_active: Option<Arc<AtomicBool>>,
+    pub dictation_configured: Option<Arc<AtomicBool>>,
 }
 
 impl gpui::Global for NativeHotkeys {}
@@ -255,8 +263,10 @@ pub struct NativePort {
     sender: UnboundedSender<ShortcutEvent>,
     portal_mode: bool,
     portal_confirmed: bool,
+    portal_cancel_confirmed: bool,
     armed_gate: Option<Arc<AtomicBool>>,
     cancel_active: Option<Arc<AtomicBool>>,
+    dictation_configured: Option<Arc<AtomicBool>>,
     shortcut: Option<String>,
     suspended: bool,
     active: bool,
@@ -280,8 +290,10 @@ impl NativePort {
                 sender: hotkeys.sender,
                 portal_mode,
                 portal_confirmed: false,
+                portal_cancel_confirmed: false,
                 armed_gate: hotkeys.armed_gate,
                 cancel_active: hotkeys.cancel_active,
+                dictation_configured: hotkeys.dictation_configured,
                 shortcut: None,
                 suspended: false,
                 active: false,
@@ -306,6 +318,15 @@ impl NativePort {
         if let Some(armed) = &self.armed_gate {
             armed.store(
                 self.portal_confirmed && !self.suspended && self.shortcut.is_some(),
+                Ordering::SeqCst,
+            );
+        }
+    }
+
+    fn sync_portal_cancel_gate(&self) {
+        if let Some(cancel_active) = &self.cancel_active {
+            cancel_active.store(
+                self.portal_cancel_confirmed && !self.suspended && self.active,
                 Ordering::SeqCst,
             );
         }
@@ -354,21 +375,32 @@ impl Shortcuts for NativePort {
 
         if self.portal_mode {
             self.portal_confirmed = false;
+            self.portal_cancel_confirmed = false;
             self.sync_portal_armed_gate();
+            self.sync_portal_cancel_gate();
             let mut all = self.base.clone();
             all.extend(portal_bindings(shortcut)?);
+            if let Some(configured) = &self.dictation_configured {
+                configured.store(shortcut.is_some(), Ordering::SeqCst);
+            }
             let outcome = self
                 .shortcuts
                 .borrow_mut()
                 .replace_with_outcome(&all, force)
                 .map_err(|error| {
+                    if let Some(configured) = &self.dictation_configured {
+                        configured.store(self.shortcut.is_some(), Ordering::SeqCst);
+                    }
                     failed(format!(
                         "Could not register dictation shortcut. It may be used by another app: {error}"
                     ))
                 })?;
             self.shortcut = shortcut.map(str::to_owned);
             return match (shortcut, outcome) {
-                (None, _) => Ok(ConfigureOutcome::Ready { assigned: None }),
+                (None, _) => Ok(ConfigureOutcome::Ready {
+                    assigned: None,
+                    cancel_assigned: None,
+                }),
                 (Some(shortcut), ReplaceOutcome::Pending { request_id }) => {
                     Ok(ConfigureOutcome::Pending {
                         request_id,
@@ -381,10 +413,16 @@ impl Shortcuts for NativePort {
                         .as_deref()
                         .and_then(|list| assigned_trigger(list, &binding_id))
                     {
+                        let cancel_assigned = confirmed
+                            .as_deref()
+                            .and_then(|list| assigned_trigger(list, CANCEL_ID));
                         self.portal_confirmed = true;
+                        self.portal_cancel_confirmed = cancel_assigned.is_some();
                         self.sync_portal_armed_gate();
+                        self.sync_portal_cancel_gate();
                         Ok(ConfigureOutcome::Ready {
                             assigned: Some(trigger),
+                            cancel_assigned,
                         })
                     } else {
                         Ok(ConfigureOutcome::Unbound { binding_id })
@@ -399,17 +437,26 @@ impl Shortcuts for NativePort {
         self.shortcut = None;
         self.apply_native(None, false)?;
         let Some(shortcut) = shortcut else {
-            return Ok(ConfigureOutcome::Ready { assigned: None });
+            return Ok(ConfigureOutcome::Ready {
+                assigned: None,
+                cancel_assigned: None,
+            });
         };
         if self.suspended {
             self.shortcut = Some(shortcut.into());
-            return Ok(ConfigureOutcome::Ready { assigned: None });
+            return Ok(ConfigureOutcome::Ready {
+                assigned: None,
+                cancel_assigned: None,
+            });
         }
         #[cfg(target_os = "macos")]
         if native_only(shortcut) {
             self.listen(shortcut)?;
             self.shortcut = Some(shortcut.into());
-            return Ok(ConfigureOutcome::Ready { assigned: None });
+            return Ok(ConfigureOutcome::Ready {
+                assigned: None,
+                cancel_assigned: None,
+            });
         }
         self.apply_native(Some(shortcut), false).map_err(|error| {
             failed(format!(
@@ -417,7 +464,10 @@ impl Shortcuts for NativePort {
             ))
         })?;
         self.shortcut = Some(shortcut.into());
-        Ok(ConfigureOutcome::Ready { assigned: None })
+        Ok(ConfigureOutcome::Ready {
+            assigned: None,
+            cancel_assigned: None,
+        })
     }
 
     fn set_active(&mut self, active: bool) -> Result<()> {
@@ -425,10 +475,8 @@ impl Shortcuts for NativePort {
             return Ok(());
         }
         if self.portal_mode {
-            if let Some(cancel_active) = &self.cancel_active {
-                cancel_active.store(active, Ordering::SeqCst);
-            }
             self.active = active;
+            self.sync_portal_cancel_gate();
             return Ok(());
         }
         if self.suspended {
@@ -449,11 +497,9 @@ impl Shortcuts for NativePort {
         if self.portal_mode {
             if suspended {
                 self.active = false;
-                if let Some(cancel_active) = &self.cancel_active {
-                    cancel_active.store(false, Ordering::SeqCst);
-                }
             }
             self.sync_portal_armed_gate();
+            self.sync_portal_cancel_gate();
             return Ok(());
         }
         if suspended {
@@ -481,6 +527,11 @@ impl Shortcuts for NativePort {
         self.sync_portal_armed_gate();
     }
 
+    fn set_portal_cancel_confirmed(&mut self, confirmed: bool) {
+        self.portal_cancel_confirmed = confirmed;
+        self.sync_portal_cancel_gate();
+    }
+
     fn uses_portal(&self) -> bool {
         self.portal_mode
     }
@@ -492,7 +543,10 @@ pub struct UnavailableShortcuts;
 impl Shortcuts for UnavailableShortcuts {
     fn configure(&mut self, shortcut: Option<&str>, _: bool) -> Result<ConfigureOutcome> {
         match shortcut {
-            None => Ok(ConfigureOutcome::Ready { assigned: None }),
+            None => Ok(ConfigureOutcome::Ready {
+                assigned: None,
+                cancel_assigned: None,
+            }),
             Some(_) => Err(failed(
                 "Global shortcuts are unavailable in this desktop session.",
             )),

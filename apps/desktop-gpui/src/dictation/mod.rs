@@ -43,6 +43,9 @@ pub struct DictationStatus {
     pub ready: bool,
     /// The trigger actually assigned by the Wayland portal, when confirmed asynchronously.
     pub assigned_shortcut: Option<SharedString>,
+    /// True on Wayland when the primary dictation trigger is bound but `dictation-cancel` was not
+    /// assigned by the desktop portal (the visible Cancel button remains available).
+    pub cancel_shortcut_unavailable: bool,
     pub error: Option<SharedString>,
     /// Kept in memory only until dictation is disabled or the app quits.
     pub last_transcript: SharedString,
@@ -401,22 +404,29 @@ impl Dictation {
         self.suspended = false;
         let _ = self.shortcuts.set_suspended(false);
         self.shortcuts.set_portal_confirmed(false);
+        self.shortcuts.set_portal_cancel_confirmed(false);
         self.configured = Some(desired.clone());
         self.binding = BindingState::None;
 
         match self.shortcuts.configure(Some(&desired.shortcut), force) {
-            Ok(ConfigureOutcome::Ready { assigned }) => {
-                let binding_id = self
-                    .shortcuts
-                    .uses_portal()
+            Ok(ConfigureOutcome::Ready {
+                assigned,
+                cancel_assigned,
+            }) => {
+                let uses_portal = self.shortcuts.uses_portal();
+                let binding_id = uses_portal
                     .then(|| shortcut::portal_dictation_id(&desired.shortcut).ok())
                     .flatten()
                     .map(Into::into);
+                let cancel_unavailable = uses_portal && cancel_assigned.is_none();
                 self.binding = BindingState::Confirmed { binding_id };
                 self.shortcuts.set_portal_confirmed(true);
+                self.shortcuts
+                    .set_portal_cancel_confirmed(uses_portal && cancel_assigned.is_some());
                 self.update_status(cx, |status| {
                     status.ready = true;
                     status.assigned_shortcut = assigned.map(Into::into);
+                    status.cancel_shortcut_unavailable = cancel_unavailable;
                     status.error = None;
                 });
             }
@@ -431,6 +441,7 @@ impl Dictation {
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
                     status.error = None;
                 });
             }
@@ -439,6 +450,7 @@ impl Dictation {
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
                 });
                 self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
             }
@@ -447,6 +459,7 @@ impl Dictation {
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
                 });
                 self.fail(&failed(message), cx);
             }
@@ -455,6 +468,7 @@ impl Dictation {
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
                 });
                 self.fail(&error, cx);
             }
@@ -522,22 +536,28 @@ impl Dictation {
                 }
                 let binding_id = binding_id.clone();
                 if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
+                    let cancel_bound =
+                        shortcut::assigned_trigger(&shortcuts, shortcut::CANCEL_ID).is_some();
                     self.binding = BindingState::Confirmed {
                         binding_id: Some(binding_id),
                     };
                     self.shortcuts.set_portal_confirmed(true);
+                    self.shortcuts.set_portal_cancel_confirmed(cancel_bound);
                     let ready = !self.suspended;
                     self.update_status(cx, |status| {
                         status.ready = ready;
                         status.assigned_shortcut = Some(trigger.into());
+                        status.cancel_shortcut_unavailable = !cancel_bound;
                         status.error = None;
                     });
                 } else {
                     self.binding = BindingState::Unbound { binding_id };
                     self.shortcuts.set_portal_confirmed(false);
+                    self.shortcuts.set_portal_cancel_confirmed(false);
                     self.update_status(cx, |status| {
                         status.ready = false;
                         status.assigned_shortcut = None;
+                        status.cancel_shortcut_unavailable = false;
                     });
                     self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
                 }
@@ -562,9 +582,11 @@ impl Dictation {
                 }
                 self.binding = BindingState::Failed;
                 self.shortcuts.set_portal_confirmed(false);
+                self.shortcuts.set_portal_cancel_confirmed(false);
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
                 });
                 self.fail(&failed(message), cx);
             }
@@ -577,23 +599,29 @@ impl Dictation {
                     _ => return,
                 };
                 if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
+                    let cancel_bound =
+                        shortcut::assigned_trigger(&shortcuts, shortcut::CANCEL_ID).is_some();
                     self.binding = BindingState::Confirmed {
                         binding_id: Some(binding_id),
                     };
                     self.shortcuts.set_portal_confirmed(true);
+                    self.shortcuts.set_portal_cancel_confirmed(cancel_bound);
                     let ready = !self.suspended;
                     self.update_status(cx, |status| {
                         status.ready = ready;
                         status.assigned_shortcut = Some(trigger.into());
+                        status.cancel_shortcut_unavailable = !cancel_bound;
                         status.error = None;
                     });
                 } else {
                     self.cancel(cx);
                     self.binding = BindingState::Unbound { binding_id };
                     self.shortcuts.set_portal_confirmed(false);
+                    self.shortcuts.set_portal_cancel_confirmed(false);
                     self.update_status(cx, |status| {
                         status.ready = false;
                         status.assigned_shortcut = None;
+                        status.cancel_shortcut_unavailable = false;
                     });
                     self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
                 }
@@ -605,9 +633,11 @@ impl Dictation {
                 self.cancel(cx);
                 self.binding = BindingState::Failed;
                 self.shortcuts.set_portal_confirmed(false);
+                self.shortcuts.set_portal_cancel_confirmed(false);
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
+                    status.cancel_shortcut_unavailable = false;
                 });
                 self.fail(
                     &failed(
@@ -629,9 +659,11 @@ impl Dictation {
         self.panel = None;
         self.present(cx);
         self.shortcuts.set_portal_confirmed(false);
+        self.shortcuts.set_portal_cancel_confirmed(false);
         self.update_status(cx, |status| {
             status.ready = false;
             status.assigned_shortcut = None;
+            status.cancel_shortcut_unavailable = false;
             status.error = None;
             status.phase = Phase::Idle;
         });
@@ -1363,6 +1395,7 @@ mod tests {
             configure_calls: ConfigureCalls,
             suspended: Arc<Mutex<Vec<bool>>>,
             confirmed: Arc<Mutex<Vec<bool>>>,
+            cancel_confirmed: Arc<Mutex<Vec<bool>>>,
             next_req: Arc<std::sync::atomic::AtomicU64>,
         }
 
@@ -1377,7 +1410,10 @@ mod tests {
                     .unwrap()
                     .push((shortcut.map(str::to_owned), force));
                 match shortcut {
-                    None => Ok(ConfigureOutcome::Ready { assigned: None }),
+                    None => Ok(ConfigureOutcome::Ready {
+                        assigned: None,
+                        cancel_assigned: None,
+                    }),
                     Some(shortcut) => {
                         let req = self
                             .next_req
@@ -1402,6 +1438,10 @@ mod tests {
 
             fn set_portal_confirmed(&mut self, confirmed: bool) {
                 self.confirmed.lock().unwrap().push(confirmed);
+            }
+
+            fn set_portal_cancel_confirmed(&mut self, confirmed: bool) {
+                self.cancel_confirmed.lock().unwrap().push(confirmed);
             }
 
             fn uses_portal(&self) -> bool {
@@ -1525,7 +1565,9 @@ mod tests {
             assert_eq!(status.assigned_shortcut, None);
         });
 
-        // User clicks Retry -> portal confirms with a desktop-assigned trigger.
+        // User clicks Retry -> portal confirms primary trigger WITHOUT `dictation-cancel`:
+        // dictation becomes usable while surfacing cancel shortcut unavailability and keeping
+        // keyboard cancellation disabled.
         status.update(cx, |status, cx| status.retry(cx));
         cx.run_until_parked();
         let binding_id = shortcut::portal_dictation_id("Control+Alt+Space").unwrap();
@@ -1533,7 +1575,7 @@ mod tests {
             .unbounded_send(PortalBindingOutcome::Bound {
                 request_id: 2,
                 shortcuts: vec![BoundShortcut {
-                    id: binding_id.into(),
+                    id: binding_id.clone().into(),
                     trigger_description: "Meta+Shift+D".into(),
                 }],
             })
@@ -1543,7 +1585,51 @@ mod tests {
             assert!(status.ready);
             assert_eq!(status.error, None);
             assert_eq!(status.assigned_shortcut.as_deref(), Some("Meta+Shift+D"));
+            assert!(
+                status.cancel_shortcut_unavailable,
+                "missing dictation-cancel must surface unavailability"
+            );
         });
+        assert_eq!(spy.cancel_confirmed.lock().unwrap().last(), Some(&false));
+
+        // Portal later binds `dictation-cancel` via ShortcutsChanged -> cancel becomes available.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Changed {
+                shortcuts: vec![
+                    BoundShortcut {
+                        id: binding_id.clone().into(),
+                        trigger_description: "Meta+Shift+D".into(),
+                    },
+                    BoundShortcut {
+                        id: shortcut::CANCEL_ID.into(),
+                        trigger_description: "Ctrl+Alt+Escape".into(),
+                    },
+                ],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert!(!status.cancel_shortcut_unavailable);
+        });
+        assert_eq!(spy.cancel_confirmed.lock().unwrap().last(), Some(&true));
+
+        // Portal removes `dictation-cancel` while keeping dictation trigger -> stays usable without
+        // keyboard cancel.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Changed {
+                shortcuts: vec![BoundShortcut {
+                    id: binding_id.into(),
+                    trigger_description: "Meta+Shift+D".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert!(status.cancel_shortcut_unavailable);
+        });
+        assert_eq!(spy.cancel_confirmed.lock().unwrap().last(), Some(&false));
 
         // Temporary disarm (capturing shortcut / meeting) must NOT call configure(None).
         let calls_before = spy.configure_calls.lock().unwrap().len();

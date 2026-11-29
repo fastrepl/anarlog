@@ -1110,20 +1110,27 @@ impl PlatformWindow for ZoomWindow {
             #[cfg(target_os = "windows")]
             let (hwnd, foreground) = (self.hwnd, self.foreground.clone());
             self.native.on_appearance_changed(Box::new(move || {
-                if let Some(overridden) = appearance.override_value() {
+                if appearance.override_value().is_some() {
                     // `gpui_windows` re-applies system DWM dark mode right after calling this
-                    // callback on `ImmersiveColorSet`, so restore the user's override next turn.
+                    // callback on `ImmersiveColorSet`, so restore the user's current override next
+                    // turn (reread on execution so a newer `set_window_appearance` wins).
                     #[cfg(target_os = "windows")]
                     {
-                        let dark = is_dark(overridden);
+                        let appearance = appearance.clone();
+                        let weak = weak.clone();
                         foreground
                             .spawn(async move {
-                                crate::platform::windows::apply_dark_mode(hwnd, dark);
+                                if weak.upgrade().is_some()
+                                    && let Some(current) = appearance.override_value()
+                                {
+                                    crate::platform::windows::apply_dark_mode(
+                                        hwnd,
+                                        is_dark(current),
+                                    );
+                                }
                             })
                             .detach();
                     }
-                    #[cfg(not(target_os = "windows"))]
-                    let _ = overridden;
                     return;
                 }
                 if let Some(callback) = weak.upgrade()

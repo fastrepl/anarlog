@@ -25,6 +25,13 @@ pub struct BoundShortcut {
     pub trigger_description: String,
 }
 
+/// Returns true when `shortcuts` contains `id` with a non-empty desktop-assigned trigger.
+pub(crate) fn has_bound_trigger(shortcuts: &[BoundShortcut], id: &str) -> bool {
+    shortcuts.iter().any(|shortcut| {
+        shortcut.id.as_ref() == id && !shortcut.trigger_description.trim().is_empty()
+    })
+}
+
 /// Asynchronous lifecycle outcome from the Wayland GlobalShortcuts portal worker.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PortalBindingOutcome {
@@ -329,7 +336,8 @@ mod portal {
     use global_hotkey::hotkey::HotKey;
 
     use super::{
-        BoundShortcut, PortalBindingOutcome, ReplaceOutcome, Shortcut, native_error, portal_trigger,
+        BoundShortcut, PortalBindingOutcome, ReplaceOutcome, Shortcut, has_bound_trigger,
+        native_error, portal_trigger,
     };
 
     pub(super) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
@@ -729,27 +737,52 @@ mod portal {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    async fn close_active_session<S: PortalSession>(
+        active_session: &mut Option<S>,
+        active_closed: &mut Option<BoxStream<'static, ()>>,
+        active_bindings: &mut Vec<PortalBinding>,
+        down: &mut HashSet<Arc<str>>,
+        notify: &Arc<dyn Fn(Arc<str>, bool) + Send + Sync>,
+        state: &Arc<Mutex<PortalState>>,
+        close_timeout: Duration,
+    ) -> bool {
+        *active_closed = None;
+        active_bindings.clear();
+        let old = active_session.take();
+        release_all(down, notify);
+        if let Some(session) = old {
+            close_bounded(session, close_timeout).await;
+        }
+        state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .live
+            .take()
+            .is_some()
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn handle_active_loss<S: PortalSession>(
         active_session: &mut Option<S>,
         active_closed: &mut Option<BoxStream<'static, ()>>,
+        active_bindings: &mut Vec<PortalBinding>,
         down: &mut HashSet<Arc<str>>,
         notify: &Arc<dyn Fn(Arc<str>, bool) + Send + Sync>,
         state: &Arc<Mutex<PortalState>>,
         outcomes: &mpsc::UnboundedSender<PortalBindingOutcome>,
         close_timeout: Duration,
     ) {
-        *active_closed = None;
-        let old = active_session.take();
-        release_all(down, notify);
-        if let Some(session) = old {
-            close_bounded(session, close_timeout).await;
-        }
-        let had_live = state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .live
-            .take()
-            .is_some();
+        let had_live = close_active_session(
+            active_session,
+            active_closed,
+            active_bindings,
+            down,
+            notify,
+            state,
+            close_timeout,
+        )
+        .await;
         if had_live {
             let _ = outcomes.unbounded_send(PortalBindingOutcome::SessionClosed);
         }
@@ -771,6 +804,7 @@ mod portal {
         signals: &mut Option<BoxStream<'static, PortalSignal>>,
         active_session: &mut Option<S>,
         active_closed: &mut Option<BoxStream<'static, ()>>,
+        active_bindings: &mut Vec<PortalBinding>,
         down: &mut HashSet<Arc<str>>,
         notify: &Arc<dyn Fn(Arc<str>, bool) + Send + Sync>,
         state: &Arc<Mutex<PortalState>>,
@@ -824,6 +858,7 @@ mod portal {
                     handle_active_loss(
                         active_session,
                         active_closed,
+                        active_bindings,
                         down,
                         notify,
                         state,
@@ -837,6 +872,7 @@ mod portal {
                     handle_active_loss(
                         active_session,
                         active_closed,
+                        active_bindings,
                         down,
                         notify,
                         state,
@@ -870,6 +906,16 @@ mod portal {
             request_id,
             message,
         });
+    }
+
+    fn request_removes_active(
+        active_bindings: &[PortalBinding],
+        desired: &[PortalBinding],
+    ) -> bool {
+        let desired_ids: HashSet<&str> = desired.iter().map(|b| b.id.as_ref()).collect();
+        active_bindings
+            .iter()
+            .any(|binding| !desired_ids.contains(binding.id.as_ref()))
     }
 
     async fn run_worker<C, F>(
@@ -920,6 +966,7 @@ mod portal {
         let mut signals: Option<BoxStream<'static, PortalSignal>> = Some(initial_signals);
         let mut active_session: Option<C::Session> = None;
         let mut active_closed: Option<BoxStream<'static, ()>> = None;
+        let mut active_bindings: Vec<PortalBinding> = Vec::new();
         let mut down = HashSet::<Arc<str>>::new();
         let mut pending_cmd: Option<ReplaceRequest> = None;
 
@@ -962,6 +1009,7 @@ mod portal {
                             handle_active_loss(
                                 &mut active_session,
                                 &mut active_closed,
+                                &mut active_bindings,
                                 &mut down,
                                 &notify,
                                 &state,
@@ -976,6 +1024,7 @@ mod portal {
                             handle_active_loss(
                                 &mut active_session,
                                 &mut active_closed,
+                                &mut active_bindings,
                                 &mut down,
                                 &notify,
                                 &state,
@@ -990,15 +1039,18 @@ mod portal {
             };
 
             if req.desired.is_empty() {
-                active_closed = None;
-                let old = active_session.take();
-                release_all(&mut down, &notify);
-                if let Some(session) = old {
-                    close_bounded(session, timeouts.close).await;
-                }
+                close_active_session(
+                    &mut active_session,
+                    &mut active_closed,
+                    &mut active_bindings,
+                    &mut down,
+                    &notify,
+                    &state,
+                    timeouts.close,
+                )
+                .await;
                 {
                     let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.live = None;
                     if guard
                         .pending
                         .as_ref()
@@ -1024,6 +1076,7 @@ mod portal {
                     &mut signals,
                     &mut active_session,
                     &mut active_closed,
+                    &mut active_bindings,
                     &mut down,
                     &notify,
                     &state,
@@ -1034,6 +1087,18 @@ mod portal {
                     WaitResult::Ready(Ok(stream)) => signals = Some(stream),
                     WaitResult::Ready(Err(error)) => {
                         tracing::warn!(%error, "Wayland global shortcuts signal subscription failed");
+                        if request_removes_active(&active_bindings, &req.desired) {
+                            close_active_session(
+                                &mut active_session,
+                                &mut active_closed,
+                                &mut active_bindings,
+                                &mut down,
+                                &notify,
+                                &state,
+                                timeouts.close,
+                            )
+                            .await;
+                        }
                         finish_failed(
                             &state,
                             &outcomes,
@@ -1044,6 +1109,18 @@ mod portal {
                     }
                     WaitResult::TimedOut => {
                         tracing::warn!("Wayland global shortcuts signal subscription timed out");
+                        if request_removes_active(&active_bindings, &req.desired) {
+                            close_active_session(
+                                &mut active_session,
+                                &mut active_closed,
+                                &mut active_bindings,
+                                &mut down,
+                                &notify,
+                                &state,
+                                timeouts.close,
+                            )
+                            .await;
+                        }
                         finish_failed(
                             &state,
                             &outcomes,
@@ -1068,6 +1145,7 @@ mod portal {
                 &mut signals,
                 &mut active_session,
                 &mut active_closed,
+                &mut active_bindings,
                 &mut down,
                 &notify,
                 &state,
@@ -1078,6 +1156,18 @@ mod portal {
                 WaitResult::Ready(Ok(session)) => session,
                 WaitResult::Ready(Err(error)) => {
                     tracing::warn!(%error, "Wayland global shortcuts session creation failed");
+                    if request_removes_active(&active_bindings, &req.desired) {
+                        close_active_session(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
+                    }
                     finish_failed(
                         &state,
                         &outcomes,
@@ -1088,6 +1178,18 @@ mod portal {
                 }
                 WaitResult::TimedOut => {
                     tracing::warn!("Wayland global shortcuts session creation timed out");
+                    if request_removes_active(&active_bindings, &req.desired) {
+                        close_active_session(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
+                    }
                     finish_failed(
                         &state,
                         &outcomes,
@@ -1111,6 +1213,7 @@ mod portal {
                 &mut signals,
                 &mut active_session,
                 &mut active_closed,
+                &mut active_bindings,
                 &mut down,
                 &notify,
                 &state,
@@ -1122,6 +1225,18 @@ mod portal {
                 WaitResult::Ready(Err(error)) => {
                     tracing::warn!(%error, "Could not watch Wayland global shortcuts session close");
                     close_bounded(new_session, timeouts.close).await;
+                    if request_removes_active(&active_bindings, &req.desired) {
+                        close_active_session(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
+                    }
                     finish_failed(
                         &state,
                         &outcomes,
@@ -1133,6 +1248,18 @@ mod portal {
                 WaitResult::TimedOut => {
                     tracing::warn!("Timed out watching Wayland global shortcuts session close");
                     close_bounded(new_session, timeouts.close).await;
+                    if request_removes_active(&active_bindings, &req.desired) {
+                        close_active_session(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
+                    }
                     finish_failed(
                         &state,
                         &outcomes,
@@ -1162,6 +1289,7 @@ mod portal {
                 &mut signals,
                 &mut active_session,
                 &mut active_closed,
+                &mut active_bindings,
                 &mut down,
                 &notify,
                 &state,
@@ -1171,9 +1299,49 @@ mod portal {
 
             match bind_outcome {
                 WaitResult::Ready(Ok(confirmed)) => {
+                    let record_requested = req
+                        .desired
+                        .iter()
+                        .any(|binding| binding.id.as_ref() == "record");
+                    let old_had_live_record = active_session.is_some()
+                        && state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .live
+                            .as_ref()
+                            .is_some_and(|live| has_bound_trigger(&live.confirmed, "record"));
+                    if record_requested
+                        && old_had_live_record
+                        && !has_bound_trigger(&confirmed, "record")
+                    {
+                        tracing::warn!(
+                            "Wayland global shortcuts replacement omitted active `record` binding"
+                        );
+                        close_bounded(new_session, timeouts.close).await;
+                        if request_removes_active(&active_bindings, &req.desired) {
+                            close_active_session(
+                                &mut active_session,
+                                &mut active_closed,
+                                &mut active_bindings,
+                                &mut down,
+                                &notify,
+                                &state,
+                                timeouts.close,
+                            )
+                            .await;
+                        }
+                        finish_failed(
+                            &state,
+                            &outcomes,
+                            req.request_id,
+                            "Your desktop did not keep the meeting recording shortcut active. Retry setup and approve all shortcuts in the system prompt.".into(),
+                        );
+                        continue;
+                    }
                     release_all(&mut down, &notify);
                     let old_session = active_session.replace(new_session);
                     active_closed = Some(new_closed);
+                    active_bindings = req.desired.clone();
                     {
                         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                         guard.live = Some(LiveBindings {
@@ -1200,6 +1368,18 @@ mod portal {
                 WaitResult::Ready(Err(BindError::Declined(message))) => {
                     tracing::info!("Wayland global shortcuts prompt was declined");
                     close_bounded(new_session, timeouts.close).await;
+                    if request_removes_active(&active_bindings, &req.desired) {
+                        close_active_session(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
+                    }
                     {
                         let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
                         if guard
@@ -1222,6 +1402,18 @@ mod portal {
                 WaitResult::Ready(Err(BindError::Failed(message))) => {
                     tracing::warn!(%message, "Wayland global shortcuts bind failed");
                     close_bounded(new_session, timeouts.close).await;
+                    if request_removes_active(&active_bindings, &req.desired) {
+                        close_active_session(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
+                    }
                     finish_failed(&state, &outcomes, req.request_id, message);
                 }
                 WaitResult::TimedOut => {
@@ -1229,6 +1421,18 @@ mod portal {
                         "Wayland global shortcuts bind timed out waiting for desktop approval"
                     );
                     close_bounded(new_session, timeouts.close).await;
+                    if request_removes_active(&active_bindings, &req.desired) {
+                        close_active_session(
+                            &mut active_session,
+                            &mut active_closed,
+                            &mut active_bindings,
+                            &mut down,
+                            &notify,
+                            &state,
+                            timeouts.close,
+                        )
+                        .await;
+                    }
                     finish_failed(
                         &state,
                         &outcomes,
@@ -1254,7 +1458,7 @@ mod portal {
     }
 
     #[cfg(target_os = "linux")]
-    mod ashpd_client {
+    pub(super) mod ashpd_client {
         use ashpd::desktop::{
             ResponseError, Session,
             global_shortcuts::{
@@ -1289,7 +1493,7 @@ mod portal {
             Ok(AshpdClient(portal))
         }
 
-        fn parse_portal_signal(msg: ashpd::zbus::Message) -> Option<PortalSignal> {
+        pub(super) fn parse_portal_signal(msg: ashpd::zbus::Message) -> Option<PortalSignal> {
             let header = msg.header();
             match header.member().map(|member| member.as_str()) {
                 Some("Activated") => {
@@ -1617,6 +1821,7 @@ mod tests {
         path: String,
         closed_rx: Mutex<Option<mpsc::UnboundedReceiver<()>>>,
         hang_close: bool,
+        closed_sessions: Arc<Mutex<Vec<String>>>,
     }
 
     impl PortalSession for FakeSession {
@@ -1634,6 +1839,7 @@ mod tests {
         }
 
         fn close(self) -> BoxFuture<'static, ()> {
+            self.closed_sessions.lock().unwrap().push(self.path);
             if self.hang_close {
                 Box::pin(futures::future::pending())
             } else {
@@ -1650,6 +1856,7 @@ mod tests {
         sessions: SessionQueue,
         bind_actions: Arc<Mutex<VecDeque<BindAction>>>,
         bind_calls: Arc<AtomicUsize>,
+        closed_sessions: Arc<Mutex<Vec<String>>>,
     }
 
     struct TestPortalClient {
@@ -1658,6 +1865,7 @@ mod tests {
         sessions: SessionQueue,
         bind_actions: Arc<Mutex<VecDeque<BindAction>>>,
         bind_calls: Arc<AtomicUsize>,
+        closed_sessions: Arc<Mutex<Vec<String>>>,
     }
 
     impl PortalClient for TestPortalClient {
@@ -1675,6 +1883,7 @@ mod tests {
         fn create_session(&self) -> BoxFuture<'_, std::result::Result<Self::Session, String>> {
             let spec = self.sessions.lock().unwrap().pop_front();
             let index = self.next_session.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+            let closed_sessions = self.closed_sessions.clone();
             Box::pin(async move {
                 let (closed_rx, hang_close) = match spec {
                     Some(Ok(pair)) => pair,
@@ -1690,6 +1899,7 @@ mod tests {
                     path: format!("/org/freedesktop/portal/desktop/session/test/{index}"),
                     closed_rx: Mutex::new(Some(closed_rx)),
                     hang_close,
+                    closed_sessions,
                 })
             })
         }
@@ -1730,12 +1940,14 @@ mod tests {
         let sessions = Arc::new(Mutex::new(VecDeque::new()));
         let bind_actions = Arc::new(Mutex::new(VecDeque::new()));
         let bind_calls = Arc::new(AtomicUsize::new(0));
+        let closed_sessions = Arc::new(Mutex::new(Vec::new()));
         let client = TestPortalClient {
             signal_rx: Mutex::new(Some(signal_rx)),
             next_session: AtomicUsize::new(0),
             sessions: sessions.clone(),
             bind_actions: bind_actions.clone(),
             bind_calls: bind_calls.clone(),
+            closed_sessions: closed_sessions.clone(),
         };
         let mut backend = PortalBackend::with_client(
             move || Box::pin(async move { Ok(client) }),
@@ -1752,6 +1964,7 @@ mod tests {
                 sessions,
                 bind_actions,
                 bind_calls,
+                closed_sessions,
             },
         )
     }
@@ -1784,8 +1997,11 @@ mod tests {
     fn wayland_portal_delivers_buffered_activate_deactivate_activate_in_bus_order_for_hands_free() {
         let (dictation_tx, mut dictation_rx) = crate::dictation::shortcut::channel();
         let route = crate::dictation::shortcut::router(dictation_tx);
+        let raw_notifications = Arc::new(Mutex::new(Vec::<(Arc<str>, bool)>::new()));
+        let raw_sink = raw_notifications.clone();
         let (mut backend, mut outcomes, harness) =
             test_portal(fast_timeouts(), move |id, pressed| {
+                raw_sink.lock().unwrap().push((id.clone(), pressed));
                 let _ = route(&id, pressed);
             });
 
@@ -1831,7 +2047,7 @@ mod tests {
             .signal_tx
             .unbounded_send(PortalSignal::Activated {
                 session_path: session,
-                shortcut_id,
+                shortcut_id: shortcut_id.clone(),
             })
             .unwrap();
 
@@ -1845,6 +2061,16 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
+        // Assert on raw worker notifications BEFORE router deduplication so a missing session
+        // filter would fail even though the foreign Activated shares the next shortcut ID.
+        assert_eq!(
+            *raw_notifications.lock().unwrap(),
+            vec![
+                (shortcut_id.clone(), true),
+                (shortcut_id.clone(), false),
+                (shortcut_id, true),
+            ]
+        );
         assert_eq!(
             events,
             vec![
@@ -2101,5 +2327,316 @@ mod tests {
             started.elapsed() < Duration::from_secs(1),
             "Drop hung on unresponsive portal session close"
         );
+    }
+
+    #[test]
+    fn wayland_portal_closes_previous_session_when_disabling_dictation_is_declined_or_fails() {
+        let delivered = Arc::new(Mutex::new(Vec::<(Arc<str>, bool)>::new()));
+        let sink = delivered.clone();
+        let (mut backend, mut outcomes, harness) =
+            test_portal(fast_timeouts(), move |id, pressed| {
+                sink.lock().unwrap().push((id, pressed));
+            });
+
+        let record = vec![Shortcut {
+            id: "record".into(),
+            accelerator: "CommandOrControl+Shift+KeyR".into(),
+            active_during_capture_only: false,
+        }];
+        let with_dictation = vec![
+            record[0].clone(),
+            Shortcut {
+                id: "dictation-trigger-CTRL-ALT-space".into(),
+                accelerator: "Control+Alt+Space".into(),
+                active_during_capture_only: false,
+            },
+            Shortcut {
+                id: "dictation-cancel".into(),
+                accelerator: "Control+Alt+Escape".into(),
+                active_during_capture_only: false,
+            },
+        ];
+
+        // Session 1 owns record + dictation + cancel.
+        let ReplaceOutcome::Pending { request_id: r1 } =
+            backend.replace(&with_dictation, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r1
+        ));
+
+        // Disabling dictation requests only `record`; declining session 2 must close session 1
+        // so the compositor releases the disabled dictation shortcut.
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(|_, _| {
+                Box::pin(async { Err(BindError::Declined("user declined".into())) })
+            }));
+        let ReplaceOutcome::Pending { request_id: r2 } = backend.replace(&record, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Declined { request_id, .. } if request_id == r2
+        ));
+        {
+            let closed = harness.closed_sessions.lock().unwrap();
+            assert!(
+                closed.contains(&"/org/freedesktop/portal/desktop/session/test/1".to_owned()),
+                "previous session owning disabled dictation must be closed: {closed:?}"
+            );
+            assert!(
+                closed.contains(&"/org/freedesktop/portal/desktop/session/test/2".to_owned()),
+                "declined replacement session must be closed: {closed:?}"
+            );
+        }
+
+        // Re-enable dictation on session 3, then disable dictation and fail session 4.
+        let ReplaceOutcome::Pending { request_id: r3 } =
+            backend.replace(&with_dictation, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r3
+        ));
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(|_, _| {
+                Box::pin(async { Err(BindError::Failed("portal error".into())) })
+            }));
+        let ReplaceOutcome::Pending { request_id: r4 } = backend.replace(&record, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Failed { request_id, .. } if request_id == r4
+        ));
+        let closed = harness.closed_sessions.lock().unwrap();
+        assert!(
+            closed.contains(&"/org/freedesktop/portal/desktop/session/test/3".to_owned()),
+            "previous session owning disabled dictation must close on bind failure: {closed:?}"
+        );
+    }
+
+    #[test]
+    fn wayland_portal_keeps_working_record_session_when_replacement_omits_record() {
+        let delivered = Arc::new(Mutex::new(Vec::<(Arc<str>, bool)>::new()));
+        let sink = delivered.clone();
+        let (mut backend, mut outcomes, harness) =
+            test_portal(fast_timeouts(), move |id, pressed| {
+                sink.lock().unwrap().push((id, pressed));
+            });
+
+        let record = vec![Shortcut {
+            id: "record".into(),
+            accelerator: "CommandOrControl+Shift+KeyR".into(),
+            active_during_capture_only: false,
+        }];
+        let with_dictation = vec![
+            record[0].clone(),
+            Shortcut {
+                id: "dictation-trigger-CTRL-ALT-space".into(),
+                accelerator: "Control+Alt+Space".into(),
+                active_during_capture_only: false,
+            },
+        ];
+
+        // Session 1 binds `record`.
+        let ReplaceOutcome::Pending { request_id: r1 } = backend.replace(&record, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r1
+        ));
+
+        // Session 2 responds with only dictation (omitting `record`): must close session 2,
+        // keep session 1 alive, and report Failed.
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(|_, _| {
+                Box::pin(async {
+                    Ok(vec![BoundShortcut {
+                        id: "dictation-trigger-CTRL-ALT-space".into(),
+                        trigger_description: "Meta+Shift+D".into(),
+                    }])
+                })
+            }));
+        let ReplaceOutcome::Pending { request_id: r2 } =
+            backend.replace(&with_dictation, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Failed { request_id, .. } if request_id == r2
+        ));
+        {
+            let closed = harness.closed_sessions.lock().unwrap();
+            assert!(
+                closed.contains(&"/org/freedesktop/portal/desktop/session/test/2".to_owned()),
+                "incomplete replacement session must be closed: {closed:?}"
+            );
+            assert!(
+                !closed.contains(&"/org/freedesktop/portal/desktop/session/test/1".to_owned()),
+                "working record session must remain open: {closed:?}"
+            );
+        }
+
+        // `record` on session 1 is still active and delivers events.
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Activated {
+                session_path: "/org/freedesktop/portal/desktop/session/test/1".into(),
+                shortcut_id: "record".into(),
+            })
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while delivered.lock().unwrap().is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "record event was not delivered on preserved session 1"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(delivered.lock().unwrap()[0], ("record".into(), true));
+
+        // A complete replacement binding both `record` and dictation activates normally and retires
+        // session 1.
+        let ReplaceOutcome::Pending { request_id: r3 } =
+            backend.replace(&with_dictation, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r3
+        ));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !harness
+            .closed_sessions
+            .lock()
+            .unwrap()
+            .contains(&"/org/freedesktop/portal/desktop/session/test/1".to_owned())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "old session 1 was not retired after complete replacement"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn parse_portal_signal_decodes_dbus_activated_deactivated_and_shortcuts_changed_messages() {
+        use std::collections::HashMap;
+
+        use ashpd::zbus::zvariant::{ObjectPath, Value};
+
+        let session_path = "/org/freedesktop/portal/desktop/session/1_42/u1";
+        let obj = ObjectPath::try_from(session_path).unwrap();
+        let empty_opts = HashMap::<&str, Value<'_>>::new();
+
+        let activated = ashpd::zbus::Message::signal(
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.GlobalShortcuts",
+            "Activated",
+        )
+        .unwrap()
+        .build(&(
+            obj.clone(),
+            "dictation-trigger-CTRL-ALT-space",
+            1234u64,
+            &empty_opts,
+        ))
+        .unwrap();
+        assert_eq!(
+            portal::ashpd_client::parse_portal_signal(activated),
+            Some(PortalSignal::Activated {
+                session_path: session_path.into(),
+                shortcut_id: "dictation-trigger-CTRL-ALT-space".into(),
+            })
+        );
+
+        let deactivated = ashpd::zbus::Message::signal(
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.GlobalShortcuts",
+            "Deactivated",
+        )
+        .unwrap()
+        .build(&(
+            obj.clone(),
+            "dictation-trigger-CTRL-ALT-space",
+            1235u64,
+            &empty_opts,
+        ))
+        .unwrap();
+        assert_eq!(
+            portal::ashpd_client::parse_portal_signal(deactivated),
+            Some(PortalSignal::Deactivated {
+                session_path: session_path.into(),
+                shortcut_id: "dictation-trigger-CTRL-ALT-space".into(),
+            })
+        );
+
+        let mut shortcut_info = HashMap::<&str, Value<'_>>::new();
+        shortcut_info.insert("description", Value::from("Dictate with Anarlog"));
+        shortcut_info.insert("trigger_description", Value::from("Ctrl+Alt+Space"));
+        let changed = ashpd::zbus::Message::signal(
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.GlobalShortcuts",
+            "ShortcutsChanged",
+        )
+        .unwrap()
+        .build(&(
+            obj,
+            vec![("dictation-trigger-CTRL-ALT-space", shortcut_info)],
+        ))
+        .unwrap();
+        assert_eq!(
+            portal::ashpd_client::parse_portal_signal(changed),
+            Some(PortalSignal::ShortcutsChanged {
+                session_path: session_path.into(),
+                shortcuts: vec![BoundShortcut {
+                    id: "dictation-trigger-CTRL-ALT-space".into(),
+                    trigger_description: "Ctrl+Alt+Space".into(),
+                }],
+            })
+        );
+
+        let unrelated = ashpd::zbus::Message::signal(
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.GlobalShortcuts",
+            "UnknownSignal",
+        )
+        .unwrap()
+        .build(&("ignored",))
+        .unwrap();
+        assert_eq!(portal::ashpd_client::parse_portal_signal(unrelated), None);
+
+        let malformed = ashpd::zbus::Message::signal(
+            "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.GlobalShortcuts",
+            "Activated",
+        )
+        .unwrap()
+        .build(&("wrong-body-type",))
+        .unwrap();
+        assert_eq!(portal::ashpd_client::parse_portal_signal(malformed), None);
     }
 }

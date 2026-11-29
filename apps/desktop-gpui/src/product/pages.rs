@@ -1960,6 +1960,8 @@ impl PreferencesView {
             Phase::Idle => "Setting up dictation…",
         };
         let error = current.error.clone();
+        let cancel_unavailable =
+            current.ready && current.cancel_shortcut_unavailable && error.is_none();
         let active = current.phase != Phase::Idle;
         let retry = status.clone();
         let cancel = status.clone();
@@ -1969,6 +1971,11 @@ impl PreferencesView {
             .border_color(colors.border)
             .text_sm()
             .child(label)
+            .when(cancel_unavailable, |view| {
+                view.child(div().mt_2().text_color(colors.muted_foreground).child(
+                    "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
+                ))
+            })
             .when_some(error, |view, error| {
                 view.child(div().mt_2().text_color(colors.destructive).child(error))
                     .child(
