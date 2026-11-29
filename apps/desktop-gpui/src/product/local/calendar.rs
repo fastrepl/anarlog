@@ -77,12 +77,33 @@ impl CalendarSyncIssue {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+struct ConnectionSyncIssues {
+    discovery: Option<CalendarSyncIssue>,
+    calendars: BTreeMap<String, CalendarSyncIssue>,
+}
+
+impl ConnectionSyncIssues {
+    fn effective(&self) -> Option<CalendarSyncIssue> {
+        self.calendars
+            .values()
+            .copied()
+            .fold(self.discovery, |acc, issue| {
+                CalendarSyncIssue::merge(acc, Some(issue))
+            })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.discovery.is_none() && self.calendars.is_empty()
+    }
+}
+
 #[derive(Clone)]
 pub struct CalendarService {
     pub api_base: Arc<str>,
     pub auth: Arc<dyn CalendarAuth>,
     page: Arc<Mutex<(Scope, usize)>>,
-    sync_issues: Arc<Mutex<BTreeMap<String, CalendarSyncIssue>>>,
+    sync_issues: Arc<Mutex<BTreeMap<String, ConnectionSyncIssues>>>,
 }
 
 impl CalendarService {
@@ -103,9 +124,88 @@ impl CalendarService {
         let key = Self::connection_key(provider, connection);
         match issue {
             Some(issue) => {
-                issues.insert(key, issue);
+                issues.entry(key).or_default().discovery = Some(issue);
             }
             None => {
+                issues.remove(&key);
+            }
+        }
+    }
+
+    pub fn set_discovery_issue(
+        &self,
+        provider: CalendarProviderType,
+        connection: &str,
+        issue: Option<CalendarSyncIssue>,
+    ) {
+        let mut issues = self
+            .sync_issues
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let key = Self::connection_key(provider, connection);
+        match issue {
+            Some(issue) => {
+                issues.entry(key).or_default().discovery = Some(issue);
+            }
+            None => {
+                if let Some(entry) = issues.get_mut(&key) {
+                    entry.discovery = None;
+                    if entry.is_empty() {
+                        issues.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn set_calendar_issue(
+        &self,
+        provider: CalendarProviderType,
+        connection: &str,
+        calendar_id: &str,
+        issue: Option<CalendarSyncIssue>,
+    ) {
+        let mut issues = self
+            .sync_issues
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let key = Self::connection_key(provider, connection);
+        match issue {
+            Some(issue) => {
+                issues
+                    .entry(key)
+                    .or_default()
+                    .calendars
+                    .insert(calendar_id.to_owned(), issue);
+            }
+            None => {
+                if let Some(entry) = issues.get_mut(&key) {
+                    entry.calendars.remove(calendar_id);
+                    if entry.is_empty() {
+                        issues.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn prune_calendar_issues(
+        &self,
+        provider: CalendarProviderType,
+        connection: &str,
+        enabled_ids: &[String],
+    ) {
+        let mut issues = self
+            .sync_issues
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let key = Self::connection_key(provider, connection);
+        if let Some(entry) = issues.get_mut(&key) {
+            let active: BTreeSet<&str> = enabled_ids.iter().map(String::as_str).collect();
+            entry
+                .calendars
+                .retain(|calendar_id, _| active.contains(calendar_id.as_str()));
+            if entry.is_empty() {
                 issues.remove(&key);
             }
         }
@@ -122,14 +222,16 @@ impl CalendarService {
             .unwrap_or_else(|poison| poison.into_inner());
         issues
             .get(&Self::connection_key(provider, connection))
-            .copied()
+            .and_then(ConnectionSyncIssues::effective)
     }
 
     pub fn sync_issues(&self) -> BTreeMap<String, CalendarSyncIssue> {
         self.sync_issues
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
-            .clone()
+            .iter()
+            .filter_map(|(key, entry)| entry.effective().map(|issue| (key.clone(), issue)))
+            .collect()
     }
 
     async fn enabled_calendar_ids(
@@ -172,7 +274,7 @@ impl CalendarService {
             if cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
-            let mut issue = match self
+            let mut discovery_issue = match self
                 .discover(runtime, provider, connection.clone(), cancel.clone())
                 .await
             {
@@ -184,26 +286,35 @@ impl CalendarService {
                 .enabled_calendar_ids(runtime, provider, connection.clone())
                 .await
             {
-                Ok(ids) => ids,
+                Ok(ids) => {
+                    self.prune_calendar_issues(provider, &connection, &ids);
+                    ids
+                }
                 Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                 Err(error) => {
-                    issue = CalendarSyncIssue::merge(
-                        issue,
+                    discovery_issue = CalendarSyncIssue::merge(
+                        discovery_issue,
                         Some(CalendarSyncIssue::from_error(&error)),
                     );
                     Vec::new()
                 }
             };
+            self.set_discovery_issue(provider, &connection, discovery_issue);
             for id in enabled_ids {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                match self.refresh(runtime, id, range, cancel.clone()).await {
-                    Ok(()) => {}
+                match self
+                    .refresh(runtime, id.clone(), range, cancel.clone())
+                    .await
+                {
+                    Ok(()) => self.set_calendar_issue(provider, &connection, &id, None),
                     Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                     Err(error) => {
-                        issue = CalendarSyncIssue::merge(
-                            issue,
+                        self.set_calendar_issue(
+                            provider,
+                            &connection,
+                            &id,
                             Some(CalendarSyncIssue::from_error(&error)),
                         );
                     }
@@ -212,7 +323,6 @@ impl CalendarService {
             if cancel.is_cancelled() {
                 return Err(ServiceError::Cancelled);
             }
-            self.set_sync_issue(provider, &connection, issue);
         }
         Ok(())
     }
@@ -241,7 +351,7 @@ impl CalendarService {
                 Ok(())
             })?.receive().await?;
         } else {
-            let accounts = self
+            let accounts: Vec<(CalendarProviderType, String)> = self
                 .connections(cancel.clone())
                 .await?
                 .into_iter()
@@ -253,7 +363,17 @@ impl CalendarService {
                         .map(move |id| (entry.provider, id))
                 })
                 .collect();
-            self.sync_accounts(runtime, accounts, None, cancel).await?;
+            self.sync_accounts(runtime, accounts.clone(), None, cancel)
+                .await?;
+            if !accounts.is_empty() {
+                let issues: Vec<CalendarSyncIssue> = accounts
+                    .iter()
+                    .filter_map(|(provider, connection)| self.sync_issue(*provider, connection))
+                    .collect();
+                if issues.len() == accounts.len() {
+                    return Err(failure(issues[0].message()));
+                }
+            }
         }
         Ok(())
     }

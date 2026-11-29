@@ -378,6 +378,127 @@ async fn calendar_sync_keeps_healthy_calendars_syncing_and_preserves_cached_even
     assert!(service.sync_issues().is_empty());
     assert_eq!(live_titles(&runtime).await, ["Fresh", "Recovered"]);
 
+    // Discovery success clears only connection-level issues and preserves unresolved per-calendar
+    // failures for still-enabled calendars outside the current page.
+    service.set_discovery_issue(
+        CalendarProviderType::Google,
+        "google-1",
+        Some(CalendarSyncIssue::ReconnectRequired),
+    );
+    service.set_calendar_issue(
+        CalendarProviderType::Google,
+        "google-1",
+        "cal-2-flaky",
+        Some(CalendarSyncIssue::SyncFailed),
+    );
+    service.set_discovery_issue(CalendarProviderType::Google, "google-1", None);
+    service.prune_calendar_issues(
+        CalendarProviderType::Google,
+        "google-1",
+        &["cal-1-ok".to_owned(), "cal-2-flaky".to_owned()],
+    );
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Google, "google-1"),
+        Some(CalendarSyncIssue::SyncFailed)
+    );
+    service.set_calendar_issue(
+        CalendarProviderType::Google,
+        "google-1",
+        "cal-2-flaky",
+        None,
+    );
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Google, "google-1"),
+        None
+    );
+
+    server.join().unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn calendar_reconcile_returns_error_when_all_accounts_fail_sync() {
+    let root = tempfile::tempdir().unwrap();
+    let runtime = runtime(root.path()).await;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let service = CalendarService::new(
+        format!("http://{}", listener.local_addr().unwrap()).into(),
+        Arc::new(FixtureAuth),
+    );
+    let server = thread::spawn(move || {
+        let replies = [
+            (
+                "/nango/connections",
+                "200 OK",
+                json!({"connections":[{"integration_id":"outlook","connection_id":"outlook-1"}]}),
+            ),
+            (
+                "/calendar/outlook/list-calendars",
+                "424 Failed Dependency",
+                json!({"error":{"code":"outlook_mailbox_unavailable","message":"mailbox inactive"}}),
+            ),
+        ];
+        for (expected_path, status, response) in replies {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            let mut reader = BufReader::new(socket.try_clone().unwrap());
+            let mut first = String::new();
+            reader.read_line(&mut first).unwrap();
+            assert!(
+                first.contains(expected_path),
+                "expected {expected_path}, got {first}"
+            );
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line == "\r\n" || line.is_empty() {
+                    break;
+                }
+                if let Some((_, value)) = line
+                    .to_ascii_lowercase()
+                    .strip_prefix("content-length")
+                    .and_then(|line| line.split_once(':'))
+                {
+                    length = value.trim().parse::<usize>().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let body = response.to_string();
+            write!(
+                socket,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+
+    let error = service
+        .reconcile(
+            &runtime,
+            desktop_runtime::deeplink::IntegrationCallback {
+                integration_id: "outlook".into(),
+                status: "success".into(),
+                return_to: Some("calendar".into()),
+                disconnected_connection_id: None,
+            },
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        CalendarSyncIssue::OutlookMailboxUnavailable.message()
+    );
+    assert_eq!(
+        service.sync_issue(CalendarProviderType::Outlook, "outlook-1"),
+        Some(CalendarSyncIssue::OutlookMailboxUnavailable)
+    );
+
     server.join().unwrap();
     runtime.shutdown().await.unwrap();
 }

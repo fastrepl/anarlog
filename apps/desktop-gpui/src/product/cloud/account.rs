@@ -234,12 +234,18 @@ impl CloudServices {
         })
     }
 
-    /// Starts the monthly Pro trial during onboarding and returns the granted offer and duration.
-    pub fn start_onboarding_trial(&self) -> BoxFuture<'static, Result<TrialStartOutcome>> {
+    /// Starts the monthly Pro trial during onboarding for the checked account and returns the
+    /// granted offer and duration.
+    pub fn start_onboarding_trial(
+        &self,
+        expected_account_id: Arc<str>,
+    ) -> BoxFuture<'static, Result<TrialStartOutcome>> {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
-                .service(move |_| async move { this.core.start_onboarding_trial().await })?
+                .service(move |_| async move {
+                    this.core.start_onboarding_trial(expected_account_id).await
+                })?
                 .receive()
                 .await
         })
@@ -298,13 +304,19 @@ impl Core {
         })
     }
 
-    async fn start_onboarding_trial(&self) -> Result<TrialStartOutcome> {
+    async fn start_onboarding_trial(
+        &self,
+        expected_account_id: Arc<str>,
+    ) -> Result<TrialStartOutcome> {
         let id = self
             .auth
             .identity()
             .account_id
             .clone()
             .ok_or_else(|| desktop_runtime::ServiceError::Failed("Unauthorized".into()))?;
+        if id != expected_account_id {
+            return Err(desktop_runtime::ServiceError::Cancelled);
+        }
         let claimed = claim_trial_start(&id, true);
         let result: Result<TrialStartOutcome> = async {
             let lease = self.auth.lease(&id, false).await?;
@@ -414,54 +426,61 @@ impl CloudServices {
         })
     }
 
+    pub(super) async fn sync_account_and_maybe_start_trial(
+        &self,
+        mut publish: impl FnMut(Account),
+    ) {
+        let expected = self.core.auth.identity().account_id;
+        let Ok(account) = self.account().await else {
+            return;
+        };
+        let start = account.trial_eligible
+            && !is_auto_trial_held()
+            && expected
+                .as_deref()
+                .is_some_and(|id| claim_trial_start(id, true));
+        if self.core.auth.identity().account_id == expected {
+            publish(account);
+        }
+        if !start {
+            return;
+        }
+        // Shipping's `startEligibleTrial`: one automatic monthly trial per account.
+        let started = self
+            .runtime
+            .service({
+                let core = self.core.clone();
+                move |_| async move { core.start_monthly_trial().await }
+            })
+            .map(|reply| reply.receive());
+        let started = match started {
+            Ok(reply) => reply.await,
+            Err(error) => Err(error),
+        };
+        match started {
+            Ok(true) => {
+                if let Ok(account) = self.account().await
+                    && self.core.auth.identity().account_id == expected
+                {
+                    publish(account);
+                }
+            }
+            _ => {
+                if let Some(id) = expected.as_deref() {
+                    claim_trial_start(id, false);
+                }
+            }
+        }
+    }
+
     /// Loads the account and publishes it app-wide, unless the signed-in user changed meanwhile.
     pub fn publish_account(&self, cx: &mut gpui::App) {
         let this = self.clone();
         cx.spawn(async move |cx| {
-            let expected = this.core.auth.identity().account_id;
-            let Ok(account) = this.account().await else {
-                return;
-            };
-            let start = account.trial_eligible
-                && !is_auto_trial_held()
-                && expected
-                    .as_deref()
-                    .is_some_and(|id| claim_trial_start(id, true));
-            let publish = |account, cx: &mut gpui::AsyncApp| {
-                cx.update(|cx| {
-                    if this.core.auth.identity().account_id == expected {
-                        crate::product::account::set(account, cx);
-                    }
-                })
-            };
-            publish(account, cx);
-            if !start {
-                return;
-            }
-            // Shipping's `startEligibleTrial`: one automatic monthly trial per account.
-            let started = this
-                .runtime
-                .service({
-                    let core = this.core.clone();
-                    move |_| async move { core.start_monthly_trial().await }
-                })
-                .map(|reply| reply.receive());
-            let started = match started {
-                Ok(reply) => reply.await,
-                Err(error) => Err(error),
-            };
-            match started {
-                Ok(true) => {
-                    if let Ok(account) = this.account().await {
-                        publish(account, cx);
-                    }
-                }
-                _ => {
-                    if let Some(id) = expected.as_deref() {
-                        claim_trial_start(id, false);
-                    }
-                }
-            }
+            this.sync_account_and_maybe_start_trial(|account| {
+                cx.update(|cx| crate::product::account::set(account, cx));
+            })
+            .await;
         })
         .detach();
     }

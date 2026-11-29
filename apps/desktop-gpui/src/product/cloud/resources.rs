@@ -266,9 +266,15 @@ fn checked(payload: Value) -> Result<Value> {
 /// `sharedFolderPayload`: the folder's context and every note inside it, nested folders
 /// included, with each note's summary (or memo) as ProseMirror JSON.
 pub(super) async fn folder_payload(services: &Services, path: &str) -> Result<Value> {
-    let path = crate::workspace::folders::validate_folder_path(path)
+    // `path` is a stored lookup key that may exceed new-path length limits after a parent rename;
+    // enforce length limits only on the exported leaf name and relative subfolders below it.
+    let path = crate::workspace::folders::normalize_stored_folder_path(path)
         .filter(|path| !path.is_empty())
         .ok_or_else(|| failure("This shared folder is invalid"))?;
+    let leaf = crate::workspace::folders::display_name(&path);
+    if crate::workspace::folders::validate_folder_path(leaf).as_deref() != Some(leaf) {
+        return Err(failure("This shared folder is invalid"));
+    }
     let error = |_| failure("Cannot read this folder");
     let instructions: Option<String> = sqlx::query_scalar(
         "SELECT instructions FROM folders WHERE path = ? AND deleted_at IS NULL LIMIT 1",
@@ -318,7 +324,7 @@ pub(super) async fn folder_payload(services: &Services, path: &str) -> Result<Va
         .collect::<Result<Vec<_>>>()?;
     checked(json!({
         "version": 1,
-        "path": path.rsplit('/').next().unwrap_or(&path),
+        "path": leaf,
         "instructions": instructions.unwrap_or_default(),
         "notes": notes,
     }))

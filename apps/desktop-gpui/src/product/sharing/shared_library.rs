@@ -130,6 +130,10 @@ pub fn describe(kind: ResourceKind, resource: &SharedResource) -> String {
 
 /// `availableFolderPath`: the shared folder's name, numbered when it is taken.
 pub fn available_path(name: &str, taken: &[String]) -> String {
+    available_path_with_budget(name, taken, folders::MAX_FOLDER_PATH_LENGTH)
+}
+
+fn available_path_with_budget(name: &str, taken: &[String], max_path_len: usize) -> String {
     let name = name.trim().trim_matches('/');
     let name = if name.is_empty() {
         "Shared folder"
@@ -140,10 +144,33 @@ pub fn available_path(name: &str, taken: &[String]) -> String {
     if free(name) {
         return name.into();
     }
-    (2..)
-        .map(|index| format!("{name} {index}"))
-        .find(|candidate| free(candidate))
-        .unwrap_or_default()
+    let (prefix, last_segment) = match name.rsplit_once('/') {
+        Some((parent, leaf)) => (format!("{parent}/"), leaf),
+        None => (String::new(), name),
+    };
+    let prefix_len = prefix.chars().count();
+    for index in 2u64.. {
+        let suffix = format!(" {index}");
+        let suffix_len = suffix.chars().count();
+        let seg_budget = folders::MAX_FOLDER_SEGMENT_LENGTH.saturating_sub(suffix_len);
+        let path_budget = max_path_len.saturating_sub(prefix_len + suffix_len);
+        let base_budget = seg_budget.min(path_budget);
+        if base_budget == 0 {
+            return String::new();
+        }
+        let truncated: String = last_segment.chars().take(base_budget).collect();
+        let base = truncated.trim_end();
+        let base = if base.is_empty() {
+            "Shared".chars().take(base_budget).collect::<String>()
+        } else {
+            base.to_owned()
+        };
+        let candidate = format!("{prefix}{base}{suffix}");
+        if free(&candidate) {
+            return candidate;
+        }
+    }
+    String::new()
 }
 
 fn failure(message: &str) -> ServiceError {
@@ -158,7 +185,7 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
             |services| async move {
                 let rows = services
                     .executor
-                    .execute(folders::LIBRARY_SQL.into(), Vec::new())
+                    .execute(folders::ALL_PATHS_SQL.into(), Vec::new())
                     .await
                     .map_err(|error| failure(&error.to_string()))?;
                 Ok(folders::decode_library(&rows)
@@ -170,16 +197,30 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
         )?
         .receive()
         .await?;
-    let root = available_path(payload["path"].as_str().unwrap_or_default(), &taken);
+    let notes = payload["notes"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let max_relative_len = notes
+        .iter()
+        .filter_map(|note| {
+            note["relativeFolderPath"]
+                .as_str()
+                .filter(|path| !path.is_empty())
+        })
+        .map(|path| 1 + path.chars().count())
+        .max()
+        .unwrap_or(0);
+    let root = available_path_with_budget(
+        payload["path"].as_str().unwrap_or_default(),
+        &taken,
+        folders::MAX_FOLDER_PATH_LENGTH.saturating_sub(max_relative_len),
+    );
     if folders::validate_folder_path(&root).as_deref() != Some(root.as_str()) {
         return Err(failure(
             "This shared folder has a path that can't be imported",
         ));
     }
-    let notes = payload["notes"]
-        .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
     // Check every destination before creating anything so a deeply nested note does not leave a
     // partial folder import behind.
     let mut destinations = Vec::with_capacity(notes.len());
@@ -547,6 +588,77 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(counts, (0, 0));
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn import_folder_copies_boundary_length_names_and_preserves_spaced_subfolders() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("shared-copies.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let boundary = "a".repeat(folders::MAX_FOLDER_SEGMENT_LENGTH);
+        let boundary_payload = json!({
+            "version": 1,
+            "path": boundary,
+            "instructions": "Boundary",
+            "notes": [
+                {"title": "One", "relativeFolderPath": "", "body": {"type": "doc", "content": []}},
+            ],
+        });
+        import_folder(&runtime, &boundary_payload).await.unwrap();
+        import_folder(&runtime, &boundary_payload).await.unwrap();
+
+        let spaced_payload = json!({
+            "version": 1,
+            "path": "Clients",
+            "instructions": "",
+            "notes": [
+                {"title": "Spaced", "relativeFolderPath": " Planning", "body": {"type": "doc", "content": []}},
+                {"title": "Plain", "relativeFolderPath": "Planning", "body": {"type": "doc", "content": []}},
+            ],
+        });
+        import_folder(&runtime, &spaced_payload).await.unwrap();
+
+        let paths = runtime
+            .read(
+                desktop_runtime::CancellationToken::new(),
+                |services| async move {
+                    let rows = services
+                        .executor
+                        .execute(
+                            "SELECT title, folder_path FROM sessions ORDER BY title".into(),
+                            Vec::new(),
+                        )
+                        .await
+                        .map_err(|e| failure(&e.to_string()))?;
+                    Ok(rows
+                        .into_iter()
+                        .map(|row| {
+                            (
+                                row["title"].as_str().unwrap().to_owned(),
+                                row["folder_path"].as_str().unwrap().to_owned(),
+                            )
+                        })
+                        .collect::<Vec<_>>())
+                },
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let expected_copy = format!("{} 2", "a".repeat(folders::MAX_FOLDER_SEGMENT_LENGTH - 2));
+        assert_eq!(
+            expected_copy.chars().count(),
+            folders::MAX_FOLDER_SEGMENT_LENGTH
+        );
+        assert!(paths.contains(&("One".into(), boundary)));
+        assert!(paths.contains(&("One".into(), expected_copy)));
+        assert!(paths.contains(&("Spaced".into(), "Clients/ Planning".into())));
+        assert!(paths.contains(&("Plain".into(), "Clients/Planning".into())));
         runtime.shutdown().await.unwrap();
     }
 }

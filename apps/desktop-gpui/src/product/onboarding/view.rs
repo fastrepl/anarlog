@@ -76,6 +76,7 @@ pub struct OnboardingView {
     state: State,
     live: bool,
     account_id: Option<Arc<str>>,
+    checked_account_id: Option<Arc<str>>,
     kept_personal: bool,
     trial_generation: u64,
     trial_hold: Option<AutoTrialHold>,
@@ -112,6 +113,7 @@ impl OnboardingView {
             state: State::default(),
             live,
             account_id: None,
+            checked_account_id: None,
             kept_personal: false,
             trial_generation: 0,
             trial_hold: None,
@@ -444,6 +446,7 @@ impl OnboardingView {
                     if this.account_id != account_id {
                         this.trial_generation += 1;
                         this.account_id = account_id.clone();
+                        this.checked_account_id = None;
                         this.state.signed_in = account_id.is_some();
                         this.state.trial = None;
                         this.state.switching_account = false;
@@ -473,6 +476,7 @@ impl OnboardingView {
             ],
         );
         self.state.signing_in = true;
+        self.state.switch_failed = false;
         let job = self.perform(Surface::Account, Action::SignIn, None, &[]);
         cx.spawn(async move |this, cx| {
             let result = job.await;
@@ -512,17 +516,18 @@ impl OnboardingView {
         let kept_personal = self.kept_personal;
         self.state.trial = Some(TrialPhase::Checking);
         cx.spawn(async move |this, cx| {
-            let phase = match cloud.trial_check().await {
+            let (checked_account, phase) = match cloud.trial_check().await {
                 Ok(check) => {
                     let switchable =
                         is_switchable_account(&check.account_id, check.created_at.as_deref());
-                    trial_decision(
+                    let phase = trial_decision(
                         check.billing,
                         check.eligibility,
                         switchable,
                         kept_personal,
                         check.email,
-                    )
+                    );
+                    (Some(check.account_id), phase)
                 }
                 Err(error) => {
                     if !matches!(error, ServiceError::Cancelled) {
@@ -538,7 +543,7 @@ impl OnboardingView {
                             None,
                         );
                     }
-                    TrialPhase::Failed
+                    (None, TrialPhase::Failed)
                 }
             };
             match &phase {
@@ -561,6 +566,7 @@ impl OnboardingView {
                     if this.trial_generation != generation {
                         return false;
                     }
+                    this.checked_account_id = checked_account.clone();
                     this.state.trial = Some(phase.clone());
                     cx.notify();
                     true
@@ -569,8 +575,12 @@ impl OnboardingView {
             if !current {
                 return;
             }
-            if phase == TrialPhase::Starting {
-                let _ = this.update(cx, |this, cx| this.begin_trial_start(generation, cx));
+            if phase == TrialPhase::Starting
+                && let Some(account_id) = checked_account
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.begin_trial_start(generation, account_id, cx)
+                });
                 return;
             }
             if let Some(delay) = phase.continue_after_ms() {
@@ -587,12 +597,12 @@ impl OnboardingView {
         .detach();
     }
 
-    fn begin_trial_start(&mut self, generation: u64, cx: &mut Context<Self>) {
+    fn begin_trial_start(&mut self, generation: u64, account_id: Arc<str>, cx: &mut Context<Self>) {
         let Some(cloud) = self.cloud.clone() else {
             return;
         };
         cx.spawn(async move |this, cx| {
-            let phase = match cloud.start_onboarding_trial().await {
+            let phase = match cloud.start_onboarding_trial(account_id).await {
                 Ok(TrialStartOutcome::Started { trial_days, .. }) => {
                     TrialPhase::Started { days: trial_days }
                 }
@@ -648,6 +658,9 @@ impl OnboardingView {
         if !self.live || self.state.switching_account {
             return;
         }
+        let Some(account_id) = self.checked_account_id.clone().or_else(|| self.account()) else {
+            return;
+        };
         crate::telemetry::track("trial_offer_kept_personal_email", &[]);
         self.kept_personal = true;
         self.state.switch_failed = false;
@@ -655,7 +668,7 @@ impl OnboardingView {
         let generation = self.trial_generation;
         self.state.trial = Some(TrialPhase::Starting);
         cx.notify();
-        self.begin_trial_start(generation, cx);
+        self.begin_trial_start(generation, account_id, cx);
     }
 
     pub(super) fn switch_to_work_email(&mut self, cx: &mut Context<Self>) {

@@ -511,6 +511,13 @@ impl OnboardingView {
                         .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.sign_in(cx)))
                         .child("Get started"),
                 )
+                .when(self.state.switch_failed, |column| {
+                    column.child(
+                        text(12., 16.)
+                            .text_color(rgb(RED_600))
+                            .child("Couldn't switch accounts. Please try again."),
+                    )
+                })
                 .into_any_element();
         }
         let Some(phase) = self.state.trial.as_ref() else {

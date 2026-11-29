@@ -370,7 +370,22 @@ impl LocalServices {
                             .await
                         {
                             Ok(calendars) => {
-                                self.calendar.set_sync_issue(provider, &connection, None);
+                                self.calendar
+                                    .set_discovery_issue(provider, &connection, None);
+                                let enabled_ids: Vec<String> = calendars
+                                    .iter()
+                                    .filter(|calendar| {
+                                        calendar["enabled"].as_bool().unwrap_or(false)
+                                    })
+                                    .filter_map(|calendar| {
+                                        calendar["id"].as_str().map(str::to_owned)
+                                    })
+                                    .collect();
+                                self.calendar.prune_calendar_issues(
+                                    provider,
+                                    &connection,
+                                    &enabled_ids,
+                                );
                                 if calendars.is_empty() && id != "apple" {
                                     discovered.push(serde_json::json!({"id":format!("{id}:{connection}"),"name":format!("{id} account"),"connection_only":true,"provider":id,"connection":connection}));
                                 }
@@ -379,8 +394,11 @@ impl LocalServices {
                             Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                             Err(error) => {
                                 let issue = calendar::CalendarSyncIssue::from_error(&error);
-                                self.calendar
-                                    .set_sync_issue(provider, &connection, Some(issue));
+                                self.calendar.set_discovery_issue(
+                                    provider,
+                                    &connection,
+                                    Some(issue),
+                                );
                                 rows.push(row(
                                     &format!("{id}:{connection}"),
                                     "Calendar connection",
@@ -402,7 +420,15 @@ impl LocalServices {
                             .refresh(&self.runtime, key.into(), None, request.cancel.clone())
                             .await
                         {
-                            Ok(()) => {}
+                            Ok(()) => {
+                                if let (Ok(provider), Some(connection)) = (
+                                    parse_provider(calendar["provider"].as_str().unwrap_or("")),
+                                    calendar["connection"].as_str(),
+                                ) {
+                                    self.calendar
+                                        .set_calendar_issue(provider, connection, key, None);
+                                }
+                            }
                             Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                             Err(error) => {
                                 let issue = calendar::CalendarSyncIssue::from_error(&error);
@@ -410,11 +436,12 @@ impl LocalServices {
                                     parse_provider(calendar["provider"].as_str().unwrap_or("")),
                                     calendar["connection"].as_str(),
                                 ) {
-                                    let merged = calendar::CalendarSyncIssue::merge(
-                                        self.calendar.sync_issue(provider, connection),
+                                    self.calendar.set_calendar_issue(
+                                        provider,
+                                        connection,
+                                        key,
                                         Some(issue),
                                     );
-                                    self.calendar.set_sync_issue(provider, connection, merged);
                                 }
                                 rows.push(row(
                                     &format!("calendar-error:{key}"),

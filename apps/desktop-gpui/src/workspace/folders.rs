@@ -16,12 +16,19 @@ use super::{
     mutations::{NOW, cas, failure, statement, transaction},
 };
 
-const MAX_FOLDER_PATH_LENGTH: usize = 200;
-const MAX_FOLDER_SEGMENT_LENGTH: usize = 80;
+pub const MAX_FOLDER_PATH_LENGTH: usize = 200;
+pub const MAX_FOLDER_SEGMENT_LENGTH: usize = 80;
 
-/// Normalizes a folder path and enforces shipping's length bounds for new paths.
+/// Normalizes a stored folder path without trimming segment whitespace or applying new-path
+/// length limits.
+pub fn normalize_stored_folder_path(path: &str) -> Option<String> {
+    normalize_folder_path(path).ok()
+}
+
+/// Normalizes a folder path and enforces shipping's length bounds while preserving meaningful
+/// segment whitespace (e.g. a nested subfolder starting with a space).
 pub fn validate_folder_path(path: &str) -> Option<String> {
-    let normalized = normalize_folder_path(path.trim()).ok()?;
+    let normalized = normalize_folder_path(path).ok()?;
     if normalized.chars().count() > MAX_FOLDER_PATH_LENGTH
         || normalized
             .split('/')
@@ -356,6 +363,15 @@ pub const LIBRARY_SQL: &str = "SELECT path AS folder_path, icon_json FROM folder
     UNION ALL SELECT DISTINCT folder_path, NULL FROM folder_attachments
         WHERE deleted_at IS NULL AND folder_path != ''
     LIMIT 5000";
+
+/// Uncapped catalog of every known folder path across folders, sessions, and materials for
+/// collision checks.
+pub const ALL_PATHS_SQL: &str = "SELECT path AS folder_path FROM folders
+        WHERE deleted_at IS NULL AND path != ''
+    UNION SELECT folder_path FROM sessions
+        WHERE deleted_at IS NULL AND folder_path != ''
+    UNION SELECT folder_path FROM folder_attachments
+        WHERE deleted_at IS NULL AND folder_path != ''";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Library {
