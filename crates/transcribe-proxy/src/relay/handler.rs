@@ -21,9 +21,9 @@ use super::types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, ClientReceiver,
     ClientSender, ControlMessageTypes, DEFAULT_CLOSE_CODE, FirstMessageTransformer, InitialMessage,
     OnCloseCallback, ReadyNotifier, ReadyWaiter, ResponseTransformer, ShutdownSignal,
-    StartupFailoverState, StartupReplayBuffer, StreamingRunOutcome, TerminalProviderError,
-    UpstreamEvent, UpstreamReceiver, UpstreamSender, convert, is_control_message,
-    is_retryable_startup_close_code, is_retryable_startup_error, ready_channel,
+    StartupFailoverMode, StartupFailoverState, StartupReplayBuffer, StreamingRunOutcome,
+    TerminalProviderError, UpstreamEvent, UpstreamReceiver, UpstreamSender, convert,
+    is_control_message, is_retryable_startup_close_code, is_retryable_startup_error, ready_channel,
     text_commits_upstream, wait_until_ready,
 };
 
@@ -136,7 +136,7 @@ impl WebSocketProxy {
         client_socket: WebSocket,
         upstream_stream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
         replay_messages: Vec<Message>,
-        allow_startup_failover: bool,
+        failover_mode: StartupFailoverMode,
     ) -> StreamingRunOutcome {
         Self::run_proxy_loop(
             client_socket,
@@ -150,7 +150,7 @@ impl WebSocketProxy {
             self.client_binary_message_mapper.clone(),
             self.upstream_readiness.clone(),
             replay_messages,
-            allow_startup_failover,
+            failover_mode,
         )
         .await
     }
@@ -158,7 +158,12 @@ impl WebSocketProxy {
     pub async fn handle(&self, client_socket: WebSocket) -> Result<(), crate::ProxyError> {
         let upstream_stream = self.connect_upstream().await?;
         let _ = self
-            .run_connected_with_failover(client_socket, upstream_stream, Vec::new(), false)
+            .run_connected_with_failover(
+                client_socket,
+                upstream_stream,
+                Vec::new(),
+                StartupFailoverMode::Disabled,
+            )
             .await;
         Ok(())
     }
@@ -195,7 +200,7 @@ impl WebSocketProxy {
         client_binary_message_mapper: Option<ClientBinaryMessageMapper>,
         upstream_readiness: Option<UpstreamEvent>,
         replay_messages: Vec<Message>,
-        allow_startup_failover: bool,
+        failover_mode: StartupFailoverMode,
     ) -> StreamingRunOutcome {
         let start_time = Instant::now();
 
@@ -208,10 +213,14 @@ impl WebSocketProxy {
                     error.type = "upstream_send_failed",
                     "initial_message_send_failed"
                 );
-                if allow_startup_failover {
+                if failover_mode.reports_startup_failure() {
                     return StreamingRunOutcome::RetryableStartupFailure {
                         client_socket: Box::new(client_socket),
-                        replay_messages,
+                        replay_messages: if failover_mode.buffers_replay() {
+                            replay_messages
+                        } else {
+                            Vec::new()
+                        },
                         error_type: "initial_message_send_failed",
                         terminal_error: None,
                     };
@@ -235,7 +244,7 @@ impl WebSocketProxy {
         let (shutdown_tx, shutdown_rx) = tokio::sync::broadcast::channel::<ShutdownSignal>(4);
         let shutdown_rx2 = shutdown_tx.subscribe();
         let (ready_tx, ready_rx) = ready_channel(upstream_readiness.as_ref());
-        let startup_failover = Arc::new(StartupFailoverState::new(allow_startup_failover));
+        let startup_failover = Arc::new(StartupFailoverState::new(failover_mode));
 
         let client_to_upstream = Self::run_client_to_upstream(
             client_receiver,
@@ -268,7 +277,11 @@ impl WebSocketProxy {
             return match client_sender.reunite(client_receiver) {
                 Ok(client_socket) => StreamingRunOutcome::RetryableStartupFailure {
                     client_socket: Box::new(client_socket),
-                    replay_messages: startup_replay.into_messages(),
+                    replay_messages: if startup_failover.buffers_replay() {
+                        startup_replay.into_messages()
+                    } else {
+                        Vec::new()
+                    },
                     error_type: startup_failover.triggered_error_type(),
                     terminal_error: startup_failover.take_terminal_error(),
                 },
@@ -522,7 +535,9 @@ impl WebSocketProxy {
             }
         }
 
-        if !startup_failover.is_armed() && !startup_failover.is_triggered() {
+        if !startup_failover.buffers_replay()
+            || (!startup_failover.is_armed() && !startup_failover.is_triggered())
+        {
             startup_replay.clear();
         }
 
@@ -810,6 +825,9 @@ impl WebSocketProxy {
                             }
 
                             if client_sender.send(Message::Text(output_text.into())).await.is_err() {
+                                if !startup_failover.disable() {
+                                    break;
+                                }
                                 let _ = shutdown_tx.send(ShutdownSignal::Close {
                                     code: DEFAULT_CLOSE_CODE,
                                     reason: "client_send_failed".to_string(),

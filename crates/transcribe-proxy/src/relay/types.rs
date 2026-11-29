@@ -129,6 +129,23 @@ impl TerminalProviderError {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartupFailoverMode {
+    Disabled,
+    ReportPreCommitFailure,
+    FailoverWithReplay,
+}
+
+impl StartupFailoverMode {
+    pub(crate) fn reports_startup_failure(self) -> bool {
+        !matches!(self, Self::Disabled)
+    }
+
+    pub(crate) fn buffers_replay(self) -> bool {
+        matches!(self, Self::FailoverWithReplay)
+    }
+}
+
 pub enum StreamingRunOutcome {
     Finished,
     RetryableStartupFailure {
@@ -145,21 +162,27 @@ const STARTUP_FAILOVER_TRIGGERED: u8 = 2;
 
 pub(crate) struct StartupFailoverState {
     state: AtomicU8,
+    buffer_replay: bool,
     error_type: Mutex<Option<&'static str>>,
     terminal_error: Mutex<Option<TerminalProviderError>>,
 }
 
 impl StartupFailoverState {
-    pub(crate) fn new(armed: bool) -> Self {
+    pub(crate) fn new(mode: StartupFailoverMode) -> Self {
         Self {
-            state: AtomicU8::new(if armed {
+            state: AtomicU8::new(if mode.reports_startup_failure() {
                 STARTUP_FAILOVER_ARMED
             } else {
                 STARTUP_FAILOVER_DISABLED
             }),
+            buffer_replay: mode.buffers_replay(),
             error_type: Mutex::new(None),
             terminal_error: Mutex::new(None),
         }
+    }
+
+    pub(crate) fn buffers_replay(&self) -> bool {
+        self.buffer_replay
     }
 
     pub(crate) fn is_armed(&self) -> bool {
@@ -238,6 +261,13 @@ impl StartupReplayBuffer {
     }
 
     pub(crate) fn record_or_disable(&mut self, msg: &AxumMessage, failover: &StartupFailoverState) {
+        if !failover.buffers_replay() {
+            if !self.messages.is_empty() {
+                self.clear();
+            }
+            return;
+        }
+
         if failover.is_triggered() {
             self.bytes += client_message_byte_len(msg);
             self.messages.push(msg.clone());
@@ -533,7 +563,7 @@ mod tests {
 
     #[test]
     fn startup_replay_buffer_preserves_frame_popped_after_failover_trigger() {
-        let failover = StartupFailoverState::new(true);
+        let failover = StartupFailoverState::new(StartupFailoverMode::FailoverWithReplay);
         let mut replay = StartupReplayBuffer::new(Vec::new());
 
         let first = AxumMessage::Binary(vec![1, 2, 3, 4].into());
@@ -544,6 +574,13 @@ mod tests {
         replay.record_or_disable(&concurrent, &failover);
 
         assert_eq!(replay.into_messages(), vec![first, concurrent]);
+
+        let report_only = StartupFailoverState::new(StartupFailoverMode::ReportPreCommitFailure);
+        let mut report_only_replay = StartupReplayBuffer::new(Vec::new());
+        let oversized = AxumMessage::Binary(vec![0u8; MAX_STARTUP_REPLAY_BYTES + 1].into());
+        report_only_replay.record_or_disable(&oversized, &report_only);
+        assert!(report_only.is_armed());
+        assert!(report_only_replay.into_messages().is_empty());
     }
 
     #[test]

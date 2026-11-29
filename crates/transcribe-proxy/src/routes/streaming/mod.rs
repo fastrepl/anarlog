@@ -21,7 +21,10 @@ use sentry::SentryFutureExt;
 use crate::anarlog_routing::{RoutingMode, should_use_anarlog_routing};
 use crate::provider_selector::SelectedProvider;
 use crate::query_params::{QueryParams, QueryValue};
-use crate::relay::{OnCloseCallback, StreamingProxy, StreamingRunOutcome, TerminalProviderError};
+use crate::relay::{
+    OnCloseCallback, StartupFailoverMode, StreamingProxy, StreamingRunOutcome,
+    TerminalProviderError,
+};
 use crate::session_gate::SessionPermit;
 
 use super::AppState;
@@ -362,11 +365,18 @@ fn handle_upgrade_with_failover(
                         let Some(socket) = client_socket.take() else {
                             return;
                         };
+                        let failover_mode = if remaining > 0 {
+                            StartupFailoverMode::FailoverWithReplay
+                        } else if withheld_error.is_some() || last_failure.is_some() {
+                            StartupFailoverMode::ReportPreCommitFailure
+                        } else {
+                            StartupFailoverMode::Disabled
+                        };
                         match connected
                             .run_with_failover(
                                 socket,
                                 std::mem::take(&mut replay_messages),
-                                remaining > 0,
+                                failover_mode,
                             )
                             .await
                         {
@@ -377,13 +387,23 @@ fn handle_upgrade_with_failover(
                                 error_type,
                                 terminal_error,
                             } => {
-                                tracing::warn!(
-                                    error.type = error_type,
-                                    anarlog.stt.provider.name = %provider_name,
-                                    anarlog.attempt.number = attempt + 1,
-                                    anarlog.remaining_provider_count = remaining,
-                                    "streaming_upstream_startup_failed_trying_next"
-                                );
+                                if remaining > 0 {
+                                    tracing::warn!(
+                                        error.type = error_type,
+                                        anarlog.stt.provider.name = %provider_name,
+                                        anarlog.attempt.number = attempt + 1,
+                                        anarlog.remaining_provider_count = remaining,
+                                        "streaming_upstream_startup_failed_trying_next"
+                                    );
+                                } else {
+                                    tracing::warn!(
+                                        error.type = error_type,
+                                        anarlog.stt.provider.name = %provider_name,
+                                        anarlog.attempt.number = attempt + 1,
+                                        anarlog.remaining_provider_count = remaining,
+                                        "streaming_upstream_startup_failed"
+                                    );
+                                }
                                 if let Some(error) = terminal_error {
                                     withheld_error = Some((provider_name, error));
                                 } else {

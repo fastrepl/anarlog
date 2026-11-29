@@ -23,9 +23,9 @@ use self::io::{GatedUpstream, relay_client_to_upstreams, relay_upstream_to_event
 use self::payload::{FinalizeMode, rewrite_split_response};
 use super::types::{
     ClientBinaryMessageMapper, ClientMessageFilter, DEFAULT_CLOSE_CODE, InitialMessage,
-    OnCloseCallback, ResponseTransformer, ShutdownSignal, StartupFailoverState,
-    StreamingRunOutcome, TerminalProviderError, UpstreamEvent, convert, is_retryable_startup_error,
-    ready_channel, text_commits_upstream,
+    OnCloseCallback, ResponseTransformer, ShutdownSignal, StartupFailoverMode,
+    StartupFailoverState, StreamingRunOutcome, TerminalProviderError, UpstreamEvent, convert,
+    is_retryable_startup_error, ready_channel, text_commits_upstream,
 };
 
 fn proxy_debug_enabled() -> bool {
@@ -153,7 +153,7 @@ impl ChannelSplitProxy {
         mic_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
         spk_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
         replay_messages: Vec<Message>,
-        allow_startup_failover: bool,
+        failover_mode: StartupFailoverMode,
     ) -> StreamingRunOutcome {
         let start_time = Instant::now();
 
@@ -163,7 +163,7 @@ impl ChannelSplitProxy {
                 mic_upstream,
                 spk_upstream,
                 replay_messages,
-                allow_startup_failover,
+                failover_mode,
             )
             .await;
 
@@ -194,7 +194,7 @@ impl ChannelSplitProxy {
                 mic_upstream,
                 spk_upstream,
                 Vec::new(),
-                false,
+                StartupFailoverMode::Disabled,
             )
             .await;
 
@@ -207,7 +207,7 @@ impl ChannelSplitProxy {
         mut mic_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
         mut spk_upstream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
         replay_messages: Vec<Message>,
-        allow_startup_failover: bool,
+        failover_mode: StartupFailoverMode,
     ) -> StreamingRunOutcome {
         for (upstream, message) in [
             (&mut mic_upstream, &self.initial_messages[0]),
@@ -222,10 +222,14 @@ impl ChannelSplitProxy {
                     .is_err()
             {
                 tracing::error!("channel_split_initial_message_send_failed");
-                if allow_startup_failover {
+                if failover_mode.reports_startup_failure() {
                     return StreamingRunOutcome::RetryableStartupFailure {
                         client_socket: Box::new(client_socket),
-                        replay_messages,
+                        replay_messages: if failover_mode.buffers_replay() {
+                            replay_messages
+                        } else {
+                            Vec::new()
+                        },
                         error_type: "initial_message_send_failed",
                         terminal_error: None,
                     };
@@ -240,7 +244,7 @@ impl ChannelSplitProxy {
 
         let (shutdown_tx, _) = tokio::sync::broadcast::channel::<ShutdownSignal>(4);
         let (event_tx, mut event_rx) = tokio::sync::mpsc::channel::<SplitEvent>(64);
-        let startup_failover = Arc::new(StartupFailoverState::new(allow_startup_failover));
+        let startup_failover = Arc::new(StartupFailoverState::new(failover_mode));
 
         let readiness = self.upstream_readiness.as_ref();
         let (mic_ready_tx, mic_ready_rx) = ready_channel(readiness);
@@ -457,6 +461,10 @@ impl ChannelSplitProxy {
                                     break;
                                 }
                                 if !send_text(&mut client_tx, text).await {
+                                    if !startup_failover.disable() {
+                                        should_break = true;
+                                        break;
+                                    }
                                     let _ = shutdown_tx.send(ShutdownSignal::Close {
                                         code: DEFAULT_CLOSE_CODE,
                                         reason: "client_send_failed".to_string(),
@@ -480,6 +488,10 @@ impl ChannelSplitProxy {
                                     break;
                                 }
                                 if !send_text(&mut client_tx, text).await {
+                                    if !startup_failover.disable() {
+                                        should_break = true;
+                                        break;
+                                    }
                                     let _ = shutdown_tx.send(ShutdownSignal::Close {
                                         code: DEFAULT_CLOSE_CODE,
                                         reason: "client_send_failed".to_string(),
@@ -530,7 +542,11 @@ impl ChannelSplitProxy {
             return match client_tx.reunite(client_rx) {
                 Ok(client_socket) => StreamingRunOutcome::RetryableStartupFailure {
                     client_socket: Box::new(client_socket),
-                    replay_messages: startup_replay.into_messages(),
+                    replay_messages: if startup_failover.buffers_replay() {
+                        startup_replay.into_messages()
+                    } else {
+                        Vec::new()
+                    },
                     error_type: startup_failover.triggered_error_type(),
                     terminal_error: startup_failover.take_terminal_error(),
                 },

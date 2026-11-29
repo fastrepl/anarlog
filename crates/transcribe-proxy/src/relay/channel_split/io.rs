@@ -339,7 +339,9 @@ pub(super) async fn relay_client_to_upstreams(
         }
     }
 
-    if !startup_failover.is_armed() && !startup_failover.is_triggered() {
+    if !startup_failover.buffers_replay()
+        || (!startup_failover.is_armed() && !startup_failover.is_triggered())
+    {
         startup_replay.clear();
     }
 

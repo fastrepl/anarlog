@@ -1,7 +1,8 @@
 use std::str::FromStr;
 
 use owhisper_client::{
-    AdapterKind, DashScopeStreamingAdapter, DeepgramModel, Provider, SonioxModel, is_meta_model,
+    AdapterKind, DashScopeStreamingAdapter, DeepgramModel, GladiaAdapter, Provider, SonioxModel,
+    is_meta_model,
 };
 use owhisper_interface::ListenParams;
 
@@ -32,7 +33,11 @@ fn provider_supports_model(
                 | "best"
         ),
         Provider::Gladia => {
-            model == provider.default_live_model() || model == provider.default_batch_model()
+            model == provider.default_live_model()
+                || model == provider.default_batch_model()
+                || (for_batch
+                    && model == "solaria-3"
+                    && GladiaAdapter::is_supported_languages_batch(languages, Some("solaria-3")))
         }
         Provider::ElevenLabs => matches!(model, "scribe_v2_realtime" | "scribe_v2" | "scribe_v1"),
         Provider::OpenAI => matches!(
@@ -155,5 +160,45 @@ mod tests {
         };
         resolve_model_live(Provider::Soniox, &mut soniox_from_deepgram_model);
         assert_eq!(soniox_from_deepgram_model.model, None);
+
+        let mut gladia_solaria3_batch = ListenParams {
+            model: Some("solaria-3".to_string()),
+            languages: vec![ISO639::En.into()],
+            ..Default::default()
+        };
+        resolve_model_batch(Provider::Gladia, &mut gladia_solaria3_batch);
+        assert_eq!(gladia_solaria3_batch.model.as_deref(), Some("solaria-3"));
+
+        let mut gladia_solaria3_live = ListenParams {
+            model: Some("solaria-3".to_string()),
+            languages: vec![ISO639::En.into()],
+            ..Default::default()
+        };
+        resolve_model_live(Provider::Gladia, &mut gladia_solaria3_live);
+        assert_eq!(gladia_solaria3_live.model, None);
+
+        let mut gladia_solaria3_unsupported_lang = ListenParams {
+            model: Some("solaria-3".to_string()),
+            languages: vec![ISO639::Ja.into()],
+            ..Default::default()
+        };
+        resolve_model_batch(Provider::Gladia, &mut gladia_solaria3_unsupported_lang);
+        assert_eq!(gladia_solaria3_unsupported_lang.model, None);
+
+        let mut gladia_solaria3_multi_lang = ListenParams {
+            model: Some("solaria-3".to_string()),
+            languages: vec![ISO639::En.into(), ISO639::Fr.into()],
+            ..Default::default()
+        };
+        resolve_model_batch(Provider::Gladia, &mut gladia_solaria3_multi_lang);
+        assert_eq!(gladia_solaria3_multi_lang.model, None);
+
+        let mut gladia_solaria1 = ListenParams {
+            model: Some("solaria-1".to_string()),
+            languages: vec![ISO639::Ja.into()],
+            ..Default::default()
+        };
+        resolve_model_batch(Provider::Gladia, &mut gladia_solaria1);
+        assert_eq!(gladia_solaria1.model.as_deref(), Some("solaria-1"));
     }
 }
