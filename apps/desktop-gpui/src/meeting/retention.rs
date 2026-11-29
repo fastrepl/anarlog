@@ -325,6 +325,17 @@ fn directory_has_capture_audio(directory: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
+/// Removes every local recording format and capture auxiliary artifact in `directory` for
+/// session-wide deletion (explicit manual deletion or synced tombstone cleanup). Callers must hold
+/// the per-session audio lock so a concurrent restore cannot publish into `directory`.
+pub(crate) fn unlink_all_session_audio(directory: &Path) -> Result<bool> {
+    if std::fs::symlink_metadata(directory).is_ok_and(|metadata| metadata.file_type().is_symlink())
+    {
+        return Err(failure("Refusing audio cleanup through a symlink."));
+    }
+    anlg_fs_sync_core::audio::delete_all(directory).map_err(failure)
+}
+
 /// Revalidates primary session audio files in `directory` against `expected_sha256` and removes
 /// only artifacts belonging to that version, leaving any concurrently restored replacement
 /// recording (same or different format) untouched.
@@ -337,6 +348,14 @@ pub(crate) fn unlink_session_audio_version(
         return Err(failure("Refusing audio cleanup through a symlink."));
     }
     anlg_fs_sync_core::audio::delete_version(directory, expected_sha256).map_err(failure)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum UnlinkTarget {
+    /// Session-wide deletion (synced tombstone): remove every recording format and capture artifact.
+    All,
+    /// Version-specific local eviction: remove only artifacts belonging to the targeted SHA-256.
+    Version(Option<String>),
 }
 
 const RETENTION_SESSION_COLUMNS: &str = "id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
@@ -413,9 +432,12 @@ pub async fn cleanup(
         activities,
         retention,
         now_ms,
-        |directory, expected_sha256| async move {
-            tokio::task::spawn_blocking(move || {
-                unlink_session_audio_version(&directory, expected_sha256.as_deref()).map(|_| ())
+        |directory, target| async move {
+            tokio::task::spawn_blocking(move || match target {
+                UnlinkTarget::All => unlink_all_session_audio(&directory).map(|_| ()),
+                UnlinkTarget::Version(expected_sha256) => {
+                    unlink_session_audio_version(&directory, expected_sha256.as_deref()).map(|_| ())
+                }
             })
             .await
             .map_err(failure)?
@@ -433,7 +455,7 @@ pub(super) async fn cleanup_with_unlinker<F, Fut>(
     unlink: F,
 ) -> Result<Vec<SessionId>>
 where
-    F: Fn(PathBuf, Option<String>) -> Fut + Send + Sync + 'static,
+    F: Fn(PathBuf, UnlinkTarget) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<()>> + Send,
 {
     let cutoff = match retention {
@@ -549,11 +571,15 @@ where
                 }
             };
             let (had_audio, primary_files) = if let Some(directory) = existing_directory.clone() {
+                let is_tombstone = current.tombstone;
                 match tokio::task::spawn_blocking(move || {
                     if std::fs::symlink_metadata(&directory)
                         .is_ok_and(|metadata| metadata.file_type().is_symlink())
                     {
                         return Err(failure("Refusing audio cleanup through a symlink."));
+                    }
+                    if is_tombstone {
+                        return Ok((true, Vec::new()));
                     }
                     let had_audio = directory_has_capture_audio(&directory).map_err(failure)?;
                     let primary_files =
@@ -581,8 +607,9 @@ where
             {
                 continue;
             }
-            let target_sha256 = if !current.tombstone && !current.expired && current.pending_unlink
-            {
+            let target_sha256 = if current.tombstone {
+                Some(current.catalog_sha256.clone())
+            } else if !current.expired && current.pending_unlink {
                 Some(current.absent_sha256.clone())
             } else if !primary_files.is_empty() {
                 if !current.catalog_sha256.is_empty()
@@ -596,10 +623,15 @@ where
                 }
             } else if current.pending_unlink {
                 Some(current.absent_sha256.clone())
-            } else if current.tombstone || current.local_present {
+            } else if current.local_present {
                 Some(current.catalog_sha256.clone())
             } else {
                 None
+            };
+            let unlink_target = if current.tombstone {
+                UnlinkTarget::All
+            } else {
+                UnlinkTarget::Version(target_sha256.clone())
             };
             // Invalidate in-flight restores and record pending unlink for the exact evicted
             // version BEFORE unlinking on disk so a concurrent restore commit cannot publish the
@@ -621,7 +653,7 @@ where
                     .await?;
             }
             if let Some(directory) = existing_directory {
-                unlink(directory, target_sha256.clone()).await?;
+                unlink(directory, unlink_target).await?;
             }
             if let Some(target_sha) = target_sha256 {
                 let id = session.clone();

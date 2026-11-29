@@ -2737,13 +2737,19 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
         Activities::default(),
         Retention::Days(1),
         i64::MAX,
-        move |dir, expected_sha256| {
+        move |dir, target| {
             let runtime = runtime_for_hook.clone();
             let att_id = att_for_hook.clone();
             let sha_a_expected = sha_a_expected.clone();
             let session = session_for_hook.clone();
             async move {
-                assert_eq!(expected_sha256.as_deref(), Some(sha_a_expected.as_str()));
+                assert_eq!(
+                    target,
+                    super::retention::UnlinkTarget::Version(Some(sha_a_expected.clone()))
+                );
+                let super::retention::UnlinkTarget::Version(expected_sha256) = target else {
+                    unreachable!();
+                };
 
                 // Confirm version A is fenced while version B's transfer remains active.
                 let fenced_rows = runtime
@@ -2890,6 +2896,169 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
     assert_eq!(final_local[0]["availability"], "present");
     assert_eq!(final_local[0]["absent_sha256"], "");
     assert_eq!(final_local[0]["pending_unlink"], 0);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn deleting_or_tombstoning_note_with_multiple_audio_formats_removes_every_playable_file() {
+    let fixture = Fixture::new().await;
+
+    // 1. Manual deletion on a note that has both an older audio.wav and a newly cataloged
+    // audio.mp3 must remove every playable format and clear pending_unlink only after cleanup.
+    let manual_dir =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    std::fs::create_dir_all(&manual_dir).unwrap();
+    let manual_wav = manual_dir.join("audio.wav");
+    let manual_mp3 = manual_dir.join("audio.mp3");
+    let manual_mic = manual_dir.join("audio_mic.wav");
+    std::fs::write(&manual_wav, b"RIFF-older-wav-recording").unwrap();
+    std::fs::write(&manual_mp3, b"ID3-imported-mp3-recording").unwrap();
+    std::fs::write(&manual_mic, b"RIFF-aux-mic").unwrap();
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        manual_dir.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+
+    super::upload::delete_audio(
+        &fixture.runtime,
+        manual_dir.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(!manual_mp3.exists(), "deleted audio.mp3 must be removed");
+    assert!(
+        !manual_wav.exists(),
+        "older audio.wav must not remain playable"
+    );
+    assert!(
+        !manual_mic.exists(),
+        "capture auxiliary audio must be removed"
+    );
+    let manual_rows = fixture
+        .sql(
+            "SELECT a.deleted_at IS NOT NULL AS deleted, l.availability, l.pending_unlink
+             FROM session_attachments a
+             JOIN attachment_local_state l ON l.attachment_id = a.id
+             WHERE a.session_id = ?",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    assert_eq!(manual_rows.len(), 1);
+    assert_eq!(manual_rows[0]["deleted"], 1);
+    assert_eq!(manual_rows[0]["availability"], "absent");
+    assert_eq!(manual_rows[0]["pending_unlink"], 0);
+
+    // 2. Synced tombstone cleanup under Retention::Forever on a note with both audio.wav and
+    // audio.mp3 keeps pending_unlink retryable on failure and removes every format on retry.
+    let synced_session = fixture
+        .runtime
+        .create_note("Synced tombstone multi-format".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .summary
+        .id;
+    let synced_dir =
+        super::retention::session_directory(&fixture.directory, &synced_session).unwrap();
+    std::fs::create_dir_all(&synced_dir).unwrap();
+    let synced_wav = synced_dir.join("audio.wav");
+    let synced_mp3 = synced_dir.join("audio.mp3");
+    let synced_m4a = synced_dir.join("audio.m4a");
+    std::fs::write(&synced_wav, b"RIFF-synced-older-wav").unwrap();
+    std::fs::write(&synced_mp3, b"ID3-synced-imported-mp3").unwrap();
+    std::fs::write(&synced_m4a, b"M4A-legacy-recording").unwrap();
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        synced_dir.clone(),
+        synced_session.clone(),
+    )
+    .await
+    .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_attachments
+             SET deleted_at = '2026-07-18T00:00:00.000Z'
+             WHERE session_id = ? AND source_type = 'session_audio'",
+            vec![json!(&synced_session)],
+        )
+        .await;
+
+    let err = super::retention::cleanup_with_unlinker(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Forever,
+        i64::MAX,
+        |_, target| async move {
+            assert_eq!(target, super::retention::UnlinkTarget::All);
+            Err(super::model::failure("transient tombstone unlink failure"))
+        },
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("transient tombstone unlink failure")
+    );
+    assert!(synced_wav.exists());
+    assert!(synced_mp3.exists());
+    let pending_rows = fixture
+        .sql(
+            "SELECT availability, pending_unlink
+             FROM attachment_local_state
+             WHERE session_id = ?",
+            vec![json!(&synced_session)],
+        )
+        .await;
+    assert_eq!(pending_rows[0]["availability"], "absent");
+    assert_eq!(pending_rows[0]["pending_unlink"], 1);
+
+    let cleaned = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Forever,
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert_eq!(cleaned, vec![synced_session.clone()]);
+    assert!(!synced_mp3.exists(), "tombstoned audio.mp3 must be removed");
+    assert!(
+        !synced_wav.exists(),
+        "tombstoned older audio.wav must not remain playable"
+    );
+    assert!(
+        !synced_m4a.exists(),
+        "tombstoned legacy audio.m4a must not remain playable"
+    );
+    let final_rows = fixture
+        .sql(
+            "SELECT availability, pending_unlink
+             FROM attachment_local_state
+             WHERE session_id = ?",
+            vec![json!(&synced_session)],
+        )
+        .await;
+    assert_eq!(final_rows[0]["availability"], "absent");
+    assert_eq!(final_rows[0]["pending_unlink"], 0);
+
+    // Subsequent sweep skips the completed tombstone.
+    let noop = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Forever,
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert!(noop.is_empty());
     fixture.close().await;
 }
 

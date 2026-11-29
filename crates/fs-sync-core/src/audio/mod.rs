@@ -80,12 +80,31 @@ pub fn delete(session_dir: &Path) -> std::io::Result<bool> {
     Ok(audio_deleted || recovery_deleted)
 }
 
+#[derive(Clone, Copy)]
+enum DeleteMode<'a> {
+    All,
+    Version(Option<&'a str>),
+}
+
+/// Removes every primary session audio format (`audio.mp3`, `audio.wav`, `audio.ogg`), legacy
+/// playable formats (such as `audio.m4a`), and capture auxiliary/recovery artifacts in
+/// `session_dir`, refusing symlink traversal. Callers performing session-wide deletion (explicit
+/// manual deletion or synced tombstone cleanup) must hold the per-session audio lock so a
+/// concurrent restore cannot publish into `session_dir` during cleanup.
+pub fn delete_all(session_dir: &Path) -> std::io::Result<bool> {
+    delete_matching(session_dir, DeleteMode::All)
+}
+
 /// Revalidates primary session audio files in `session_dir` against `expected_sha256` and removes
 /// only artifacts belonging to that version. Any primary audio file whose SHA-256 differs from
 /// `expected_sha256` (including a concurrently restored replacement under a different format) is
 /// left untouched. Capture auxiliary artifacts are removed only when no preserved primary audio
 /// file remains in `session_dir`.
 pub fn delete_version(session_dir: &Path, expected_sha256: Option<&str>) -> std::io::Result<bool> {
+    delete_matching(session_dir, DeleteMode::Version(expected_sha256))
+}
+
+fn delete_matching(session_dir: &Path, mode: DeleteMode<'_>) -> std::io::Result<bool> {
     match std::fs::symlink_metadata(session_dir) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(std::io::Error::new(
@@ -99,7 +118,10 @@ pub fn delete_version(session_dir: &Path, expected_sha256: Option<&str>) -> std:
         Err(error) => return Err(error),
     }
 
-    let expected_sha256 = expected_sha256.filter(|sha| !sha.is_empty());
+    let expected_sha256 = match mode {
+        DeleteMode::All => None,
+        DeleteMode::Version(expected) => expected.filter(|sha| !sha.is_empty()),
+    };
     let mut matching_primary = Vec::new();
     let mut preserved_primary = false;
 
@@ -113,19 +135,25 @@ pub fn delete_version(session_dir: &Path, expected_sha256: Option<&str>) -> std:
         if meta.file_type().is_symlink() || !meta.file_type().is_file() {
             continue;
         }
-        if let Some(expected) = expected_sha256 {
-            match hash_audio_file(&candidate) {
-                Ok((_, sha256)) if sha256 == expected => matching_primary.push(candidate),
-                Ok(_) => preserved_primary = true,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
+        match mode {
+            DeleteMode::All => matching_primary.push(candidate),
+            DeleteMode::Version(_) => {
+                if let Some(expected) = expected_sha256 {
+                    match hash_audio_file(&candidate) {
+                        Ok((_, sha256)) if sha256 == expected => matching_primary.push(candidate),
+                        Ok(_) => preserved_primary = true,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(error) => return Err(error),
+                    }
+                } else {
+                    preserved_primary = true;
+                }
             }
-        } else {
-            preserved_primary = true;
         }
     }
 
     let mut recovery_deleted = false;
+    let mut primary_deleted = false;
     if !preserved_primary {
         let entries = match std::fs::read_dir(session_dir) {
             Ok(entries) => entries,
@@ -149,7 +177,11 @@ pub fn delete_version(session_dir: &Path, expected_sha256: Option<&str>) -> std:
                         && is_auxiliary_audio_filename(&name, &entry.path())))
             {
                 match std::fs::remove_file(entry.path()) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        if matches!(mode, DeleteMode::All) && name == "audio.m4a" {
+                            primary_deleted = true;
+                        }
+                    }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => return Err(error),
                 }
@@ -157,7 +189,6 @@ pub fn delete_version(session_dir: &Path, expected_sha256: Option<&str>) -> std:
         }
     }
 
-    let mut primary_deleted = false;
     for path in matching_primary {
         match std::fs::remove_file(&path) {
             Ok(()) => primary_deleted = true,
@@ -763,6 +794,39 @@ mod tests {
         assert!(!wav.exists());
         assert!(!mic.exists());
         assert!(!recovery.exists());
+    }
+
+    #[test]
+    fn delete_all_removes_every_recording_format_and_capture_artifact() {
+        let temp = TempDir::new().unwrap();
+        let mp3 = temp.path().join("audio.mp3");
+        let wav = temp.path().join("audio.wav");
+        let ogg = temp.path().join("audio.ogg");
+        let m4a = temp.path().join("audio.m4a");
+        let mic = temp.path().join("audio_mic.wav");
+        let marker = temp.path().join(".delete-audio-on-stop");
+        let recovery = temp.path().join("audio-recovery");
+        let note = temp.path().join("note.md");
+        std::fs::create_dir_all(&recovery).unwrap();
+        std::fs::write(&mp3, b"mp3-bytes").unwrap();
+        std::fs::write(&wav, b"wav-bytes").unwrap();
+        std::fs::write(&ogg, b"ogg-bytes").unwrap();
+        std::fs::write(&m4a, b"m4a-bytes").unwrap();
+        std::fs::write(&mic, b"aux-mic").unwrap();
+        std::fs::write(&marker, b"").unwrap();
+        std::fs::write(recovery.join("chunk.mp3"), b"chunk").unwrap();
+        std::fs::write(&note, b"keep-note").unwrap();
+
+        assert!(delete_all(temp.path()).unwrap());
+        assert!(!mp3.exists());
+        assert!(!wav.exists());
+        assert!(!ogg.exists());
+        assert!(!m4a.exists());
+        assert!(!mic.exists());
+        assert!(!marker.exists());
+        assert!(!recovery.exists());
+        assert_eq!(std::fs::read(&note).unwrap(), b"keep-note");
+        assert!(!delete_all(temp.path()).unwrap());
     }
 
     #[test]

@@ -306,17 +306,14 @@ async fn record_session_audio_absence(
            AND phase <> 'completed'
            AND (
              (?2 <> '' AND expected_sha256 = ?2)
-             OR (
-               ?2 = ''
-               AND EXISTS (
-                 SELECT 1
-                 FROM session_attachments AS attachment
-                 WHERE attachment.id = attachment_transfer_jobs.attachment_id
-                   AND attachment.session_id = ?1
-                   AND attachment.source_type = 'session_audio'
-                   AND attachment.source_id = 'primary'
-                   AND attachment.deleted_at IS NOT NULL
-               )
+             OR EXISTS (
+               SELECT 1
+               FROM session_attachments AS attachment
+               WHERE attachment.id = attachment_transfer_jobs.attachment_id
+                 AND attachment.session_id = ?1
+                 AND attachment.source_type = 'session_audio'
+                 AND attachment.source_id = 'primary'
+                 AND attachment.deleted_at IS NOT NULL
              )
            )
            AND (

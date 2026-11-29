@@ -199,13 +199,21 @@ enum Eligibility {
     LogicallyDeleted,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UnlinkScope<'a> {
+    /// Session-wide deletion (tombstoned recording): remove every recording format and artifact.
+    All,
+    /// Version-specific local eviction: remove only artifacts belonging to the targeted SHA-256.
+    Version(Option<&'a str>),
+}
+
 async fn evict_session_audio_with_unlinker(
     pool: &SqlitePool,
     session_id: &str,
     eligibility: Eligibility,
     disk_state: tauri_plugin_fs_sync::SessionAudioDiskState,
     mut emit: impl FnMut(SessionAudioRetentionPhase),
-    unlink: impl FnOnce(Option<&str>) -> Result<bool, String>,
+    unlink: impl FnOnce(UnlinkScope<'_>) -> Result<bool, String>,
 ) -> Result<bool, String> {
     let eligible = match eligibility {
         Eligibility::Expired => session_audio_is_expired(pool, session_id).await?,
@@ -225,9 +233,15 @@ async fn evict_session_audio_with_unlinker(
     let db_state = anlg_db_app::get_session_audio_eviction_state(pool, session_id)
         .await
         .map_err(|e| e.to_string())?;
-    let target_sha256 = if matches!(eligibility, Eligibility::LogicallyDeleted)
+    let is_tombstone = db_state.as_ref().is_some_and(|state| state.deleted);
+    let target_sha256 = if is_tombstone {
+        if disk_state.has_artifacts || matches!(eligibility, Eligibility::LogicallyDeleted) {
+            db_state.as_ref().map(|state| state.catalog_sha256.clone())
+        } else {
+            None
+        }
+    } else if matches!(eligibility, Eligibility::LogicallyDeleted)
         && let Some(ref state) = db_state
-        && !state.deleted
         && state.pending_unlink
     {
         Some(state.absent_sha256.clone())
@@ -246,9 +260,7 @@ async fn evict_session_audio_with_unlinker(
     } else if let Some(state) = db_state {
         if state.pending_unlink {
             Some(state.absent_sha256)
-        } else if state.local_present
-            || (matches!(eligibility, Eligibility::LogicallyDeleted) && state.deleted)
-        {
+        } else if state.local_present {
             Some(state.catalog_sha256)
         } else {
             None
@@ -270,7 +282,12 @@ async fn evict_session_audio_with_unlinker(
             .await
             .map_err(|e| e.to_string())?;
     }
-    let deleted = unlink(target_sha256.as_deref())?;
+    let unlink_scope = if is_tombstone {
+        UnlinkScope::All
+    } else {
+        UnlinkScope::Version(target_sha256.as_deref())
+    };
+    let deleted = unlink(unlink_scope)?;
     if let Some(ref target_sha) = target_sha256 {
         anlg_db_app::finish_session_audio_unlink(pool, session_id, target_sha)
             .await
@@ -305,9 +322,11 @@ async fn delete_local_audio<R: tauri::Runtime>(
             }
             .emit(app);
         },
-        |expected_sha256| {
-            app.fs_sync()
-                .delete_session_audio_version_locked(session_id, expected_sha256)
+        |scope| match scope {
+            UnlinkScope::All => app.fs_sync().delete_session_audio_locked(session_id),
+            UnlinkScope::Version(expected_sha256) => app
+                .fs_sync()
+                .delete_session_audio_version_locked(session_id, expected_sha256),
         },
     )
     .await
@@ -564,7 +583,7 @@ mod tests {
             vec!["s-tomb".to_string()]
         );
 
-        // Retry sweep succeeds and clears pending_unlink.
+        // Retry sweep succeeds with session-wide deletion and clears pending_unlink.
         assert!(
             evict_session_audio_with_unlinker(
                 pool,
@@ -572,8 +591,8 @@ mod tests {
                 Eligibility::LogicallyDeleted,
                 disk_a,
                 |_| {},
-                |expected| {
-                    assert_eq!(expected, Some(sha_a.as_str()));
+                |scope| {
+                    assert_eq!(scope, UnlinkScope::All);
                     Ok(true)
                 },
             )
@@ -694,8 +713,11 @@ mod tests {
             Eligibility::Expired,
             disk_a,
             |_| {},
-            |expected_sha256| {
-                assert_eq!(expected_sha256, Some(sha_a.as_str()));
+            |scope| {
+                assert_eq!(scope, UnlinkScope::Version(Some(sha_a.as_str())));
+                let UnlinkScope::Version(expected_sha256) = scope else {
+                    unreachable!();
+                };
                 // Replacement audio.wav arrives on disk before the targeted unlink runs.
                 std::fs::write(session_dir.join("audio.wav"), wav_bytes)
                     .map_err(|e| e.to_string())?;
@@ -710,5 +732,154 @@ mod tests {
         assert_eq!(std::fs::read(&new_wav).unwrap(), wav_bytes);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[tokio::test]
+    async fn tombstone_cleanup_removes_all_audio_formats_while_pending_unlink_retry_targets_evicted_version()
+     {
+        let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+        anlg_db_app::prepare_schema(&db).await.unwrap();
+        let pool = db.pool();
+        let tomb_dir =
+            std::env::temp_dir().join(format!("audio-retention-tomb-{}", uuid::Uuid::new_v4()));
+        let retry_dir =
+            std::env::temp_dir().join(format!("audio-retention-retry-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tomb_dir).unwrap();
+        std::fs::create_dir_all(&retry_dir).unwrap();
+
+        let tomb_wav = tomb_dir.join("audio.wav");
+        let tomb_mp3 = tomb_dir.join("audio.mp3");
+        let tomb_mic = tomb_dir.join("audio_mic.wav");
+        std::fs::write(&tomb_wav, b"RIFF-older-wav").unwrap();
+        std::fs::write(&tomb_mp3, b"ID3-imported-mp3").unwrap();
+        std::fs::write(&tomb_mic, b"RIFF-aux-mic").unwrap();
+        let tomb_files = tauri_plugin_fs_sync::audio::primary_files_metadata(&tomb_dir).unwrap();
+        assert_eq!(tomb_files.len(), 2);
+        let tomb_mp3_sha = tomb_files
+            .iter()
+            .find(|meta| meta.filename == "audio.mp3")
+            .unwrap()
+            .sha256
+            .clone();
+
+        let retry_mp3 = retry_dir.join("audio.mp3");
+        let retry_wav = retry_dir.join("audio.wav");
+        std::fs::write(&retry_mp3, b"ID3-evicted-mp3").unwrap();
+        std::fs::write(&retry_wav, b"RIFF-restored-wav").unwrap();
+        let retry_files = tauri_plugin_fs_sync::audio::primary_files_metadata(&retry_dir).unwrap();
+        let retry_mp3_sha = retry_files
+            .iter()
+            .find(|meta| meta.filename == "audio.mp3")
+            .unwrap()
+            .sha256
+            .clone();
+        let retry_wav_sha = retry_files
+            .iter()
+            .find(|meta| meta.filename == "audio.wav")
+            .unwrap()
+            .sha256
+            .clone();
+
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, created_at)
+             VALUES ('s-tomb-multi', 'ws1', '2026-01-01T00:00:00.000Z'),
+                    ('s-retry-live', 'ws1', '2026-01-01T00:00:00.000Z')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO session_attachments (
+               id, workspace_id, session_id, filename, relative_path, content_type,
+               size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+               source_type, source_id, deleted_at
+             ) VALUES
+               ('session-audio:s-tomb-multi', 'ws1', 's-tomb-multi', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                16, ?, 'private_cloud', 'ws1/tomb.anb1', 1, 'session_audio', 'primary',
+                '2026-07-18T00:00:00.000Z'),
+               ('session-audio:s-retry-live', 'ws1', 's-retry-live', 'audio.wav', 'audio.wav', 'audio/wav',
+                17, ?, 'private_cloud', 'ws1/retry.anb1', 1, 'session_audio', 'primary', NULL)",
+        )
+        .bind(&tomb_mp3_sha)
+        .bind(&retry_wav_sha)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_local_state (
+               attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink
+             ) VALUES
+               ('session-audio:s-tomb-multi', 's-tomb-multi', 'audio.mp3', 'present', '', 0),
+               ('session-audio:s-retry-live', 's-retry-live', 'audio.mp3', 'absent', ?, 1)",
+        )
+        .bind(&retry_mp3_sha)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        // 1. Tombstone cleanup uses session-wide deletion and removes both audio.mp3 and audio.wav.
+        let tomb_disk = tauri_plugin_fs_sync::SessionAudioDiskState {
+            primary_sha256s: tomb_files.into_iter().map(|meta| meta.sha256).collect(),
+            has_artifacts: true,
+        };
+        let tomb_dir_for_unlink = tomb_dir.clone();
+        let tomb_deleted = evict_session_audio_with_unlinker(
+            pool,
+            "s-tomb-multi",
+            Eligibility::LogicallyDeleted,
+            tomb_disk,
+            |_| {},
+            |scope| {
+                assert_eq!(scope, UnlinkScope::All);
+                tauri_plugin_fs_sync::audio::delete_all(&tomb_dir_for_unlink)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(tomb_deleted);
+        assert!(!tomb_mp3.exists());
+        assert!(!tomb_wav.exists());
+        assert!(!tomb_mic.exists());
+        assert!(
+            !anlg_db_app::session_audio_is_logically_deleted(pool, "s-tomb-multi")
+                .await
+                .unwrap()
+        );
+
+        // 2. Non-tombstone pending_unlink retry stays hash-targeted and preserves audio.wav.
+        let retry_disk = tauri_plugin_fs_sync::SessionAudioDiskState {
+            primary_sha256s: retry_files.into_iter().map(|meta| meta.sha256).collect(),
+            has_artifacts: true,
+        };
+        let retry_dir_for_unlink = retry_dir.clone();
+        let retry_deleted = evict_session_audio_with_unlinker(
+            pool,
+            "s-retry-live",
+            Eligibility::LogicallyDeleted,
+            retry_disk,
+            |_| {},
+            |scope| {
+                assert_eq!(scope, UnlinkScope::Version(Some(retry_mp3_sha.as_str())));
+                let UnlinkScope::Version(expected) = scope else {
+                    unreachable!();
+                };
+                tauri_plugin_fs_sync::audio::delete_version(&retry_dir_for_unlink, expected)
+                    .map_err(|e| e.to_string())
+            },
+        )
+        .await
+        .unwrap();
+        assert!(retry_deleted);
+        assert!(!retry_mp3.exists());
+        assert_eq!(std::fs::read(&retry_wav).unwrap(), b"RIFF-restored-wav");
+        assert!(
+            !anlg_db_app::session_audio_is_logically_deleted(pool, "s-retry-live")
+                .await
+                .unwrap()
+        );
+
+        let _ = std::fs::remove_dir_all(&tomb_dir);
+        let _ = std::fs::remove_dir_all(&retry_dir);
     }
 }

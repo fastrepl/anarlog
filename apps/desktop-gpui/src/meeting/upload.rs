@@ -950,15 +950,17 @@ pub async fn import_subtitle(
         .await
 }
 
-/// Shipping's `deleteSessionAudio`: tombstones the catalogued audio, deletes the files and
-/// marks the recording absent on this device.
+/// Shipping's `deleteSessionAudio`: tombstones the catalogued audio, removes every local recording
+/// format and capture artifact on this device, and clears `pending_unlink` only after session-wide
+/// cleanup succeeds. Callers must hold the per-session audio lock so a concurrent restore cannot
+/// publish into `directory` during deletion.
 pub async fn delete_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
     session: SessionId,
 ) -> Result<()> {
     let id = session.0.to_string();
-    runtime
+    let fence_sha = runtime
         .submit(move |services| async move {
             let mut transaction = services
                 .db
@@ -973,11 +975,26 @@ pub async fn delete_audio(
             )
             .await
             .map_err(failure)?;
-            transaction.commit().await.map_err(failure)
+            transaction.commit().await.map_err(failure)?;
+            anlg_db_app::get_session_audio_eviction_state(services.db.pool(), &id)
+                .await
+                .map(|state| state.map(|state| state.catalog_sha256))
+                .map_err(failure)
         })?
         .receive()
         .await?;
-    delete_local_audio(runtime, directory, session).await
+    if let Some(ref sha) = fence_sha {
+        begin_session_audio_unlink(runtime, session.clone(), sha.clone()).await?;
+    }
+    tokio::task::spawn_blocking(move || {
+        super::retention::unlink_all_session_audio(&directory).map(|_| ())
+    })
+    .await
+    .map_err(failure)??;
+    if let Some(sha) = fence_sha {
+        finish_session_audio_unlink(runtime, session, sha).await?;
+    }
+    Ok(())
 }
 
 /// Commits the pre-unlink restore fence, removes local audio files on this device without
