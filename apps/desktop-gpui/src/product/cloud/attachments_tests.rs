@@ -3367,3 +3367,590 @@ async fn shared_attachment_cache_pass_enforces_max_jobs_cap_across_concurrent_wo
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn keep_remote_refreshes_stale_conflict_revision_and_succeeds_after_reviewing_newer_revision()
+{
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("keep-remote-refresh-conflict.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let session = seed_session_with_workspace(&runtime, "Desktop Draft Title").await;
+    let local_doc = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Local draft stays intact" }] }]
+    });
+    let web_doc_v3 = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Web edit rev 3" }] }]
+    });
+    let web_doc_v4 = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Web edit rev 4" }] }]
+    });
+    let conflict_v3 = json!({
+        "shareId": SHARE_ID,
+        "schemaVersion": 1,
+        "contentRevision": 3,
+        "accessVersion": 1,
+        "publishedAt": "2026-01-03T00:00:00Z",
+        "title": "Web Title Rev 3",
+        "body": web_doc_v3,
+        "attachments": [],
+        "webEditable": true
+    });
+
+    {
+        let sess = session.clone();
+        let local_doc = local_doc.clone();
+        let web_doc_v3 = web_doc_v3.clone();
+        let conflict_v3 = conflict_v3.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, body)
+                     VALUES (?, ?, ?, 'summary', ?)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO shared_session_cache (
+                       share_id, viewer_user_id, workspace_id, session_id, schema_version,
+                       content_revision, title, body_json, attachments_json, capability,
+                       manage_access, access_version, web_editable,
+                       web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json,
+                       published_at
+                     ) VALUES (?, ?, ?, ?, 1, 3, 'Web Title Rev 3', ?, '[]', 'editor', 1, 1, 1,
+                               2, 'Base Title', ?, '2026-01-03T00:00:00Z')",
+                )
+                .bind(SHARE_ID)
+                .bind(ACCOUNT)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(web_doc_v3.to_string())
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                let journal = json!({
+                    "share_id": SHARE_ID,
+                    "workspace_id": ACCOUNT,
+                    "revision": 2,
+                    "pending": null,
+                    "conflict": conflict_v3,
+                    "attachments": [],
+                    "source": null
+                });
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                    .bind(format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref()))
+                    .bind(journal.to_string())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session.clone()),
+        ..Scope::default()
+    };
+
+    // Server advances to revision 4 before Keep Web submits revision 3.
+    let stale_ack = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE_ID,
+            "p_expected_content_revision": 3
+        })))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "code": "40001",
+            "message": "web edit acknowledgement conflicts"
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let fetch_v4 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
+        .and(body_json(json!({ "p_share_id": SHARE_ID })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE_ID,
+            "workspace_id": ACCOUNT,
+            "session_id": session.0.as_ref(),
+            "schema_version": 1,
+            "content_revision": 4,
+            "title": "Web Title Rev 4",
+            "body_json": web_doc_v4,
+            "attachments_json": [],
+            "capability": "editor",
+            "manage_access": true,
+            "access_version": 1,
+            "web_editable": true,
+            "web_edit_base_content_revision": 2,
+            "web_edit_base_title": "Base Title",
+            "web_edit_base_body_json": local_doc,
+            "published_at": "2026-01-04T00:00:00Z"
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    assert!(matches!(
+        cloud
+            .resolve_conflict(scope.clone(), 3, ConflictDecision::KeepRemote)
+            .await,
+        Err(ServiceError::Conflict)
+    ));
+    drop(stale_ack);
+    drop(fetch_v4);
+
+    // Reopening conflict review now presents revision 4 without touching the local draft.
+    let review = cloud
+        .conflict_review(scope.clone())
+        .await
+        .unwrap()
+        .expect("conflict must remain open after stale KeepRemote");
+    assert_eq!(review.remote_revision, 4);
+    assert_eq!(review.remote_title, "Web Title Rev 4");
+    assert!(
+        review
+            .remote_preview
+            .iter()
+            .any(|line| line.contains("Web edit rev 4"))
+    );
+    assert!(
+        review
+            .local_preview
+            .iter()
+            .any(|line| line.contains("Local draft stays intact"))
+    );
+
+    // Retrying with the obsolete revision 3 still conflicts locally without hitting the server.
+    assert!(matches!(
+        cloud
+            .resolve_conflict(scope.clone(), 3, ConflictDecision::KeepRemote)
+            .await,
+        Err(ServiceError::Conflict)
+    ));
+
+    // Reviewing and acknowledging revision 4 succeeds and clears the conflict and cached base.
+    let ack_v4 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE_ID,
+            "p_expected_content_revision": 4
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE_ID,
+            "acknowledged_content_revision": 4,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .resolve_conflict(scope.clone(), 4, ConflictDecision::KeepRemote)
+        .await
+        .unwrap();
+    drop(ack_v4);
+    assert!(cloud.conflict_review(scope).await.unwrap().is_none());
+
+    let (cached_rev, cached_title, cached_base, local_body): (i64, String, Option<i64>, String) =
+        runtime
+            .read(CancellationToken::new(), {
+                let sess = session.clone();
+                move |services| async move {
+                    let (rev, title, base): (i64, String, Option<i64>) = sqlx::query_as(
+                        "SELECT content_revision, title, web_edit_base_content_revision
+                         FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
+                    )
+                    .bind(ACCOUNT)
+                    .bind(SHARE_ID)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+                    let body: String = sqlx::query_scalar(
+                        "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'summary'",
+                    )
+                    .bind(sess.0.as_ref())
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok((rev, title, base, body))
+                }
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    assert_eq!(cached_rev, 4);
+    assert_eq!(cached_title, "Web Title Rev 4");
+    assert_eq!(cached_base, None);
+    assert_eq!(
+        serde_json::from_str::<Value>(&local_body).unwrap(),
+        local_doc
+    );
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn audio_toggle_after_keep_remote_preserves_kept_web_content_until_local_edit() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("keep-remote-audio-toggle.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+
+    let session = seed_session_with_workspace(&runtime, "Desktop Title").await;
+    let local_doc = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Rejected desktop draft" }] }]
+    });
+    let web_doc = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Kept web summary" }] }]
+    });
+    let edited_local_doc = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "New local edit after keep remote" }] }]
+    });
+    let conflict_v3 = json!({
+        "shareId": SHARE_ID,
+        "schemaVersion": 1,
+        "contentRevision": 3,
+        "accessVersion": 1,
+        "publishedAt": "2026-01-03T00:00:00Z",
+        "title": "Kept Web Title",
+        "body": web_doc,
+        "attachments": [],
+        "webEditable": true
+    });
+
+    let audio_bytes = b"OggS-keep-remote-audio-toggle".to_vec();
+    let audio_sha = sha256_hex(&audio_bytes);
+    let local_audio_id = Uuid::new_v4().to_string();
+    let shared_audio_id = Uuid::new_v4().to_string();
+    let shared_object_key = format!("{ACCOUNT}/{SHARE_ID}/{shared_audio_id}.sna1");
+
+    {
+        let sess = session.clone();
+        let local_doc = local_doc.clone();
+        let web_doc = web_doc.clone();
+        let conflict_v3 = conflict_v3.clone();
+        let audio_id = local_audio_id.clone();
+        let audio_sha = audio_sha.clone();
+        let audio_bytes = audio_bytes.clone();
+        runtime
+            .submit(move |services| async move {
+                let session_dir = FsSyncCore::new((*services.vault).clone())
+                    .resolve_session_dir(sess.0.as_ref())
+                    .unwrap();
+                std::fs::create_dir_all(&session_dir).unwrap();
+                std::fs::write(session_dir.join("audio.ogg"), &audio_bytes).unwrap();
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, body)
+                     VALUES (?, ?, ?, 'summary', ?)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'audio.ogg', 'audio.ogg', 'audio/ogg',
+                               ?, ?, 'local_file', '', 0, 'session_audio', 'primary')",
+                )
+                .bind(&audio_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(audio_bytes.len() as i64)
+                .bind(&audio_sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'audio.ogg', 'present')",
+                )
+                .bind(&audio_id)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO shared_session_cache (
+                       share_id, viewer_user_id, workspace_id, session_id, schema_version,
+                       content_revision, title, body_json, attachments_json, capability,
+                       manage_access, access_version, web_editable,
+                       web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json,
+                       published_at
+                     ) VALUES (?, ?, ?, ?, 1, 3, 'Kept Web Title', ?, '[]', 'editor', 1, 1, 1,
+                               2, 'Base Title', ?, '2026-01-03T00:00:00Z')",
+                )
+                .bind(SHARE_ID)
+                .bind(ACCOUNT)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(web_doc.to_string())
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                let journal = json!({
+                    "share_id": SHARE_ID,
+                    "workspace_id": ACCOUNT,
+                    "revision": 2,
+                    "pending": null,
+                    "conflict": conflict_v3,
+                    "attachments": [],
+                    "source": null
+                });
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                    .bind(format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref()))
+                    .bind(journal.to_string())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session.clone()),
+        ..Scope::default()
+    };
+
+    // Resolve the conflict with KeepRemote so the web title/body are kept while desktop stays unchanged.
+    let ack_v3 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE_ID,
+            "p_expected_content_revision": 3
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE_ID,
+            "acknowledged_content_revision": 3,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .resolve_conflict(scope.clone(), 3, ConflictDecision::KeepRemote)
+        .await
+        .unwrap();
+    drop(ack_v3);
+
+    // Audio reserve returns ready so toggling audio immediately issues the snapshot PUT.
+    Mock::given(method("POST"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/attachments/reserve")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "attachmentId": shared_audio_id,
+            "objectKey": shared_object_key,
+            "objectState": "ready",
+            "filename": "audio.ogg",
+            "contentType": "audio/ogg",
+            "sizeBytes": audio_bytes.len(),
+            "sha256": audio_sha
+        })))
+        .mount(&server)
+        .await;
+
+    // 1. Enabling audio with an unchanged local draft must preserve the kept web title & body.
+    let enable_audio_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with({
+            let web_doc = web_doc.clone();
+            let shared_audio_id = shared_audio_id.clone();
+            let audio_sha = audio_sha.clone();
+            let audio_len = audio_bytes.len();
+            move |req: &WireRequest| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(body["baseRevision"], 3);
+                assert_eq!(body["title"], "Kept Web Title");
+                assert_eq!(body["body"], web_doc);
+                assert_eq!(body["attachmentIds"], json!([shared_audio_id]));
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE_ID,
+                    "schemaVersion": 1,
+                    "contentRevision": 4,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-01-04T00:00:00Z",
+                    "title": "Kept Web Title",
+                    "body": web_doc,
+                    "attachments": [{
+                        "id": shared_audio_id,
+                        "filename": "audio.ogg",
+                        "contentType": "audio/ogg",
+                        "sizeBytes": audio_len,
+                        "sha256": audio_sha
+                    }],
+                    "webEditable": true
+                }))
+            }
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let enabled = cloud
+        .toggle_shared_attachment_with_paths(
+            scope.clone(),
+            local_audio_id.clone(),
+            true,
+            paths.clone(),
+            test_tus_config(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    drop(enable_audio_put);
+    assert_eq!(enabled.len(), 1);
+    assert_eq!(enabled[0].id, shared_audio_id);
+
+    // 2. Disabling audio while the local draft is STILL unchanged continues preserving the web copy.
+    let disable_audio_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with({
+            let web_doc = web_doc.clone();
+            move |req: &WireRequest| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(body["baseRevision"], 4);
+                assert_eq!(body["title"], "Kept Web Title");
+                assert_eq!(body["body"], web_doc);
+                assert_eq!(body["attachmentIds"], json!([]));
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE_ID,
+                    "schemaVersion": 1,
+                    "contentRevision": 5,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-01-05T00:00:00Z",
+                    "title": "Kept Web Title",
+                    "body": web_doc,
+                    "attachments": [],
+                    "webEditable": true
+                }))
+            }
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let disabled = cloud
+        .toggle_shared_attachment_with_paths(
+            scope.clone(),
+            local_audio_id.clone(),
+            false,
+            paths.clone(),
+            test_tus_config(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    drop(disable_audio_put);
+    assert!(disabled.is_empty());
+
+    // 3. Once the owner actually edits the local note, toggling audio publishes the new local body.
+    {
+        let sess = session.clone();
+        let edited_local_doc = edited_local_doc.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE session_documents SET body = ?
+                     WHERE session_id = ? AND kind = 'summary'",
+                )
+                .bind(edited_local_doc.to_string())
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let publish_edited_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with({
+            let edited_local_doc = edited_local_doc.clone();
+            let shared_audio_id = shared_audio_id.clone();
+            let audio_sha = audio_sha.clone();
+            let audio_len = audio_bytes.len();
+            move |req: &WireRequest| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                assert_eq!(body["baseRevision"], 5);
+                assert_eq!(body["title"], "Desktop Title");
+                assert_eq!(body["body"], edited_local_doc);
+                assert_eq!(body["attachmentIds"], json!([shared_audio_id]));
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE_ID,
+                    "schemaVersion": 1,
+                    "contentRevision": 6,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-01-06T00:00:00Z",
+                    "title": "Desktop Title",
+                    "body": edited_local_doc,
+                    "attachments": [{
+                        "id": shared_audio_id,
+                        "filename": "audio.ogg",
+                        "contentType": "audio/ogg",
+                        "sizeBytes": audio_len,
+                        "sha256": audio_sha
+                    }],
+                    "webEditable": true
+                }))
+            }
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let republished = cloud
+        .toggle_shared_attachment_with_paths(
+            scope,
+            local_audio_id,
+            true,
+            paths,
+            test_tus_config(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    drop(publish_edited_put);
+    assert_eq!(republished.len(), 1);
+    assert_eq!(republished[0].id, shared_audio_id);
+
+    runtime.shutdown().await.unwrap();
+}

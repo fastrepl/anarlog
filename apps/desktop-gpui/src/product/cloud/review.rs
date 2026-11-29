@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use desktop_runtime::{Result, ServiceError, Services};
+use desktop_runtime::{Result, ServiceError, Services, SessionId};
 use futures::future::BoxFuture;
 use reqwest::StatusCode;
 use serde_json::{Value, json};
@@ -160,7 +160,7 @@ impl Core {
         if matches!(decision, ConflictDecision::KeepRemote) {
             let expected_revision =
                 i64::try_from(reviewed_revision).map_err(|_| failure("Invalid remote revision"))?;
-            let response = self
+            let response = match self
                 .rpc_with(
                     lease,
                     "acknowledge_session_share_web_edits",
@@ -170,14 +170,40 @@ impl Core {
                     }),
                     check_acknowledge_response,
                 )
-                .await?;
+                .await
+            {
+                Ok(response) => response,
+                Err(ServiceError::Conflict) => {
+                    self.refresh_conflict_snapshot(
+                        services,
+                        lease,
+                        session,
+                        &mut state,
+                        reviewed_revision,
+                    )
+                    .await;
+                    lease.check()?;
+                    return Err(ServiceError::Conflict);
+                }
+                Err(error) => return Err(error),
+            };
             let row = first(&response)?;
             if row["share_id"].as_str() != Some(state.share_id.as_str())
                 || row["acknowledged_content_revision"].as_u64() != Some(reviewed_revision)
             {
+                self.refresh_conflict_snapshot(
+                    services,
+                    lease,
+                    session,
+                    &mut state,
+                    reviewed_revision,
+                )
+                .await;
+                lease.check()?;
                 return Err(ServiceError::Conflict);
             }
         }
+        let remote = state.conflict.as_ref().ok_or(ServiceError::Conflict)?;
         super::shared_view::persist_reviewed_snapshot(
             services.db.pool(),
             super::account(lease)?,
@@ -211,6 +237,56 @@ impl Core {
             self.publish(services, lease, scope, state).await?;
         }
         Ok(())
+    }
+
+    async fn refresh_conflict_snapshot(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        session: &SessionId,
+        state: &mut super::sharing::Publication,
+        stale_revision: u64,
+    ) {
+        let response = match self
+            .rpc(
+                lease,
+                "read_my_session_share_snapshot_v2",
+                json!({ "p_share_id": state.share_id }),
+            )
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                tracing::warn!(%error, share_id = %state.share_id, "failed to refresh share conflict snapshot");
+                return;
+            }
+        };
+        let Some([row]) = response.as_array().map(Vec::as_slice) else {
+            return;
+        };
+        let snapshot = match super::shared_view::conflict_snapshot_from_row(row, &state.share_id) {
+            Ok(snapshot) => snapshot,
+            Err(error) => {
+                tracing::warn!(%error, share_id = %state.share_id, "refreshed share conflict snapshot was invalid");
+                return;
+            }
+        };
+        let Some(fresh_revision) = snapshot["contentRevision"].as_u64() else {
+            return;
+        };
+        if fresh_revision <= stale_revision {
+            return;
+        }
+        if let Ok(account_id) = super::account(lease)
+            && let Err(error) =
+                super::shared_view::cache_snapshot(services.db.pool(), account_id, row).await
+        {
+            tracing::warn!(%error, share_id = %state.share_id, "failed to update shared cache during conflict refresh");
+        }
+        state.conflict = Some(snapshot);
+        if let Err(error) = self.save_share_state(services, lease, session, state).await {
+            tracing::warn!(%error, share_id = %state.share_id, "failed to save refreshed share conflict snapshot");
+        }
     }
 }
 

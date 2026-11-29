@@ -128,16 +128,57 @@ impl Drop for ImportGuard {
 }
 
 #[derive(Clone)]
-struct ImportCancel {
-    shutdown: CancellationToken,
-    pause: CancellationToken,
+struct CombinedCancel {
+    primary: CancellationToken,
+    secondary: CancellationToken,
 }
 
-impl ImportCancel {
+impl CombinedCancel {
     fn is_cancelled(&self) -> bool {
-        self.shutdown.is_cancelled() || self.pause.is_cancelled()
+        self.primary.is_cancelled() || self.secondary.is_cancelled()
+    }
+
+    async fn cancelled(&self) {
+        tokio::select! {
+            _ = self.primary.cancelled() => {}
+            _ = self.secondary.cancelled() => {}
+        }
     }
 }
+
+#[derive(Clone, PartialEq, Eq)]
+struct CatalogAttachment {
+    row_id: String,
+    name: String,
+    mime: String,
+    size: u64,
+    sha256: String,
+    relative_path: String,
+    local_id: String,
+    cloud_object_key: String,
+    updated_at: String,
+    local_availability: String,
+    other_live_present: bool,
+}
+
+enum ResolveStep {
+    Resolved(AttachmentResolution),
+    NeedsDiskCheck(CatalogAttachment),
+}
+
+enum RecheckStep {
+    Resolved(AttachmentResolution),
+    Retry,
+}
+
+#[cfg(test)]
+type StageBarrier = (
+    std::sync::mpsc::Sender<PathBuf>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+type ResolveHook = Box<dyn FnMut() -> futures::future::BoxFuture<'static, ()> + Send>;
 
 fn import_gates() -> &'static Mutex<HashMap<PathBuf, GateEntry>> {
     IMPORT_GATES.get_or_init(|| Mutex::new(HashMap::new()))
@@ -303,7 +344,7 @@ fn save_reader_streaming(
     name: String,
     input: &mut dyn Read,
     max_bytes: u64,
-    cancel: &ImportCancel,
+    cancel: &CombinedCancel,
 ) -> Result<(AttachmentPreview, String), ServiceError> {
     if cancel.is_cancelled() {
         return Err(ServiceError::Cancelled);
@@ -367,7 +408,7 @@ fn save_file_streaming(
     session_id: &str,
     source: &Path,
     max_bytes: u64,
-    cancel: &ImportCancel,
+    cancel: &CombinedCancel,
 ) -> Result<(AttachmentPreview, String), ServiceError> {
     if cancel.is_cancelled() {
         return Err(ServiceError::Cancelled);
@@ -392,7 +433,7 @@ fn verify_local_file_matches(
     path: &Path,
     expected_size: u64,
     expected_sha256: &str,
-    cancel: &CancellationToken,
+    cancel: &CombinedCancel,
 ) -> Result<bool, ServiceError> {
     if !valid_sha256(expected_sha256) {
         return Ok(false);
@@ -506,8 +547,31 @@ impl AttachmentService {
         name: String,
         open: Box<dyn FnOnce() -> std::io::Result<Box<dyn Read + Send>> + Send>,
     ) -> Result<AttachmentPreview, String> {
-        self.import_source_with_max_bytes(session, Source::Reader { name, open }, MAX_BYTES)
-            .await
+        self.import_source_with_max_bytes_inner(
+            session,
+            Source::Reader { name, open },
+            MAX_BYTES,
+            None,
+        )
+        .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn import_bytes_with_stage_barrier_for_test(
+        &self,
+        session: SessionId,
+        name: String,
+        bytes: Vec<u8>,
+        staged_tx: std::sync::mpsc::Sender<PathBuf>,
+        release_rx: tokio::sync::oneshot::Receiver<()>,
+    ) -> Result<AttachmentPreview, String> {
+        self.import_source_with_max_bytes_inner(
+            session,
+            Source::Bytes { name, bytes },
+            MAX_BYTES,
+            Some((staged_tx, release_rx)),
+        )
+        .await
     }
 
     /// Advances the process-wide hydration generation so every live `AttachmentService` instance
@@ -563,6 +627,25 @@ impl AttachmentService {
         source: Source,
         max_bytes: u64,
     ) -> Result<AttachmentPreview, String> {
+        #[cfg(test)]
+        {
+            self.import_source_with_max_bytes_inner(session, source, max_bytes, None)
+                .await
+        }
+        #[cfg(not(test))]
+        {
+            self.import_source_with_max_bytes_inner(session, source, max_bytes)
+                .await
+        }
+    }
+
+    async fn import_source_with_max_bytes_inner(
+        &self,
+        session: SessionId,
+        source: Source,
+        max_bytes: u64,
+        #[cfg(test)] stage_barrier: Option<StageBarrier>,
+    ) -> Result<AttachmentPreview, String> {
         let Some((import_guard, pause_cancel)) = self.import_gate.admit() else {
             return Err(ServiceError::Busy.to_string());
         };
@@ -572,9 +655,9 @@ impl AttachmentService {
         self.runtime
             .service(move |services| async move {
                 let _import_guard = import_guard;
-                let cancel = ImportCancel {
-                    shutdown: services.shutdown_requested.clone(),
-                    pause: pause_cancel,
+                let cancel = CombinedCancel {
+                    primary: services.shutdown_requested.clone(),
+                    secondary: pause_cancel,
                 };
                 let worker_session = session.clone();
                 let worker_vault = vault.clone();
@@ -630,6 +713,12 @@ impl AttachmentService {
                 })
                 .await
                 .map_err(failure)??;
+
+                #[cfg(test)]
+                if let Some((staged_tx, release_rx)) = stage_barrier {
+                    let _ = staged_tx.send(preview.path.as_ref().clone());
+                    let _ = release_rx.await;
+                }
 
                 let db_result = if cancel.is_cancelled() {
                     Err(ServiceError::Cancelled)
@@ -723,69 +812,104 @@ impl AttachmentService {
         id: String,
         cancel: CancellationToken,
     ) -> Result<AttachmentResolution, String> {
+        #[cfg(test)]
+        {
+            self.resolve_state_inner(session, id, cancel, None).await
+        }
+        #[cfg(not(test))]
+        {
+            self.resolve_state_inner(session, id, cancel).await
+        }
+    }
+
+    #[cfg(test)]
+    async fn resolve_state_with_hook_for_test(
+        &self,
+        session: SessionId,
+        id: String,
+        cancel: CancellationToken,
+        hook: ResolveHook,
+    ) -> Result<AttachmentResolution, String> {
+        self.resolve_state_inner(session, id, cancel, Some(hook))
+            .await
+    }
+
+    async fn resolve_state_inner(
+        &self,
+        session: SessionId,
+        id: String,
+        cancel: CancellationToken,
+        #[cfg(test)] mut off_queue_hook: Option<ResolveHook>,
+    ) -> Result<AttachmentResolution, String> {
         if id.is_empty() || id.contains(['/', '\\', '\0']) || matches!(id.as_str(), "." | "..") {
             return Err("Invalid attachment identity".into());
         }
+        if cancel.is_cancelled() {
+            return Err(ServiceError::Cancelled.to_string());
+        }
         let vault = self.vault.clone();
-        let verify_cancel = cancel.clone();
+        // Run filesystem lookups and SHA-256 verification on a service worker outside the
+        // sequential database queue, using only short DB reads before and after verification.
         self.runtime
-            .read(cancel, move |services| async move {
-                let rows = services
-                    .executor
-                    .execute(
-                        "SELECT a.id, a.filename, a.content_type, a.size_bytes, a.sha256,
-                                a.relative_path, a.cloud_object_key,
-                                COALESCE(l.availability, '') AS local_availability
-                         FROM session_attachments AS a
-                         LEFT JOIN attachment_local_state AS l
-                           ON l.attachment_id = a.id
-                         WHERE a.session_id = ? AND (a.relative_path = ? OR a.id = ?) AND a.deleted_at IS NULL
-                         ORDER BY a.updated_at DESC, a.id LIMIT 1"
-                            .into(),
-                        vec![json!(session), json!(format!("attachments/{id}")), json!(id)],
-                    )
-                    .await
-                    .map_err(failure)?;
-                let row = rows
-                    .first()
-                    .ok_or_else(|| failure("Attachment is not catalogued in this session"))?;
-                let row_id = row["id"].as_str().unwrap_or_default().to_owned();
-                let name = row["filename"].as_str().unwrap_or(&id).to_owned();
-                let mime = row["content_type"].as_str().unwrap_or("").to_owned();
-                let size = row["size_bytes"].as_u64().unwrap_or(0);
-                let sha256 = row["sha256"].as_str().unwrap_or_default().to_owned();
-                let cloud_object_key = row["cloud_object_key"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                let local_availability = row["local_availability"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
-                let is_cloud_backed = !cloud_object_key.is_empty();
-                let local_id = row["relative_path"]
-                    .as_str()
-                    .and_then(|path| path.strip_prefix("attachments/"))
-                    .filter(|id| {
-                        !id.is_empty()
-                            && !id.contains(['/', '\\', '\0'])
-                            && !matches!(*id, "." | "..")
+            .service(move |services| async move {
+                let cancel = CombinedCancel {
+                    primary: cancel,
+                    secondary: services.shutdown_requested.clone(),
+                };
+                for _ in 0..3 {
+                    let query_session = session.clone();
+                    let query_id = id.clone();
+                    let step = run_db_step(&services, &cancel, move |services| async move {
+                        let record =
+                            load_catalog_attachment(&services, &query_session, &query_id).await?;
+                        let is_cloud_backed = !record.cloud_object_key.is_empty();
+                        let skip_disk = record.local_availability == "absent"
+                            || (is_cloud_backed
+                                && record.local_availability != "present"
+                                && record.other_live_present);
+                        if skip_disk {
+                            let resolution = resolve_missing_local_attachment(
+                                &services,
+                                &query_session,
+                                &query_id,
+                                &record,
+                            )
+                            .await?;
+                            return Ok(ResolveStep::Resolved(resolution));
+                        }
+                        Ok(ResolveStep::NeedsDiskCheck(record))
                     })
-                    .ok_or_else(|| failure("Attachment has no valid local reference"))?
-                    .to_owned();
+                    .await?;
 
-                let local_path = if is_cloud_backed && local_availability == "absent" {
-                    None
-                } else {
+                    let record = match step {
+                        ResolveStep::Resolved(resolution) => return Ok(resolution),
+                        ResolveStep::NeedsDiskCheck(record) => record,
+                    };
+
+                    #[cfg(test)]
+                    if let Some(hook) = off_queue_hook.as_mut() {
+                        hook().await;
+                    }
+
+                    let is_cloud_backed = !record.cloud_object_key.is_empty();
+                    let needs_hash_verification = is_cloud_backed
+                        && (record.local_availability != "present" || record.other_live_present);
                     let check_session = session.clone();
                     let check_vault = vault.clone();
-                    tokio::task::spawn_blocking(move || {
+                    let check_local_id = record.local_id.clone();
+                    let check_size = record.size;
+                    let check_sha256 = record.sha256.clone();
+                    let verify_cancel = cancel.clone();
+                    let local_path = tokio::task::spawn_blocking(move || {
+                        if verify_cancel.is_cancelled() {
+                            return Err(ServiceError::Cancelled);
+                        }
                         let core = FsSyncCore::new((*check_vault).clone());
                         let Some(info) = core
                             .attachment_list(&check_session.0)
                             .map_err(failure)?
                             .into_iter()
-                            .find(|info| info.attachment_id == local_id)
+                            .find(|info| info.attachment_id == check_local_id)
                         else {
                             return Ok(None);
                         };
@@ -800,77 +924,64 @@ impl AttachmentService {
                         if !path.starts_with(base) || !path.starts_with(session_base) {
                             return Err(failure("Attachment resolves outside this session"));
                         }
-                        if is_cloud_backed
-                            && !verify_local_file_matches(&path, size, &sha256, &verify_cancel)?
+                        if !path.is_file() {
+                            return Ok(None);
+                        }
+                        if needs_hash_verification
+                            && !verify_local_file_matches(
+                                &path,
+                                check_size,
+                                &check_sha256,
+                                &verify_cancel,
+                            )?
                         {
                             return Ok(None);
                         }
                         Ok(Some(path))
                     })
                     .await
-                    .map_err(failure)??
-                };
+                    .map_err(failure)??;
 
-                if let Some(path) = local_path {
-                    return Ok(AttachmentResolution {
-                        id,
-                        name,
-                        mime,
-                        size,
-                        state: AttachmentHydrationState::Ready,
-                        path: Some(Arc::new(path)),
-                    });
-                }
-
-                if cloud_object_key.is_empty() {
-                    return Ok(AttachmentResolution {
-                        id,
-                        name,
-                        mime,
-                        size,
-                        state: AttachmentHydrationState::Missing,
-                        path: None,
-                    });
-                }
-
-                let active_phase: Option<String> = sqlx::query_scalar(
-                    "SELECT phase FROM attachment_transfer_jobs
-                     WHERE attachment_id = ? AND session_id = ?
-                       AND direction = 'download'
-                       AND phase NOT IN ('completed', 'failed')
-                     ORDER BY updated_at DESC, id LIMIT 1",
-                )
-                .bind(&row_id)
-                .bind(session.0.as_ref())
-                .fetch_optional(services.db.pool())
-                .await
-                .map_err(failure)?;
-
-                let state = match active_phase.as_deref() {
-                    Some("preparing" | "ready" | "transferring" | "finalizing") => {
-                        AttachmentHydrationState::Downloading
+                    if cancel.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
                     }
-                    _ => {
-                        if let Err(error) = enqueue_attachment_hydration(
-                            services.db.pool(),
-                            session.0.as_ref(),
-                            &row_id,
-                        )
-                        .await
-                        {
-                            tracing::warn!(%error, attachment_id = %row_id, "failed to enqueue attachment hydration");
+
+                    let recheck_session = session.clone();
+                    let recheck_id = id.clone();
+                    let expected = record;
+                    let outcome = run_db_step(&services, &cancel, move |services| async move {
+                        let current =
+                            load_catalog_attachment(&services, &recheck_session, &recheck_id)
+                                .await?;
+                        if current != expected {
+                            return Ok(RecheckStep::Retry);
                         }
-                        AttachmentHydrationState::CloudOnly
+                        if let Some(path) = local_path {
+                            return Ok(RecheckStep::Resolved(AttachmentResolution {
+                                id: recheck_id,
+                                name: current.name,
+                                mime: current.mime,
+                                size: current.size,
+                                state: AttachmentHydrationState::Ready,
+                                path: Some(Arc::new(path)),
+                            }));
+                        }
+                        let resolution = resolve_missing_local_attachment(
+                            &services,
+                            &recheck_session,
+                            &recheck_id,
+                            &current,
+                        )
+                        .await?;
+                        Ok(RecheckStep::Resolved(resolution))
+                    })
+                    .await?;
+
+                    if let RecheckStep::Resolved(resolution) = outcome {
+                        return Ok(resolution);
                     }
-                };
-                Ok(AttachmentResolution {
-                    id,
-                    name,
-                    mime,
-                    size,
-                    state,
-                    path: None,
-                })
+                }
+                Err(failure("Attachment metadata changed during resolution"))
             })
             .map_err(|error| error.to_string())?
             .receive()
@@ -929,6 +1040,166 @@ impl AttachmentService {
             _ => Err("Attachment is not available locally".into()),
         }
     }
+}
+
+async fn run_db_step<T, F, Fut>(
+    services: &desktop_runtime::Services,
+    cancel: &CombinedCancel,
+    work: F,
+) -> Result<T, ServiceError>
+where
+    T: Send + 'static,
+    F: FnOnce(desktop_runtime::Services) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<T, ServiceError>> + Send + 'static,
+{
+    if cancel.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    let step_cancel = cancel.clone();
+    let reply = services.submit(move |services| async move {
+        tokio::select! {
+            biased;
+            _ = step_cancel.cancelled() => Err(ServiceError::Cancelled),
+            result = work(services) => result,
+        }
+    })?;
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(ServiceError::Cancelled),
+        result = reply.receive() => result,
+    }
+}
+
+async fn load_catalog_attachment(
+    services: &desktop_runtime::Services,
+    session: &SessionId,
+    id: &str,
+) -> Result<CatalogAttachment, ServiceError> {
+    let rows = services
+        .executor
+        .execute(
+            "SELECT a.id, a.filename, a.content_type, a.size_bytes, a.sha256,
+                    a.relative_path, a.cloud_object_key, a.updated_at,
+                    COALESCE(l.availability, '') AS local_availability,
+                    EXISTS(
+                      SELECT 1
+                      FROM session_attachments AS other
+                      LEFT JOIN attachment_local_state AS other_local
+                        ON other_local.attachment_id = other.id
+                      WHERE other.session_id = a.session_id
+                        AND other.relative_path = a.relative_path
+                        AND other.id <> a.id
+                        AND other.deleted_at IS NULL
+                        AND COALESCE(
+                          other_local.availability,
+                          CASE WHEN other.cloud_object_key = '' THEN 'present' ELSE 'absent' END
+                        ) = 'present'
+                    ) AS other_live_present
+             FROM session_attachments AS a
+             LEFT JOIN attachment_local_state AS l
+               ON l.attachment_id = a.id
+             WHERE a.session_id = ? AND (a.relative_path = ? OR a.id = ?) AND a.deleted_at IS NULL
+             ORDER BY a.updated_at DESC, a.id LIMIT 1"
+                .into(),
+            vec![
+                json!(session),
+                json!(format!("attachments/{id}")),
+                json!(id),
+            ],
+        )
+        .await
+        .map_err(failure)?;
+    let row = rows
+        .first()
+        .ok_or_else(|| failure("Attachment is not catalogued in this session"))?;
+    let relative_path = row["relative_path"].as_str().unwrap_or_default().to_owned();
+    let local_id = relative_path
+        .strip_prefix("attachments/")
+        .filter(|local_id| {
+            !local_id.is_empty()
+                && !local_id.contains(['/', '\\', '\0'])
+                && !matches!(*local_id, "." | "..")
+        })
+        .ok_or_else(|| failure("Attachment has no valid local reference"))?
+        .to_owned();
+    let other_live_present = row["other_live_present"].as_i64().unwrap_or(0) != 0
+        || row["other_live_present"].as_bool().unwrap_or(false);
+    Ok(CatalogAttachment {
+        row_id: row["id"].as_str().unwrap_or_default().to_owned(),
+        name: row["filename"].as_str().unwrap_or(id).to_owned(),
+        mime: row["content_type"].as_str().unwrap_or("").to_owned(),
+        size: row["size_bytes"].as_u64().unwrap_or(0),
+        sha256: row["sha256"].as_str().unwrap_or_default().to_owned(),
+        relative_path,
+        local_id,
+        cloud_object_key: row["cloud_object_key"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        updated_at: row["updated_at"].as_str().unwrap_or_default().to_owned(),
+        local_availability: row["local_availability"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
+        other_live_present,
+    })
+}
+
+async fn resolve_missing_local_attachment(
+    services: &desktop_runtime::Services,
+    session: &SessionId,
+    id: &str,
+    record: &CatalogAttachment,
+) -> Result<AttachmentResolution, ServiceError> {
+    if record.cloud_object_key.is_empty() {
+        return Ok(AttachmentResolution {
+            id: id.to_owned(),
+            name: record.name.clone(),
+            mime: record.mime.clone(),
+            size: record.size,
+            state: AttachmentHydrationState::Missing,
+            path: None,
+        });
+    }
+
+    let active_phase: Option<String> = sqlx::query_scalar(
+        "SELECT phase FROM attachment_transfer_jobs
+         WHERE attachment_id = ? AND session_id = ?
+           AND direction = 'download'
+           AND phase NOT IN ('completed', 'failed')
+         ORDER BY updated_at DESC, id LIMIT 1",
+    )
+    .bind(&record.row_id)
+    .bind(session.0.as_ref())
+    .fetch_optional(services.db.pool())
+    .await
+    .map_err(failure)?;
+
+    let state = match active_phase.as_deref() {
+        Some("preparing" | "ready" | "transferring" | "finalizing") => {
+            AttachmentHydrationState::Downloading
+        }
+        _ if record.local_availability == "present" && !record.other_live_present => {
+            AttachmentHydrationState::Missing
+        }
+        _ => {
+            if let Err(error) =
+                enqueue_attachment_hydration(services.db.pool(), session.0.as_ref(), &record.row_id)
+                    .await
+            {
+                tracing::warn!(%error, attachment_id = %record.row_id, "failed to enqueue attachment hydration");
+            }
+            AttachmentHydrationState::CloudOnly
+        }
+    };
+    Ok(AttachmentResolution {
+        id: id.to_owned(),
+        name: record.name.clone(),
+        mime: record.mime.clone(),
+        size: record.size,
+        state,
+        path: None,
+    })
 }
 
 #[cfg(test)]
@@ -1222,6 +1493,211 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(row_count, 0);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn externally_edited_present_cloud_attachment_remains_ready_and_verification_stays_off_db_queue()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("present-edit-and-offqueue.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let note = runtime
+            .create_note("Cloud Attachment Resolution".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let session = note.summary.id;
+        let vault = dir.path().join("vault");
+        let service = AttachmentService::new(runtime.clone(), vault.clone());
+
+        // 1. Externally editing a locally `present` cloud-backed attachment in place must remain
+        // `Ready` instead of trapping the file in `CloudOnly`.
+        let imported = service
+            .import_bytes(session.clone(), "budget.csv".into(), b"v1,100\n".to_vec())
+            .await
+            .unwrap();
+        let obj_key = format!("{}/{}.anb1", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+        {
+            let sess = session.clone();
+            let rel = format!("attachments/{}", imported.id);
+            let obj_key = obj_key.clone();
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query(
+                        "UPDATE session_attachments
+                         SET storage_kind = 'private_cloud', cloud_object_key = ?, cloud_sync_enabled = 1
+                         WHERE session_id = ? AND relative_path = ?",
+                    )
+                    .bind(&obj_key)
+                    .bind(sess.0.as_ref())
+                    .bind(&rel)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+        std::fs::write(imported.path.as_ref(), b"v2,250,edited-in-external-app\n").unwrap();
+
+        let fresh_service = AttachmentService::new(runtime.clone(), vault.clone());
+        let edited_resolution = fresh_service
+            .resolve_state(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(edited_resolution.state, AttachmentHydrationState::Ready);
+        assert_eq!(
+            edited_resolution.path.as_deref(),
+            Some(&imported.path.canonicalize().unwrap())
+        );
+        let edited_preview = fresh_service
+            .resolve(
+                session.clone(),
+                imported.id.clone(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(edited_preview.path.as_ref()).unwrap(),
+            b"v2,250,edited-in-external-app\n"
+        );
+
+        // 2. Unrecorded cloud-backed copy runs verification outside the sequential DB queue and
+        // rechecks catalog state before returning `Ready`.
+        let unrecorded_id = uuid::Uuid::new_v4().to_string();
+        let remote_bytes = b"verified-remote-payload".to_vec();
+        let remote_sha: String = Sha256::digest(&remote_bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let unrecorded_path = FsSyncCore::new(vault.clone())
+            .resolve_session_dir(session.0.as_ref())
+            .unwrap()
+            .join("attachments")
+            .join("unrecorded.pdf");
+        std::fs::create_dir_all(unrecorded_path.parent().unwrap()).unwrap();
+        std::fs::write(&unrecorded_path, &remote_bytes).unwrap();
+        {
+            let sess = session.clone();
+            let row_id = unrecorded_id.clone();
+            let sha = remote_sha.clone();
+            let len = remote_bytes.len() as i64;
+            let obj_key = format!("{}/{}.anb1", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query(
+                        "INSERT INTO session_attachments (
+                           id, workspace_id, session_id, filename, relative_path, content_type,
+                           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                           source_type, source_id
+                         )
+                         SELECT ?, workspace_id, id, 'unrecorded.pdf', 'attachments/unrecorded.pdf',
+                                'application/pdf', ?, ?, 'private_cloud', ?, 1, 'note_upload', 'unrecorded.pdf'
+                         FROM sessions WHERE id = ?",
+                    )
+                    .bind(&row_id)
+                    .bind(len)
+                    .bind(&sha)
+                    .bind(&obj_key)
+                    .bind(sess.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let mut entered_tx = Some(entered_tx);
+        let mut release_rx = Some(release_rx);
+        let resolve_service = fresh_service.clone();
+        let resolve_session = session.clone();
+        let resolve_id = unrecorded_id.clone();
+        let resolve_task = tokio::spawn(async move {
+            resolve_service
+                .resolve_state_with_hook_for_test(
+                    resolve_session,
+                    resolve_id,
+                    CancellationToken::new(),
+                    Box::new(move || {
+                        let tx = entered_tx.take();
+                        let rx = release_rx.take();
+                        Box::pin(async move {
+                            if let Some(tx) = tx {
+                                let _ = tx.send(());
+                            }
+                            if let Some(rx) = rx {
+                                let _ = rx.await;
+                            }
+                        })
+                    }),
+                )
+                .await
+        });
+
+        entered_rx.await.unwrap();
+
+        // Unrelated database reads and catalog updates must NOT block behind off-queue file
+        // verification; flipping the row to `absent` mid-check is caught by the post-check re-read.
+        let note_count: i64 = runtime
+            .read(CancellationToken::new(), |services| async move {
+                Ok(sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(note_count >= 1);
+
+        {
+            let sess = session.clone();
+            let row_id = unrecorded_id.clone();
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query(
+                        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                         VALUES (?, ?, 'attachments/unrecorded.pdf', 'absent')",
+                    )
+                    .bind(&row_id)
+                    .bind(sess.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+
+        release_tx.send(()).unwrap();
+        let rechecked = resolve_task.await.unwrap().unwrap();
+        assert_eq!(rechecked.state, AttachmentHydrationState::CloudOnly);
+        assert!(rechecked.path.is_none());
 
         runtime.shutdown().await.unwrap();
     }

@@ -656,9 +656,9 @@ pub(super) async fn persist_published_snapshot_with_attachments(
 }
 
 /// Guarded cache write for explicit share conflict resolution (`resolve_share_conflict`): clears a
-/// cached `web_edit_base_*` ONLY when the cached row's `content_revision` matches the exact
+/// cached `web_edit_base_*` when the cached row's `content_revision` is at or before the
 /// `reviewed_revision` that the owner reviewed, while continuing to refuse newer cache revisions
-/// and unreviewed web edits at any other revision.
+/// and unreviewed web edits beyond `reviewed_revision`.
 pub(super) async fn persist_reviewed_snapshot(
     pool: &SqlitePool,
     account: &str,
@@ -712,7 +712,7 @@ pub(super) async fn persist_reviewed_snapshot(
            shared_session_cache.content_revision <= excluded.content_revision
            AND shared_session_cache.web_edit_base_content_revision IS NULL
          ) OR (
-           shared_session_cache.content_revision = ?
+           shared_session_cache.content_revision <= ?
            AND shared_session_cache.web_edit_base_content_revision IS NOT NULL
          )",
     )
@@ -748,7 +748,58 @@ pub(super) async fn persist_reviewed_snapshot(
     Ok(())
 }
 
-async fn cache_snapshot(pool: &SqlitePool, account: &str, row: &Value) -> Result<()> {
+/// Validates a `read_my_session_share_snapshot_v2` row and normalizes it into the camelCase
+/// conflict snapshot format stored in the publication journal.
+pub(super) fn conflict_snapshot_from_row(row: &Value, expected_share_id: &str) -> Result<Value> {
+    let share_id = row["share_id"]
+        .as_str()
+        .filter(|value| *value == expected_share_id)
+        .ok_or_else(|| failure("Invalid shared-note snapshot"))?;
+    uuid(share_id)?;
+    if row["schema_version"] != 1 {
+        return Err(failure("Invalid shared-note snapshot"));
+    }
+    let content_revision = row["content_revision"]
+        .as_u64()
+        .filter(|value| *value > 0)
+        .ok_or_else(|| failure("Invalid shared-note snapshot"))?;
+    let access_version = row["access_version"]
+        .as_u64()
+        .filter(|value| *value > 0)
+        .ok_or_else(|| failure("Invalid shared-note snapshot"))?;
+    let published_at = row["published_at"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| failure("Invalid shared-note snapshot"))?;
+    let title = row["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|value| value.len() <= MAX_SHARED_TITLE_BYTES)
+        .ok_or_else(|| failure("Invalid shared-note snapshot"))?;
+    let body = document(&row["body_json"])?;
+    let attachments = match row.get("attachments_json") {
+        Some(raw) => parse_attachments(raw)?,
+        None => Vec::new(),
+    };
+    let attachments_value = serde_json::to_value(&attachments)
+        .map_err(|_| failure("Invalid shared-note attachments"))?;
+    let web_editable = row["web_editable"]
+        .as_bool()
+        .ok_or_else(|| failure("Invalid shared-note snapshot"))?;
+    Ok(json!({
+        "shareId": share_id,
+        "schemaVersion": 1,
+        "contentRevision": content_revision,
+        "accessVersion": access_version,
+        "publishedAt": published_at,
+        "title": title,
+        "body": body,
+        "attachments": attachments_value,
+        "webEditable": web_editable,
+    }))
+}
+
+pub(super) async fn cache_snapshot(pool: &SqlitePool, account: &str, row: &Value) -> Result<()> {
     let text = |key: &str| {
         row[key]
             .as_str()

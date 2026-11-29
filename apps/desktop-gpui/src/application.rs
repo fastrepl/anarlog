@@ -2042,17 +2042,22 @@ fn quit_drained(cx: &mut gpui::App) {
 
 #[cfg(test)]
 mod attachment_pause_tests {
-    use std::{io::Cursor, sync::mpsc, time::Duration};
+    use std::{io::Cursor, path::PathBuf, sync::mpsc, time::Duration};
 
-    use desktop_runtime::{CancellationToken, Profile, RuntimeState, ServiceError};
+    use desktop_runtime::{CancellationToken, Profile, RuntimeHandle, RuntimeState, ServiceError};
     use futures::channel::oneshot;
 
     use super::*;
 
-    #[gpui::test]
-    fn pause_writers_blocks_and_drains_attachment_imports_held_before_first_vault_write(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    struct PauseTestApp {
+        _profile: tempfile::TempDir,
+        runtime: RuntimeHandle,
+        session_id: SessionId,
+        vault: PathBuf,
+        app_entity: Entity<ApplicationView>,
+    }
+
+    fn start_pause_test_app(cx: &mut gpui::TestAppContext) -> PauseTestApp {
         crate::platform::os::go_headless();
         cx.executor().allow_parking();
         let profile = tempfile::tempdir().unwrap();
@@ -2117,6 +2122,26 @@ mod attachment_pause_tests {
         }
 
         let vault = cx.read(|cx| app_entity.read(cx).editor_vault.clone());
+        PauseTestApp {
+            _profile: profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        }
+    }
+
+    #[gpui::test]
+    fn pause_writers_blocks_and_drains_attachment_imports_held_before_first_vault_write(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
         let service = crate::editor::AttachmentService::new(runtime.clone(), vault.clone());
 
         let (entered_tx, entered_rx) = mpsc::channel::<()>();
@@ -2250,6 +2275,125 @@ mod attachment_pause_tests {
         ))
         .unwrap();
         assert_eq!(imported.size, 7);
+
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn pause_writers_removes_staged_attachment_file_when_cancelled_before_metadata_commit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault.clone());
+
+        let (staged_tx, staged_rx) = mpsc::channel::<PathBuf>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let (import_done_tx, mut import_done_rx) = oneshot::channel();
+        let held_service = service.clone();
+        let held_session = session_id.clone();
+        cx.spawn(async move |_| {
+            let result = held_service
+                .import_bytes_with_stage_barrier_for_test(
+                    held_session,
+                    "staged.bin".into(),
+                    b"copied-before-pause".to_vec(),
+                    staged_tx,
+                    release_rx,
+                )
+                .await;
+            let _ = import_done_tx.send(result);
+        })
+        .detach();
+        cx.run_until_parked();
+
+        let staged_path = staged_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("import worker should stage file in vault before barrier");
+        assert!(
+            staged_path.is_file(),
+            "staged file must exist in the vault before pause_writers cancels metadata commit"
+        );
+
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        cx.run_until_parked();
+
+        // `pause_writers` must wait until the staged import cancels and removes its staged file.
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            pause_done_rx.try_recv().unwrap().is_none(),
+            "pause_writers must not finish before post-copy staged-file cleanup completes"
+        );
+
+        release_tx.send(()).unwrap();
+        let drain_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pause_result = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if let Some(result) = pause_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < drain_deadline,
+                "timed out waiting for pause_writers to drain post-copy cleanup"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pause_result.unwrap();
+        let import_result = loop {
+            cx.run_until_parked();
+            if let Some(result) = import_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(import_result.is_err());
+        assert!(
+            !staged_path.exists(),
+            "post-copy pause cancellation must remove the staged vault file"
+        );
+
+        let attachments_dir = anlg_fs_sync_core::FsSyncCore::new(vault)
+            .resolve_session_dir(session_id.0.as_ref())
+            .unwrap()
+            .join("attachments");
+        assert!(
+            !attachments_dir.exists()
+                || std::fs::read_dir(&attachments_dir)
+                    .unwrap()
+                    .next()
+                    .is_none(),
+            "vault attachments directory must remain empty after post-copy pause cleanup"
+        );
+        let row_count: i64 = futures::executor::block_on(
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    Ok(
+                        sqlx::query_scalar("SELECT COUNT(*) FROM session_attachments")
+                            .fetch_one(services.db.pool())
+                            .await
+                            .unwrap(),
+                    )
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(row_count, 0);
 
         let _ = futures::executor::block_on(runtime.shutdown());
     }
