@@ -136,6 +136,7 @@ fn main() -> anyhow::Result<()> {
         let ids = AppIds::current();
         cx.set_app_identity(ids.app_user_model_id, ids.name);
         cx.set_global(zoom);
+        cx.set_global(desktop_gpui::i18n::LocaleState::default());
         UiFonts::init(cx);
         use desktop_gpui::platform::system_settings::{Installed, NativeSettings};
         match NativeSettings::for_profile(storage.channel, &login_profile) {
@@ -186,6 +187,7 @@ fn main() -> anyhow::Result<()> {
                             }) else {
                                 return true;
                             };
+                            let locale = desktop_gpui::i18n::current_locale(cx);
                             let fullscreen = cx
                                 .active_window()
                                 .and_then(|window| {
@@ -194,11 +196,13 @@ fn main() -> anyhow::Result<()> {
                                         .ok()
                                 })
                                 .unwrap_or(false);
+                            handles.set_update_menu(update.clone());
                             events.sync_menus(
                                 &mut handles,
                                 MenuState {
-                                    update: (update.label(), update.enabled()),
+                                    update: (update.label_for(locale).into(), update.enabled()),
                                     fullscreen,
+                                    locale,
                                 },
                                 cx,
                             );

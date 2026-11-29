@@ -57,7 +57,10 @@ fn main() {
     // The runtime answers from its own threads, so the dispatcher must wait for real I/O.
     cx.allow_parking();
     cx.update(UiFonts::init);
-    cx.update(|cx| cx.set_global(Zoom::load(profile.path().join("zoom.json"))));
+    cx.update(|cx| {
+        cx.set_global(Zoom::load(profile.path().join("zoom.json")));
+        desktop_gpui::i18n::set_locale("en", cx);
+    });
     // Imports detection, Reminders access and GitHub answer from fixtures, never this Mac;
     // the upload file picker answers as cancelled and its Finder reveal does nothing.
     cx.update(|cx| {
@@ -2430,6 +2433,12 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
                 .execute(services.db.pool())
                 .await
                 .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            sqlx::query(
+                "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('ai_language', '\"en\"')",
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
             Ok(())
         })
         .unwrap();

@@ -50,15 +50,6 @@ pub fn visible_columns(width: f32) -> usize {
     }
 }
 
-/// Regions whose week does not start on Monday (CLDR `firstDay` sun, sat or fri).
-const NON_MONDAY_REGIONS: &[&str] = &[
-    "AE", "AF", "AG", "AS", "BD", "BH", "BR", "BS", "BT", "BW", "BZ", "CA", "CN", "CO", "DJ", "DM",
-    "DO", "DZ", "EG", "ET", "GT", "GU", "HK", "HN", "ID", "IL", "IN", "IQ", "IR", "JM", "JO", "JP",
-    "KE", "KH", "KR", "KW", "LA", "LY", "MH", "MM", "MO", "MT", "MV", "MX", "MZ", "NI", "NP", "OM",
-    "PA", "PE", "PH", "PK", "PR", "PT", "PY", "QA", "SA", "SD", "SG", "SV", "SY", "TH", "TT", "TW",
-    "UM", "US", "VE", "VI", "WS", "YE", "ZA", "ZW",
-];
-
 /// The first weekday (0 = Sunday, 1 = Monday) for the `week_start` setting, resolved like
 /// shipping's `useWeekStartsOn`: an explicit choice wins; otherwise Monday only where the
 /// system locale's week starts on Monday.
@@ -66,20 +57,7 @@ pub fn week_start(preference: &str, locale: Option<&str>) -> u8 {
     match preference {
         "monday" => 1,
         "sunday" => 0,
-        _ => {
-            let region = locale.and_then(|locale| {
-                locale.split(['-', '_']).skip(1).find(|part| {
-                    part.len() == 2 && part.chars().all(|char| char.is_ascii_alphabetic())
-                })
-            });
-            region.map_or(0, |region| {
-                u8::from(
-                    !NON_MONDAY_REGIONS
-                        .iter()
-                        .any(|other| other.eq_ignore_ascii_case(region)),
-                )
-            })
-        }
+        _ => u8::from(crate::product::locale::week_start_for_locale(locale) == "monday"),
     }
 }
 
