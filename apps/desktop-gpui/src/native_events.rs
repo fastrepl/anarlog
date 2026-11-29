@@ -780,11 +780,11 @@ impl NativeEvents {
         &self,
         handles: &mut NativeHandles,
         model: &TrayModel,
-        main: WindowHandle<crate::i18n::LocalizedRoot<ApplicationView>>,
+        main: WindowHandle<ApplicationView>,
         cx: &mut App,
     ) {
         let ready = main
-            .update(cx, |root, _, cx| root.inner().read(cx).native_ready())
+            .update(cx, |view, _, _| view.native_ready())
             .unwrap_or(false);
         let mut incoming = Vec::new();
         if let Some(tray) = &mut handles.tray {
@@ -812,10 +812,7 @@ impl NativeEvents {
                 NativeEvent::DeepLink { id, .. } => Some(*id),
                 _ => None,
             };
-            let _ = main.update(cx, |root, window, cx| {
-                root.inner()
-                    .update(cx, |view, cx| view.native_event(event, window, cx))
-            });
+            let _ = main.update(cx, |view, window, cx| view.native_event(event, window, cx));
             if let Some(id) = id {
                 let _ = self.links.acknowledge(id);
             }
@@ -1055,14 +1052,48 @@ mod tests {
             fullscreen: false,
             locale: "ko",
         };
+        let ja = MenuState {
+            update: (UpdateMenu::CheckForUpdate.label_for("ja").into(), true),
+            fullscreen: false,
+            locale: "ja",
+        };
         assert_ne!(en, ko, "locale changes must trigger a menu rebuild");
         let en_menus = app_menus(&en);
         let ko_menus = app_menus(&ko);
+        let ja_menus = app_menus(&ja);
         assert_eq!(en_menus.len(), 6);
         assert_eq!(ko_menus.len(), 6);
         assert_eq!(en_menus[0].name, "Anarlog");
         assert_eq!(ko_menus[0].name, "Anarlog");
         assert_eq!(en_menus[1].name, "File");
-        assert_eq!(ko_menus[1].name, crate::i18n::t_for_shared("ko", "File"));
+        assert_eq!(ko_menus[1].name, "파일");
+        assert_eq!(ko_menus[2].name, "편집");
+        assert_eq!(ko_menus[3].name, "보기");
+        assert_eq!(ko_menus[4].name, "윈도우");
+        assert_eq!(ko_menus[5].name, "도움말");
+        assert_ne!(ko_menus[1].name, en_menus[1].name);
+        assert_eq!(ja_menus[1].name, "ファイル");
+
+        fn action_names(menu: &Menu) -> Vec<&str> {
+            menu.items
+                .iter()
+                .filter_map(|item| match item {
+                    MenuItem::Action { name, .. } => Some(name.as_ref()),
+                    _ => None,
+                })
+                .collect()
+        }
+        assert_eq!(
+            action_names(&ko_menus[0]),
+            vec![
+                "Anarlog에 관하여",
+                "업데이트 확인",
+                "설정",
+                "Anarlog 가리기",
+                "기타 가리기",
+                "모두 보기",
+                "종료",
+            ]
+        );
     }
 }

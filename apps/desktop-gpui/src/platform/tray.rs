@@ -614,9 +614,18 @@ mod tests {
             UpdateMenu::CheckForUpdate.label_for("en"),
             "Check for Updates"
         );
+        assert_eq!(UpdateMenu::CheckForUpdate.label_for("ko"), "업데이트 확인");
         assert_eq!(
             UpdateMenu::Downloading("2.0.4".into(), Some(50)).label_for("ko"),
-            crate::i18n::t_for("ko", "Downloading...")
+            "다운로드 중..."
+        );
+        assert_eq!(
+            UpdateMenu::RestartToApply("2.0.4".into()).label_for("ko"),
+            "재시작하여 업데이트 적용"
+        );
+        assert_eq!(
+            UpdateMenu::CheckForUpdate.label_for("ja"),
+            "アップデートを確認"
         );
         let en = TrayModel::new_for_locale(&state, 0., "en");
         let ko = TrayModel::new_for_locale(&state, 0., "ko");
@@ -632,13 +641,25 @@ mod tests {
             label(&en, "anlg_tray_check_update"),
             Some("Restart to Apply Update")
         );
-        assert_eq!(
-            label(&ko, "anlg_tray_settings"),
-            Some(crate::i18n::t_static("ko", "Settings"))
-        );
+        assert_eq!(label(&ko, "anlg_tray_settings"), Some("설정"));
         assert_eq!(
             label(&ko, "anlg_tray_show_events"),
-            Some(crate::i18n::t_static("ko", "Show events in menu bar"))
+            Some("메뉴 막대에 일정 표시")
+        );
+        assert_eq!(label(&ko, "anlg_tray_open"), Some("Anarlog 열기"));
+        assert_eq!(label(&ko, "anlg_tray_start"), Some("새 회의 시작"));
+        assert_eq!(
+            label(&ko, "anlg_tray_check_update"),
+            Some("재시작하여 업데이트 적용")
+        );
+        assert_eq!(label(&ko, "anlg_tray_hide"), Some("가리기"));
+        assert_eq!(
+            label(&ko, "anlg_tray_quit_completely"),
+            Some("완전히 종료…")
+        );
+        assert_ne!(
+            label(&ko, "anlg_tray_settings"),
+            label(&en, "anlg_tray_settings")
         );
     }
 }

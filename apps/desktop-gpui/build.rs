@@ -6,6 +6,8 @@ use std::{
     process::Command,
 };
 
+mod i18n_native_overlay;
+
 const LOCALES_DIR: &str = "../../apps/desktop/src/i18n/locales";
 
 fn main() {
@@ -356,6 +358,19 @@ fn bundle_i18n_catalogs() {
             all_msgids.insert(msgid.clone());
         }
         catalogs.insert(locale.clone(), entries);
+    }
+
+    // Merge GPUI-owned native menu/tray translations for entries missing or empty in `.po` files.
+    for &(locale, entries) in i18n_native_overlay::NATIVE_MENU_OVERLAY {
+        let catalog = catalogs
+            .get_mut(locale)
+            .unwrap_or_else(|| panic!("unknown native i18n overlay locale: {locale}"));
+        for &(msgid, msgstr) in entries {
+            all_msgids.insert(msgid.to_owned());
+            if catalog.get(msgid).is_none_or(String::is_empty) && !msgstr.is_empty() {
+                catalog.insert(msgid.to_owned(), msgstr.to_owned());
+            }
+        }
     }
 
     let msgids: Vec<String> = all_msgids.into_iter().collect();

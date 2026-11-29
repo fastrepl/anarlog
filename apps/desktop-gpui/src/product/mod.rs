@@ -8,7 +8,7 @@ mod dictation_shortcut;
 mod insights;
 pub mod integrations;
 pub mod local;
-mod locale;
+pub(crate) mod locale;
 pub(crate) mod navigation;
 pub mod onboarding;
 mod pages;
@@ -65,6 +65,7 @@ pub struct ProductPane {
     scope: Scope,
     search: Entity<TextInput>,
     preferences: Option<Entity<PreferencesView>>,
+    preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
     providers: Option<Entity<providers::ProviderView>>,
     service: Option<Entity<SurfaceView>>,
     active: navigation::Page,
@@ -141,6 +142,7 @@ impl ProductPane {
             scope,
             search,
             preferences: None,
+            preferences_root: None,
             providers,
             service: None,
             active: navigation::page("app"),
@@ -172,6 +174,7 @@ impl ProductPane {
     pub fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         if self.scope != scope {
             self.preferences = None;
+            self.preferences_root = None;
             self.settings_subscription = None;
             self.scope = scope.clone();
             if let Some(service) = &self.service {
@@ -291,6 +294,7 @@ impl ProductPane {
             self.scope_subscription = Some(cx.subscribe(&view, |this, _, scope: &Scope, cx| {
                 this.scope = scope.clone();
                 this.preferences = None;
+                this.preferences_root = None;
                 this.settings_subscription = None;
                 cx.emit(scope.clone());
                 cx.notify();
@@ -331,7 +335,11 @@ impl ProductPane {
                         this.select_page(navigation::page(id), cx)
                     },
                 ));
+                let root = cx.new(|cx| {
+                    crate::i18n::LocalizedRoot::with_id("settings-locale-root", view.clone(), cx)
+                });
                 self.preferences = Some(view);
+                self.preferences_root = Some(root);
             }
             if let Some(view) = &self.preferences {
                 view.update(cx, |view, cx| view.select(self.active.id, cx));
@@ -519,13 +527,14 @@ impl ProductPane {
     fn sidebar(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let query = self.search.read(cx).buffer.text.clone();
         let searching = !query.is_empty();
+        let locale = crate::i18n::current_locale(cx);
         let account = account::current(cx);
         let focused = self.search.focus_handle(cx).is_focused(window);
         let mut groups: Vec<(&'static str, Vec<navigation::Page>)> = Vec::new();
         for page in navigation::PAGES
             .iter()
             .copied()
-            .filter(|page| navigation::matches(*page, &query))
+            .filter(|page| navigation::matches(*page, &query, locale))
         {
             match groups.last_mut() {
                 Some((group, pages)) if *group == page.group => pages.push(page),
@@ -772,6 +781,12 @@ impl ProductPane {
                     | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
+            if self.active.id == "todo" {
+                return div().child(view);
+            }
+            if let Some(localized) = self.preferences_root.clone() {
+                return div().child(localized);
+            }
             return div().child(view);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
@@ -947,7 +962,8 @@ mod tests {
 
         assert!(!navigation::matches(
             navigation::page("app"),
-            "Show release notes"
+            "Show release notes",
+            crate::i18n::SOURCE_LOCALE,
         ));
         let button = cx
             .debug_bounds("settings-release-notes")

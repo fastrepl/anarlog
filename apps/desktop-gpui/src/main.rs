@@ -162,15 +162,15 @@ fn main() -> anyhow::Result<()> {
                 .options(None, cx)
                 .expect("valid default window"),
             move |window, cx| {
-                let app =
+                let root =
                     cx.new(|cx| ApplicationView::new(runtime.clone(), ready, storage, window, cx));
-                let app_weak = app.downgrade();
+                let root_weak = root.downgrade();
                 // Like shipping, closing the main window hides it; the app keeps running.
                 window.on_window_should_close(cx, move |window, cx| {
-                    let _ = app_weak.update(cx, |root, cx| root.close_main(window, cx));
+                    let _ = root_weak.update(cx, |root, cx| root.close_main(window, cx));
                     false
                 });
-                cx.new(|cx| desktop_gpui::i18n::LocalizedRoot::new(app, cx))
+                root
             },
         );
         match result {
@@ -181,11 +181,9 @@ fn main() -> anyhow::Result<()> {
                             .timer(std::time::Duration::from_millis(100))
                             .await;
                         let done = cx.update(|cx| {
-                            let Ok((tray, update)) = main.update(cx, |root, _, cx| {
-                                root.inner().update(cx, |view, cx| {
-                                    view.native_tick(cx);
-                                    (view.tray_model(), view.update_menu())
-                                })
+                            let Ok((tray, update)) = main.update(cx, |view, _, cx| {
+                                view.native_tick(cx);
+                                (view.tray_model(), view.update_menu())
                             }) else {
                                 return true;
                             };

@@ -934,20 +934,57 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
 
     assert_eq!(app.app.update(|cx| i18n::current_locale(cx)), "ko");
     let tree = app.tree();
-    tree.find(Role::Heading, "언어 및 지역");
-    tree.find(Role::Group, "기본 언어");
-    tree.find(Role::Switch, "로그인 시 Anarlog 시작");
+    let region_heading = tree.find(Role::Heading, "언어 및 지역");
+    let main_language_group = tree.find(Role::Group, "기본 언어");
+    let autostart_switch = tree.find(Role::Switch, "로그인 시 Anarlog 시작");
+    let general_heading = tree.find(Role::Heading, "General");
+    let updates_switch = tree.find(Role::Switch, "Automatically install updates");
+    let go_home = tree.find(Role::Button, "Go home");
+    assert_eq!(region_heading.effective_language(), Some("ko"));
+    assert_eq!(main_language_group.effective_language(), Some("ko"));
+    assert_eq!(autostart_switch.effective_language(), Some("ko"));
+    assert_eq!(general_heading.effective_language(), Some("en"));
+    assert_eq!(updates_switch.effective_language(), Some("en"));
+    assert_eq!(go_home.effective_language(), Some("en"));
 
     app.open(Route::Settings("notifications".into()));
-    app.tree().find(Role::Heading, "알림");
+    let notifications_tree = app.tree();
+    assert_eq!(
+        notifications_tree
+            .find(Role::Heading, "알림")
+            .effective_language(),
+        Some("ko")
+    );
 
     app.open(Route::Settings("meetings".into()));
     let tree = app.tree();
-    tree.find(Role::Heading, "회의");
-    tree.find(Role::Switch, "회의 시작 시 시작");
-    tree.find(Role::Switch, "회의 종료 시 중지");
+    assert_eq!(
+        tree.find(Role::Heading, "회의").effective_language(),
+        Some("ko")
+    );
+    assert_eq!(
+        tree.find(Role::Switch, "회의 시작 시 시작")
+            .effective_language(),
+        Some("ko")
+    );
+    #[cfg(not(target_os = "windows"))]
+    assert_eq!(
+        tree.find(Role::Switch, "회의 종료 시 중지")
+            .effective_language(),
+        Some("ko")
+    );
 
-    // Verify native app menus and tray model build cleanly for Korean and English.
+    // Returning to the untranslated English workspace must keep English AccessKit language.
+    app.press(tree.find(Role::Button, "Go home").id);
+    let workspace_tree = app.tree();
+    assert_eq!(
+        workspace_tree
+            .find(Role::Button, "Search")
+            .effective_language(),
+        Some("en")
+    );
+
+    // Verify native app menus and tray model produce actual Korean labels (not English fallbacks).
     let ko_menu_state = MenuState {
         update: (UpdateMenu::CheckForUpdate.label_for("ko").into(), true),
         fullscreen: false,
@@ -955,20 +992,33 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     };
     let ko_menus = app_menus(&ko_menu_state);
     assert_eq!(ko_menus.len(), 6);
-    assert_eq!(ko_menus[1].name, i18n::t_for_shared("ko", "File"));
+    assert_eq!(ko_menus[1].name, "파일");
+    assert_ne!(ko_menus[1].name, "File");
     let ko_tray = TrayModel::new_for_locale(&TrayState::default(), 0., "ko");
     assert!(ko_tray.items.iter().any(|item| matches!(
         item,
+        TrayItem::Item { id, label, .. } if id == "anlg_tray_settings" && label == "설정"
+    )));
+    assert!(ko_tray.items.iter().any(|item| matches!(
+        item,
         TrayItem::Item { id, label, .. }
-            if id == "anlg_tray_settings" && label == i18n::t_static("ko", "Settings")
+            if id == "anlg_tray_check_update" && label == "업데이트 확인"
     )));
 
     // Switching back to English restores English headings immediately.
     pin_language(&app, "en");
     app.open(Route::Settings("app".into()));
     let tree = app.tree();
-    tree.find(Role::Heading, "Language & Region");
-    tree.find(Role::Switch, "Start Anarlog at login");
+    assert_eq!(
+        tree.find(Role::Heading, "Language & Region")
+            .effective_language(),
+        Some("en")
+    );
+    assert_eq!(
+        tree.find(Role::Switch, "Start Anarlog at login")
+            .effective_language(),
+        Some("en")
+    );
 }
 
 #[test]

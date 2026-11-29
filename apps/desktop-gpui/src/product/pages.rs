@@ -13,18 +13,31 @@ use crate::{
 };
 
 use super::{
-    controls::{self, setting_row},
-    locale,
+    controls, locale,
     preferences_view::{PreferencesView, SelectOption},
 };
 use crate::ui::a11y::Accessible;
 
-fn page(title: &'static str, gap: f32) -> Div {
+fn page(title: i18n::LocalizedText, gap: f32) -> Div {
     div()
         .flex()
         .flex_col()
         .gap(px(gap))
-        .child(controls::page_title(title))
+        .child(controls::page_title(title.text).a11y_language(title.locale))
+}
+
+fn section_title(title: i18n::LocalizedText) -> gpui::Stateful<Div> {
+    controls::section_title(title.text).a11y_language(title.locale)
+}
+
+fn setting_row(
+    title: i18n::LocalizedText,
+    detail: Option<SharedString>,
+    fixed: bool,
+    control: impl IntoElement,
+    colors: &Theme,
+) -> gpui::Stateful<Div> {
+    controls::setting_row(title.text, detail, fixed, control, colors).a11y_language(title.locale)
 }
 
 fn tildify_path(path: &str) -> String {
@@ -72,12 +85,13 @@ impl PreferencesView {
                 value: (*zone).into(),
                 label: (*label).into(),
                 detail: Some((*detail).into()),
+                locale: i18n::SOURCE_LOCALE,
             })
             .collect();
         let week_start = Some(self.text("week_start"))
             .filter(|day| !day.is_empty())
             .unwrap_or_else(|| locale::system_week_start().into());
-        page(i18n::t("General", cx), 32.)
+        page(i18n::t_resolved("General", cx), 32.)
             .child(
                 div()
                     .flex()
@@ -85,7 +99,7 @@ impl PreferencesView {
                     .gap_4()
                     .child(self.switch_row(
                         "autostart",
-                        i18n::t("Start Anarlog at login", cx),
+                        i18n::t_resolved("Start Anarlog at login", cx),
                         None,
                         true,
                         &colors,
@@ -93,7 +107,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "automatic_updates",
-                        i18n::t("Automatically install updates", cx),
+                        i18n::t_resolved("Automatically install updates", cx),
                         None,
                         true,
                         &colors,
@@ -102,7 +116,7 @@ impl PreferencesView {
                     .when(macos, |view| {
                         view.child(self.switch_row(
                             "show_app_in_dock",
-                            i18n::t("Show app in Dock", cx),
+                            i18n::t_resolved("Show app in Dock", cx),
                             None,
                             true,
                             &colors,
@@ -111,7 +125,7 @@ impl PreferencesView {
                     })
                     .child(self.switch_row(
                         "show_tray_icon",
-                        i18n::t("Show tray icon", cx),
+                        i18n::t_resolved("Show tray icon", cx),
                         None,
                         true,
                         &colors,
@@ -120,7 +134,7 @@ impl PreferencesView {
             )
             .child(
                 div()
-                    .child(controls::section_title(i18n::t("Language & Region", cx)).mb_4())
+                    .child(section_title(i18n::t_resolved("Language & Region", cx)).mb_4())
                     .child(
                         div()
                             .flex()
@@ -132,14 +146,14 @@ impl PreferencesView {
                                     .flex_col()
                                     .gap_4()
                                     .child(setting_row(
-                                        i18n::t("Main language", cx),
+                                        i18n::t_resolved("Main language", cx),
                                         None,
                                         true,
                                         self.dropdown_select(
                                             "ai_language",
                                             languages,
                                             &main_value,
-                                            i18n::t("Select language", cx),
+                                            i18n::t_resolved("Select language", cx),
                                             self.writable("ai_language"),
                                             true,
                                             controls::CONTROL_WIDTH,
@@ -157,7 +171,10 @@ impl PreferencesView {
                                             .pt_2()
                                             .child(self.switch_row(
                                                 "summary_use_main_language",
-                                                i18n::t("Use main language for summaries", cx),
+                                                i18n::t_resolved(
+                                                    "Use main language for summaries",
+                                                    cx,
+                                                ),
                                                 None,
                                                 true,
                                                 &colors,
@@ -167,14 +184,14 @@ impl PreferencesView {
                                     ),
                             )
                             .child(setting_row(
-                                i18n::t("Timezone", cx),
+                                i18n::t_resolved("Timezone", cx),
                                 None,
                                 true,
                                 self.dropdown_select(
                                     "timezone",
                                     timezones,
                                     &timezone,
-                                    i18n::t("Select timezone", cx),
+                                    i18n::t_resolved("Select timezone", cx),
                                     self.writable("timezone"),
                                     true,
                                     288.,
@@ -192,17 +209,23 @@ impl PreferencesView {
                                 &colors,
                             ))
                             .child(setting_row(
-                                i18n::t("Week starts on", cx),
+                                i18n::t_resolved("Week starts on", cx),
                                 None,
                                 true,
                                 self.dropdown_select(
                                     "week_start",
                                     vec![
-                                        SelectOption::new("sunday", i18n::t("Sunday", cx)),
-                                        SelectOption::new("monday", i18n::t("Monday", cx)),
+                                        SelectOption::localized(
+                                            "sunday",
+                                            i18n::t_resolved("Sunday", cx),
+                                        ),
+                                        SelectOption::localized(
+                                            "monday",
+                                            i18n::t_resolved("Monday", cx),
+                                        ),
                                     ],
                                     &week_start,
-                                    i18n::t("Select day", cx),
+                                    i18n::t_resolved("Select day", cx),
                                     self.writable("week_start"),
                                     false,
                                     controls::CONTROL_WIDTH,
@@ -223,7 +246,7 @@ impl PreferencesView {
             )
             .child(
                 div()
-                    .child(controls::section_title(i18n::t("Storage", cx)).mb_4())
+                    .child(section_title(i18n::t_resolved("Storage", cx)).mb_4())
                     .child(
                         div()
                             .flex()
@@ -283,26 +306,31 @@ impl PreferencesView {
                     .bg(colors.muted)
                     .text_xs()
                     .child(locale::language_name(code))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("remove-language-{code}")))
-                            .a11y_button(i18n::tf(
-                                "Remove {0}",
-                                &[("0", &locale::language_name(code))],
-                                cx,
-                            ))
-                            .a11y_disabled(!writable)
-                            .ml(px(2.))
-                            .when(writable, |view| {
-                                view.cursor_pointer().on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.set_spoken(remaining.clone(), cx)
-                                    },
-                                ))
-                            })
-                            .child(controls::icon("product/XIcon.svg", 10., colors.foreground)),
-                    )
+                    .child({
+                        let (remove_label, remove_locale) = i18n::tf_resolved(
+                            "Remove {0}",
+                            &[("0", &locale::language_name(code))],
+                            cx,
+                        );
+                        i18n::locale_scope(
+                            SharedString::from(format!("locale:remove-language-{code}")),
+                            remove_locale,
+                            div()
+                                .id(SharedString::from(format!("remove-language-{code}")))
+                                .a11y_button(remove_label)
+                                .a11y_disabled(!writable)
+                                .ml(px(2.))
+                                .when(writable, |view| {
+                                    view.cursor_pointer().on_click(cx.listener(
+                                        move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.set_spoken(remaining.clone(), cx)
+                                        },
+                                    ))
+                                })
+                                .child(controls::icon("product/XIcon.svg", 10., colors.foreground)),
+                        )
+                    })
             }))
             .when(selected.is_empty(), |view| {
                 view.child(controls::icon(
@@ -329,12 +357,14 @@ impl PreferencesView {
                     })
                     .child(self.spoken_input.clone()),
             );
-        let no_matching = i18n::t("No matching languages found", cx);
+        let languages_label = i18n::t_resolved("Languages", cx);
+        let no_matching = i18n::t_resolved("No matching languages found", cx);
         let options = open.then(|| {
             deferred(
                 div()
                     .id("language-options")
-                    .a11y_group(gpui::Role::ListBox, i18n::t("Languages", cx))
+                    .a11y_group(gpui::Role::ListBox, languages_label.text)
+                    .a11y_language(languages_label.locale)
                     .absolute()
                     .top_full()
                     .left_0()
@@ -353,13 +383,14 @@ impl PreferencesView {
                         view.child(
                             div()
                                 .id("no-languages")
-                                .a11y_text(no_matching)
+                                .a11y_text(no_matching.text)
+                                .a11y_language(no_matching.locale)
                                 .px_3()
                                 .py_2()
                                 .text_center()
                                 .text_sm()
                                 .text_color(colors.muted_foreground)
-                                .child(no_matching),
+                                .child(no_matching.text),
                         )
                     })
                     .children(matches.iter().enumerate().map(|(index, code)| {
@@ -371,6 +402,7 @@ impl PreferencesView {
                                 locale::language_name(code),
                                 self.spoken_index == Some(index),
                             )
+                            .a11y_language(i18n::SOURCE_LOCALE)
                             .w_full()
                             .px_3()
                             .py_2()
@@ -457,7 +489,7 @@ impl PreferencesView {
         &self,
         row_id: &'static str,
         button_id: &'static str,
-        title: &'static str,
+        title: i18n::LocalizedText,
         location: &std::path::Path,
         colors: &Theme,
         cx: &Context<Self>,
@@ -467,6 +499,7 @@ impl PreferencesView {
         let row_path = location.to_path_buf();
         let button_path = location.to_path_buf();
         let hover = colors.muted.opacity(0.4);
+        let open_folder = i18n::t_resolved("Open folder", cx);
         div()
             .flex()
             .items_center()
@@ -474,7 +507,8 @@ impl PreferencesView {
             .child(
                 div()
                     .id(row_id)
-                    .a11y_button(format!("{title}, {shown}"))
+                    .a11y_button(format!("{}, {shown}", title.text))
+                    .a11y_language(title.locale)
                     .flex_1()
                     .min_w_0()
                     .px_2()
@@ -497,22 +531,28 @@ impl PreferencesView {
                                 div()
                                     .text_sm()
                                     .font_weight(crate::ui::theme::MEDIUM)
-                                    .child(title),
+                                    .child(title.text),
                             )
-                            .child(controls::description(shown, colors).truncate()),
+                            .child(
+                                controls::description(shown, colors)
+                                    .a11y_language(i18n::SOURCE_LOCALE)
+                                    .truncate(),
+                            ),
                     ),
             )
             .child(
-                div().w(px(144.)).flex().child(
+                div().w(px(144.)).flex().child(i18n::locale_scope(
+                    SharedString::from(format!("locale:{button_id}")),
+                    open_folder.locale,
                     controls::outline_button(
                         button_id,
-                        i18n::t("Open folder", cx),
+                        open_folder.text,
                         true,
                         colors,
                         Some(Box::new(move |_, _, cx| cx.open_with_system(&button_path))),
                     )
                     .w_full(),
-                ),
+                )),
             )
     }
 
@@ -523,7 +563,7 @@ impl PreferencesView {
         let mut rows = vec![self.folder_location_row(
             "open-data-location",
             "open-data-folder",
-            i18n::t("Data location", cx),
+            i18n::t_resolved("Data location", cx),
             &locations.data_dir,
             colors,
             cx,
@@ -532,7 +572,7 @@ impl PreferencesView {
             rows.push(self.folder_location_row(
                 "open-database-location",
                 "open-database-folder",
-                i18n::t("Notes database", cx),
+                i18n::t_resolved("Notes database", cx),
                 database_dir,
                 colors,
                 cx,
@@ -555,8 +595,9 @@ impl PreferencesView {
         let writable = self.writable("export_directory");
         let open_path = path.clone();
         let hover = colors.muted.opacity(0.4);
-        let export_label = i18n::t("Export location", cx);
-        let reset_label = i18n::t("Reset to Downloads", cx);
+        let export_label = i18n::t_resolved("Export location", cx);
+        let choose_folder = i18n::t_resolved("Choose folder", cx);
+        let reset_label = i18n::t_resolved("Reset to Downloads", cx);
         div()
             .flex()
             .flex_col()
@@ -569,7 +610,8 @@ impl PreferencesView {
                     .child(
                         div()
                             .id("open-export-location")
-                            .a11y_button(format!("{export_label}, {shown}"))
+                            .a11y_button(format!("{}, {shown}", export_label.text))
+                            .a11y_language(export_label.locale)
                             .flex_1()
                             .min_w_0()
                             .px_2()
@@ -594,16 +636,22 @@ impl PreferencesView {
                                         div()
                                             .text_sm()
                                             .font_weight(crate::ui::theme::MEDIUM)
-                                            .child(export_label),
+                                            .child(export_label.text),
                                     )
-                                    .child(controls::description(shown, colors).truncate()),
+                                    .child(
+                                        controls::description(shown, colors)
+                                            .a11y_language(i18n::SOURCE_LOCALE)
+                                            .truncate(),
+                                    ),
                             ),
                     )
                     .child(
-                        div().w(px(144.)).flex().child(
+                        div().w(px(144.)).flex().child(i18n::locale_scope(
+                            "locale:choose-export-folder",
+                            choose_folder.locale,
                             controls::outline_button(
                                 "choose-export-folder",
-                                i18n::t("Choose folder", cx),
+                                choose_folder.text,
                                 writable,
                                 colors,
                                 Some(Box::new(
@@ -611,20 +659,21 @@ impl PreferencesView {
                                 )),
                             )
                             .w_full(),
-                        ),
+                        )),
                     ),
             )
             .when(!stored.is_empty(), |view| {
                 view.child(
                     div()
                         .id("reset-export-folder")
-                        .a11y_button(reset_label)
+                        .a11y_button(reset_label.text)
+                        .a11y_language(reset_label.locale)
                         .px_2()
                         .text_xs()
                         .font_weight(crate::ui::theme::MEDIUM)
                         .text_color(colors.primary)
                         .cursor_pointer()
-                        .child(reset_label)
+                        .child(reset_label.text)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.set("export_directory", json!(""), cx)
                         })),
@@ -665,13 +714,13 @@ impl PreferencesView {
             _ => "system",
         };
         let writable = self.writable("theme");
-        page(i18n::t("Appearance", cx), 40.)
+        page(i18n::t_resolved("Appearance", cx), 40.)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .child(controls::section_title(i18n::t("Theme", cx)))
+                    .child(section_title(i18n::t_resolved("Theme", cx)))
                     .child(
                         div().flex().gap_3().children(
                             [
@@ -681,82 +730,94 @@ impl PreferencesView {
                             ]
                             .into_iter()
                             .map(|(value, label, detail)| {
-                                let label = i18n::t(label, cx);
-                                let detail = i18n::t(detail, cx);
+                                let label = i18n::t_resolved(label, cx);
+                                let detail = i18n::t_resolved(detail, cx);
                                 let selected = value == current;
-                                div()
-                                    .id(value)
-                                    .a11y_radio(label, selected)
-                                    .aria_description(detail)
-                                    .a11y_disabled(!writable)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .border_1()
-                                    .border_color(if selected {
-                                        colors.foreground.opacity(0.5)
-                                    } else {
-                                        colors.border
-                                    })
-                                    .bg(if selected {
-                                        colors.accent.opacity(0.4)
-                                    } else {
-                                        colors.background
-                                    })
-                                    .when(selected, |view| view.shadow_xs())
-                                    .when(writable, |view| {
-                                        view.cursor_pointer().on_click(cx.listener(
-                                            move |this, _, _, cx| {
-                                                super::settings::apply_theme(value, cx);
-                                                this.set("theme", json!(value), cx);
-                                            },
-                                        ))
-                                    })
-                                    .child(theme_preview(value))
-                                    .child(
-                                        div()
-                                            .p_3()
-                                            .flex()
-                                            .items_center()
-                                            .gap_2()
-                                            .border_t_1()
-                                            .border_color(colors.border)
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .child(
-                                                        div()
-                                                            .text_sm()
-                                                            .line_height(px(20.))
-                                                            .font_weight(crate::ui::theme::MEDIUM)
-                                                            .child(label),
-                                                    )
-                                                    .child(controls::description(detail, &colors)),
-                                            )
-                                            .when(selected, |view| {
-                                                view.child(
+                                i18n::locale_scope(
+                                    SharedString::from(format!("locale:theme-{value}")),
+                                    label.locale,
+                                    div()
+                                        .id(value)
+                                        .a11y_radio(label.text, selected)
+                                        .aria_description(detail.text)
+                                        .a11y_disabled(!writable)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .border_1()
+                                        .border_color(if selected {
+                                            colors.foreground.opacity(0.5)
+                                        } else {
+                                            colors.border
+                                        })
+                                        .bg(if selected {
+                                            colors.accent.opacity(0.4)
+                                        } else {
+                                            colors.background
+                                        })
+                                        .when(selected, |view| view.shadow_xs())
+                                        .when(writable, |view| {
+                                            view.cursor_pointer().on_click(cx.listener(
+                                                move |this, _, _, cx| {
+                                                    super::settings::apply_theme(value, cx);
+                                                    this.set("theme", json!(value), cx);
+                                                },
+                                            ))
+                                        })
+                                        .child(theme_preview(value))
+                                        .child(
+                                            div()
+                                                .p_3()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .border_t_1()
+                                                .border_color(colors.border)
+                                                .child(
                                                     div()
-                                                        .size(px(20.))
-                                                        .flex()
-                                                        .items_center()
-                                                        .justify_center()
-                                                        .bg(colors.foreground)
-                                                        .child(controls::icon(
-                                                            "product/CheckIcon.svg",
-                                                            12.,
-                                                            colors.background,
-                                                        )),
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .child(
+                                                            div()
+                                                                .text_sm()
+                                                                .line_height(px(20.))
+                                                                .font_weight(
+                                                                    crate::ui::theme::MEDIUM,
+                                                                )
+                                                                .child(label.text),
+                                                        )
+                                                        .child(
+                                                            controls::description(
+                                                                detail.text,
+                                                                &colors,
+                                                            )
+                                                            .a11y_language(detail.locale),
+                                                        ),
                                                 )
-                                            }),
-                                    )
+                                                .when(selected, |view| {
+                                                    view.child(
+                                                        div()
+                                                            .size(px(20.))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_center()
+                                                            .bg(colors.foreground)
+                                                            .child(controls::icon(
+                                                                "product/CheckIcon.svg",
+                                                                12.,
+                                                                colors.background,
+                                                            )),
+                                                    )
+                                                }),
+                                        ),
+                                )
                             }),
                         ),
                     ),
             )
             .child(self.switch_row(
                 "use_24_hour_time",
-                i18n::t("Use 24-hour time", cx),
+                i18n::t_resolved("Use 24-hour time", cx),
                 None,
                 true,
                 &colors,
@@ -770,10 +831,10 @@ impl PreferencesView {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .child(controls::section_title(i18n::t("Notes list", cx)))
+                    .child(section_title(i18n::t_resolved("Notes list", cx)))
                     .child(self.switch_row(
                         "sidebar_show_folder",
-                        i18n::t("Folder", cx),
+                        i18n::t_resolved("Folder", cx),
                         None,
                         true,
                         &colors,
@@ -781,7 +842,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "sidebar_show_tags",
-                        i18n::t("Tags", cx),
+                        i18n::t_resolved("Tags", cx),
                         None,
                         true,
                         &colors,
@@ -828,12 +889,12 @@ impl PreferencesView {
             Hsla::from(gpui::rgb(if dark { dark_color } else { light })).opacity(alpha)
         };
         let writable = self.writable("app_icon");
-        let requires_pro = i18n::t("Requires Anarlog Pro", cx);
+        let requires_pro = i18n::t_resolved("Requires Anarlog Pro", cx);
         div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title(i18n::t("App icon", cx)))
+            .child(section_title(i18n::t_resolved("App icon", cx)))
             .child(
                 div().flex().flex_wrap().gap_3().children(
                     OPTIONS
@@ -856,12 +917,17 @@ impl PreferencesView {
                                 .id(SharedString::from(format!("app-icon-{value}")))
                                 .a11y_radio(
                                     if locked {
-                                        format!("{name}, {requires_pro}")
+                                        format!("{name}, {}", requires_pro.text)
                                     } else {
                                         name.to_owned()
                                     },
                                     selected,
                                 )
+                                .a11y_language(if locked {
+                                    requires_pro.locale
+                                } else {
+                                    i18n::SOURCE_LOCALE
+                                })
                                 .group(SharedString::from(format!("app-icon-{value}")))
                                 .relative()
                                 .p(px(2.))
@@ -965,7 +1031,7 @@ impl PreferencesView {
         };
         let bounce = !cfg!(target_os = "macos") || self.flag("show_app_in_dock");
         let detect = self.flag("notification_detect");
-        page(i18n::t("Notifications", cx), 24.)
+        page(i18n::t_resolved("Notifications", cx), 24.)
             .child(
                 div()
                     .flex()
@@ -973,7 +1039,7 @@ impl PreferencesView {
                     .gap_6()
                     .child(self.switch_row(
                         "notification_disabled",
-                        i18n::t("Disable all notifications", cx),
+                        i18n::t_resolved("Disable all notifications", cx),
                         None,
                         true,
                         &colors,
@@ -981,7 +1047,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "notification_summary_complete",
-                        i18n::t("Summary complete", cx),
+                        i18n::t_resolved("Summary complete", cx),
                         None,
                         enabled,
                         &colors,
@@ -989,7 +1055,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "notification_cloudsync_complete",
-                        i18n::t("Cloud sync complete", cx),
+                        i18n::t_resolved("Cloud sync complete", cx),
                         None,
                         enabled,
                         &colors,
@@ -997,7 +1063,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "notification_event",
-                        i18n::t("Event notifications", cx),
+                        i18n::t_resolved("Event notifications", cx),
                         None,
                         enabled,
                         &colors,
@@ -1005,7 +1071,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "notification_recording",
-                        i18n::t("Recording status prompts", cx),
+                        i18n::t_resolved("Recording status prompts", cx),
                         None,
                         enabled,
                         &colors,
@@ -1018,16 +1084,17 @@ impl PreferencesView {
                             .gap_4()
                             .child(self.switch_row(
                                 "notification_completion_sound",
-                                i18n::t("Completion sound", cx),
+                                i18n::t_resolved("Completion sound", cx),
                                 None,
                                 enabled,
                                 &colors,
                                 cx,
                             ))
                             .when(self.flag("notification_completion_sound"), |view| {
+                                let preview_label = i18n::t_resolved("Preview", cx);
                                 view.child(
                                     controls::nested(&colors).child(setting_row(
-                                        i18n::t("Sound", cx),
+                                        i18n::t_resolved("Sound", cx),
                                         None,
                                         true,
                                         div()
@@ -1039,29 +1106,29 @@ impl PreferencesView {
                                                 self.dropdown_select(
                                                     "notification_completion_sound_name",
                                                     vec![
-                                                        SelectOption::new(
+                                                        SelectOption::localized(
                                                             "ready",
-                                                            i18n::t("Ready", cx),
+                                                            i18n::t_resolved("Ready", cx),
                                                         ),
-                                                        SelectOption::new(
+                                                        SelectOption::localized(
                                                             "success",
-                                                            i18n::t("Success", cx),
+                                                            i18n::t_resolved("Success", cx),
                                                         ),
-                                                        SelectOption::new(
+                                                        SelectOption::localized(
                                                             "chime",
-                                                            i18n::t("Chime", cx),
+                                                            i18n::t_resolved("Chime", cx),
                                                         ),
-                                                        SelectOption::new(
+                                                        SelectOption::localized(
                                                             "sparkle",
-                                                            i18n::t("Sparkle", cx),
+                                                            i18n::t_resolved("Sparkle", cx),
                                                         ),
-                                                        SelectOption::new(
+                                                        SelectOption::localized(
                                                             "bloom",
-                                                            i18n::t("Bloom", cx),
+                                                            i18n::t_resolved("Bloom", cx),
                                                         ),
                                                     ],
                                                     &sound,
-                                                    i18n::t("Select sound", cx),
+                                                    i18n::t_resolved("Select sound", cx),
                                                     enabled
                                                         && self.writable(
                                                             "notification_completion_sound_name",
@@ -1080,10 +1147,12 @@ impl PreferencesView {
                                                     cx,
                                                 ),
                                             ))
-                                            .child(
+                                            .child(i18n::locale_scope(
+                                                "locale:preview-sound",
+                                                preview_label.locale,
                                                 controls::outline_button(
                                                     "preview-sound",
-                                                    i18n::t("Preview", cx),
+                                                    preview_label.text,
                                                     enabled,
                                                     &colors,
                                                     Some(Box::new(move |_, _, _| {
@@ -1093,7 +1162,7 @@ impl PreferencesView {
                                                 .h(px(28.))
                                                 .px_2()
                                                 .text_xs(),
-                                            ),
+                                            )),
                                         &colors,
                                     )),
                                 )
@@ -1102,7 +1171,7 @@ impl PreferencesView {
                     .when(bounce, |view| {
                         view.child(self.switch_row(
                             "notification_bounce",
-                            i18n::t("Bounce app icon", cx),
+                            i18n::t_resolved("Bounce app icon", cx),
                             None,
                             enabled,
                             &colors,
@@ -1117,7 +1186,7 @@ impl PreferencesView {
                                 .gap_4()
                                 .child(self.switch_row(
                                     "notification_detect",
-                                    i18n::t("Microphone detection", cx),
+                                    i18n::t_resolved("Microphone detection", cx),
                                     None,
                                     enabled,
                                     &colors,
@@ -1166,7 +1235,7 @@ impl PreferencesView {
                                 )
                                 .child(self.switch_row(
                                     "respect_dnd",
-                                    i18n::t("Respect Do-Not-Disturb mode", cx),
+                                    i18n::t_resolved("Respect Do-Not-Disturb mode", cx),
                                     None,
                                     enabled && (self.flag("notification_event") || detect),
                                     &colors,
@@ -1189,13 +1258,14 @@ impl PreferencesView {
             .as_f64()
             .map(|value| (value as i64).to_string())
             .unwrap_or_default();
-        let delay_label = i18n::t("Detection delay", cx);
+        let delay_label = i18n::t_resolved("Detection delay", cx);
         controls::nested(colors)
             .pt_2()
             .child(
                 div()
                     .id("detection-delay")
-                    .a11y_group(gpui::Role::Group, delay_label)
+                    .a11y_group(gpui::Role::Group, delay_label.text)
+                    .a11y_language(delay_label.locale)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1206,25 +1276,25 @@ impl PreferencesView {
                             .text_sm()
                             .line_height(px(20.))
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child(delay_label),
+                            .child(delay_label.text),
                     )
                     .child(
                         div().w(px(100.)).child(
                             self.dropdown_select(
                                 "mic_active_threshold",
                                 [
-                                    ("5", i18n::t("5 sec", cx)),
-                                    ("10", i18n::t("10 sec", cx)),
-                                    ("15", i18n::t("15 sec", cx)),
-                                    ("30", i18n::t("30 sec", cx)),
-                                    ("60", i18n::t("1 min", cx)),
-                                    ("120", i18n::t("2 min", cx)),
+                                    ("5", i18n::t_resolved("5 sec", cx)),
+                                    ("10", i18n::t_resolved("10 sec", cx)),
+                                    ("15", i18n::t_resolved("15 sec", cx)),
+                                    ("30", i18n::t_resolved("30 sec", cx)),
+                                    ("60", i18n::t_resolved("1 min", cx)),
+                                    ("120", i18n::t_resolved("2 min", cx)),
                                 ]
                                 .into_iter()
-                                .map(|(value, label)| SelectOption::new(value, label))
+                                .map(|(value, label)| SelectOption::localized(value, label))
                                 .collect(),
                                 &threshold,
-                                "",
+                                i18n::LocalizedText::english(""),
                                 self.writable("mic_active_threshold"),
                                 false,
                                 100.,
@@ -1269,7 +1339,7 @@ impl PreferencesView {
                 .map_or_else(|| id.to_owned(), |app| app.name.clone())
         };
         let default_badge = i18n::t("(default)", cx);
-        let search_apps = i18n::t("Search installed apps...", cx);
+        let search_apps = i18n::t_resolved("Search installed apps...", cx);
         let no_apps = i18n::t("No apps found.", cx);
         let badges = detect::excluded_ids(&installed, &ignored, &included)
             .into_iter()
@@ -1281,6 +1351,8 @@ impl PreferencesView {
                 } else {
                     colors.secondary_foreground
                 };
+                let (remove_label, remove_locale) =
+                    i18n::tf_resolved("Remove {0}", &[("0", &name(&id))], cx);
                 div()
                     .flex()
                     .items_center()
@@ -1298,10 +1370,12 @@ impl PreferencesView {
                     .when(default, |view| {
                         view.child(div().text_size(px(10.)).opacity(0.7).child(default_badge))
                     })
-                    .child(
+                    .child(i18n::locale_scope(
+                        ("locale:excluded-app-remove", index),
+                        remove_locale,
                         div()
                             .id(("excluded-app-remove", index))
-                            .a11y_button(i18n::tf("Remove {0}", &[("0", &name(&id))], cx))
+                            .a11y_button(remove_label)
                             .a11y_disabled(!writable)
                             .ml(px(2.))
                             .size(px(12.))
@@ -1316,13 +1390,14 @@ impl PreferencesView {
                                     this.toggle_excluded(&id, cx);
                                 }))
                             }),
-                    )
+                    ))
             });
         let trigger = div()
             .id(MENU)
             .role(gpui::Role::ComboBox)
-            .aria_label(search_apps)
+            .aria_label(search_apps.text)
             .aria_expanded(self.menu == Some(MENU))
+            .a11y_language(search_apps.locale)
             .min_h(px(38.))
             .w_full()
             .p_2()
@@ -1338,13 +1413,13 @@ impl PreferencesView {
                 div()
                     .text_sm()
                     .text_color(colors.muted_foreground)
-                    .child(search_apps),
+                    .child(search_apps.text),
             )
             .when(writable, |view| {
                 view.on_click(cx.listener(move |this, _, window, cx| {
                     this.menu = Some(MENU);
                     this.menu_search.update(cx, |search, cx| {
-                        search.set_placeholder(search_apps);
+                        search.set_placeholder(search_apps.text);
                         search.set_text(String::new(), cx);
                         search.focus_handle(cx).focus(window, cx);
                     });
@@ -1482,28 +1557,28 @@ impl PreferencesView {
         let windows = cfg!(target_os = "windows");
         let share = self.text("default_meeting_share_access");
         let retention = self.text("audio_retention");
-        let only_me = i18n::t("Only me", cx);
-        page(i18n::t("Meetings", cx), 32.)
+        let only_me = i18n::t_resolved("Only me", cx);
+        page(i18n::t_resolved("Meetings", cx), 32.)
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
                     .child(setting_row(
-                        i18n::t("Default sharing", cx),
+                        i18n::t_resolved("Default sharing", cx),
                         None,
                         true,
                         self.dropdown_select(
                             "default_meeting_share_access",
                             vec![
-                                SelectOption::new("me", only_me),
-                                SelectOption::new(
+                                SelectOption::localized("me", only_me),
+                                SelectOption::localized(
                                     "participants",
-                                    i18n::t("People in the meeting", cx),
+                                    i18n::t_resolved("People in the meeting", cx),
                                 ),
-                                SelectOption::new(
+                                SelectOption::localized(
                                     "workspace",
-                                    i18n::t("Everyone in the workspace", cx),
+                                    i18n::t_resolved("Everyone in the workspace", cx),
                                 ),
                             ],
                             &share,
@@ -1528,7 +1603,7 @@ impl PreferencesView {
                             .gap_4()
                             .child(self.gated_switch_row(
                                 "auto_start_scheduled_meetings",
-                                i18n::t("Start when meeting begins", cx),
+                                i18n::t_resolved("Start when meeting begins", cx),
                                 None,
                                 pro,
                                 true,
@@ -1537,7 +1612,7 @@ impl PreferencesView {
                             ))
                             .child(self.gated_switch_row(
                                 "auto_join_scheduled_meetings",
-                                i18n::t("Join scheduled meetings", cx),
+                                i18n::t_resolved("Join scheduled meetings", cx),
                                 None,
                                 pro,
                                 self.flag("auto_start_scheduled_meetings"),
@@ -1549,7 +1624,7 @@ impl PreferencesView {
                     .when(!windows, |view| {
                         view.child(self.switch_row(
                             "auto_stop_meetings",
-                            i18n::t("Stop when meeting ends", cx),
+                            i18n::t_resolved("Stop when meeting ends", cx),
                             None,
                             true,
                             &colors,
@@ -1559,7 +1634,7 @@ impl PreferencesView {
                     .when(!windows, |view| {
                         view.child(self.switch_row(
                             "consent_auto_send_chat",
-                            i18n::t("Post recording disclosure in meeting chat", cx),
+                            i18n::t_resolved("Post recording disclosure in meeting chat", cx),
                             None,
                             true,
                             &colors,
@@ -1567,7 +1642,7 @@ impl PreferencesView {
                         ))
                         .child(self.switch_row(
                             "capture_meeting_chat",
-                            i18n::t("Capture meeting chat in Memos", cx),
+                            i18n::t_resolved("Capture meeting chat in Memos", cx),
                             None,
                             true,
                             &colors,
@@ -1577,7 +1652,7 @@ impl PreferencesView {
                     .when(macos || windows, |view| {
                         view.child(self.switch_row(
                             "capture_shared_screens",
-                            i18n::t("Capture shared screens in Memos", cx),
+                            i18n::t_resolved("Capture shared screens in Memos", cx),
                             None,
                             true,
                             &colors,
@@ -1586,7 +1661,7 @@ impl PreferencesView {
                     })
                     .child(self.switch_row(
                         "floating_bar_enabled",
-                        i18n::t("Show floating bar", cx),
+                        i18n::t_resolved("Show floating bar", cx),
                         None,
                         true,
                         &colors,
@@ -1595,7 +1670,7 @@ impl PreferencesView {
             )
             .child(
                 div()
-                    .child(controls::section_title(i18n::t("Audio", cx)).mb_4())
+                    .child(section_title(i18n::t_resolved("Audio", cx)).mb_4())
                     .child(
                         div()
                             .flex()
@@ -1603,24 +1678,24 @@ impl PreferencesView {
                             .gap_4()
                             .child(self.microphone_row(window, cx))
                             .child(setting_row(
-                                i18n::t("Audio file retention", cx),
+                                i18n::t_resolved("Audio file retention", cx),
                                 None,
                                 true,
                                 self.dropdown_select(
                                     "audio_retention",
                                     [
-                                        ("none", i18n::t("Don't save", cx)),
-                                        ("oneDay", i18n::t("1 day", cx)),
-                                        ("threeDays", i18n::t("3 days", cx)),
-                                        ("oneWeek", i18n::t("1 week", cx)),
-                                        ("oneMonth", i18n::t("1 month", cx)),
-                                        ("forever", i18n::t("Forever", cx)),
+                                        ("none", i18n::t_resolved("Don't save", cx)),
+                                        ("oneDay", i18n::t_resolved("1 day", cx)),
+                                        ("threeDays", i18n::t_resolved("3 days", cx)),
+                                        ("oneWeek", i18n::t_resolved("1 week", cx)),
+                                        ("oneMonth", i18n::t_resolved("1 month", cx)),
+                                        ("forever", i18n::t_resolved("Forever", cx)),
                                     ]
                                     .into_iter()
-                                    .map(|(value, label)| SelectOption::new(value, label))
+                                    .map(|(value, label)| SelectOption::localized(value, label))
                                     .collect(),
                                     &retention,
-                                    "",
+                                    i18n::LocalizedText::english(""),
                                     self.writable("audio_retention"),
                                     false,
                                     controls::CONTROL_WIDTH,
@@ -1635,7 +1710,7 @@ impl PreferencesView {
                             ))
                             .child(self.switch_row(
                                 "remember_speakers",
-                                i18n::t("Remember speakers", cx),
+                                i18n::t_resolved("Remember speakers", cx),
                                 None,
                                 true,
                                 &colors,
@@ -1658,9 +1733,9 @@ impl PreferencesView {
         if unavailable {
             devices.insert(0, stored.clone());
         }
-        let current_default = i18n::t("Current default", cx);
+        let current_default = i18n::t_resolved("Current default", cx);
         let unavailable_suffix = i18n::t("(Unavailable — using current default)", cx);
-        let options = std::iter::once(SelectOption::new("", current_default))
+        let options = std::iter::once(SelectOption::localized("", current_default))
             .chain(devices.into_iter().map(|device| {
                 let label = if unavailable && device == stored {
                     format!("{device} {unavailable_suffix}")
@@ -1671,7 +1746,7 @@ impl PreferencesView {
             }))
             .collect();
         setting_row(
-            i18n::t("Microphone", cx),
+            i18n::t_resolved("Microphone", cx),
             None,
             true,
             self.dropdown_select(
@@ -1701,7 +1776,10 @@ impl PreferencesView {
             .devices
             .as_ref()
             .and_then(|devices| devices.recorder.clone());
-        let mut options = vec![SelectOption::new("ask", i18n::t("Ask each meeting", cx))];
+        let mut options = vec![SelectOption::localized(
+            "ask",
+            i18n::t_resolved("Ask each meeting", cx),
+        )];
         if let Some(recorder) = &recorder {
             options.push(SelectOption::new(
                 recorder.fingerprint.to_string(),
@@ -1709,9 +1787,9 @@ impl PreferencesView {
             ));
         }
         if !stored.is_empty() && recorder.is_none_or(|recorder| *recorder.fingerprint != *stored) {
-            options.push(SelectOption::new(
+            options.push(SelectOption::localized(
                 stored.clone(),
-                i18n::t("Unavailable device", cx),
+                i18n::t_resolved("Unavailable device", cx),
             ));
         }
         let selected = if stored.is_empty() {
@@ -1720,7 +1798,7 @@ impl PreferencesView {
             stored
         };
         setting_row(
-            i18n::t("Primary recording device", cx),
+            i18n::t_resolved("Primary recording device", cx),
             if !account.signed_in() {
                 Some(i18n::t("Sign in to choose a primary recording device.", cx).into())
             } else if !pro {
@@ -1733,7 +1811,7 @@ impl PreferencesView {
                 "primary_recording_device",
                 options,
                 &selected,
-                i18n::t("Choose a device", cx),
+                i18n::t_resolved("Choose a device", cx),
                 account.signed_in()
                     && pro
                     && account.devices.is_some()
@@ -1755,8 +1833,8 @@ impl PreferencesView {
     /// `settings/privacy/index.tsx`.
     pub(super) fn privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
-        let lock_label = i18n::t("Lock app", cx);
-        page(i18n::t("Privacy", cx), 32.)
+        let lock_label = i18n::t_resolved("Lock app", cx);
+        page(i18n::t_resolved("Privacy", cx), 32.)
             .child(
                 div()
                     .flex()
@@ -1782,13 +1860,13 @@ impl PreferencesView {
                                 &colors,
                                 cx.listener(move |this, _, _, cx| this.toggle_lock(!checked, cx)),
                             )
-                            .aria_label(lock_label),
+                            .aria_label(lock_label.text),
                             &colors,
                         )
                     })
                     .child(self.switch_row(
                         "telemetry_consent",
-                        i18n::t("Share usage data", cx),
+                        i18n::t_resolved("Share usage data", cx),
                         None,
                         true,
                         &colors,
@@ -1796,7 +1874,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "crash_reporting_consent",
-                        i18n::t("Share error reports", cx),
+                        i18n::t_resolved("Share error reports", cx),
                         None,
                         true,
                         &colors,
@@ -1828,9 +1906,9 @@ impl PreferencesView {
                 .text_xs()
                 .child(label)
         };
-        let shortcut_label = i18n::t("Dictation shortcut", cx);
-        let press_shortcut = i18n::t("Press shortcut…", cx);
-        page(i18n::t("Dictation", cx), 32.)
+        let shortcut_label = i18n::t_resolved("Dictation shortcut", cx);
+        let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
+        page(i18n::t_resolved("Dictation", cx), 32.)
             .child(plan_gate(
                 pro,
                 div()
@@ -1839,7 +1917,7 @@ impl PreferencesView {
                     .gap_6()
                     .child(self.gated_switch_row(
                         "dictation_enabled",
-                        i18n::t("Enable dictation", cx),
+                        i18n::t_resolved("Enable dictation", cx),
                         None,
                         pro,
                         true,
@@ -1861,15 +1939,24 @@ impl PreferencesView {
                                         div()
                                             .text_sm()
                                             .font_weight(crate::ui::theme::MEDIUM)
-                                            .child(shortcut_label),
+                                            .child(shortcut_label.text),
                                     )
                                     .child(
                                         div()
                                             .id("dictation-shortcut")
                                             .a11y_button(if self.recording_shortcut {
-                                                press_shortcut.to_owned()
+                                                press_shortcut.text.to_owned()
                                             } else {
-                                                format!("{shortcut_label}, {}", keys.join(" "))
+                                                format!(
+                                                    "{}, {}",
+                                                    shortcut_label.text,
+                                                    keys.join(" ")
+                                                )
+                                            })
+                                            .a11y_language(if self.recording_shortcut {
+                                                press_shortcut.locale
+                                            } else {
+                                                shortcut_label.locale
                                             })
                                             .track_focus(&self.shortcut_focus)
                                             .h(px(36.))
@@ -1894,7 +1981,7 @@ impl PreferencesView {
                                                 },
                                             ))
                                             .when(self.recording_shortcut, |view| {
-                                                view.child(press_shortcut)
+                                                view.child(press_shortcut.text)
                                             })
                                             .when(!self.recording_shortcut, |view| {
                                                 view.children(keys.into_iter().map(chip))
@@ -1902,28 +1989,31 @@ impl PreferencesView {
                                     ),
                             )
                             .when_some(self.shortcut_error.clone(), |view, error| {
-                                view.child(
+                                view.child(i18n::locale_scope(
+                                    "locale:shortcut-error",
+                                    i18n::SOURCE_LOCALE,
                                     div()
                                         .id("shortcut-error")
                                         .a11y_status(error.clone(), true)
                                         .text_sm()
                                         .text_color(colors.destructive)
                                         .child(error),
-                                )
+                                ))
                             })
                             .when(cfg!(target_os = "macos"), |view| {
                                 view.child(
                                     div().flex().gap_2().children(
                                         [
-                                            ("Fn", i18n::t("Fn / Globe", cx)),
-                                            ("RightCommand", i18n::t("Right Command", cx)),
+                                            ("Fn", i18n::t_resolved("Fn / Globe", cx)),
+                                            ("RightCommand", i18n::t_resolved("Right Command", cx)),
                                         ]
                                         .into_iter()
                                         .map(
                                             |(value, label)| {
                                                 div()
                                                     .id(value)
-                                                    .a11y_button(label)
+                                                    .a11y_button(label.text)
+                                                    .a11y_language(label.locale)
                                                     .h(px(28.))
                                                     .px_2()
                                                     .flex()
@@ -1939,7 +2029,7 @@ impl PreferencesView {
                                                     .on_click(cx.listener(move |this, _, _, cx| {
                                                         this.save_shortcut(value.into(), cx)
                                                     }))
-                                                    .child(label)
+                                                    .child(label.text)
                                             },
                                         ),
                                     ),
@@ -1949,7 +2039,7 @@ impl PreferencesView {
                     .child(self.microphone_row(window, cx))
                     .child(self.gated_switch_row(
                         "dictation_live_preview",
-                        i18n::t("Live transcript preview", cx),
+                        i18n::t_resolved("Live transcript preview", cx),
                         None,
                         pro,
                         true,
@@ -1958,7 +2048,7 @@ impl PreferencesView {
                     ))
                     .child(self.gated_switch_row(
                         "dictation_hands_free",
-                        i18n::t("Hands-free dictation", cx),
+                        i18n::t_resolved("Hands-free dictation", cx),
                         None,
                         pro,
                         true,
@@ -1976,12 +2066,17 @@ impl PreferencesView {
                                 let open = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
                                     cx.emit(super::OpenSettingsPage(page))
                                 });
-                                controls::outline_button(
-                                    label,
-                                    i18n::t(label, cx),
-                                    true,
-                                    &colors,
-                                    Some(Box::new(open)),
+                                let resolved = i18n::t_resolved(label, cx);
+                                i18n::locale_scope(
+                                    SharedString::from(format!("locale:dictation-link-{page}")),
+                                    resolved.locale,
+                                    controls::outline_button(
+                                        label,
+                                        resolved.text,
+                                        true,
+                                        &colors,
+                                        Some(Box::new(open)),
+                                    ),
                                 )
                             }),
                         ),
@@ -2037,6 +2132,8 @@ impl PreferencesView {
         let active = current.phase != Phase::Idle;
         let retry = status.clone();
         let cancel = status.clone();
+        let retry_label = i18n::t_resolved("Retry setup", cx);
+        let cancel_label = i18n::t_resolved("Cancel dictation", cx);
         div()
             .p_4()
             .border_1()
@@ -2053,10 +2150,12 @@ impl PreferencesView {
             })
             .when_some(error, |view, error| {
                 view.child(div().mt_2().text_color(colors.destructive).child(error))
-                    .child(
+                    .child(i18n::locale_scope(
+                        "locale:dictation-retry",
+                        retry_label.locale,
                         controls::outline_button(
                             "dictation-retry",
-                            i18n::t("Retry setup", cx),
+                            retry_label.text,
                             true,
                             colors,
                             Some(Box::new(move |_, _, cx| {
@@ -2064,13 +2163,15 @@ impl PreferencesView {
                             })),
                         )
                         .mt_2(),
-                    )
+                    ))
             })
             .when(active, |view| {
-                view.child(
+                view.child(i18n::locale_scope(
+                    "locale:dictation-cancel",
+                    cancel_label.locale,
                     controls::outline_button(
                         "dictation-cancel",
-                        i18n::t("Cancel dictation", cx),
+                        cancel_label.text,
                         true,
                         colors,
                         Some(Box::new(move |_, _, cx| {
@@ -2078,7 +2179,7 @@ impl PreferencesView {
                         })),
                     )
                     .mt_2(),
-                )
+                ))
             })
             .into_any_element()
     }
@@ -2094,6 +2195,14 @@ impl PreferencesView {
         }
         let copied = self.dictation_copied.as_ref() == Some(&transcript);
         let copy = transcript.clone();
+        let copy_label = i18n::t_resolved(
+            if copied {
+                "Copied"
+            } else {
+                "Copy last dictation"
+            },
+            cx,
+        );
         Some(
             div()
                 .flex()
@@ -2113,27 +2222,24 @@ impl PreferencesView {
                         .text_sm()
                         .child(transcript),
                 )
-                .child(div().flex().child(controls::outline_button(
-                    "dictation-copy",
-                    i18n::t(
-                        if copied {
-                            "Copied"
-                        } else {
-                            "Copy last dictation"
-                        },
-                        cx,
+                .child(div().flex().child(i18n::locale_scope(
+                    "locale:dictation-copy",
+                    copy_label.locale,
+                    controls::outline_button(
+                        "dictation-copy",
+                        copy_label.text,
+                        true,
+                        colors,
+                        Some(Box::new(cx.listener(
+                            move |this, _: &gpui::ClickEvent, _, cx| {
+                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    copy.to_string(),
+                                ));
+                                this.dictation_copied = Some(copy.clone());
+                                cx.notify();
+                            },
+                        ))),
                     ),
-                    true,
-                    colors,
-                    Some(Box::new(cx.listener(
-                        move |this, _: &gpui::ClickEvent, _, cx| {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                copy.to_string(),
-                            ));
-                            this.dictation_copied = Some(copy.clone());
-                            cx.notify();
-                        },
-                    ))),
                 )))
                 .into_any_element(),
         )
@@ -2145,7 +2251,7 @@ impl PreferencesView {
         let terms = stored_terms(&self.text("personalization_dictionary_terms"));
         let enabled =
             super::account::is_pro(cx) && self.writable("personalization_dictionary_terms");
-        page(i18n::t("Dictionary", cx), 32.)
+        page(i18n::t_resolved("Dictionary", cx), 32.)
             .child(plan_gate(
                 super::account::is_pro(cx),
                 div()

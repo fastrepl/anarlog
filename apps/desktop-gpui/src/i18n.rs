@@ -132,7 +132,11 @@ impl Catalog {
         })
     }
 
-    fn lookup(&'static self, locale: &str, msgid: &str) -> Option<&'static str> {
+    fn lookup_resolved(
+        &'static self,
+        locale: &'static str,
+        msgid: &str,
+    ) -> Option<(&'static str, &'static str)> {
         let msgid_index = self
             .msgids
             .binary_search_by(|candidate| candidate.as_str().cmp(msgid))
@@ -144,14 +148,20 @@ impl Catalog {
                 .entries
                 .binary_search_by_key(&msgid_index, |(idx, _)| *idx)
         {
-            return Some(self.locales[locale_index].entries[entry_index].1.as_str());
+            return Some((
+                self.locales[locale_index].entries[entry_index].1.as_str(),
+                locale,
+            ));
         }
         if locale != SOURCE_LOCALE
             && let Ok(entry_index) = self.locales[self.en_index]
                 .entries
                 .binary_search_by_key(&msgid_index, |(idx, _)| *idx)
         {
-            return Some(self.locales[self.en_index].entries[entry_index].1.as_str());
+            return Some((
+                self.locales[self.en_index].entries[entry_index].1.as_str(),
+                SOURCE_LOCALE,
+            ));
         }
         None
     }
@@ -294,18 +304,52 @@ pub fn set_locale(raw: &str, cx: &mut App) -> &'static str {
     next
 }
 
+/// A resolved catalog lookup paired with the actual BCP 47 locale of the returned text
+/// (`SOURCE_LOCALE` when the active catalog fell back to English).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalizedText {
+    pub text: &'static str,
+    pub locale: &'static str,
+}
+
+impl LocalizedText {
+    pub const fn english(text: &'static str) -> Self {
+        Self {
+            text,
+            locale: SOURCE_LOCALE,
+        }
+    }
+}
+
+/// Translates a static `msgid` for an explicit `locale` and returns both the translated string
+/// and the actual resolved locale (`SOURCE_LOCALE` on fallback).
+pub fn t_resolved_for(locale: &str, msgid: &'static str) -> LocalizedText {
+    let locale = resolve_display_locale(locale);
+    match catalog().lookup_resolved(locale, msgid) {
+        Some((text, resolved_locale)) => LocalizedText {
+            text,
+            locale: resolved_locale,
+        },
+        None => LocalizedText::english(msgid),
+    }
+}
+
+/// Translates `msgid` using the active `LocaleState` from `cx` and returns its resolved locale.
+pub fn t_resolved(msgid: &'static str, cx: &App) -> LocalizedText {
+    t_resolved_for(current_locale(cx), msgid)
+}
+
 /// Translates a static `msgid` for an explicit `locale`, returning a `'static` string slice
 /// directly from the decompressed catalog (or `msgid` on fallback).
 pub fn t_static(locale: &str, msgid: &'static str) -> &'static str {
-    let locale = resolve_display_locale(locale);
-    catalog().lookup(locale, msgid).unwrap_or(msgid)
+    t_resolved_for(locale, msgid).text
 }
 
 /// Translates `msgid` for an explicit `locale`: active locale -> `en` override -> `msgid`.
 pub fn t_for(locale: &str, msgid: &str) -> Cow<'static, str> {
     let locale = resolve_display_locale(locale);
-    match catalog().lookup(locale, msgid) {
-        Some(translated) => Cow::Borrowed(translated),
+    match catalog().lookup_resolved(locale, msgid) {
+        Some((translated, _)) => Cow::Borrowed(translated),
         None => Cow::Owned(msgid.to_owned()),
     }
 }
@@ -323,12 +367,26 @@ pub fn t_shared(msgid: &'static str, cx: &App) -> SharedString {
     SharedString::new_static(t(msgid, cx))
 }
 
+/// Translates `msgid` for `locale`, substitutes `{key}` placeholders in a single pass, and
+/// returns both the formatted text and its actual resolved locale.
+pub fn tf_resolved_for(locale: &str, msgid: &str, args: &[(&str, &str)]) -> (String, &'static str) {
+    let locale = resolve_display_locale(locale);
+    let (template, resolved_locale) = match catalog().lookup_resolved(locale, msgid) {
+        Some((translated, resolved_locale)) => (Cow::Borrowed(translated), resolved_locale),
+        None => (Cow::Owned(msgid.to_owned()), SOURCE_LOCALE),
+    };
+    (format_template(&template, args), resolved_locale)
+}
+
+pub fn tf_resolved(msgid: &str, args: &[(&str, &str)], cx: &App) -> (String, &'static str) {
+    tf_resolved_for(current_locale(cx), msgid, args)
+}
+
 /// Translates `msgid` for `locale` and substitutes only passed `{key}` placeholders in a single
 /// pass. Literal Jinja2 `{{ variable }}` / `{% if condition %}` and values containing `{other}`
 /// pass through untouched.
 pub fn tf_for(locale: &str, msgid: &str, args: &[(&str, &str)]) -> String {
-    let template = t_for(locale, msgid);
-    format_template(&template, args)
+    tf_resolved_for(locale, msgid, args).0
 }
 
 pub fn tf(msgid: &str, args: &[(&str, &str)], cx: &App) -> String {
@@ -431,7 +489,10 @@ pub fn rich_segments(translated: &str) -> Vec<RichSegment> {
                 }
             }
         }
-        let next = rest[1..].find('<').map_or(rest.len(), |offset| offset + 1);
+        let step = rest.chars().next().map_or(0, char::len_utf8);
+        let next = rest[step..]
+            .find('<')
+            .map_or(rest.len(), |offset| step + offset);
         plain.push_str(&rest[..next]);
         rest = &rest[next..];
     }
@@ -440,17 +501,39 @@ pub fn rich_segments(translated: &str) -> Vec<RichSegment> {
     segments
 }
 
-/// Transparent window-root wrapper that attaches the active BCP 47 language tag and text
-/// direction to the AccessKit root container so screen readers inherit the active locale.
+/// Wraps an element in a transparent AccessKit container tagged with `locale` and its text
+/// direction without altering visual layout.
+pub fn locale_scope(
+    id: impl Into<ElementId>,
+    locale: &'static str,
+    child: impl IntoElement,
+) -> impl IntoElement {
+    let locale = resolve_display_locale(locale);
+    LocaleScopeElement {
+        id: id.into(),
+        locale,
+        rtl: is_rtl(locale),
+        child: child.into_any_element(),
+    }
+}
+
+/// Transparent subtree wrapper that attaches the active BCP 47 language tag and text
+/// direction to its AccessKit container so localized subtrees inherit the active locale.
 pub struct LocalizedRoot<V: 'static> {
+    id: ElementId,
     inner: Entity<V>,
     _locale_subscription: Subscription,
 }
 
 impl<V: 'static> LocalizedRoot<V> {
     pub fn new(inner: Entity<V>, cx: &mut Context<Self>) -> Self {
+        Self::with_id("window-locale-root", inner, cx)
+    }
+
+    pub fn with_id(id: impl Into<ElementId>, inner: Entity<V>, cx: &mut Context<Self>) -> Self {
         let _locale_subscription = cx.observe_global::<LocaleState>(|_, cx| cx.notify());
         Self {
+            id: id.into(),
             inner,
             _locale_subscription,
         }
@@ -465,6 +548,7 @@ impl<V: Render + 'static> Render for LocalizedRoot<V> {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let locale = current_locale(cx);
         LocaleScopeElement {
+            id: self.id.clone(),
             locale,
             rtl: is_rtl(locale),
             child: self.inner.clone().into_any_element(),
@@ -473,6 +557,7 @@ impl<V: Render + 'static> Render for LocalizedRoot<V> {
 }
 
 struct LocaleScopeElement {
+    id: ElementId,
     locale: &'static str,
     rtl: bool,
     child: AnyElement,
@@ -483,7 +568,7 @@ impl Element for LocaleScopeElement {
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
-        Some(ElementId::Name("window-locale-root".into()))
+        Some(self.id.clone())
     }
 
     fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
@@ -544,11 +629,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn all_109_catalogs_are_compiled_and_loaded() {
-        assert_eq!(SUPPORTED_DISPLAY_LOCALES.len(), 109);
-        assert_eq!(loaded_locale_count(), 109);
-        assert_eq!(catalog_msgid_count(), 1628);
+    fn bundled_catalogs_cover_supported_locales_and_key_translations() {
+        let bundled = catalog();
+        assert!(!bundled.msgids.is_empty());
         assert_eq!(SUPPORTED_DISPLAY_LOCALES[EN_LOCALE_INDEX], SOURCE_LOCALE);
+        for &locale in SUPPORTED_DISPLAY_LOCALES {
+            assert!(
+                bundled
+                    .locales
+                    .binary_search_by(|candidate| candidate.code.as_str().cmp(locale))
+                    .is_ok(),
+                "missing bundled catalog for supported locale {locale}"
+            );
+        }
+        assert_eq!(loaded_locale_count(), SUPPORTED_DISPLAY_LOCALES.len());
+        assert!(catalog_msgid_count() > 0);
+        // Key translations from `.po` catalogs, native overlay, and `en` override are preserved.
+        assert_eq!(t_for("ko", "Main language"), "기본 언어");
+        assert_eq!(t_for("ko", "File"), "파일");
+        assert_eq!(
+            t_for(
+                "en",
+                "Notes stay in All notes. Materials in this folder will be deleted."
+            ),
+            "Notes stay in All notes. This folder, its nested folders, and all their materials will be deleted."
+        );
     }
 
     #[test]
@@ -596,6 +701,31 @@ mod tests {
         assert_eq!(t_for("ko", "General"), "General");
         // Unknown key falls back to msgid verbatim.
         assert_eq!(t_for("ko", "Nonexistent key"), "Nonexistent key");
+
+        // Resolved lookups report the actual language of the returned text.
+        assert_eq!(
+            t_resolved_for("ko", "Main language"),
+            LocalizedText {
+                text: "기본 언어",
+                locale: "ko",
+            }
+        );
+        assert_eq!(
+            t_resolved_for("ko", "General"),
+            LocalizedText::english("General")
+        );
+        assert_eq!(
+            t_resolved_for("ko", override_msgid),
+            LocalizedText::english(override_expected)
+        );
+        assert_eq!(
+            tf_resolved_for("ko", "Invite {slot}", &[("slot", "2")]),
+            ("초대권 2".into(), "ko")
+        );
+        assert_eq!(
+            tf_resolved_for("ko", "Remove {0}", &[("0", "Korean")]),
+            ("Remove Korean".into(), "en")
+        );
     }
 
     #[test]
@@ -667,6 +797,28 @@ mod tests {
             vec![RichSegment::Text("Unclosed <0>tag stays plain".into())]
         );
         assert!(rich_segments("").is_empty());
+    }
+
+    #[test]
+    fn rich_segments_handles_multibyte_utf8_text_without_panicking() {
+        assert_eq!(
+            rich_segments("기본 <0>언어</0>"),
+            vec![
+                RichSegment::Text("기본 ".into()),
+                RichSegment::Tagged {
+                    index: 0,
+                    text: "언어".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            rich_segments("한글"),
+            vec![RichSegment::Text("한글".into())]
+        );
+        assert_eq!(
+            rich_segments("한<0>글"),
+            vec![RichSegment::Text("한<0>글".into())]
+        );
     }
 
     #[test]

@@ -186,15 +186,41 @@ pub fn week_start_for_locale(locale: Option<&str>) -> &'static str {
     }
 }
 
-/// Regions whose calendar weeks start on Sunday (CLDR `firstDay`), from the OS locale via
-/// `sys_locale` with a POSIX environment fallback.
-pub fn system_week_start() -> &'static str {
-    let locale = sys_locale::get_locale().or_else(|| {
+fn resolve_time_locale(
+    prefer_posix_env: bool,
+    env_var: impl Fn(&str) -> Option<String>,
+    sys_locale: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    let posix_env = || {
         ["LC_ALL", "LC_TIME", "LANG"]
             .iter()
-            .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
-    });
-    week_start_for_locale(locale.as_deref())
+            .find_map(|name| env_var(name).filter(|value| !value.is_empty()))
+    };
+    if prefer_posix_env {
+        posix_env().or_else(sys_locale)
+    } else {
+        sys_locale().or_else(posix_env)
+    }
+}
+
+/// Resolves the OS regional/time-format locale for week-start defaults.
+///
+/// On non-macOS Unix (e.g. Linux), `sys_locale::get_locale()` reads message-locale variables
+/// (`LANGUAGE`, `LC_ALL`, `LC_MESSAGES`, `LANG`) and ignores `LC_TIME`, so POSIX time-format
+/// precedence (`LC_ALL`, `LC_TIME`, `LANG`) runs first. On macOS and Windows, the OS regional
+/// format locale takes precedence with env fallback.
+pub fn system_time_locale() -> Option<String> {
+    resolve_time_locale(
+        cfg!(all(unix, not(target_os = "macos"))),
+        |name| std::env::var(name).ok(),
+        sys_locale::get_locale,
+    )
+}
+
+/// Regions whose calendar weeks start on Sunday (CLDR `firstDay`), resolved from
+/// [`system_time_locale`].
+pub fn system_week_start() -> &'static str {
+    week_start_for_locale(system_time_locale().as_deref())
 }
 
 #[cfg(test)]
@@ -242,5 +268,39 @@ mod tests {
             assert_eq!(week_start_for_locale(tag), "monday", "{tag:?}");
         }
         assert!(matches!(system_week_start(), "sunday" | "monday"));
+    }
+
+    #[test]
+    fn linux_time_locale_prefers_lc_time_over_lang_and_sys_locale() {
+        let env = |name: &str| match name {
+            "LC_TIME" => Some("de_DE.UTF-8".to_owned()),
+            "LANG" => Some("en_US.UTF-8".to_owned()),
+            _ => None,
+        };
+        let linux_locale = resolve_time_locale(true, env, || Some("en-US".to_owned()));
+        assert_eq!(linux_locale.as_deref(), Some("de_DE.UTF-8"));
+        assert_eq!(week_start_for_locale(linux_locale.as_deref()), "monday");
+        assert_eq!(
+            crate::workspace::calendar::week_start("", linux_locale.as_deref()),
+            1
+        );
+
+        // LC_ALL overrides LC_TIME on POSIX.
+        let lc_all_env = |name: &str| match name {
+            "LC_ALL" => Some("en_US.UTF-8".to_owned()),
+            "LC_TIME" => Some("de_DE.UTF-8".to_owned()),
+            _ => None,
+        };
+        let lc_all_locale = resolve_time_locale(true, lc_all_env, || Some("de-DE".to_owned()));
+        assert_eq!(week_start_for_locale(lc_all_locale.as_deref()), "sunday");
+
+        // When POSIX env vars are unset, fall back to sys_locale.
+        let fallback_locale = resolve_time_locale(true, |_| None, || Some("fr-FR".to_owned()));
+        assert_eq!(week_start_for_locale(fallback_locale.as_deref()), "monday");
+
+        // On macOS/Windows, the OS regional-format locale wins over env vars.
+        let os_locale = resolve_time_locale(false, env, || Some("en-US".to_owned()));
+        assert_eq!(os_locale.as_deref(), Some("en-US"));
+        assert_eq!(week_start_for_locale(os_locale.as_deref()), "sunday");
     }
 }
