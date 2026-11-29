@@ -20,7 +20,13 @@ export function EnterpriseCtaLink({
   children,
   className,
 }: {
-  to?: "/security/" | "/privacy/" | "/terms/" | "/pricing/" | "/enterprise/";
+  to?:
+    | "/security/"
+    | "/privacy/"
+    | "/terms/"
+    | "/pricing/"
+    | "/enterprise/"
+    | "/eu/";
   href?: string;
   cta: EnterpriseCta;
   location: EnterpriseCtaLocation;

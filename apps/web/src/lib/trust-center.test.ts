@@ -4,6 +4,8 @@ import test from "node:test";
 import {
   certificationStatus,
   contractualDocs,
+  euDeploymentModes,
+  euGovernancePoints,
   securityReviewAnswers,
   subprocessors,
 } from "./trust-center.ts";
@@ -57,4 +59,27 @@ test("keeps the DPA as a request, not a published legal invention", () => {
   const dpa = contractualDocs.find((doc) => doc.label.includes("Processing"));
   assert.ok(dpa?.href.startsWith("mailto:"));
   assert.match(dpa?.note ?? "", /on request/i);
+});
+
+test("documents EU zero-processor modes honestly without claiming certifications", () => {
+  const local = euDeploymentModes.find((mode) =>
+    mode.mode.includes("Local-Only"),
+  );
+  const cloud = euDeploymentModes.find((mode) =>
+    mode.mode.includes("Anarlog Cloud"),
+  );
+
+  assert.match(
+    local?.fastreplSubprocessors ?? "",
+    /Zero Fastrepl subprocessors/i,
+  );
+  assert.match(cloud?.whereDataGoes ?? "", /United States/);
+  assert.match(
+    cloud?.whereDataGoes ?? "",
+    /do not offer a certified EU cloud SKU/i,
+  );
+  assert.ok(euGovernancePoints.length >= 4);
+  for (const point of euGovernancePoints) {
+    assert.doesNotMatch(point.body, /ISO 27001 certified|SOC 2 certified/i);
+  }
 });
