@@ -1215,6 +1215,13 @@ where
          WHERE attachment_id = ? AND session_id = ? AND workspace_id = ?
            AND direction = 'download'
            AND expected_sha256 = ? AND expected_size_bytes = ?
+           AND (
+             object_key = ?
+             OR EXISTS (
+               SELECT 1 FROM session_attachments AS attachment
+               WHERE attachment.id = ? AND attachment.cloud_object_key = ''
+             )
+           )
            AND phase <> 'completed'
            AND EXISTS (
              SELECT 1 FROM attachment_transfer_jobs AS job
@@ -1232,6 +1239,8 @@ where
     .bind(&current.workspace_id)
     .bind(&current.expected_sha256)
     .bind(current.expected_size_bytes)
+    .bind(&current.object_key)
+    .bind(&current.attachment_id)
     .bind(job_id)
     .bind(attempt_count)
     .bind(&current.attachment_id)
@@ -2036,5 +2045,71 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(upload_count, 1);
+    }
+
+    #[tokio::test]
+    async fn commit_delete_guard_preserves_active_download_for_newer_cloud_object() {
+        let fixture = CommitFixture::setup(b"canonical moved to newer object").await;
+        // Attachment now points to object B while a stale delete job for object A commits.
+        let newer_object_key = format!("{}/{}.anb1", Uuid::new_v4(), Uuid::new_v4());
+        sqlx::query(
+            "UPDATE session_attachments SET cloud_object_key = ?, cloud_sync_enabled = 1 WHERE id = 'att-1'",
+        )
+        .bind(&newer_object_key)
+        .execute(fixture.db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE attachment_local_state SET availability = 'absent' WHERE attachment_id = 'att-1'",
+        )
+        .execute(fixture.db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO attachment_transfer_jobs (
+               id, attachment_id, session_id, workspace_id, direction,
+               expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+             ) VALUES ('job-dl-newer', 'att-1', 's1', 'ws1', 'download', ?, ?, ?, 'dl-newer-cache', 'transferring', 1)",
+        )
+        .bind(&fixture.sha256)
+        .bind(fixture.canonical.len() as i64)
+        .bind(&newer_object_key)
+        .execute(fixture.db.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE attachment_transfer_jobs SET phase = 'finalizing' WHERE id = 'job-del'",
+        )
+        .execute(fixture.db.pool())
+        .await
+        .unwrap();
+
+        let control = crate::control::DownloadControl::default();
+        let op_id = Uuid::new_v4().to_string();
+        control.begin(&op_id, None).unwrap();
+        let op = control.start(&op_id, None).unwrap();
+
+        commit_delete_guard(
+            fixture.db.pool(),
+            &fixture.paths,
+            |_| Ok(fixture.attachment_path.clone()),
+            |ws| fixture.workspace_key(ws),
+            || async {},
+            &op,
+            "job-del",
+            1,
+            None,
+        )
+        .await
+        .unwrap();
+
+        let (dl_phase, dl_cache): (String, String) = sqlx::query_as(
+            "SELECT phase, cache_id FROM attachment_transfer_jobs WHERE id = 'job-dl-newer'",
+        )
+        .fetch_one(fixture.db.pool())
+        .await
+        .unwrap();
+        assert_eq!(dl_phase, "transferring");
+        assert_eq!(dl_cache, "dl-newer-cache");
     }
 }
