@@ -51,6 +51,7 @@ use crate::product::{
         SessionShareAttachment, add_shared_attachment_ids, attachment_metadata_matches,
         derive_shared_attachment_refs, hydrate_shared_attachment_attrs, is_attachment_shareable,
         match_shared_attachments_to_local, normalize_shared_content_type,
+        restore_local_attachment_ids,
     },
 };
 
@@ -1435,6 +1436,28 @@ pub(super) async fn rewrite_body_for_published_attachments(
     let local_to_shared = match_shared_attachments_to_local(&local_attachments, &current_shared);
     Ok(add_shared_attachment_ids(
         body,
+        &local_attachments,
+        &local_to_shared,
+    ))
+}
+
+pub(super) async fn restore_body_for_local_attachments(
+    pool: &SqlitePool,
+    session_id: &str,
+    remote_body: &Value,
+    local_body: &Value,
+    attachments: &[Value],
+) -> Result<std::result::Result<Value, String>> {
+    let Ok(current_shared) = parse_attachments(&Value::Array(attachments.to_vec())) else {
+        return Ok(Err("Shared attachment manifest is malformed".to_owned()));
+    };
+    let local_attachments = load_session_share_attachments(pool, session_id)
+        .await
+        .map_err(|_| failure("Cannot load session attachments"))?;
+    let local_to_shared = match_shared_attachments_to_local(&local_attachments, &current_shared);
+    Ok(restore_local_attachment_ids(
+        remote_body,
+        local_body,
         &local_attachments,
         &local_to_shared,
     ))

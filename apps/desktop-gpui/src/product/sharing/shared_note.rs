@@ -188,6 +188,9 @@ impl Default for WebEditState {
 #[cfg(test)]
 type TestAttachmentOpener = Arc<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 
+#[cfg(test)]
+type TestCacheReadBarrier = Arc<dyn Fn() -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
+
 pub struct SharedNoteView {
     runtime: RuntimeHandle,
     id: String,
@@ -204,6 +207,7 @@ pub struct SharedNoteView {
     editor_sub: Option<Subscription>,
     editor_revision_loaded: Option<u64>,
     editor_editable_loaded: Option<bool>,
+    acknowledged_body_revision: Option<(String, String, u64)>,
     web_edit: WebEditState,
     comments: Option<Entity<CommentsController>>,
     comments_sub: Option<Subscription>,
@@ -215,6 +219,8 @@ pub struct SharedNoteView {
     preview_resolver: Option<SharedAttachmentResolver>,
     #[cfg(test)]
     open_handler: Option<TestAttachmentOpener>,
+    #[cfg(test)]
+    cache_read_barrier: Option<TestCacheReadBarrier>,
     cancel: CancellationToken,
     _subscriptions: Vec<Subscription>,
 }
@@ -260,6 +266,7 @@ impl SharedNoteView {
             editor_sub: None,
             editor_revision_loaded: None,
             editor_editable_loaded: None,
+            acknowledged_body_revision: None,
             web_edit: WebEditState::default(),
             comments: None,
             comments_sub: None,
@@ -271,6 +278,8 @@ impl SharedNoteView {
             preview_resolver: None,
             #[cfg(test)]
             open_handler: None,
+            #[cfg(test)]
+            cache_read_barrier: None,
             cancel: CancellationToken::new(),
             _subscriptions: vec![title_sub, account_sub, sync_sub, attachments_sub],
         };
@@ -299,6 +308,7 @@ impl SharedNoteView {
         self.editor_sub = None;
         self.editor_revision_loaded = None;
         self.editor_editable_loaded = None;
+        self.acknowledged_body_revision = None;
         self.comments = None;
         self.comments_sub = None;
         self.comments_popover = None;
@@ -518,6 +528,8 @@ impl SharedNoteView {
         let viewer_for_track = viewer.clone();
         let viewer_for_paths = viewer.clone();
         let resolver = Self::attachment_resolver(cx);
+        #[cfg(test)]
+        let cache_read_barrier = self.cache_read_barrier.clone();
         let reply = self
             .runtime
             .read(cancel.clone(), move |services| async move {
@@ -597,6 +609,10 @@ impl SharedNoteView {
                                     Err(_) => {}
                                 }
                             }
+                        }
+                        #[cfg(test)]
+                        if let Some(barrier) = cache_read_barrier {
+                            barrier().await;
                         }
                         if cancel.is_cancelled() {
                             return;
@@ -761,6 +777,19 @@ impl SharedNoteView {
         }
     }
 
+    fn record_acknowledged_body_revision(&mut self, revision: u64) {
+        let Some(viewer) = self.viewer.as_deref() else {
+            return;
+        };
+        let next_rev = match &self.acknowledged_body_revision {
+            Some((account, share, prev)) if account == viewer && share == &self.id => {
+                (*prev).max(revision)
+            }
+            _ => revision,
+        };
+        self.acknowledged_body_revision = Some((viewer.to_owned(), self.id.clone(), next_rev));
+    }
+
     fn handle_save_update(&mut self, update: SharedNoteSaveUpdate, cx: &mut Context<Self>) {
         match update {
             SharedNoteSaveUpdate::Saving => {
@@ -773,6 +802,7 @@ impl SharedNoteView {
                 generation,
                 has_more_pending,
             } => {
+                self.record_acknowledged_body_revision(snapshot.content_revision);
                 self.web_edit.base_revision = snapshot.content_revision;
                 self.web_edit.attachment_ids = snapshot
                     .attachments
@@ -855,7 +885,27 @@ impl SharedNoteView {
         }
         self.ensure_save_subscription(cx);
 
-        let editable = note.is_editable(self.preview);
+        let stale_body_cache = !self.preview
+            && matches!(&self.state, State::Ready(_))
+            && self.viewer.as_deref().is_some_and(|viewer| {
+                self.acknowledged_body_revision.as_ref().is_some_and(
+                    |(ack_account, ack_share, ack_rev)| {
+                        ack_account == viewer
+                            && ack_share == &self.id
+                            && note.content_revision < *ack_rev
+                    },
+                )
+            });
+
+        let (editable, effective_rev) =
+            if stale_body_cache && let State::Ready(current) = &self.state {
+                (
+                    !self.preview && note.capability == "editor" && current.web_editable,
+                    current.content_revision,
+                )
+            } else {
+                (note.is_editable(self.preview), note.content_revision)
+            };
         let can_comment = note.can_comment(self.preview);
         let manage_access = !self.preview && note.manage_access;
         let rev = note.content_revision;
@@ -870,7 +920,7 @@ impl SharedNoteView {
         let has_local_draft_or_conflict =
             self.web_edit.dirty || self.web_edit.saving || self.web_edit.conflict.is_some();
 
-        if !has_local_draft_or_conflict {
+        if !has_local_draft_or_conflict && !stale_body_cache {
             self.web_edit.owner_account = self.viewer.clone();
             self.web_edit.base_revision = rev;
             self.web_edit.attachment_ids = note.attachment_ids.clone();
@@ -887,8 +937,8 @@ impl SharedNoteView {
                 self.editor_editable_loaded = Some(editable);
             }
         } else if !editable {
-            // Permission downgraded while a draft is dirty: stop queued saves without discarding
-            // the visible draft.
+            // Permission downgraded while a draft is dirty (or while preserving a newer
+            // acknowledged body): stop queued saves without discarding the visible draft.
             self.web_edit.debounce = None;
             self.web_edit.pending_close_save = None;
         }
@@ -896,12 +946,18 @@ impl SharedNoteView {
         if !self.preview {
             if let Some(controller) = &self.comments {
                 controller.update(cx, |ctrl, cx| {
-                    ctrl.update_access(can_comment, manage_access, Some(rev), cx);
+                    ctrl.update_access(can_comment, manage_access, Some(effective_rev), cx);
                 });
             } else {
                 let share_id = self.id.clone();
                 let controller = cx.new(|cx| {
-                    CommentsController::new(share_id, can_comment, manage_access, Some(rev), cx)
+                    CommentsController::new(
+                        share_id,
+                        can_comment,
+                        manage_access,
+                        Some(effective_rev),
+                        cx,
+                    )
                 });
                 let sub = cx.subscribe(&controller, |this, _, event: &CommentsEvent, cx| {
                     if matches!(event, CommentsEvent::OpenRequested) {
@@ -914,7 +970,21 @@ impl SharedNoteView {
             }
         }
 
-        self.state = State::Ready(Box::new(note));
+        if stale_body_cache {
+            if let State::Ready(current) = &mut self.state {
+                current.capability = note.capability;
+                current.manage_access = note.manage_access;
+                current.subtitle = note_subtitle(
+                    current.manage_access,
+                    &current.capability,
+                    current.web_editable,
+                );
+                current.icon = note.icon;
+                current.attachments = attachments.clone();
+            }
+        } else {
+            self.state = State::Ready(Box::new(note));
+        }
         // Always apply read-only and inline attachment previews independently of document
         // replacement so permission downgrades, conflicts, and cache downloads take effect even
         // while a local draft is open.
@@ -1175,6 +1245,7 @@ impl SharedNoteView {
             cloud.clear_shared_note_conflict(viewer, &self.id);
         }
         if let Some(snapshot) = self.web_edit.conflict.take() {
+            self.record_acknowledged_body_revision(snapshot.content_revision);
             self.web_edit.dirty = false;
             self.web_edit.saving = false;
             self.web_edit.save_error = None;
@@ -4978,5 +5049,304 @@ mod tests {
             !lease_scope.exists() && !preview_pdf_path.exists(),
             "closing a handoff preview tab must remove its preview lease cache scope"
         );
+    }
+
+    #[gpui::test]
+    fn stale_cache_read_finishing_after_acknowledged_body_save_preserves_body_for_title_only_edit(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use uuid::Uuid;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_partial_json, method, path},
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("stale_cache_after_ack.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let cloud = setup_cloud_fixture(&runtime, &server, ACCOUNT);
+
+        let att_id = Uuid::new_v4().to_string();
+        let att_sha = "a".repeat(64);
+        let att_manifest = json!([{
+            "id": att_id,
+            "filename": "notes.pdf",
+            "contentType": "application/pdf",
+            "sizeBytes": 1024,
+            "sha256": att_sha
+        }]);
+        let rev1_body = test_doc("Body rev 1");
+        let rev2_body = test_doc("Body rev 2");
+
+        {
+            let body_str = rev1_body.to_string();
+            let att_str = att_manifest.to_string();
+            let att_id = att_id.clone();
+            let att_sha = att_sha.clone();
+            futures::executor::block_on(
+                runtime
+                    .service(move |services| async move {
+                        let pool = services.db.pool();
+                        sqlx::query(
+                            "INSERT INTO shared_session_cache
+                              (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                               title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at)
+                             VALUES (?, ?, ?, 'remote-session', 1, 1, 'Initial Title', ?, ?, 'editor', 0, 1, 1, '2026-07-21T10:00:00Z')",
+                        )
+                        .bind(SHARE)
+                        .bind(ACCOUNT)
+                        .bind(ACCOUNT)
+                        .bind(body_str)
+                        .bind(att_str)
+                        .execute(pool)
+                        .await
+                        .unwrap();
+                        sqlx::query(
+                            "INSERT INTO shared_session_attachment_cache
+                              (viewer_user_id, share_id, attachment_id, filename, content_type,
+                               size_bytes, sha256, availability, access_version)
+                             VALUES (?, ?, ?, 'notes.pdf', 'application/pdf', 1024, ?, 'pending', 1)",
+                        )
+                        .bind(ACCOUNT)
+                        .bind(SHARE)
+                        .bind(att_id)
+                        .bind(att_sha)
+                        .execute(pool)
+                        .await
+                        .unwrap();
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+
+        cx.update(|cx| {
+            set_account(cx, ACCOUNT);
+            cx.set_global(SharingCloud(cloud.clone()));
+        });
+
+        let rt_handle = runtime.clone();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| SharedNoteView::new(rt_handle, SHARE.into(), false, cx));
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                matches!(&v.state, State::Ready(n) if n.content_revision == 1 && n.attachments.len() == 1)
+                    && v.editor.is_some()
+            })
+        });
+
+        // 1. Hold a rev-1 cache load in flight (with a non-body attachment availability change).
+        let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (release_tx, release_rx) = futures::channel::oneshot::channel::<()>();
+        let release_slot = Arc::new(Mutex::new(Some(release_rx)));
+        view.update(cx, |v, _| {
+            let entered = entered.clone();
+            let release_slot = release_slot.clone();
+            v.cache_read_barrier = Some(Arc::new(move || {
+                let entered = entered.clone();
+                let release = release_slot.lock().unwrap().take();
+                Box::pin(async move {
+                    entered.store(true, Ordering::SeqCst);
+                    if let Some(rx) = release {
+                        let _ = rx.await;
+                    }
+                })
+            }));
+        });
+
+        {
+            let att_id = att_id.clone();
+            futures::executor::block_on(
+                runtime
+                    .service(move |services| async move {
+                        sqlx::query(
+                            "UPDATE shared_session_attachment_cache
+                             SET availability = 'downloading'
+                             WHERE viewer_user_id = ? AND share_id = ? AND attachment_id = ?",
+                        )
+                        .bind(ACCOUNT)
+                        .bind(SHARE)
+                        .bind(att_id)
+                        .execute(services.db.pool())
+                        .await
+                        .unwrap();
+                        Ok(())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+        cx.update(|_, cx| cx.set_global(SharedAttachmentsUpdated(1)));
+        settle_view(cx, |_| entered.load(Ordering::SeqCst));
+        view.update(cx, |v, _| {
+            v.cache_read_barrier = None;
+        });
+
+        // 2. While the rev-1 cache read is paused, save a rev-2 body edit and receive its ack.
+        let save_rev2_mock = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+                .and(body_partial_json(json!({
+                    "baseRevision": 1,
+                    "title": "Initial Title",
+                    "body": rev2_body,
+                    "attachmentIds": [att_id]
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE,
+                    "schemaVersion": 1,
+                    "contentRevision": 2,
+                    "title": "Initial Title",
+                    "body": rev2_body,
+                    "attachments": att_manifest,
+                    "webEditable": true,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-07-21T10:05:00Z"
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        let rev2_doc = parse_shared_document(&rev2_body).unwrap();
+        view.update(cx, |v, cx| {
+            v.editor.as_ref().unwrap().update(cx, |editor, cx| {
+                editor.replace_external_document(rev2_doc, false, cx);
+            });
+            v.mark_local_edit(cx);
+            v.flush_web_edit(cx);
+        });
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                !v.web_edit.dirty
+                    && !v.web_edit.saving
+                    && v.web_edit.base_revision == 2
+                    && v.editor_revision_loaded == Some(2)
+            })
+        });
+        drop(save_rev2_mock);
+
+        // 3. Release the stale rev-1 cache result: non-body attachment state must update, while
+        //    the editor document, base_revision, and Ready note body/revision stay at rev 2.
+        let _ = release_tx.send(());
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                matches!(&v.state, State::Ready(n) if n.attachments.first().is_some_and(|a| a.availability == "downloading"))
+            })
+        });
+        view.read_with(cx, |v, cx| {
+            assert_eq!(v.web_edit.base_revision, 2);
+            assert_eq!(v.editor_revision_loaded, Some(2));
+            let State::Ready(note) = &v.state else {
+                panic!("expected Ready state");
+            };
+            assert_eq!(note.content_revision, 2);
+            assert_eq!(note.title, "Initial Title");
+            assert_eq!(note.body, rev2_body);
+            let editor_body = canonicalize_shared_note_document(
+                &v.editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .document_value()
+                    .unwrap(),
+                &v.web_edit.attachment_ids,
+            );
+            assert_eq!(editor_body, rev2_body);
+        });
+
+        // 4. Perform a title-only edit: outgoing save MUST retain the rev-2 body against base 2.
+        let save_rev3_mock = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+                .and(body_partial_json(json!({
+                    "baseRevision": 2,
+                    "title": "Renamed Title Only",
+                    "body": rev2_body,
+                    "attachmentIds": [att_id]
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE,
+                    "schemaVersion": 1,
+                    "contentRevision": 3,
+                    "title": "Renamed Title Only",
+                    "body": rev2_body,
+                    "attachments": att_manifest,
+                    "webEditable": true,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-07-21T10:10:00Z"
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        view.update(cx, |v, cx| {
+            v.title_input.update(cx, |input, cx| {
+                input.set_text("Renamed Title Only".into(), cx)
+            });
+            v.mark_local_edit(cx);
+            v.flush_web_edit(cx);
+        });
+        settle_view(cx, |cx| {
+            view.read_with(cx, |v, _| {
+                !v.web_edit.dirty && !v.web_edit.saving && v.web_edit.base_revision == 3
+            })
+        });
+        drop(save_rev3_mock);
+
+        // 5. A stale rev-1 cache read carrying a permission downgrade still applies access changes
+        //    without clobbering the acknowledged rev-3 body/title/revision.
+        seed_cached_share(
+            &runtime,
+            ACCOUNT,
+            SHARE,
+            1,
+            "Initial Title",
+            &rev1_body,
+            ("viewer", true),
+        );
+        cx.update(|_, cx| cx.set_global(SharedNotesSynced(2)));
+        settle_view(cx, |cx| {
+            view.read_with(
+                cx,
+                |v, _| matches!(&v.state, State::Ready(n) if n.capability == "viewer"),
+            )
+        });
+        view.read_with(cx, |v, cx| {
+            assert!(!v.is_controls_editable());
+            assert_eq!(v.web_edit.base_revision, 3);
+            let State::Ready(note) = &v.state else {
+                panic!("expected Ready state");
+            };
+            assert_eq!(note.content_revision, 3);
+            assert_eq!(note.title, "Renamed Title Only");
+            assert_eq!(note.body, rev2_body);
+            let editor_body = canonicalize_shared_note_document(
+                &v.editor
+                    .as_ref()
+                    .unwrap()
+                    .read(cx)
+                    .document_value()
+                    .unwrap(),
+                &v.web_edit.attachment_ids,
+            );
+            assert_eq!(editor_body, rev2_body);
+        });
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

@@ -10,6 +10,7 @@ use super::{
     auth::AuthLease,
     host,
     panels::operation,
+    sharing::ConflictSource,
     transport::{Response, Transport, failure, first, text},
 };
 use crate::product::services::{Action, Mutation, Outcome, Request, Scope, Surface};
@@ -87,22 +88,31 @@ impl CloudServices {
                     let Some(remote) = state.conflict else {
                         return Ok(None);
                     };
-                    let source = this
+                    let (local_title, local_preview) = match this
                         .core
-                        .share_source_for_summary(
+                        .conflict_source_for_summary(
                             &services,
                             &lease,
                             &scope,
                             state.summary_id.as_deref(),
                         )
-                        .await?;
+                        .await?
+                    {
+                        ConflictSource::Available(source) => (source.title, preview(&source.body)?),
+                        ConflictSource::RecordedSummaryDeleted { title } => (
+                            title,
+                            Arc::from([String::from(
+                                "Original desktop summary is no longer available.",
+                            )]),
+                        ),
+                    };
                     Ok(Some(ConflictReview {
                         remote_revision: remote["contentRevision"]
                             .as_u64()
                             .ok_or_else(|| failure("Invalid remote revision"))?,
-                        local_title: source.title,
+                        local_title,
                         remote_title: text(&remote, "title")?.into(),
-                        local_preview: preview(&source.body)?,
+                        local_preview,
                         remote_preview: preview(&remote["body"])?,
                     }))
                 })?
@@ -178,16 +188,28 @@ impl Core {
                 // Capture the desktop baseline once BEFORE acknowledging remotely or modifying
                 // cache, journal, or sync state so a flush/read failure leaves the conflict intact
                 // and both markers agree on the exact same local snapshot.
-                let source = self
-                    .share_source_for_summary(services, lease, scope, state.summary_id.as_deref())
-                    .await?;
-                let projected_body = self
-                    .project_local_body(services, session, &source.body, &attachments)
-                    .await?;
-                let baseline_hash = crate::product::sharing::comments::hash_share_projection(
-                    &source.title,
-                    &projected_body,
-                );
+                let captured_local = match self
+                    .conflict_source_for_summary(
+                        services,
+                        lease,
+                        scope,
+                        state.summary_id.as_deref(),
+                    )
+                    .await?
+                {
+                    ConflictSource::Available(source) => {
+                        let projected_body = self
+                            .project_local_body(services, session, &source.body, &attachments)
+                            .await?;
+                        let baseline_hash =
+                            crate::product::sharing::comments::hash_share_projection(
+                                &source.title,
+                                &projected_body,
+                            );
+                        Some((source, projected_body, baseline_hash))
+                    }
+                    ConflictSource::RecordedSummaryDeleted { .. } => None,
+                };
                 let expected_revision = i64::try_from(reviewed_revision)
                     .map_err(|_| failure("Invalid remote revision"))?;
                 let response = match self
@@ -240,8 +262,21 @@ impl Core {
                 state.pending_local_baseline = None;
                 state.pending_summary_id = None;
                 state.conflict = None;
-                let draft = Self::draft_from_projected_body(&source, projected_body, &state)?;
-                state.source = Some(super::sharing::fingerprint(&draft));
+                let baseline_hash = match captured_local {
+                    Some((source, projected_body, baseline_hash)) => {
+                        let draft =
+                            Self::draft_from_projected_body(&source, projected_body, &state)?;
+                        state.source = Some(super::sharing::fingerprint(&draft));
+                        baseline_hash
+                    }
+                    None => {
+                        state.source = None;
+                        crate::product::sharing::comments::hash_share_projection(
+                            &remote_title,
+                            &remote_body,
+                        )
+                    }
+                };
                 state.kept_web_snapshot = Some(super::sharing::KeptWebSnapshot {
                     revision: reviewed_revision,
                     title: remote_title,

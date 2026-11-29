@@ -56,13 +56,16 @@ use crate::{
     },
     product::{
         account,
+        cloud::shared_view::parse_attachments,
         sharing::{
             self, SharePopover, SharePopoverEvent, SharingCloud,
+            attachments::{
+                SessionShareAttachment, add_shared_attachment_ids,
+                match_shared_attachments_to_local,
+            },
             comments::{
                 CommentsController, CommentsEvent, CommentsPopover, CommentsPopoverEvent,
-                LocalAttachmentMeta, ManagedShareSnapshotInput, ReconciliationOutcome, WebEditBase,
-                anchor_comments, parse_shared_attachment_meta,
-                translate_local_attachments_to_shared,
+                ManagedShareSnapshotInput, ReconciliationOutcome, WebEditBase, anchor_comments,
             },
             shared_note::{SharedNotesSynced, canonicalize_shared_note_document},
         },
@@ -472,20 +475,42 @@ fn confirm_published_summary_id(
         "markdown" => anlg_tiptap::md_to_tiptap_json(local_body_raw).ok()?,
         _ => return None,
     };
-    let local_attachments: Vec<LocalAttachmentMeta> = attachment_rows
+    let local_attachments: Vec<SessionShareAttachment> = attachment_rows
         .iter()
         .filter_map(|row| {
-            Some(LocalAttachmentMeta {
+            Some(SessionShareAttachment {
                 id: row["id"].as_str()?.to_owned(),
+                filename: row["filename"].as_str().unwrap_or_default().to_owned(),
                 content_type: row["content_type"].as_str().unwrap_or_default().to_owned(),
-                size_bytes: row["size_bytes"].as_i64().unwrap_or(0),
+                size_bytes: row["size_bytes"]
+                    .as_u64()
+                    .or_else(|| {
+                        row["size_bytes"]
+                            .as_i64()
+                            .and_then(|value| u64::try_from(value).ok())
+                    })
+                    .unwrap_or(0),
                 sha256: row["sha256"].as_str().unwrap_or_default().to_owned(),
+                source_type: row["source_type"].as_str().unwrap_or_default().to_owned(),
+                source_id: row["source_id"].as_str().unwrap_or_default().to_owned(),
+                cloud_sync_enabled: row["cloud_sync_enabled"].as_i64().unwrap_or(0) == 1
+                    || row["cloud_sync_enabled"].as_bool().unwrap_or(false),
+                cloud_object_key: row["cloud_object_key"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                local_present: row["local_availability"].as_str() == Some("present"),
             })
         })
         .collect();
-    let shared_attachments = parse_shared_attachment_meta(&published_attachments);
-    let projected_local =
-        translate_local_attachments_to_shared(&local_doc, &local_attachments, &shared_attachments);
+    let projected_local = match parse_attachments(&Value::Array(published_attachments)) {
+        Ok(shared_attachments) => {
+            let local_to_shared =
+                match_shared_attachments_to_local(&local_attachments, &shared_attachments);
+            add_shared_attachment_ids(&local_doc, &local_attachments, &local_to_shared)
+        }
+        Err(_) => local_doc,
+    };
     let canonical_local =
         canonicalize_shared_note_document(&projected_local, &allowed_attachment_ids);
     let canonical_published =
@@ -786,9 +811,25 @@ impl NoteView {
             let attachment_rows = services
                 .executor
                 .execute(
-                    "SELECT id, content_type, size_bytes, sha256
-                     FROM session_attachments
-                     WHERE session_id = ? AND deleted_at IS NULL"
+                    "SELECT
+                       attachment.id,
+                       attachment.filename,
+                       attachment.content_type,
+                       attachment.size_bytes,
+                       attachment.sha256,
+                       attachment.source_type,
+                       attachment.source_id,
+                       attachment.cloud_sync_enabled,
+                       attachment.cloud_object_key,
+                       COALESCE(local.availability, 'absent') AS local_availability
+                     FROM session_attachments AS attachment
+                     LEFT JOIN attachment_local_state AS local
+                       ON local.attachment_id = attachment.id
+                     WHERE attachment.session_id = ?
+                       AND attachment.deleted_at IS NULL
+                     ORDER BY attachment.source_type = 'session_audio' DESC,
+                       attachment.filename COLLATE NOCASE,
+                       attachment.id"
                         .into(),
                     vec![json!(session_for_sql)],
                 )
@@ -4887,5 +4928,66 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         drop(publish_mock);
+    }
+
+    #[test]
+    fn confirm_published_summary_id_matches_editor_attachment_with_distinct_source_id() {
+        const ATT_SHARED: &str = "55555555-5555-4555-8555-555555555555";
+        let sha = "a".repeat(64);
+        let published_body = json!({
+            "type": "doc",
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Shared note"}]},
+                {"type": "image", "attrs": {"sharedAttachmentId": ATT_SHARED}}
+            ]
+        });
+        let local_body = json!({
+            "type": "doc",
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Shared note"}]},
+                {"type": "image", "attrs": {"attachmentId": "diagram.png", "alt": "Architecture", "width": 640}}
+            ]
+        });
+        let cache_row = json!({
+            "share_id": "73d1e15a-9117-4260-8c78-5081a0c5012e",
+            "content_revision": 1,
+            "body_json": published_body.to_string(),
+            "attachments_json": json!([{
+                "id": ATT_SHARED,
+                "filename": "diagram.png",
+                "contentType": "image/png",
+                "sizeBytes": 2048,
+                "sha256": sha
+            }]).to_string()
+        });
+        let summary_rows = vec![json!({
+            "id": "sum-1",
+            "body": local_body.to_string(),
+            "body_format": "prosemirror_json"
+        })];
+        let attachment_rows = vec![json!({
+            "id": "att-row-1",
+            "filename": "diagram.png",
+            "content_type": "image/png",
+            "size_bytes": 2048,
+            "sha256": sha,
+            "source_type": "note_upload",
+            "source_id": "diagram.png",
+            "cloud_sync_enabled": 1,
+            "cloud_object_key": "owner/obj.anb1",
+            "local_availability": "present"
+        })];
+
+        assert_eq!(
+            confirm_published_summary_id(
+                &cache_row,
+                None,
+                &summary_rows,
+                &attachment_rows,
+                None,
+                None
+            ),
+            Some(DocumentId("sum-1".into()))
+        );
     }
 }

@@ -479,14 +479,14 @@ async fn reconcile_managed_share_snapshot_imports_clean_web_edits_and_acknowledg
         "type": "doc",
         "content": [
             {"type": "paragraph", "content": [{"type": "text", "text": "Base text"}]},
-            {"type": "fileAttachment", "attrs": {"sharedAttachmentId": ATT_SHARED, "name": "deck.pdf"}}
+            {"type": "fileAttachment", "attrs": {"sharedAttachmentId": ATT_SHARED}}
         ]
     });
     let web_edited_doc = json!({
         "type": "doc",
         "content": [
             {"type": "paragraph", "content": [{"type": "text", "text": "Collaborator web edit"}]},
-            {"type": "fileAttachment", "attrs": {"sharedAttachmentId": ATT_SHARED, "name": "deck.pdf"}}
+            {"type": "fileAttachment", "attrs": {"sharedAttachmentId": ATT_SHARED}}
         ]
     });
     let shared_attachments = vec![json!({
@@ -654,8 +654,12 @@ async fn reconcile_managed_share_snapshot_imports_clean_web_edits_and_acknowledg
 
     assert_eq!(imported_title, "Web Edited Title");
     assert!(imported_body.contains("Collaborator web edit"));
-    // Local attachmentId restored, sharedAttachmentId stripped for local storage.
-    assert!(imported_body.contains(ATT_LOCAL));
+    // Local attachmentId and desktop display attrs restored, sharedAttachmentId stripped.
+    let imported_json: Value = serde_json::from_str(&imported_body).unwrap();
+    assert_eq!(
+        imported_json["content"][1]["attrs"],
+        json!({"attachmentId": ATT_LOCAL, "name": "deck.pdf"})
+    );
     assert!(!imported_body.contains(ATT_SHARED));
     assert_eq!(sync_status, "clean");
     assert_eq!(ack_rev, 2);
@@ -4368,6 +4372,146 @@ async fn reconcile_uses_recorded_summary_id_and_conflicts_if_deleted_instead_of_
     assert_eq!(summary_id_after.as_deref(), Some("sum-a"));
     assert_eq!(conflict_rev, Some(5));
 
+    // 5. Conflict review MUST still return the retained web copy with the deleted desktop summary
+    //    marked unavailable, PublishLocal MUST still fail, and KeepRemote MUST clear the conflict
+    //    while preserving summary_id == "sum-a" so auto-publish never falls back to summary B.
+    let scope = crate::product::services::Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session_id.clone()),
+        ..crate::product::services::Scope::default()
+    };
+    let review = cloud.conflict_review(scope.clone()).await.unwrap().expect(
+        "conflict_review must surface retained web revision when recorded summary is deleted",
+    );
+    assert_eq!(review.remote_revision, 5);
+    assert_eq!(review.local_title, "Renamed Multi Summary");
+    assert_eq!(
+        review.local_preview.as_ref(),
+        &[String::from(
+            "Original desktop summary is no longer available."
+        )]
+    );
+    assert_eq!(review.remote_title, "Renamed Multi Summary");
+    assert!(
+        review
+            .remote_preview
+            .iter()
+            .any(|line| line.contains("Web edit rev 5"))
+    );
+
+    let forbid_publish_local = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(
+        cloud
+            .resolve_conflict(
+                scope.clone(),
+                5,
+                crate::product::cloud::ConflictDecision::PublishLocal,
+            )
+            .await
+            .is_err(),
+        "PublishLocal must still fail when the recorded summary has been deleted"
+    );
+    drop(forbid_publish_local);
+
+    let ack_rev5 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 5
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 5,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .resolve_conflict(
+            scope.clone(),
+            5,
+            crate::product::cloud::ConflictDecision::KeepRemote,
+        )
+        .await
+        .unwrap();
+    drop(ack_rev5);
+
+    assert!(
+        cloud.conflict_review(scope).await.unwrap().is_none(),
+        "KeepRemote must clear the conflict review state"
+    );
+
+    let sid = session_id.0.to_string();
+    let (status_after_keep, ack_rev_after_keep, journal_after_keep, body_b_after_keep): (
+        String,
+        i64,
+        Value,
+        String,
+    ) = runtime
+        .service(move |services| async move {
+            let (status, ack_rev): (String, i64) = sqlx::query_as(
+                "SELECT status, acknowledged_content_revision
+                 FROM session_share_sync_state
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let raw: String =
+                sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                    .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let b: String =
+                sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'sum-b'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            Ok((status, ack_rev, serde_json::from_str(&raw).unwrap(), b))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(status_after_keep, "clean");
+    assert_eq!(ack_rev_after_keep, 5);
+    assert!(journal_after_keep["conflict"].is_null());
+    assert_eq!(journal_after_keep["revision"].as_u64(), Some(5));
+    assert_eq!(journal_after_keep["summary_id"].as_str(), Some("sum-a"));
+    assert!(journal_after_keep["source"].is_null());
+    assert_eq!(
+        journal_after_keep["kept_web_snapshot"]["revision"].as_u64(),
+        Some(5)
+    );
+    assert!(
+        body_b_after_keep.contains("Owner edit in A after import")
+            && !body_b_after_keep.contains("Web edit rev 5")
+    );
+
+    let forbid_put_after_keep = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(
+        cloud
+            .publish_managed_share_if_changed(session_id)
+            .await
+            .is_err(),
+        "auto-publish after KeepRemote on a deleted summary must still refuse fallback summary B"
+    );
+    drop(forbid_put_after_keep);
+
     runtime.shutdown().await.unwrap();
 }
 
@@ -5140,6 +5284,458 @@ async fn legacy_journal_initializes_baseline_from_matched_source_and_publishes_e
         final_baseline,
         hash_share_projection("Legacy Title", &body_a)
     );
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn publish_then_reconcile_editor_created_attachment_with_distinct_source_id_imports_cleanly_and_preserves_attrs()
+ {
+    use wiremock::matchers::body_partial_json;
+
+    const ATT_SHARED_PDF: &str = "88888888-8888-4888-8888-888888888888";
+    const ATT_SHARED_UNKNOWN: &str = "99999999-9999-4999-8999-999999999999";
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("editor_att_reconcile.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let img_sha = "a".repeat(64);
+    let pdf_sha = "b".repeat(64);
+    let local_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Desktop paragraph v1"}]},
+            {"type": "image", "attrs": {"attachmentId": "diagram.png", "alt": "System Diagram", "width": 640}},
+            {"type": "fileAttachment", "attrs": {"attachmentId": "spec.pdf", "name": "spec.pdf", "size": 4096}}
+        ]
+    });
+    let published_v1_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Desktop paragraph v1"}]},
+            {"type": "image", "attrs": {"sharedAttachmentId": ATT_SHARED}},
+            {"type": "fileAttachment", "attrs": {"sharedAttachmentId": ATT_SHARED_PDF}}
+        ]
+    });
+    let web_v2_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Collaborator edited sentence"}]},
+            {"type": "image", "attrs": {"sharedAttachmentId": ATT_SHARED}},
+            {"type": "fileAttachment", "attrs": {"sharedAttachmentId": ATT_SHARED_PDF}}
+        ]
+    });
+    let shared_attachments = vec![
+        json!({
+            "id": ATT_SHARED,
+            "filename": "diagram.png",
+            "contentType": "image/png",
+            "sizeBytes": 2048,
+            "sha256": img_sha
+        }),
+        json!({
+            "id": ATT_SHARED_PDF,
+            "filename": "spec.pdf",
+            "contentType": "application/pdf",
+            "sizeBytes": 4096,
+            "sha256": pdf_sha
+        }),
+    ];
+
+    let session_id = seed_owner_summary(&runtime, "Architecture", &local_doc, "sum-att-src").await;
+    let sid = session_id.0.to_string();
+    let img_sha_clone = img_sha.clone();
+    let pdf_sha_clone = pdf_sha.clone();
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": shared_attachments,
+        "source": null,
+        "summary_id": "sum-att-src"
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO session_attachments
+                   (id, workspace_id, session_id, filename, content_type, size_bytes, sha256, source_type, source_id)
+                 VALUES
+                   (?, ?, ?, 'diagram.png', 'image/png', 2048, ?, 'note_upload', 'diagram.png'),
+                   ('att-row-pdf', ?, ?, 'spec.pdf', 'application/pdf', 4096, ?, 'note_upload', 'spec.pdf')",
+            )
+            .bind(ATT_LOCAL)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(img_sha_clone)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(pdf_sha_clone)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // 1. Publish desktop note: outbound PUT strips display attrs and rewrites source_id -> sharedAttachmentId.
+    let put_rev2 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(body_partial_json(json!({
+            "baseRevision": 1,
+            "title": "Architecture",
+            "body": published_v1_doc,
+            "attachmentIds": [ATT_SHARED, ATT_SHARED_PDF]
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                2,
+                "Architecture",
+                published_v1_doc.clone(),
+                Value::Array(shared_attachments.clone()),
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Published
+    );
+    drop(put_rev2);
+
+    // 2. Collaborator edits one sentence on web while keeping the published attachments intact:
+    //    reconciliation MUST import cleanly (no false conflict) and restore source_id + display attrs.
+    let ack_rev3 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 3
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 3,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+                account_id: ACCOUNT.into(),
+                share_id: SHARE.into(),
+                session_id: session_id.0.to_string(),
+                workspace_id: ACCOUNT.into(),
+                content_revision: 3,
+                title: "Architecture".into(),
+                body: web_v2_doc.clone(),
+                attachments: shared_attachments.clone(),
+                web_edit_base: Some(WebEditBase {
+                    content_revision: 2,
+                    title: "Architecture".into(),
+                    body: published_v1_doc,
+                }),
+            })
+            .await
+            .unwrap(),
+        ReconciliationOutcome::Imported
+    );
+    drop(ack_rev3);
+
+    let imported_body_raw: String = runtime
+        .service(|services| async move {
+            Ok(
+                sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'sum-att-src'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap(),
+            )
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let imported_body: Value = serde_json::from_str(&imported_body_raw).unwrap();
+    assert_eq!(
+        imported_body,
+        json!({
+            "type": "doc",
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Collaborator edited sentence"}]},
+                {"type": "image", "attrs": {"attachmentId": "diagram.png", "alt": "System Diagram", "width": 640}},
+                {"type": "fileAttachment", "attrs": {"attachmentId": "spec.pdf", "name": "spec.pdf", "size": 4096}}
+            ]
+        })
+    );
+
+    // 3. A web edit referencing an unmapped sharedAttachmentId unavailable locally MUST NOT corrupt
+    //    the local summary and MUST record a conflict instead.
+    let unmapped_web_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Edited with unknown attachment"}]},
+            {"type": "image", "attrs": {"sharedAttachmentId": ATT_SHARED_UNKNOWN}}
+        ]
+    });
+    assert_eq!(
+        cloud
+            .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+                account_id: ACCOUNT.into(),
+                share_id: SHARE.into(),
+                session_id: session_id.0.to_string(),
+                workspace_id: ACCOUNT.into(),
+                content_revision: 4,
+                title: "Architecture".into(),
+                body: unmapped_web_doc,
+                attachments: shared_attachments,
+                web_edit_base: Some(WebEditBase {
+                    content_revision: 3,
+                    title: "Architecture".into(),
+                    body: web_v2_doc,
+                }),
+            })
+            .await
+            .unwrap(),
+        ReconciliationOutcome::Conflict
+    );
+
+    let body_after_unmapped: String = runtime
+        .service(|services| async move {
+            Ok(
+                sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'sum-att-src'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap(),
+            )
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&body_after_unmapped).unwrap(),
+        imported_body,
+        "failed local attachment restoration must leave the local summary intact"
+    );
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn second_device_clean_import_without_journal_records_summary_id_for_auto_publish() {
+    use wiremock::matchers::body_partial_json;
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("second_device_clean_import.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let base_doc = doc("Shared base rev 1");
+    let web_rev2_doc = doc("Collaborator edit rev 2");
+    let summary_b_doc = doc("Unrelated summary B");
+
+    let session_id = seed_owner_summary(&runtime, "Second Device Clean", &base_doc, "sum-a").await;
+    let sid = session_id.0.to_string();
+    let web_str = web_rev2_doc.to_string();
+    let base_str = base_doc.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("UPDATE session_documents SET sort_order = 2 WHERE id = 'sum-a'")
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json, published_at)
+                 VALUES (?, ?, ?, ?, 1, 2, 'Second Device Clean', ?, '[]', 'editor', 1, 1, 1,
+                         1, 'Second Device Clean', ?, '2026-07-21T12:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(web_str)
+            .bind(base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // 1. Second device has NO journal; clean import into sum-a must persist sum-a in the journal.
+    let ack_rev2 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 2
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 2,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+                account_id: ACCOUNT.into(),
+                share_id: SHARE.into(),
+                session_id: session_id.0.to_string(),
+                workspace_id: ACCOUNT.into(),
+                content_revision: 2,
+                title: "Second Device Clean".into(),
+                body: web_rev2_doc.clone(),
+                attachments: vec![],
+                web_edit_base: Some(WebEditBase {
+                    content_revision: 1,
+                    title: "Second Device Clean".into(),
+                    body: base_doc,
+                }),
+            })
+            .await
+            .unwrap(),
+        ReconciliationOutcome::Imported
+    );
+    drop(ack_rev2);
+
+    let sid = session_id.0.to_string();
+    let journal: Value = runtime
+        .service(move |services| async move {
+            let raw: String =
+                sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                    .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            Ok(serde_json::from_str(&raw).unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(journal["share_id"].as_str(), Some(SHARE));
+    assert_eq!(journal["revision"].as_u64(), Some(2));
+    assert_eq!(journal["summary_id"].as_str(), Some("sum-a"));
+
+    // 2. Insert summary B sorting before A, then edit ONLY the title: auto-publish MUST send A's
+    //    imported body (NOT B's body).
+    let sid = session_id.0.to_string();
+    let b_str = summary_b_doc.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO session_documents
+                   (id, session_id, workspace_id, kind, body_format, body, sort_order)
+                 VALUES ('sum-b', ?, ?, 'summary', 'prosemirror_json', ?, 1)",
+            )
+            .bind(&sid)
+            .bind(ACCOUNT)
+            .bind(b_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            sqlx::query("UPDATE sessions SET title = 'Second Device Renamed' WHERE id = ?")
+                .bind(&sid)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let put_rev3 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(body_partial_json(json!({
+            "baseRevision": 2,
+            "title": "Second Device Renamed",
+            "body": web_rev2_doc
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                3,
+                "Second Device Renamed",
+                web_rev2_doc,
+                json!([]),
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Published
+    );
+    drop(put_rev3);
+
+    // 3. Deleting sum-a must refuse fallback to sum-b on auto-publish.
+    runtime
+        .service(|services| async move {
+            sqlx::query(
+                "UPDATE session_documents SET deleted_at = '2026-07-21T13:00:00Z' WHERE id = 'sum-a'",
+            )
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let forbid_fallback_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(
+        cloud
+            .publish_managed_share_if_changed(session_id)
+            .await
+            .is_err(),
+        "deleting imported summary A must refuse falling back to summary B"
+    );
+    drop(forbid_fallback_put);
 
     runtime.shutdown().await.unwrap();
 }
