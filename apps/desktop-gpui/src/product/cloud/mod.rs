@@ -10,7 +10,7 @@ mod integration;
 mod management;
 mod panels;
 pub mod shared_view;
-pub use account::{ReferralInvite, Referrals};
+pub use account::{AutoTrialHold, ReferralInvite, Referrals, hold_auto_trial};
 pub use management::ManagementCommand;
 pub mod resources;
 mod review;

@@ -2,13 +2,131 @@
 //! sections show, and the decisions each step makes. `view` renders it and `bgm` plays its
 //! background music.
 
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+};
+
 mod bgm;
 mod view;
 
 pub use view::{OnboardingPreview, OnboardingView, State};
 
 /// `packages/pricing/src/trial-policy.json`.
+pub const PRO_TRIAL_DAYS: u32 = 7;
 pub const WORK_EMAIL_TRIAL_DAYS: u32 = 30;
+pub const REFERRAL_TRIAL_DAYS: u32 = 30;
+
+/// Only a just-created account is offered a retry with a work email (`trial-start.ts`).
+const SWITCHABLE_ACCOUNT_AGE_MS: i64 = 30 * 60 * 1000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrialOffer {
+    Referral,
+    WorkEmail,
+    PersonalEmail,
+}
+
+impl TrialOffer {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "referral" => Some(Self::Referral),
+            "work_email" => Some(Self::WorkEmail),
+            "personal_email" => Some(Self::PersonalEmail),
+            _ => None,
+        }
+    }
+
+    pub fn days(self) -> u32 {
+        match self {
+            Self::Referral => REFERRAL_TRIAL_DAYS,
+            Self::WorkEmail => WORK_EMAIL_TRIAL_DAYS,
+            Self::PersonalEmail => PRO_TRIAL_DAYS,
+        }
+    }
+}
+
+/// Parsed response from `GET /subscription/can-start-trial`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TrialEligibility {
+    pub can_start_trial: bool,
+    pub offer: Option<TrialOffer>,
+    pub trial_days: Option<u32>,
+}
+
+pub fn parse_trial_eligibility(value: &serde_json::Value) -> TrialEligibility {
+    let can_start_trial = value["canStartTrial"].as_bool().unwrap_or(false);
+    let offer = value["offer"].as_str().and_then(TrialOffer::parse);
+    let trial_days = value["trialDays"]
+        .as_u64()
+        .and_then(|days| u32::try_from(days).ok())
+        .or_else(|| offer.map(TrialOffer::days));
+    TrialEligibility {
+        can_start_trial,
+        offer,
+        trial_days,
+    }
+}
+
+/// Parsed response from `POST /subscription/start-trial`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrialStartOutcome {
+    Started {
+        offer: Option<TrialOffer>,
+        trial_days: Option<u32>,
+    },
+    NotEligible,
+}
+
+pub fn parse_trial_start(value: &serde_json::Value) -> Option<TrialStartOutcome> {
+    let started = value["started"].as_bool().unwrap_or(false);
+    let reason = value["reason"].as_str();
+    if started || reason == Some("started") {
+        let offer = value["offer"].as_str().and_then(TrialOffer::parse);
+        let trial_days = value["trialDays"]
+            .as_u64()
+            .and_then(|days| u32::try_from(days).ok())
+            .or_else(|| offer.map(TrialOffer::days));
+        Some(TrialStartOutcome::Started { offer, trial_days })
+    } else if reason == Some("not_eligible")
+        || value.get("started") == Some(&serde_json::json!(false))
+    {
+        Some(TrialStartOutcome::NotEligible)
+    } else {
+        None
+    }
+}
+
+/// Pure switchability check against the timestamp when this app session first saw `account`.
+pub fn is_switchable_at(created_at: Option<&str>, first_seen_ms: i64) -> bool {
+    let Some(created_at) = created_at else {
+        return false;
+    };
+    let Ok(parsed) = chrono::DateTime::parse_from_rfc3339(created_at) else {
+        return false;
+    };
+    let age = first_seen_ms - parsed.timestamp_millis();
+    (0..SWITCHABLE_ACCOUNT_AGE_MS).contains(&age)
+}
+
+/// Measured from when this app session first saw the user, so the work-email choice does not
+/// expire while it is on screen (shipping `isSwitchableAccount`).
+pub fn is_switchable_account(user_id: &str, created_at: Option<&str>) -> bool {
+    static FIRST_SEEN_AT: LazyLock<Mutex<HashMap<String, i64>>> =
+        LazyLock::new(|| Mutex::new(HashMap::new()));
+    if created_at.is_none() {
+        return false;
+    }
+    let seen_at = {
+        let mut seen = FIRST_SEEN_AT
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        *seen
+            .entry(user_id.to_owned())
+            .or_insert_with(|| chrono::Utc::now().timestamp_millis())
+    };
+    is_switchable_at(created_at, seen_at)
+}
 
 /// `app_settings` key; a fresh profile has no row and needs onboarding (shipping's
 /// `OnboardingNeeded2` store key defaults to true).
@@ -174,23 +292,25 @@ pub fn login_completed_title(signed_in: bool, skipped: bool) -> &'static str {
     }
 }
 
-/// `TrialPhase` from `account/trial.tsx`, without the personal-email switch offer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// `TrialPhase` from `account/trial.tsx`.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrialPhase {
     Checking,
     Starting,
     AlreadyPaid,
     AlreadyTrialing,
+    Choose { email: Option<Arc<str>> },
     Started { days: Option<u32> },
     NotEligible,
     Failed,
 }
 
 impl TrialPhase {
-    /// How long the result stays on screen before the step continues; `None` while working.
-    pub fn continue_after_ms(self) -> Option<u64> {
+    /// How long the result stays on screen before the step continues; `None` while working
+    /// or waiting for the user's personal-email vs work-email choice.
+    pub fn continue_after_ms(&self) -> Option<u64> {
         match self {
-            Self::Checking | Self::Starting => None,
+            Self::Checking | Self::Starting | Self::Choose { .. } => None,
             Self::Started { .. } => Some(2500),
             Self::AlreadyPaid | Self::AlreadyTrialing | Self::Failed => Some(1500),
             Self::NotEligible => Some(0),
@@ -205,16 +325,24 @@ pub struct Billing {
     pub trialing: bool,
 }
 
-/// What the account step does once it knows the account's billing state.
-pub fn trial_decision(billing: Billing, eligible: bool) -> TrialPhase {
+/// What the account step does once it knows the account's billing state and trial offer.
+pub fn trial_decision(
+    billing: Billing,
+    eligibility: TrialEligibility,
+    switchable: bool,
+    kept_personal: bool,
+    email: Option<Arc<str>>,
+) -> TrialPhase {
     if billing.paid && !billing.trialing {
         TrialPhase::AlreadyPaid
     } else if billing.trialing {
         TrialPhase::AlreadyTrialing
-    } else if eligible {
-        TrialPhase::Starting
-    } else {
+    } else if !eligibility.can_start_trial {
         TrialPhase::NotEligible
+    } else if switchable && !kept_personal && eligibility.offer == Some(TrialOffer::PersonalEmail) {
+        TrialPhase::Choose { email }
+    } else {
+        TrialPhase::Starting
     }
 }
 
@@ -299,20 +427,73 @@ mod tests {
     }
 
     #[test]
-    fn trial_starts_only_for_eligible_unpaid_accounts() {
+    fn trial_decision_offers_work_email_switch_only_for_new_personal_email_accounts() {
         let free = Billing {
             paid: false,
             trialing: false,
         };
-        assert_eq!(trial_decision(free, true), TrialPhase::Starting);
-        assert_eq!(trial_decision(free, false), TrialPhase::NotEligible);
+        let personal = TrialEligibility {
+            can_start_trial: true,
+            offer: Some(TrialOffer::PersonalEmail),
+            trial_days: Some(PRO_TRIAL_DAYS),
+        };
+        let work = TrialEligibility {
+            can_start_trial: true,
+            offer: Some(TrialOffer::WorkEmail),
+            trial_days: Some(WORK_EMAIL_TRIAL_DAYS),
+        };
+        let referral = TrialEligibility {
+            can_start_trial: true,
+            offer: Some(TrialOffer::Referral),
+            trial_days: Some(REFERRAL_TRIAL_DAYS),
+        };
+        let ineligible = TrialEligibility::default();
+        let email: Option<Arc<str>> = Some("alex@gmail.com".into());
+
+        // New personal-email account sees the switch choice and waits for user input.
+        let choose = trial_decision(free, personal, true, false, email.clone());
+        assert_eq!(
+            choose,
+            TrialPhase::Choose {
+                email: email.clone()
+            }
+        );
+        assert_eq!(choose.continue_after_ms(), None);
+
+        // Keeping the personal trial proceeds immediately to starting.
+        assert_eq!(
+            trial_decision(free, personal, true, true, email.clone()),
+            TrialPhase::Starting
+        );
+        // Older personal-email accounts (>30 min) start directly without offering a switch.
+        assert_eq!(
+            trial_decision(free, personal, false, false, email.clone()),
+            TrialPhase::Starting
+        );
+        // Work-email and referral accounts already get 30 days and start directly.
+        assert_eq!(
+            trial_decision(free, work, true, false, Some("alex@acme.com".into())),
+            TrialPhase::Starting
+        );
+        assert_eq!(
+            trial_decision(free, referral, true, false, email.clone()),
+            TrialPhase::Starting
+        );
+        // Ineligible, already paid, and already trialing states skip starting.
+        assert_eq!(
+            trial_decision(free, ineligible, true, false, email.clone()),
+            TrialPhase::NotEligible
+        );
         assert_eq!(
             trial_decision(
                 Billing {
                     paid: true,
                     trialing: false
                 },
-                true
+                personal,
+                true,
+                false,
+                email.clone(),
             ),
             TrialPhase::AlreadyPaid
         );
@@ -322,11 +503,61 @@ mod tests {
                     paid: true,
                     trialing: true
                 },
-                true
+                personal,
+                true,
+                false,
+                email,
             ),
             TrialPhase::AlreadyTrialing
         );
         assert_eq!(TrialPhase::Starting.continue_after_ms(), None);
+    }
+
+    #[test]
+    fn trial_offer_parsing_and_switchable_window_match_shipping_policy() {
+        let personal = parse_trial_eligibility(&serde_json::json!({
+            "canStartTrial": true,
+            "reason": "eligible",
+            "offer": "personal_email"
+        }));
+        assert_eq!(
+            personal,
+            TrialEligibility {
+                can_start_trial: true,
+                offer: Some(TrialOffer::PersonalEmail),
+                trial_days: Some(7),
+            }
+        );
+        let work_start = parse_trial_start(&serde_json::json!({
+            "started": true,
+            "reason": "started",
+            "offer": "work_email"
+        }));
+        assert_eq!(
+            work_start,
+            Some(TrialStartOutcome::Started {
+                offer: Some(TrialOffer::WorkEmail),
+                trial_days: Some(30),
+            })
+        );
+        assert_eq!(
+            parse_trial_start(&serde_json::json!({
+                "started": false,
+                "reason": "not_eligible"
+            })),
+            Some(TrialStartOutcome::NotEligible)
+        );
+
+        let created = "2026-10-14T00:00:00Z";
+        let at_20m = chrono::DateTime::parse_from_rfc3339("2026-10-14T00:20:00Z")
+            .unwrap()
+            .timestamp_millis();
+        let at_31m = chrono::DateTime::parse_from_rfc3339("2026-10-14T00:31:00Z")
+            .unwrap()
+            .timestamp_millis();
+        assert!(is_switchable_at(Some(created), at_20m));
+        assert!(!is_switchable_at(Some(created), at_31m));
+        assert!(!is_switchable_at(None, at_20m));
     }
 
     #[test]

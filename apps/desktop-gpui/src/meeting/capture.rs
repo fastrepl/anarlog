@@ -434,6 +434,47 @@ mod callback_tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[tokio::test]
+    async fn inactive_failure_sets_error_incomplete_and_revision_with_failed_phase() {
+        let directory =
+            std::env::temp_dir().join(format!("anarlog-capture-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.join("db.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = SessionId("fixture".into());
+        let state = Arc::new(Mutex::new(State {
+            session: Some(session),
+            phase: Phase::Listening,
+            revision: 3,
+            ..State::default()
+        }));
+        let (sender, _commands) = mpsc::channel(1);
+        let capture = CaptureService {
+            sender,
+            state: state.clone(),
+            activities: Activities::default(),
+        };
+        let ended = SessionLifecycleEvent::Inactive {
+            session_id: "fixture".into(),
+            audio_path: None,
+            error: Some("audio_stream_failed".into()),
+        };
+        let err = handle_lifecycle(&runtime, &state, ended).await.unwrap_err();
+        let update = capture.take_update(3);
+        assert_eq!(update.phase, Phase::Failed);
+        assert_eq!(
+            update.error.as_ref().map(ToString::to_string),
+            Some(err.to_string())
+        );
+        assert_eq!(update.revision, 4);
+        assert!(state.lock().unwrap().incomplete);
+        runtime.shutdown().await.unwrap();
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
     #[test]
     fn lost_channels_are_health_warnings_that_still_mark_recovery() {
         let (events, _receiver) = mpsc::channel(1);
@@ -1041,11 +1082,14 @@ async fn handle_lifecycle(
             session_id, error, ..
         } => {
             let result = finish(runtime, shared, session_id, error).await;
-            // A capture that fails to finish must not stay busy, wherever its event was handled.
-            if result.is_err() {
+            // A capture that fails to finish must not stay busy or expose Phase::Failed without its error.
+            if let Err(ref error) = result {
                 let repair = {
                     let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
                     state.phase = Phase::Failed;
+                    state.error = Some(error.clone());
+                    state.incomplete = true;
+                    state.revision += 1;
                     state.activity.take();
                     state.repair.clone()
                 };

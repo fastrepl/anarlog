@@ -1433,6 +1433,88 @@ async fn account_counts_a_paid_workspace_seat_as_pro_without_offering_a_trial() 
 }
 
 #[tokio::test]
+async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
+    use crate::product::onboarding::{TrialEligibility, TrialOffer, TrialStartOutcome};
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("onboarding-trial.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    Mock::given(method("GET"))
+        .and(path("/rest/v1/workspace_memberships"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/subscription/can-start-trial"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "canStartTrial": true,
+            "reason": "eligible",
+            "offer": "personal_email",
+            "trialDays": 7
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/subscription/start-trial"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "started": true,
+            "reason": "started",
+            "offer": "work_email",
+            "trialDays": 30
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(session(now() + 7200, "token-next")))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let hold = super::account::hold_auto_trial();
+    assert!(super::account::is_auto_trial_held());
+    drop(hold);
+    assert!(!super::account::is_auto_trial_held());
+
+    let check = cloud.trial_check().await.unwrap();
+    assert_eq!(
+        check.eligibility,
+        TrialEligibility {
+            can_start_trial: true,
+            offer: Some(TrialOffer::PersonalEmail),
+            trial_days: Some(7),
+        }
+    );
+    assert_eq!(check.email.as_deref(), Some("fixture@example.invalid"));
+
+    let outcome = cloud.start_onboarding_trial().await.unwrap();
+    assert_eq!(
+        outcome,
+        TrialStartOutcome::Started {
+            offer: Some(TrialOffer::WorkEmail),
+            trial_days: Some(30),
+        }
+    );
+
+    let normal = cloud.core.auth.begin_sign_in().await.unwrap();
+    assert!(normal.query_pairs().all(|(key, _)| key != "account"));
+    let switched = cloud.core.auth.begin_sign_in_with(true).await.unwrap();
+    assert!(
+        switched
+            .query_pairs()
+            .any(|(key, value)| key == "account" && value == "switch")
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn returning_from_checkout_renews_the_session_so_the_new_plan_shows() {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     let server = MockServer::start().await;
@@ -1718,7 +1800,7 @@ async fn folder_shares_treat_underscore_and_percent_in_folder_names_literally() 
     })
     .unwrap();
     ready.receive().await.unwrap();
-    let titles = |folder: &'static str| {
+    let notes = |folder: &'static str| {
         runtime
             .service(move |services| async move {
                 let payload = super::resources::folder_payload(&services, folder).await?;
@@ -1726,20 +1808,35 @@ async fn folder_shares_treat_underscore_and_percent_in_folder_names_literally() 
                     .as_array()
                     .unwrap()
                     .iter()
-                    .map(|note| note["title"].as_str().unwrap().to_owned())
+                    .map(|note| {
+                        (
+                            note["title"].as_str().unwrap().to_owned(),
+                            note["relativeFolderPath"].as_str().unwrap().to_owned(),
+                        )
+                    })
                     .collect::<Vec<_>>())
             })
             .unwrap()
             .receive()
     };
+    let long_relative = ["a", "b", "c"]
+        .into_iter()
+        .map(|c| c.repeat(64))
+        .collect::<Vec<_>>()
+        .join("/");
+    let long_folder = format!("Archived/{long_relative}");
     runtime
-        .service(|services| async move {
+        .service(move |services| async move {
             sqlx::query(
                 "INSERT INTO sessions (id, title, folder_path, created_at) VALUES
             ('1', 'Shared', 'Client_', '2026-01-01'), ('2', 'Nested', 'Client_/Sub', '2026-01-02'),
-            ('3', 'Private', 'ClientA/private', '2026-01-03'), ('4', 'Quota', '100%', '2026-01-04'),
-            ('5', 'Hidden', '100 days/plan', '2026-01-05')",
+            ('3', 'Backslash', 'Client_\\Win', '2026-01-03'),
+            ('4', 'Private', 'ClientA/private', '2026-01-04'),
+            ('5', 'Lower', 'client_/Sub', '2026-01-05'),
+            ('6', 'Quota', '100%', '2026-01-06'), ('7', 'Hidden', '100 days/plan', '2026-01-07'),
+            ('8', 'Deep', ?1, '2026-01-08')",
             )
+            .bind(&long_folder)
             .execute(services.db.pool())
             .await
             .unwrap();
@@ -1749,8 +1846,19 @@ async fn folder_shares_treat_underscore_and_percent_in_folder_names_literally() 
         .receive()
         .await
         .unwrap();
-    assert_eq!(titles("Client_").await.unwrap(), ["Shared", "Nested"]);
-    assert_eq!(titles("100%").await.unwrap(), ["Quota"]);
+    assert_eq!(
+        notes("Client_").await.unwrap(),
+        [
+            ("Shared".into(), "".into()),
+            ("Nested".into(), "Sub".into()),
+            ("Backslash".into(), "Win".into()),
+        ]
+    );
+    assert_eq!(notes("100%").await.unwrap(), [("Quota".into(), "".into())]);
+    assert_eq!(
+        notes("Archived").await.unwrap(),
+        [("Deep".into(), long_relative)]
+    );
     runtime.shutdown().await.unwrap();
 }
 

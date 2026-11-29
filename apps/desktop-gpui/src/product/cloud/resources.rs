@@ -266,15 +266,14 @@ fn checked(payload: Value) -> Result<Value> {
 /// `sharedFolderPayload`: the folder's context and every note inside it, nested folders
 /// included, with each note's summary (or memo) as ProseMirror JSON.
 pub(super) async fn folder_payload(services: &Services, path: &str) -> Result<Value> {
-    let path = path.trim().trim_matches('/');
-    if path.is_empty() {
-        return Err(failure("This shared folder is invalid"));
-    }
+    let path = crate::workspace::folders::validate_folder_path(path)
+        .filter(|path| !path.is_empty())
+        .ok_or_else(|| failure("This shared folder is invalid"))?;
     let error = |_| failure("Cannot read this folder");
     let instructions: Option<String> = sqlx::query_scalar(
         "SELECT instructions FROM folders WHERE path = ? AND deleted_at IS NULL LIMIT 1",
     )
-    .bind(path)
+    .bind(&path)
     .fetch_optional(services.db.pool())
     .await
     .map_err(error)?;
@@ -296,12 +295,13 @@ pub(super) async fn folder_payload(services: &Services, path: &str) -> Result<Va
              OR substr(s.folder_path, 1, length(?1) + 1) IN (?1 || '/', ?1 || '\\'))
          ORDER BY s.created_at, s.id",
     )
-    .bind(path)
+    .bind(&path)
     .fetch_all(services.db.pool())
     .await
     .map_err(error)?;
     let notes = rows
         .into_iter()
+        .filter(|(_, folder, _, _)| crate::workspace::folders::is_in_folder(folder, &path))
         .map(|(title, folder, body, format)| {
             let body = if format == "markdown" {
                 anlg_tiptap::md_to_tiptap_json(&body)
@@ -312,14 +312,13 @@ pub(super) async fn folder_payload(services: &Services, path: &str) -> Result<Va
                 serde_json::from_str(&body)
                     .map_err(|_| failure("A note in this folder cannot be shared"))?
             };
-            let folder = folder.trim().trim_matches('/');
-            let relative = folder.strip_prefix(&format!("{path}/")).unwrap_or_default();
+            let relative = crate::workspace::folders::relative_folder_path(&path, &folder)?;
             Ok(json!({"title": title, "relativeFolderPath": relative, "body": body}))
         })
         .collect::<Result<Vec<_>>>()?;
     checked(json!({
         "version": 1,
-        "path": path.rsplit('/').next().unwrap_or(path),
+        "path": path.rsplit('/').next().unwrap_or(&path),
         "instructions": instructions.unwrap_or_default(),
         "notes": notes,
     }))

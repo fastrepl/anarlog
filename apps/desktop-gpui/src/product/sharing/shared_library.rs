@@ -2,8 +2,6 @@
 //! templates others shared with the account, under the sidebar list, and the dialog that adds
 //! an editable copy.
 
-use std::sync::Arc;
-
 use desktop_runtime::{RuntimeHandle, SaveDocument, ServiceError};
 use gpui::{Context, Entity, FontWeight, Render, SharedString, Window, div, prelude::*, px};
 use serde_json::{Value, json};
@@ -160,23 +158,47 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
             |services| async move {
                 let rows = services
                     .executor
-                    .execute(
-                        "SELECT path FROM folders WHERE deleted_at IS NULL".into(),
-                        Vec::new(),
-                    )
+                    .execute(folders::LIBRARY_SQL.into(), Vec::new())
                     .await
                     .map_err(|error| failure(&error.to_string()))?;
-                Ok(rows
-                    .iter()
-                    .filter_map(|row| row["path"].as_str().map(str::to_owned))
+                Ok(folders::decode_library(&rows)
+                    .paths
+                    .into_iter()
+                    .map(|path| path.to_string())
                     .collect::<Vec<_>>())
             },
         )?
         .receive()
         .await?;
-    let root: Arc<str> =
-        available_path(payload["path"].as_str().unwrap_or_default(), &taken).into();
-    let root = folders::create(runtime, root)?.receive().await?;
+    let root = available_path(payload["path"].as_str().unwrap_or_default(), &taken);
+    if folders::validate_folder_path(&root).as_deref() != Some(root.as_str()) {
+        return Err(failure(
+            "This shared folder has a path that can't be imported",
+        ));
+    }
+    let notes = payload["notes"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    // Check every destination before creating anything so a deeply nested note does not leave a
+    // partial folder import behind.
+    let mut destinations = Vec::with_capacity(notes.len());
+    for note in notes {
+        let folder = match note["relativeFolderPath"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+        {
+            Some(relative) => format!("{root}/{relative}"),
+            None => root.clone(),
+        };
+        if folders::validate_folder_path(&folder).as_deref() != Some(folder.as_str()) {
+            return Err(failure(
+                "A note in this shared folder is nested too deeply to import",
+            ));
+        }
+        destinations.push(folder);
+    }
+    let root = folders::create(runtime, root.into())?.receive().await?;
     if let Some(instructions) = payload["instructions"]
         .as_str()
         .filter(|text| !text.is_empty())
@@ -189,14 +211,7 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
         .receive()
         .await?;
     }
-    for note in payload["notes"].as_array().into_iter().flatten() {
-        let folder = match note["relativeFolderPath"]
-            .as_str()
-            .filter(|path| !path.is_empty())
-        {
-            Some(relative) => format!("{root}/{relative}"),
-            None => root.to_string(),
-        };
+    for (note, folder) in notes.iter().zip(destinations) {
         if folder != *root {
             folders::create(runtime, folder.clone().into())?
                 .receive()
@@ -484,5 +499,54 @@ mod tests {
         assert_eq!(available_path("Research", &taken), "Research 3");
         assert_eq!(available_path("Clients", &taken), "Clients");
         assert_eq!(available_path(" / ", &taken), "Shared folder");
+    }
+
+    #[tokio::test]
+    async fn import_folder_rejects_overlong_nested_path_before_creating_anything() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("shared.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let relative = ["a", "b", "c"]
+            .into_iter()
+            .map(|c| c.repeat(64))
+            .collect::<Vec<_>>()
+            .join("/");
+        let payload = json!({
+            "version": 1,
+            "path": "Archived",
+            "instructions": "Keep together",
+            "notes": [
+                {"title": "Shallow", "relativeFolderPath": "", "body": {"type": "doc", "content": []}},
+                {"title": "Deep", "relativeFolderPath": relative, "body": {"type": "doc", "content": []}},
+            ],
+        });
+        let error = import_folder(&runtime, &payload).await.unwrap_err();
+        assert!(error.to_string().contains("nested too deeply"));
+        let counts = runtime
+            .read(
+                desktop_runtime::CancellationToken::new(),
+                |services| async move {
+                    let folders = services
+                        .executor
+                        .execute("SELECT id FROM folders".into(), Vec::new())
+                        .await
+                        .map_err(|e| failure(&e.to_string()))?;
+                    let sessions = services
+                        .executor
+                        .execute("SELECT id FROM sessions".into(), Vec::new())
+                        .await
+                        .map_err(|e| failure(&e.to_string()))?;
+                    Ok((folders.len(), sessions.len()))
+                },
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(counts, (0, 0));
+        runtime.shutdown().await.unwrap();
     }
 }

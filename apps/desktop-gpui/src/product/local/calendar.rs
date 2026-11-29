@@ -38,14 +38,185 @@ pub trait CalendarAuth: Send + Sync {
     ) -> BoxFuture<'static, Result<()>>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CalendarSyncIssue {
+    OutlookMailboxUnavailable,
+    ReconnectRequired,
+    SyncFailed,
+}
+
+impl CalendarSyncIssue {
+    pub fn from_error(error: &ServiceError) -> Self {
+        match error {
+            ServiceError::Failed(message) if message.as_ref() == "outlook_mailbox_unavailable" => {
+                Self::OutlookMailboxUnavailable
+            }
+            ServiceError::Failed(message) if message.as_ref() == "reconnect_required" => {
+                Self::ReconnectRequired
+            }
+            _ => Self::SyncFailed,
+        }
+    }
+
+    pub fn merge(current: Option<Self>, next: Option<Self>) -> Option<Self> {
+        match (current, next) {
+            (None, next) => next,
+            (Some(Self::SyncFailed), Some(next)) => Some(next),
+            (Some(current), _) => Some(current),
+        }
+    }
+
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::OutlookMailboxUnavailable => {
+                "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
+            }
+            Self::ReconnectRequired => "Reconnect your calendar account to resume syncing.",
+            Self::SyncFailed => "Some calendars could not sync. Refresh to try again.",
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct CalendarService {
     pub api_base: Arc<str>,
     pub auth: Arc<dyn CalendarAuth>,
     page: Arc<Mutex<(Scope, usize)>>,
+    sync_issues: Arc<Mutex<BTreeMap<String, CalendarSyncIssue>>>,
 }
 
 impl CalendarService {
+    pub fn connection_key(provider: CalendarProviderType, connection: &str) -> String {
+        format!("{}:{connection}", super::provider_id(provider))
+    }
+
+    pub fn set_sync_issue(
+        &self,
+        provider: CalendarProviderType,
+        connection: &str,
+        issue: Option<CalendarSyncIssue>,
+    ) {
+        let mut issues = self
+            .sync_issues
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let key = Self::connection_key(provider, connection);
+        match issue {
+            Some(issue) => {
+                issues.insert(key, issue);
+            }
+            None => {
+                issues.remove(&key);
+            }
+        }
+    }
+
+    pub fn sync_issue(
+        &self,
+        provider: CalendarProviderType,
+        connection: &str,
+    ) -> Option<CalendarSyncIssue> {
+        let issues = self
+            .sync_issues
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        issues
+            .get(&Self::connection_key(provider, connection))
+            .copied()
+    }
+
+    pub fn sync_issues(&self) -> BTreeMap<String, CalendarSyncIssue> {
+        self.sync_issues
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    async fn enabled_calendar_ids(
+        &self,
+        runtime: &RuntimeHandle,
+        provider: CalendarProviderType,
+        connection: String,
+    ) -> Result<Vec<String>> {
+        let provider = super::provider_id(provider);
+        runtime
+            .submit(move |services| async move {
+                let rows = services
+                    .executor
+                    .execute(
+                        "SELECT id FROM calendars WHERE provider=? AND connection_id=? AND enabled=1 AND deleted_at IS NULL ORDER BY id".into(),
+                        vec![json!(provider), json!(connection)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(rows
+                    .into_iter()
+                    .filter_map(|row| row["id"].as_str().map(str::to_owned))
+                    .collect())
+            })?
+            .receive()
+            .await
+    }
+
+    /// Discovers calendars and refreshes enabled calendars across `accounts`, keeping healthy
+    /// accounts and calendars syncing when an individual read fails and preserving cached events
+    /// for failed reads.
+    pub async fn sync_accounts(
+        &self,
+        runtime: &RuntimeHandle,
+        accounts: Vec<(CalendarProviderType, String)>,
+        range: Option<(DateTime<Utc>, DateTime<Utc>)>,
+        cancel: CancellationToken,
+    ) -> Result<()> {
+        for (provider, connection) in accounts {
+            if cancel.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            let mut issue = match self
+                .discover(runtime, provider, connection.clone(), cancel.clone())
+                .await
+            {
+                Ok(_) => None,
+                Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                Err(error) => Some(CalendarSyncIssue::from_error(&error)),
+            };
+            let enabled_ids = match self
+                .enabled_calendar_ids(runtime, provider, connection.clone())
+                .await
+            {
+                Ok(ids) => ids,
+                Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                Err(error) => {
+                    issue = CalendarSyncIssue::merge(
+                        issue,
+                        Some(CalendarSyncIssue::from_error(&error)),
+                    );
+                    Vec::new()
+                }
+            };
+            for id in enabled_ids {
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
+                match self.refresh(runtime, id, range, cancel.clone()).await {
+                    Ok(()) => {}
+                    Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                    Err(error) => {
+                        issue = CalendarSyncIssue::merge(
+                            issue,
+                            Some(CalendarSyncIssue::from_error(&error)),
+                        );
+                    }
+                }
+            }
+            if cancel.is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            self.set_sync_issue(provider, &connection, issue);
+        }
+        Ok(())
+    }
+
     pub async fn reconcile(
         &self,
         runtime: &RuntimeHandle,
@@ -61,6 +232,7 @@ impl CalendarService {
             _ => return Ok(()),
         };
         if let Some(connection) = callback.disconnected_connection_id {
+            self.set_sync_issue(provider, &connection, None);
             runtime.submit(move |services| async move {
                 services.executor.execute_transaction(vec![
                     DbStatement { sql: "UPDATE events SET deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE calendar_id IN (SELECT id FROM calendars WHERE provider=? AND connection_id=?) AND deleted_at IS NULL".into(), params:vec![json!(name),json!(connection)], expected_rows_affected:None },
@@ -69,31 +241,19 @@ impl CalendarService {
                 Ok(())
             })?.receive().await?;
         } else {
-            for connection in self
+            let accounts = self
                 .connections(cancel.clone())
                 .await?
                 .into_iter()
                 .filter(|entry| entry.provider == provider)
-                .flat_map(|entry| entry.connection_ids)
-            {
-                for calendar in self
-                    .discover(runtime, provider, connection, cancel.clone())
-                    .await?
-                {
-                    if calendar["enabled"].as_bool() == Some(true) {
-                        self.refresh(
-                            runtime,
-                            calendar["id"]
-                                .as_str()
-                                .ok_or(ServiceError::Conflict)?
-                                .into(),
-                            None,
-                            cancel.clone(),
-                        )
-                        .await?;
-                    }
-                }
-            }
+                .flat_map(|entry| {
+                    entry
+                        .connection_ids
+                        .into_iter()
+                        .map(move |id| (entry.provider, id))
+                })
+                .collect();
+            self.sync_accounts(runtime, accounts, None, cancel).await?;
         }
         Ok(())
     }
@@ -102,6 +262,7 @@ impl CalendarService {
             api_base,
             auth,
             page: Arc::new(Mutex::new((Scope::default(), 0))),
+            sync_issues: Arc::new(Mutex::new(BTreeMap::new())),
         }
     }
 

@@ -1,4 +1,10 @@
-use std::collections::HashSet;
+use std::{
+    collections::HashSet,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
 
 use desktop_runtime::Result;
 use futures::future::BoxFuture;
@@ -6,9 +12,45 @@ use reqwest::Method;
 use serde_json::{Value, json};
 
 use super::{CloudServices, Core, auth::AuthLease, transport::text};
-use crate::product::account::{
-    Account, Claims, Devices, Recorder, User, Workspace, WorkspaceTier, now,
+use crate::product::{
+    account::{Account, Claims, Devices, Recorder, User, Workspace, WorkspaceTier, now},
+    onboarding::{
+        Billing as OnboardingBilling, TrialEligibility, TrialStartOutcome, parse_trial_eligibility,
+        parse_trial_start,
+    },
 };
+
+/// Holds automatic background trial starts while onboarding's Login step is active so a new
+/// personal-email account can choose whether to switch to a work email first.
+pub struct AutoTrialHold {
+    _private: (),
+}
+
+static AUTO_TRIAL_HOLD_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+pub fn hold_auto_trial() -> AutoTrialHold {
+    AUTO_TRIAL_HOLD_COUNT.fetch_add(1, Ordering::AcqRel);
+    AutoTrialHold { _private: () }
+}
+
+pub fn is_auto_trial_held() -> bool {
+    AUTO_TRIAL_HOLD_COUNT.load(Ordering::Acquire) > 0
+}
+
+impl Drop for AutoTrialHold {
+    fn drop(&mut self) {
+        AUTO_TRIAL_HOLD_COUNT.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrialCheck {
+    pub account_id: Arc<str>,
+    pub email: Option<Arc<str>>,
+    pub created_at: Option<Arc<str>>,
+    pub billing: OnboardingBilling,
+    pub eligibility: TrialEligibility,
+}
 
 impl CloudServices {
     /// The signed-in account with its plan, workspace seats, trial offer and synced devices.
@@ -180,7 +222,116 @@ fn claim_trial_start(account: &str, claim: bool) -> bool {
     }
 }
 
+impl CloudServices {
+    /// Checks the signed-in account's billing state and personal vs work-email trial offer.
+    pub fn trial_check(&self) -> BoxFuture<'static, Result<TrialCheck>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.runtime
+                .service(move |_| async move { this.core.trial_check().await })?
+                .receive()
+                .await
+        })
+    }
+
+    /// Starts the monthly Pro trial during onboarding and returns the granted offer and duration.
+    pub fn start_onboarding_trial(&self) -> BoxFuture<'static, Result<TrialStartOutcome>> {
+        let this = self.clone();
+        Box::pin(async move {
+            this.runtime
+                .service(move |_| async move { this.core.start_onboarding_trial().await })?
+                .receive()
+                .await
+        })
+    }
+
+    /// Signs out of the personal-email account and opens a fresh browser sign-in (`account=switch`).
+    pub fn switch_to_work_email(&self) -> BoxFuture<'static, Result<()>> {
+        let this = self.clone();
+        Box::pin(async move {
+            let host = this.core.host.clone();
+            let url = this
+                .runtime
+                .service(move |_| async move {
+                    this.core.sync.stop().await;
+                    this.core.auth.sign_out().await?;
+                    this.core.auth.begin_sign_in_with(true).await
+                })?
+                .receive()
+                .await?;
+            host.hand_off(url, super::host::Handoff::SignIn).await
+        })
+    }
+}
+
 impl Core {
+    async fn trial_check(&self) -> Result<TrialCheck> {
+        let identity = self.auth.identity();
+        let id = identity
+            .account_id
+            .clone()
+            .ok_or_else(|| desktop_runtime::ServiceError::Failed("Unauthorized".into()))?;
+        let lease = self.auth.lease(&id, false).await?;
+        let claims = Claims::decode(lease.access_token()?).unwrap_or_default();
+        let workspaces = self.workspace_seats(&lease).await.unwrap_or_default();
+        let account_billing = claims.billing(now());
+        let paid_workspace = workspaces.iter().any(|w| w.tier != WorkspaceTier::Free);
+        let billing = OnboardingBilling {
+            paid: account_billing.is_paid || paid_workspace,
+            trialing: account_billing.is_trialing && !paid_workspace,
+        };
+        let eligibility = if !billing.paid && !billing.trialing {
+            let value = self
+                .api(&lease, Method::GET, "/subscription/can-start-trial", None)
+                .await?;
+            parse_trial_eligibility(&value)
+        } else {
+            TrialEligibility::default()
+        };
+        lease.check()?;
+        Ok(TrialCheck {
+            account_id: id,
+            email: identity.email,
+            created_at: identity.created_at,
+            billing,
+            eligibility,
+        })
+    }
+
+    async fn start_onboarding_trial(&self) -> Result<TrialStartOutcome> {
+        let id = self
+            .auth
+            .identity()
+            .account_id
+            .clone()
+            .ok_or_else(|| desktop_runtime::ServiceError::Failed("Unauthorized".into()))?;
+        let claimed = claim_trial_start(&id, true);
+        let result: Result<TrialStartOutcome> = async {
+            let lease = self.auth.lease(&id, false).await?;
+            let response = self
+                .api(
+                    &lease,
+                    Method::POST,
+                    "/subscription/start-trial?interval=monthly",
+                    None,
+                )
+                .await?;
+            let outcome = parse_trial_start(&response).ok_or_else(|| {
+                desktop_runtime::ServiceError::Failed("Invalid trial response".into())
+            })?;
+            if matches!(outcome, TrialStartOutcome::Started { .. }) {
+                // The trial is in the next token's claims.
+                self.auth.lease(&id, true).await?;
+            }
+            Ok(outcome)
+        }
+        .await;
+        if result.is_err() && claimed {
+            claim_trial_start(&id, false);
+        }
+        result
+    }
+
     async fn start_monthly_trial(&self) -> Result<bool> {
         let Some(id) = self.auth.identity().account_id.clone() else {
             return Ok(false);
@@ -272,6 +423,7 @@ impl CloudServices {
                 return;
             };
             let start = account.trial_eligible
+                && !is_auto_trial_held()
                 && expected
                     .as_deref()
                     .is_some_and(|id| claim_trial_start(id, true));
