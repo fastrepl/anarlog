@@ -637,12 +637,7 @@ impl EditorPane {
                 }
             }
             "backspace" | "delete" if modifiers.alt || modifiers.control => {
-                if model.selection.is_empty() {
-                    model.move_word(key == "delete", true)
-                } else {
-                    Ok(())
-                }
-                .and_then(|()| model.replace(model.selection.range(), ""))
+                model.delete_word(key == "delete")
             }
             "backspace" => {
                 let allow_undo_rule =

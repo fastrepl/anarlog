@@ -2564,11 +2564,35 @@ fn backspace_at_cell_start_does_not_erase_neighboring_image_only_cell() {
     let before_b = caret_at(&editor, &[0, 0, 2, 0], 0);
     editor.select(Selection::caret(before_b));
     editor.backspace_smart(false).unwrap();
+    editor.delete_word(false).unwrap();
     let row = &editor.document.root.value()["content"][0]["content"][0]["content"];
     assert_eq!(row[0]["content"][0]["content"][0]["text"], "A");
     assert_eq!(row[1]["content"][0]["type"], "image");
     assert_eq!(row[2]["content"][0]["content"][0]["text"], "B");
     assert_eq!(editor.selection, Selection::caret(before_b));
+
+    // Backspace before a paragraph immediately after a table + divider removes only the divider.
+    let mut after_table = fixture(json!({"type":"doc","content":[
+        {"type":"table","content":[
+            {"type":"tableRow","content":[
+                {"type":"tableCell","content":[{"type":"paragraph","content":[{"type":"text","text":"Cell"}]}]}
+            ]}
+        ]},
+        {"type":"horizontalRule"},
+        {"type":"paragraph","content":[{"type":"text","text":"Next steps"}]}
+    ]}));
+    let before_next = caret_at(&after_table, &[2], 0);
+    after_table.select(Selection::caret(before_next));
+    after_table.backspace_smart(false).unwrap();
+    let value = after_table.document.root.value();
+    assert_eq!(value["content"].as_array().unwrap().len(), 2);
+    assert_eq!(value["content"][0]["type"], "table");
+    assert_eq!(value["content"][1]["type"], "paragraph");
+    assert_eq!(value["content"][1]["content"][0]["text"], "Next steps");
+    assert_eq!(
+        after_table.selection,
+        Selection::caret(caret_at(&after_table, &[1], 0))
+    );
 }
 
 #[test]

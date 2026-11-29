@@ -3140,10 +3140,84 @@ impl EditorModel {
         })
     }
 
+    fn remove_adjacent_block_atom(&mut self, forward: bool) -> EditResult<bool> {
+        let head = self.normalize_endpoint(self.selection.head, forward);
+        let resolved = self.document.resolve(head)?;
+        let at_edge = if forward {
+            resolved.offset == resolved.node.children.units()
+        } else {
+            resolved.offset == 0
+        };
+        if !at_edge {
+            return Ok(false);
+        }
+        let mut depth = resolved.path.len();
+        while depth > 0 {
+            let parent_path = &resolved.path[..depth - 1];
+            let index = resolved.path[depth - 1];
+            let Some(parent) = self.document.node(parent_path) else {
+                break;
+            };
+            let sibling_index = if forward {
+                (index + 1 < parent.children.len()).then_some(index + 1)
+            } else {
+                index.checked_sub(1)
+            };
+            if let Some(sibling_index) = sibling_index {
+                let Some(sibling) = parent.children.get(sibling_index) else {
+                    break;
+                };
+                if !matches!(
+                    sibling.kind(),
+                    "image" | "fileAttachment" | "horizontalRule"
+                ) {
+                    break;
+                }
+                let mut sibling_path = parent_path.to_vec();
+                sibling_path.push(sibling_index);
+                let Some(position) = self.document.position_at_path(&sibling_path) else {
+                    break;
+                };
+                let sibling_units = sibling.units();
+                let sibling_id = sibling.id;
+                self.remove_block_atom(position, sibling_id)?;
+                self.selection = Selection::caret(if forward {
+                    head
+                } else {
+                    head.saturating_sub(sibling_units)
+                });
+                return Ok(true);
+            }
+            if matches!(
+                parent.kind(),
+                "tableCell" | "tableHeader" | "tableRow" | "table"
+            ) {
+                break;
+            }
+            depth -= 1;
+        }
+        Ok(false)
+    }
+
     pub fn delete(&mut self, forward: bool) -> EditResult<()> {
+        self.delete_with(forward, |model| model.move_grapheme(forward, true))
+    }
+
+    pub fn delete_word(&mut self, forward: bool) -> EditResult<()> {
+        self.delete_with(forward, |model| model.move_word(forward, true))
+    }
+
+    fn delete_with(
+        &mut self,
+        forward: bool,
+        extend: impl FnOnce(&mut Self) -> EditResult<()>,
+    ) -> EditResult<()> {
         if self.selection.is_empty() {
+            if self.remove_adjacent_block_atom(forward)? {
+                return Ok(());
+            }
             let before = self.selection;
-            self.move_grapheme(forward, true)?;
+            extend(self)?;
             if self.selection.is_empty() {
                 return Ok(());
             }
