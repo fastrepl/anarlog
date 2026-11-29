@@ -20,7 +20,7 @@ use anlg_attachment_sync_core::{
     snapshot_verified_file, upload_shared_attachment_with_config,
 };
 use chrono::{SecondsFormat, Utc};
-use desktop_runtime::{CancellationToken, Result, ServiceError, Services};
+use desktop_runtime::{CancellationToken, Result, ServiceError, Services, SessionId};
 use futures_util::StreamExt;
 use gpui::Global;
 use reqwest::{Method, StatusCode};
@@ -32,14 +32,15 @@ use uuid::Uuid;
 use super::{
     CloudServices, account,
     attachments::{
-        default_transfer_paths, resolve_local_attachment_path, start_controlled_operation,
+        default_transfer_paths, link_cancel_tokens, resolve_local_attachment_path,
+        start_controlled_operation,
     },
     auth::{AuthLease, SecureAuthProvider},
     shared_view::{
-        SharedNoteAttachment, SharedSnapshot, parse_attachments, reconcile_attachment_cache_tx,
-        validate_shared_attachment,
+        SharedNoteAttachment, SharedSnapshot, parse_attachments,
+        persist_published_snapshot_with_attachments, validate_shared_attachment,
     },
-    sharing::{Publication, fingerprint, persist_snapshot, validate_document},
+    sharing::{Publication, fingerprint, validate_document},
     transport::{Transport, failure, first, text, uuid},
 };
 use crate::product::{
@@ -314,6 +315,14 @@ impl SharedAttachmentCacheRunner {
         &self.paths
     }
 
+    #[cfg(test)]
+    pub(crate) fn job_lock_count(&self) -> usize {
+        self.job_locks
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .len()
+    }
+
     pub async fn run_pass(&self, cancel: &CancellationToken) -> Result<SharedCachePassReport> {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
@@ -326,10 +335,19 @@ impl SharedAttachmentCacheRunner {
         self.cloud
             .runtime()
             .service(move |services| async move {
+                let (cancel, _shutdown_bridge) =
+                    link_cancel_tokens(&services.shutdown_requested, &cancel);
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                let lease = this.cloud.core.auth.lease(&viewer_user_id, false).await?;
+                let lease = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
+                    lease = this.cloud.core.auth.lease(&viewer_user_id, false) => lease?,
+                };
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let access_token = lease.access_token()?.to_owned();
                 let pool = services.db.pool().clone();
 
@@ -354,6 +372,9 @@ impl SharedAttachmentCacheRunner {
                         .lock()
                         .unwrap_or_else(|error| error.into_inner()) =
                         Some(viewer_user_id.to_string());
+                }
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
                 }
 
                 recover_interrupted_shared_jobs(&pool, &viewer_user_id)
@@ -441,31 +462,10 @@ impl SharedAttachmentCacheRunner {
         cancel: &CancellationToken,
     ) -> std::result::Result<bool, SharedJobError> {
         let lock_key = format!("{}:{}", job.viewer_user_id, job.attachment_id);
-        let lock = {
-            let mut map = self
-                .job_locks
-                .lock()
-                .unwrap_or_else(|error| error.into_inner());
-            map.entry(lock_key.clone())
-                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
-                .clone()
-        };
-        let _guard = lock.lock().await;
-        let result = self
-            .run_job_locked(pool, client, access_token, job, cancel)
-            .await;
-        drop(_guard);
-        let mut map = self
-            .job_locks
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        if map
-            .get(&lock_key)
-            .is_some_and(|entry| Arc::strong_count(entry) == 1)
-        {
-            map.remove(&lock_key);
-        }
-        result
+        let entry = JobLockEntry::acquire(self.job_locks.clone(), lock_key);
+        let _guard = entry.lock_owned().await;
+        self.run_job_locked(pool, client, access_token, job, cancel)
+            .await
     }
 
     async fn run_job_locked(
@@ -553,6 +553,53 @@ impl SharedAttachmentCacheRunner {
             return Ok(false);
         }
         Ok(true)
+    }
+}
+
+struct JobLockEntry {
+    locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+    key: String,
+    lock: Option<Arc<tokio::sync::Mutex<()>>>,
+}
+
+impl JobLockEntry {
+    fn acquire(
+        locks: Arc<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
+        key: String,
+    ) -> Self {
+        let lock = {
+            let mut map = locks.lock().unwrap_or_else(|error| error.into_inner());
+            map.entry(key.clone())
+                .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+                .clone()
+        };
+        Self {
+            locks,
+            key,
+            lock: Some(lock),
+        }
+    }
+
+    async fn lock_owned(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.lock
+            .as_ref()
+            .expect("job lock held until drop")
+            .clone()
+            .lock_owned()
+            .await
+    }
+}
+
+impl Drop for JobLockEntry {
+    fn drop(&mut self) {
+        let mut map = self.locks.lock().unwrap_or_else(|error| error.into_inner());
+        self.lock.take();
+        if map
+            .get(&self.key)
+            .is_some_and(|entry| Arc::strong_count(entry) == 1)
+        {
+            map.remove(&self.key);
+        }
     }
 }
 
@@ -1168,6 +1215,11 @@ impl CloudServices {
         this.runtime
             .clone()
             .service(move |services| async move {
+                let (cancel, _shutdown_bridge) =
+                    link_cancel_tokens(&services.shutdown_requested, &cancel);
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let _guard = this
                     .core
                     .mutations
@@ -1193,6 +1245,70 @@ impl CloudServices {
 }
 
 impl super::Core {
+    async fn send_pending_shared_snapshot(
+        &self,
+        services: &Services,
+        lease: &AuthLease,
+        session: &SessionId,
+        publication: &mut Publication,
+    ) -> Result<Vec<SharedNoteAttachment>> {
+        let url = self
+            .auth
+            .transport
+            .config
+            .api
+            .join(&format!("/sync/shares/{}/snapshot", publication.share_id))
+            .map_err(|_| failure("Invalid share route"))?;
+        let response = self
+            .auth
+            .transport
+            .send(
+                Method::PUT,
+                url,
+                Some(lease.access_token()?),
+                publication.pending.as_ref(),
+                &[],
+            )
+            .await?;
+        lease.check()?;
+        if response.status == StatusCode::CONFLICT {
+            if response.body["code"] != "snapshot_conflict" {
+                return Err(failure("Share conflict response is malformed"));
+            }
+            validate_published_snapshot(&response.body["snapshot"], &publication.share_id)?;
+            publication.conflict = Some(response.body["snapshot"].clone());
+            self.save_share_state(services, lease, session, publication)
+                .await?;
+            return Err(ServiceError::Conflict);
+        }
+        let snapshot = Transport::checked(response)?;
+        validate_published_snapshot(&snapshot, &publication.share_id)?;
+        let published_attachments = parse_attachments(&snapshot["attachments"])?;
+
+        persist_published_snapshot_with_attachments(
+            services.db.pool(),
+            account(lease)?,
+            session,
+            &publication.workspace_id,
+            &snapshot,
+            &published_attachments,
+        )
+        .await?;
+
+        publication.revision = snapshot["contentRevision"]
+            .as_u64()
+            .ok_or_else(|| failure("Invalid published revision"))?;
+        publication.source = publication.pending.take().as_ref().map(fingerprint);
+        publication.attachments = snapshot["attachments"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| failure("Invalid attachment list"))?;
+        self.save_share_state(services, lease, session, publication)
+            .await?;
+
+        Ok(published_attachments)
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn toggle_shared_attachment(
         &self,
@@ -1244,6 +1360,13 @@ impl super::Core {
             ));
         }
 
+        // Replay any unacknowledged pending mutation unchanged before deciding whether the
+        // requested attachment inclusion still requires a new mutation.
+        if publication.pending.is_some() {
+            self.send_pending_shared_snapshot(services, lease, session, &mut publication)
+                .await?;
+        }
+
         let source = self.share_source(services, lease, scope).await?;
         let local_attachments = load_session_share_attachments(pool, session.0.as_ref())
             .await
@@ -1277,6 +1400,10 @@ impl super::Core {
             }
         } else if let Some(removed_shared_id) = local_to_shared.remove(attachment_id) {
             current_shared.retain(|existing| existing.id != removed_shared_id);
+        } else {
+            // Allow unsharing a published attachment by its shared ID even after its local row
+            // has been tombstoned or removed.
+            current_shared.retain(|existing| existing.id != attachment_id);
         }
 
         let mapped_ids: std::collections::HashSet<&str> =
@@ -1292,91 +1419,34 @@ impl super::Core {
         let rewritten_body =
             add_shared_attachment_ids(&source.body, &local_attachments, &local_to_shared);
 
-        let pending = json!({
-            "baseRevision": publication.revision,
-            "mutationId": Uuid::new_v4().to_string(),
+        let draft_fields = json!({
             "title": source.title,
             "body": rewritten_body,
             "attachmentIds": attachment_ids,
             "participants": source.participants,
             "meetingAt": source.meeting_at,
         });
-        publication.pending = Some(pending.clone());
-        self.save_share_state(services, lease, session, &publication)
-            .await?;
-
-        let url = self
-            .auth
-            .transport
-            .config
-            .api
-            .join(&format!("/sync/shares/{}/snapshot", publication.share_id))
-            .map_err(|_| failure("Invalid share route"))?;
-        let response = self
-            .auth
-            .transport
-            .send(
-                Method::PUT,
-                url,
-                Some(lease.access_token()?),
-                Some(&pending),
-                &[],
-            )
-            .await?;
-        lease.check()?;
-        if response.status == StatusCode::CONFLICT {
-            if response.body["code"] != "snapshot_conflict" {
-                return Err(failure("Share conflict response is malformed"));
-            }
-            validate_published_snapshot(&response.body["snapshot"], &publication.share_id)?;
-            publication.conflict = Some(response.body["snapshot"].clone());
-            self.save_share_state(services, lease, session, &publication)
-                .await?;
-            return Err(ServiceError::Conflict);
+        if publication.revision > 0
+            && publication.source.as_deref() == Some(fingerprint(&draft_fields).as_str())
+        {
+            return Ok(publishable_attachments);
         }
-        let snapshot = Transport::checked(response)?;
-        validate_published_snapshot(&snapshot, &publication.share_id)?;
-        let published_attachments = parse_attachments(&snapshot["attachments"])?;
 
-        persist_snapshot(
-            services,
-            account(lease)?,
-            session,
-            &publication.workspace_id,
-            &snapshot,
-        )
-        .await?;
-
-        let access_version = snapshot["accessVersion"].as_i64().unwrap_or(1);
-        let mut tx = pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(|_| failure("Cannot reconcile shared attachment cache"))?;
-        reconcile_attachment_cache_tx(
-            &mut tx,
-            account(lease)?,
-            &publication.share_id,
-            access_version,
-            &published_attachments,
-        )
-        .await
-        .map_err(|_| failure("Cannot reconcile shared attachment cache"))?;
-        tx.commit()
-            .await
-            .map_err(|_| failure("Cannot reconcile shared attachment cache"))?;
-
-        publication.revision = snapshot["contentRevision"]
-            .as_u64()
-            .ok_or_else(|| failure("Invalid published revision"))?;
-        publication.source = publication.pending.take().as_ref().map(fingerprint);
-        publication.attachments = snapshot["attachments"]
-            .as_array()
-            .cloned()
-            .ok_or_else(|| failure("Invalid attachment list"))?;
+        let pending = json!({
+            "baseRevision": publication.revision,
+            "mutationId": Uuid::new_v4().to_string(),
+            "title": draft_fields["title"],
+            "body": draft_fields["body"],
+            "attachmentIds": draft_fields["attachmentIds"],
+            "participants": draft_fields["participants"],
+            "meetingAt": draft_fields["meetingAt"],
+        });
+        publication.pending = Some(pending);
         self.save_share_state(services, lease, session, &publication)
             .await?;
 
-        Ok(published_attachments)
+        self.send_pending_shared_snapshot(services, lease, session, &mut publication)
+            .await
     }
 }
 

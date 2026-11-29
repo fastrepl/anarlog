@@ -101,6 +101,7 @@ pub struct ApplicationView {
     native: Option<NativeServices>,
     editor_vault: PathBuf,
     writers_paused: bool,
+    background_cancel: desktop_runtime::CancellationToken,
     lifecycle: lifecycle::Lifecycle,
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
@@ -130,6 +131,10 @@ impl ApplicationView {
 
     pub fn trial_dialogs(&self) -> &Entity<crate::product::trial::TrialDialogs> {
         &self.trial_dialogs
+    }
+
+    pub(super) fn background_cancel(&self) -> desktop_runtime::CancellationToken {
+        self.background_cancel.child_token()
     }
 
     pub fn new(
@@ -214,20 +219,38 @@ impl ApplicationView {
             }),
             // Plan-gated surfaces read the account while rendering.
             cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify()),
-            // Re-resolve open editor attachments when cloud hydration downloads finish.
+            // Re-resolve open editor attachments and audio playback when cloud hydration downloads finish.
             cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(
                 |this, cx| {
                     let generation = cx
                         .try_global::<crate::product::cloud::attachments::AttachmentsSynced>()
                         .map_or(0, |synced| synced.0);
+                    crate::editor::AttachmentService::notify_synced(generation);
+                    let service = crate::editor::AttachmentService::new(
+                        this.runtime.clone(),
+                        this.editor_vault.clone(),
+                    )
+                    .with_generation(generation);
                     if let Some(editor) = &this.editor {
-                        let service = crate::editor::AttachmentService::new(
-                            this.runtime.clone(),
-                            this.editor_vault.clone(),
-                        )
-                        .with_generation(generation);
-                        editor.update(cx, |editor, cx| editor.set_attachment_service(service, cx));
+                        let session_id = editor.read(cx).init.session_id.clone();
+                        editor.update(cx, |editor, cx| {
+                            editor.set_attachment_service(service.clone(), cx)
+                        });
+                        // Propagates the bumped AttachmentService to all summary editors in NoteView.
+                        this.workspace.update(cx, |workspace, cx| {
+                            workspace.set_editor_content(&session_id, editor.clone().into(), cx)
+                        });
                     }
+                    // Refresh NoteView audio playback state across main and detached note windows.
+                    if cx.has_global::<MeetingServices>() {
+                        cx.update_global::<MeetingServices, _>(|_, _| {});
+                    }
+                    this.note_windows
+                        .retain(|_, window| window.read(cx).is_ok());
+                    for window in this.note_windows.values() {
+                        let _ = window.update(cx, |_, _, cx| cx.notify());
+                    }
+                    cx.refresh_windows();
                     cx.notify();
                 },
             ),
@@ -560,6 +583,7 @@ impl ApplicationView {
             native: None,
             editor_vault,
             writers_paused: false,
+            background_cancel: desktop_runtime::CancellationToken::new(),
             lifecycle: lifecycle::Lifecycle::new(tray_settings),
             toasts,
             capture_session: None,
@@ -821,6 +845,7 @@ impl ApplicationView {
             cx.notify();
             return;
         }
+        self.background_cancel = desktop_runtime::CancellationToken::new();
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| editor.set_read_only(false, cx));
         }
@@ -1094,6 +1119,7 @@ impl ApplicationView {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
         self.writers_paused = true;
+        self.background_cancel.cancel();
         let flush = self.start_draft_flushes(true, cx);
         let cloud = self.native.as_ref().and_then(|n| n.cloud.service.clone());
         let runtime = self.runtime.clone();
@@ -1802,6 +1828,7 @@ impl ApplicationView {
             .workspace
             .update(cx, |workspace, cx| workspace.save_pending(cx));
         self.closing = true;
+        self.background_cancel.cancel();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
         self.workspace
@@ -1860,6 +1887,7 @@ impl ApplicationView {
                     this.closing = false;
                     // A storage move holds its pause until the relaunch.
                     if !this.writers_paused {
+                        this.background_cancel = desktop_runtime::CancellationToken::new();
                         if let Some(editor) = &this.editor { editor.update(cx, |editor, cx| editor.set_read_only(false, cx)); }
                         note.update(cx, |note, cx| note.resume_summaries(cx));
                         for window in this.note_windows.values() { let _ = window.update(cx, |view, _, cx| view.resume(cx)); }

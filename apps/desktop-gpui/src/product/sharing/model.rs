@@ -195,26 +195,48 @@ pub struct ShareAttachmentItem {
 }
 
 /// Derives the "Share audio" toggle item (`SessionAttachmentControls`) from local session
-/// attachments and currently published shared attachments.
+/// attachments and currently published shared attachments. Falls back to published `audio/*`
+/// manifest entries when the local recording row was tombstoned or deleted so the owner can
+/// still unshare it.
 pub fn share_audio_item(
     local_attachments: &[SessionShareAttachment],
     shared_attachments: &[SharedNoteAttachment],
 ) -> Option<ShareAttachmentItem> {
-    let audio = local_attachments
-        .iter()
-        .find(|attachment| attachment.source_type == "session_audio")?;
     let local_to_shared = match_shared_attachments_to_local(local_attachments, shared_attachments);
-    let included = local_to_shared.contains_key(&audio.id);
-    if !included && !audio.local_present {
-        return None;
+    if let Some(audio) = local_attachments
+        .iter()
+        .find(|attachment| attachment.source_type == "session_audio")
+    {
+        let included = local_to_shared.contains_key(&audio.id);
+        if included || audio.local_present {
+            return Some(ShareAttachmentItem {
+                id: audio.id.as_str().into(),
+                filename: audio.filename.as_str().into(),
+                source_type: audio.source_type.as_str().into(),
+                included,
+                available: is_attachment_shareable(audio),
+                local_present: audio.local_present,
+            });
+        }
     }
+
+    let mapped_shared_ids: std::collections::HashSet<&str> =
+        local_to_shared.values().map(String::as_str).collect();
+    let published_audio = shared_attachments.iter().find(|attachment| {
+        !mapped_shared_ids.contains(attachment.id.as_str())
+            && attachment
+                .content_type
+                .trim()
+                .to_ascii_lowercase()
+                .starts_with("audio/")
+    })?;
     Some(ShareAttachmentItem {
-        id: audio.id.as_str().into(),
-        filename: audio.filename.as_str().into(),
-        source_type: audio.source_type.as_str().into(),
-        included,
-        available: is_attachment_shareable(audio),
-        local_present: audio.local_present,
+        id: published_audio.id.as_str().into(),
+        filename: published_audio.filename.as_str().into(),
+        source_type: "session_audio".into(),
+        included: true,
+        available: false,
+        local_present: false,
     })
 }
 
@@ -563,5 +585,15 @@ mod tests {
         let unshare_only = share_audio_item(&[absent_audio], &published).unwrap();
         assert!(unshare_only.included);
         assert!(!unshare_only.available);
+
+        // Already-shared audio remains unshareable by its published ID even after local deletion.
+        let deleted_local_unshare = share_audio_item(&[], &published).unwrap();
+        assert_eq!(
+            deleted_local_unshare.id.as_ref(),
+            "11111111-1111-4111-8111-111111111111"
+        );
+        assert!(deleted_local_unshare.included);
+        assert!(!deleted_local_unshare.available);
+        assert!(!deleted_local_unshare.local_present);
     }
 }

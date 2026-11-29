@@ -20,12 +20,16 @@ use wiremock::{
 use zeroize::Zeroizing;
 
 use super::{
-    CloudHost, CloudServices,
+    CloudHost, CloudServices, ConflictDecision,
     attachments::{AttachmentSyncRunner, set_attachment_cloud_sync_enabled},
     auth::SecureStore,
     shared_attachments::{
         SharedAttachmentCacheRunner, SharedAttachmentResolver, clear_preview_attachment_scopes,
         load_session_share_attachments,
+    },
+    shared_view::{
+        SharedNoteAttachment, persist_published_snapshot_with_attachments,
+        persist_reviewed_snapshot, reconcile_attachment_cache_tx,
     },
     transport::CloudConfig,
 };
@@ -997,6 +1001,7 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
         .unwrap();
     assert_eq!(cache_report.processed, 1);
     assert_eq!(cache_report.updated, 1);
+    assert_eq!(cache_runner.job_lock_count(), 0);
 
     let resolver = SharedAttachmentResolver::with_paths(cloud.clone(), paths.clone());
     let resolved = resolver
@@ -1236,6 +1241,1395 @@ async fn shared_cache_reconciliation_durable_runner_and_owner_audio_toggle() {
     drop(publish_without_audio);
     assert!(unshared.is_empty());
     assert!(!share_audio_item(&locals, &unshared).unwrap().included);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_cancels_active_private_and_shared_transfer_passes_and_persists_retry_state() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+
+    // Part 1: Private AttachmentSyncRunner cancels an in-flight upload on runtime shutdown,
+    // persists `retry_wait` for the active job, and stops claiming the second queued job.
+    let dir1 = tempfile::tempdir().unwrap();
+    let db1 = dir1.path().join("private-shutdown.sqlite");
+    let (runtime1, ready1) = RuntimeHandle::start(Profile {
+        database: db1.clone(),
+    })
+    .unwrap();
+    ready1.receive().await.unwrap();
+    let cloud1 = fixture_cloud(&runtime1, &server).await;
+    cloud1
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+    let session1 = seed_session_with_workspace(&runtime1, "Shutdown Private").await;
+    let vault1 = dir1.path().join("vault");
+
+    let mut att_ids = Vec::new();
+    for name in ["first.bin", "second.bin"] {
+        let bytes = format!("payload-{name}").into_bytes();
+        let sha = sha256_hex(&bytes);
+        let saved = FsSyncCore::new(vault1.clone())
+            .attachment_save(session1.0.as_ref(), &bytes, name)
+            .unwrap();
+        let att_id = Uuid::new_v4().to_string();
+        let rel = format!("attachments/{}", saved.attachment_id);
+        att_ids.push(att_id.clone());
+        let sess = session1.clone();
+        runtime1
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, ?, ?, 'application/octet-stream',
+                               ?, ?, 'local_file', '', 1, 'note_upload', ?)",
+                )
+                .bind(&att_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(name)
+                .bind(&rel)
+                .bind(bytes.len() as i64)
+                .bind(&sha)
+                .bind(&saved.attachment_id)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, ?, 'present')",
+                )
+                .bind(&att_id)
+                .bind(sess.0.as_ref())
+                .bind(&rel)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let private_hit = Arc::new(tokio::sync::Notify::new());
+    let private_hit_mock = private_hit.clone();
+    let private_mock = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(move |_req: &WireRequest| {
+            private_hit_mock.notify_one();
+            ResponseTemplate::new(200).set_delay(Duration::from_secs(30))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let paths1 = TransferPaths::new(dir1.path().join("cache"), dir1.path().join("data"));
+    let runner1 = AttachmentSyncRunner::with_paths(cloud1, vault1, paths1);
+    let pass_task = tokio::spawn(async move { runner1.run_pass(&CancellationToken::new()).await });
+
+    tokio::time::timeout(Duration::from_secs(5), private_hit.notified())
+        .await
+        .expect("private upload request should start");
+    tokio::time::timeout(Duration::from_secs(5), runtime1.shutdown())
+        .await
+        .expect("runtime shutdown should not wait for 30s stalled reserve")
+        .unwrap();
+    let _ = pass_task.await.unwrap();
+    drop(private_mock);
+
+    let (reopened1, ready_re1) = RuntimeHandle::start(Profile { database: db1 }).unwrap();
+    ready_re1.receive().await.unwrap();
+    let phases: Vec<(String, i64, String)> = reopened1
+        .read(CancellationToken::new(), move |services| async move {
+            Ok(sqlx::query_as(
+                "SELECT phase, attempt_count, last_error FROM attachment_transfer_jobs
+                 ORDER BY attempt_count DESC, id",
+            )
+            .fetch_all(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(phases.len(), 2);
+    assert_eq!(phases[0].0, "retry_wait");
+    assert_eq!(phases[0].1, 1);
+    assert_eq!(phases[0].2, "Attachment transfer paused.");
+    assert_eq!(phases[1].0, "queued");
+    assert_eq!(phases[1].1, 0);
+    reopened1.shutdown().await.unwrap();
+
+    // Part 2: SharedAttachmentCacheRunner cancels a stalled storage download on runtime shutdown,
+    // persists retryable `failed` state with empty `claim_token`, and frees its per-job lock map.
+    let dir2 = tempfile::tempdir().unwrap();
+    let db2 = dir2.path().join("shared-shutdown.sqlite");
+    let (runtime2, ready2) = RuntimeHandle::start(Profile {
+        database: db2.clone(),
+    })
+    .unwrap();
+    ready2.receive().await.unwrap();
+    let cloud2 = fixture_cloud(&runtime2, &server).await;
+
+    let shared_att_id = Uuid::new_v4().to_string();
+    let shared_sha = "c".repeat(64);
+    {
+        let att = shared_att_id.clone();
+        let sha = shared_sha.clone();
+        runtime2
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO shared_session_cache (
+                       share_id, viewer_user_id, workspace_id, session_id, schema_version,
+                       content_revision, title, body_json, attachments_json, capability,
+                       manage_access, access_version, web_editable, published_at
+                     ) VALUES (?, ?, ?, 'sess-shared', 1, 1, 'Shared', '{\"type\":\"doc\",\"content\":[]}', '[]',
+                               'viewer', 0, 1, 0, '2026-01-01T00:00:00Z')",
+                )
+                .bind(SHARE_ID)
+                .bind(ACCOUNT)
+                .bind(ACCOUNT)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO shared_session_attachment_cache (
+                       viewer_user_id, share_id, attachment_id, filename, content_type,
+                       size_bytes, sha256, availability, access_version
+                     ) VALUES (?, ?, ?, 'recording.ogg', 'audio/ogg', 64, ?, 'pending', 1)",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE_ID)
+                .bind(&att)
+                .bind(&sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let signed_path = format!(
+        "/storage/v1/object/sign/shared-note-attachments/{ACCOUNT}/{SHARE_ID}/{shared_att_id}.sna1"
+    );
+    let signed_url = format!("{}{signed_path}?token=stalled-tok", server.uri());
+    let grant_mock = Mock::given(method("POST"))
+        .and(path(format!(
+            "/shared-notes/access/{SHARE_ID}/attachments/{shared_att_id}/download"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": shared_att_id,
+            "filename": "recording.ogg",
+            "contentType": "audio/ogg",
+            "sizeBytes": 64,
+            "sha256": shared_sha,
+            "signedUrl": signed_url,
+            "expiresAt": "2099-01-01T00:00:00Z"
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let storage_hit = Arc::new(tokio::sync::Notify::new());
+    let storage_hit_mock = storage_hit.clone();
+    let storage_mock = Mock::given(method("GET"))
+        .and(path(signed_path))
+        .respond_with(move |_req: &WireRequest| {
+            storage_hit_mock.notify_one();
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_secs(30))
+                .set_body_bytes(vec![0_u8; 64])
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let paths2 = TransferPaths::new(dir2.path().join("cache"), dir2.path().join("data"));
+    let runner2 = SharedAttachmentCacheRunner::with_paths(cloud2, paths2);
+    let runner2_check = runner2.clone();
+    let shared_task =
+        tokio::spawn(async move { runner2.run_pass(&CancellationToken::new()).await });
+
+    tokio::time::timeout(Duration::from_secs(5), storage_hit.notified())
+        .await
+        .expect("shared storage download should start");
+    tokio::time::timeout(Duration::from_secs(5), runtime2.shutdown())
+        .await
+        .expect("runtime shutdown should cancel stalled shared storage download")
+        .unwrap();
+    let _ = shared_task.await.unwrap();
+    assert_eq!(runner2_check.job_lock_count(), 0);
+    drop(grant_mock);
+    drop(storage_mock);
+
+    let (reopened2, ready_re2) = RuntimeHandle::start(Profile { database: db2 }).unwrap();
+    ready_re2.receive().await.unwrap();
+    let shared_state: (String, String, String) = reopened2
+        .read(CancellationToken::new(), move |services| async move {
+            Ok(sqlx::query_as(
+                "SELECT availability, claim_token, last_error
+                 FROM shared_session_attachment_cache
+                 WHERE viewer_user_id = ? AND share_id = ? AND attachment_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE_ID)
+            .bind(&shared_att_id)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(shared_state.0, "failed");
+    assert!(shared_state.1.is_empty());
+    assert_eq!(shared_state.2, "Shared attachment transfer paused.");
+    reopened2.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn unchanged_manifest_refresh_preserves_inflight_download_claim_and_allows_completion() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("preserve-claim.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+
+    let kept_id = Uuid::new_v4().to_string();
+    let removed_id = Uuid::new_v4().to_string();
+    let bytes = b"slow-download-shared-attachment-payload".to_vec();
+    let sha = sha256_hex(&bytes);
+    let kept = SharedNoteAttachment {
+        id: kept_id.clone(),
+        filename: "recording.ogg".into(),
+        content_type: "audio/ogg".into(),
+        size_bytes: bytes.len() as u64,
+        sha256: sha.clone(),
+    };
+
+    // Seed an active downloading row and a second row that will be removed by the refresh.
+    {
+        let kept_id = kept_id.clone();
+        let removed_id = removed_id.clone();
+        let sha = sha.clone();
+        let len = bytes.len() as i64;
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO shared_session_cache (
+                       share_id, viewer_user_id, workspace_id, session_id, schema_version,
+                       content_revision, title, body_json, attachments_json, capability,
+                       manage_access, access_version, web_editable, published_at
+                     ) VALUES (?, ?, ?, 'sess-1', 1, 1, 'Slow', '{\"type\":\"doc\",\"content\":[]}', '[]',
+                               'viewer', 0, 2, 0, '2026-01-01T00:00:00Z')",
+                )
+                .bind(SHARE_ID)
+                .bind(ACCOUNT)
+                .bind(ACCOUNT)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO shared_session_attachment_cache (
+                       viewer_user_id, share_id, attachment_id, filename, content_type,
+                       size_bytes, sha256, availability, access_version, claim_token,
+                       cache_generation, attempt_count, next_attempt_at
+                     ) VALUES (?, ?, ?, 'recording.ogg', 'audio/ogg', ?, ?, 'downloading', 2,
+                               'active-claim', 4, 2, '2099-01-01T00:00:00.000Z')",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE_ID)
+                .bind(&kept_id)
+                .bind(len)
+                .bind(&sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO shared_session_attachment_cache (
+                       viewer_user_id, share_id, attachment_id, filename, content_type,
+                       size_bytes, sha256, availability, access_version, claim_token
+                     ) VALUES (?, ?, ?, 'removed.pdf', 'application/pdf', 12, ?, 'downloading', 2,
+                               'removed-claim')",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE_ID)
+                .bind(&removed_id)
+                .bind("e".repeat(64))
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // Reconcile unchanged `kept` while dropping `removed`: `kept` must keep its claim/retry state.
+    {
+        let kept = kept.clone();
+        runtime
+            .submit(move |services| async move {
+                let mut tx = services
+                    .db
+                    .pool()
+                    .begin_with("BEGIN IMMEDIATE")
+                    .await
+                    .unwrap();
+                reconcile_attachment_cache_tx(&mut tx, ACCOUNT, SHARE_ID, 2, &[kept])
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let (kept_row, removed_row) = {
+        let kept_id = kept_id.clone();
+        let removed_id = removed_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let kept_row: (String, String, i64, i64, String) = sqlx::query_as(
+                    "SELECT availability, claim_token, cache_generation, attempt_count, next_attempt_at
+                     FROM shared_session_attachment_cache
+                     WHERE viewer_user_id = ? AND share_id = ? AND attachment_id = ?",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE_ID)
+                .bind(&kept_id)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                let removed_row: (String, String) = sqlx::query_as(
+                    "SELECT availability, claim_token
+                     FROM shared_session_attachment_cache
+                     WHERE viewer_user_id = ? AND share_id = ? AND attachment_id = ?",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE_ID)
+                .bind(&removed_id)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                Ok((kept_row, removed_row))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(kept_row.0, "downloading");
+    assert_eq!(kept_row.1, "active-claim");
+    assert_eq!(kept_row.2, 4);
+    assert_eq!(kept_row.3, 2);
+    assert_eq!(kept_row.4, "2099-01-01T00:00:00.000Z");
+    assert_eq!(removed_row.0, "delete_pending");
+    assert!(removed_row.1.is_empty());
+
+    // End-to-end: while a real SharedAttachmentCacheRunner download is in-flight, an unchanged
+    // reconcile_shared_with_paths runs concurrently and the download still completes to `present`.
+    {
+        let kept_id = kept_id.clone();
+        let removed_id = removed_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query("DELETE FROM shared_session_attachment_cache WHERE attachment_id = ?")
+                    .bind(&removed_id)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                sqlx::query(
+                    "UPDATE shared_session_attachment_cache
+                     SET availability = 'pending', claim_token = '', attempt_count = 0,
+                         next_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE attachment_id = ?",
+                )
+                .bind(&kept_id)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let signed_path = format!(
+        "/storage/v1/object/sign/shared-note-attachments/{ACCOUNT}/{SHARE_ID}/{kept_id}.sna1"
+    );
+    let signed_url = format!("{}{signed_path}?token=inflight-tok", server.uri());
+    Mock::given(method("POST"))
+        .and(path(format!(
+            "/shared-notes/access/{SHARE_ID}/attachments/{kept_id}/download"
+        )))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": kept_id,
+            "filename": "recording.ogg",
+            "contentType": "audio/ogg",
+            "sizeBytes": bytes.len(),
+            "sha256": sha,
+            "signedUrl": signed_url,
+            "expiresAt": "2099-01-01T00:00:00Z"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let download_started = Arc::new(tokio::sync::Notify::new());
+    let download_started_mock = download_started.clone();
+    let dl_bytes = bytes.clone();
+    Mock::given(method("GET"))
+        .and(path(signed_path))
+        .respond_with(move |_req: &WireRequest| {
+            download_started_mock.notify_one();
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(250))
+                .set_body_bytes(dl_bytes.clone())
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_my_session_share_snapshot_page_v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE_ID,
+            "workspace_id": ACCOUNT,
+            "session_id": "sess-1",
+            "schema_version": 1,
+            "content_revision": 1,
+            "title": "Slow",
+            "body_json": { "type": "doc", "content": [] },
+            "attachments_json": [{
+                "id": kept_id,
+                "filename": "recording.ogg",
+                "contentType": "audio/ogg",
+                "sizeBytes": bytes.len(),
+                "sha256": sha
+            }],
+            "capability": "viewer",
+            "manage_access": false,
+            "access_version": 2,
+            "web_editable": false,
+            "published_at": "2026-01-01T00:00:00Z"
+        }])))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let runner = SharedAttachmentCacheRunner::with_paths(cloud.clone(), paths.clone());
+    let runner_task = tokio::spawn({
+        let runner = runner.clone();
+        async move { runner.run_pass(&CancellationToken::new()).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), download_started.notified())
+        .await
+        .unwrap();
+    cloud
+        .reconcile_shared_with_paths(paths.clone(), CancellationToken::new())
+        .await
+        .unwrap();
+    let report = runner_task.await.unwrap().unwrap();
+    assert_eq!(report.processed, 1);
+    assert_eq!(report.updated, 1);
+    assert_eq!(runner.job_lock_count(), 0);
+
+    let resolver = SharedAttachmentResolver::with_paths(cloud, paths);
+    let resolved = resolver
+        .resolve_durable(ACCOUNT, SHARE_ID, &kept_id)
+        .await
+        .unwrap()
+        .expect("in-flight download must complete cleanly across unchanged refresh");
+    assert_eq!(std::fs::read(&resolved.path).unwrap(), bytes);
+
+    // Changing access_version resets the entry to `pending` and bumps `cache_generation`.
+    {
+        let kept = kept.clone();
+        runtime
+            .submit(move |services| async move {
+                let mut tx = services
+                    .db
+                    .pool()
+                    .begin_with("BEGIN IMMEDIATE")
+                    .await
+                    .unwrap();
+                reconcile_attachment_cache_tx(&mut tx, ACCOUNT, SHARE_ID, 3, &[kept])
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let changed: (String, i64, i64) = runtime
+        .read(CancellationToken::new(), move |services| async move {
+            Ok(sqlx::query_as(
+                "SELECT availability, cache_generation, access_version
+                 FROM shared_session_attachment_cache
+                 WHERE viewer_user_id = ? AND share_id = ? AND attachment_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE_ID)
+            .bind(&kept_id)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(changed.0, "pending");
+    assert_eq!(changed.1, 6);
+    assert_eq!(changed.2, 3);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn toggle_replays_pending_mutation_and_suppresses_stale_attachment_reconciliation() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("pending-replay.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+
+    let session = seed_session_with_workspace(&runtime, "Pending Replay").await;
+    let vault = dir.path().join("vault");
+    let audio_bytes = b"OggS replay test recording".to_vec();
+    let audio_sha = sha256_hex(&audio_bytes);
+    let session_dir = FsSyncCore::new(vault)
+        .resolve_session_dir(session.0.as_ref())
+        .unwrap();
+    std::fs::create_dir_all(&session_dir).unwrap();
+    std::fs::write(session_dir.join("audio.ogg"), &audio_bytes).unwrap();
+    let local_audio_id = Uuid::new_v4().to_string();
+    let shared_audio_id = Uuid::new_v4().to_string();
+    let original_mutation_id = Uuid::new_v4().to_string();
+    let summary_doc = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Summary" }] }]
+    });
+
+    // Seed summary, local audio, and a journal entry with a pending mutation from a dropped HTTP reply.
+    {
+        let sess = session.clone();
+        let local_id = local_audio_id.clone();
+        let shared_id = shared_audio_id.clone();
+        let mut_id = original_mutation_id.clone();
+        let sha = audio_sha.clone();
+        let len = audio_bytes.len() as i64;
+        let doc = summary_doc.clone();
+        runtime
+            .submit(move |services| async move {
+                let meeting_at: String = sqlx::query_scalar(
+                    "SELECT CASE WHEN datetime(started_at) IS NOT NULL THEN started_at ELSE created_at END
+                     FROM sessions WHERE id = ?",
+                )
+                .bind(sess.0.as_ref())
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, body)
+                     VALUES (?, ?, ?, 'summary', ?)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'audio.ogg', 'audio.ogg', 'audio/ogg',
+                               ?, ?, 'local_file', '', 0, 'session_audio', 'primary')",
+                )
+                .bind(&local_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(len)
+                .bind(&sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'audio.ogg', 'present')",
+                )
+                .bind(&local_id)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                let journal = json!({
+                    "share_id": SHARE_ID,
+                    "workspace_id": ACCOUNT,
+                    "revision": 1,
+                    "pending": {
+                        "baseRevision": 1,
+                        "mutationId": mut_id,
+                        "title": "Pending Replay",
+                        "body": doc,
+                        "attachmentIds": [shared_id],
+                        "participants": [],
+                        "meetingAt": meeting_at,
+                    },
+                    "conflict": null,
+                    "attachments": [],
+                    "source": null
+                });
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                    .bind(format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref()))
+                    .bind(journal.to_string())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let captured_mutation_ids = Arc::new(Mutex::new(Vec::<String>::new()));
+    {
+        let captured = captured_mutation_ids.clone();
+        let shared_id = shared_audio_id.clone();
+        let sha = audio_sha.clone();
+        let len = audio_bytes.len();
+        let doc = summary_doc.clone();
+        Mock::given(method("PUT"))
+            .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+            .respond_with(move |req: &WireRequest| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                captured
+                    .lock()
+                    .unwrap()
+                    .push(body["mutationId"].as_str().unwrap().to_owned());
+                assert_eq!(body["baseRevision"], 1);
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE_ID,
+                    "schemaVersion": 1,
+                    "contentRevision": 2,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-01-03T00:00:00Z",
+                    "title": "Pending Replay",
+                    "body": doc,
+                    "attachments": [{
+                        "id": shared_id,
+                        "filename": "audio.ogg",
+                        "contentType": "audio/ogg",
+                        "sizeBytes": len,
+                        "sha256": sha
+                    }],
+                    "webEditable": false
+                }))
+            })
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session.clone()),
+        ..Scope::default()
+    };
+    let published = cloud
+        .toggle_shared_attachment_with_paths(
+            scope,
+            local_audio_id,
+            true,
+            paths,
+            test_tus_config(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[0].id, shared_audio_id);
+    assert_eq!(
+        *captured_mutation_ids.lock().unwrap(),
+        vec![original_mutation_id]
+    );
+
+    // Part B: Stale-revision receipt persistence must reject revision 2 when cache is already at
+    // revision 3 without attachments, and must NOT re-insert the stale attachment into cache.
+    let stale_att = SharedNoteAttachment {
+        id: Uuid::new_v4().to_string(),
+        filename: "stale.ogg".into(),
+        content_type: "audio/ogg".into(),
+        size_bytes: 16,
+        sha256: "f".repeat(64),
+    };
+    {
+        let sess = session.clone();
+        let stale_att_clone = stale_att.clone();
+        let doc = summary_doc.clone();
+        runtime
+            .submit(move |services| async move {
+                let pool = services.db.pool();
+                sqlx::query(
+                    "UPDATE shared_session_cache
+                     SET content_revision = 3, attachments_json = '[]'
+                     WHERE viewer_user_id = ? AND share_id = ?",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE_ID)
+                .execute(pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "DELETE FROM shared_session_attachment_cache
+                     WHERE viewer_user_id = ? AND share_id = ?",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE_ID)
+                .execute(pool)
+                .await
+                .unwrap();
+
+                let stale_snapshot = json!({
+                    "shareId": SHARE_ID,
+                    "schemaVersion": 1,
+                    "contentRevision": 2,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-01-03T00:00:00Z",
+                    "title": "Stale",
+                    "body": doc,
+                    "attachments": [stale_att_clone],
+                    "webEditable": false
+                });
+                assert!(
+                    persist_published_snapshot_with_attachments(
+                        pool,
+                        ACCOUNT,
+                        &sess,
+                        ACCOUNT,
+                        &stale_snapshot,
+                        &[stale_att_clone],
+                    )
+                    .await
+                    .is_err()
+                );
+
+                let (rev, att_count): (i64, i64) = (
+                    sqlx::query_scalar(
+                        "SELECT content_revision FROM shared_session_cache
+                         WHERE viewer_user_id = ? AND share_id = ?",
+                    )
+                    .bind(ACCOUNT)
+                    .bind(SHARE_ID)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap(),
+                    sqlx::query_scalar(
+                        "SELECT COUNT(*) FROM shared_session_attachment_cache
+                         WHERE viewer_user_id = ? AND share_id = ?",
+                    )
+                    .bind(ACCOUNT)
+                    .bind(SHARE_ID)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap(),
+                );
+                assert_eq!(rev, 3);
+                assert_eq!(att_count, 0);
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn owner_can_unshare_published_audio_after_local_deletion_but_cannot_reenable() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("unshare-deleted.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+
+    let session = seed_session_with_workspace(&runtime, "Deleted Audio").await;
+    let published_audio_id = Uuid::new_v4().to_string();
+    let summary_doc = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Summary" }] }]
+    });
+    let published_audio = SharedNoteAttachment {
+        id: published_audio_id.clone(),
+        filename: "audio.ogg".into(),
+        content_type: "audio/ogg".into(),
+        size_bytes: 512,
+        sha256: "b".repeat(64),
+    };
+
+    // Seed summary, a tombstoned local audio row, and a publication containing the shared audio.
+    {
+        let sess = session.clone();
+        let doc = summary_doc.clone();
+        let pub_audio = published_audio.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, body)
+                     VALUES (?, ?, ?, 'summary', ?)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id, deleted_at
+                     ) VALUES (?, ?, ?, 'audio.ogg', 'audio.ogg', 'audio/ogg',
+                               512, ?, 'local_file', '', 0, 'session_audio', 'primary',
+                               '2026-01-03T00:00:00Z')",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&pub_audio.sha256)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                let journal = json!({
+                    "share_id": SHARE_ID,
+                    "workspace_id": ACCOUNT,
+                    "revision": 1,
+                    "pending": null,
+                    "conflict": null,
+                    "attachments": [pub_audio],
+                    "source": null
+                });
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                    .bind(format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref()))
+                    .bind(journal.to_string())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let locals = runtime
+        .read(CancellationToken::new(), {
+            let sess = session.clone();
+            move |services| async move {
+                Ok(
+                    load_session_share_attachments(services.db.pool(), sess.0.as_ref())
+                        .await
+                        .unwrap(),
+                )
+            }
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(locals.is_empty());
+
+    let item = share_audio_item(&locals, &[published_audio]).unwrap();
+    assert_eq!(item.id.as_ref(), published_audio_id);
+    assert!(item.included);
+    assert!(!item.available);
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session),
+        ..Scope::default()
+    };
+
+    // Re-enabling without a local file must fail.
+    assert!(
+        cloud
+            .toggle_shared_attachment_with_paths(
+                scope.clone(),
+                published_audio_id.clone(),
+                true,
+                paths.clone(),
+                test_tus_config(),
+                CancellationToken::new(),
+            )
+            .await
+            .is_err()
+    );
+
+    // Turning Share audio OFF using the published attachment ID succeeds.
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with(move |req: &WireRequest| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            assert_eq!(body["attachmentIds"], json!([]));
+            ResponseTemplate::new(200).set_body_json(json!({
+                "shareId": SHARE_ID,
+                "schemaVersion": 1,
+                "contentRevision": 2,
+                "accessVersion": 1,
+                "publishedAt": "2026-01-03T00:05:00Z",
+                "title": "Deleted Audio",
+                "body": summary_doc,
+                "attachments": [],
+                "webEditable": false
+            }))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let remaining = cloud
+        .toggle_shared_attachment_with_paths(
+            scope,
+            published_audio_id,
+            false,
+            paths,
+            test_tus_config(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(remaining.is_empty());
+    assert!(share_audio_item(&locals, &remaining).is_none());
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn conflict_resolution_clears_reviewed_web_edit_base_and_evicts_orphaned_deleted_share_files()
+{
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("conflict-and-orphan.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+
+    let session = seed_session_with_workspace(&runtime, "Conflict Note").await;
+    let local_doc = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Desktop version" }] }]
+    });
+    let web_doc = json!({
+        "type": "doc",
+        "content": [{ "type": "paragraph", "content": [{ "type": "text", "text": "Web edit" }] }]
+    });
+    let remote_conflict = json!({
+        "shareId": SHARE_ID,
+        "schemaVersion": 1,
+        "contentRevision": 3,
+        "accessVersion": 1,
+        "publishedAt": "2026-01-03T00:00:00Z",
+        "title": "Web Title",
+        "body": web_doc,
+        "attachments": [],
+        "webEditable": true
+    });
+
+    // Seed summary, cached share with web_edit_base at revision 3, and matching conflict journal.
+    {
+        let sess = session.clone();
+        let local_doc = local_doc.clone();
+        let web_doc = web_doc.clone();
+        let remote_conflict = remote_conflict.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, workspace_id, kind, body)
+                     VALUES (?, ?, ?, 'summary', ?)",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO shared_session_cache (
+                       share_id, viewer_user_id, workspace_id, session_id, schema_version,
+                       content_revision, title, body_json, attachments_json, capability,
+                       manage_access, access_version, web_editable,
+                       web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json,
+                       published_at
+                     ) VALUES (?, ?, ?, ?, 1, 3, 'Web Title', ?, '[]', 'editor', 1, 1, 1,
+                               2, 'Base Title', ?, '2026-01-03T00:00:00Z')",
+                )
+                .bind(SHARE_ID)
+                .bind(ACCOUNT)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(web_doc.to_string())
+                .bind(local_doc.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                let journal = json!({
+                    "share_id": SHARE_ID,
+                    "workspace_id": ACCOUNT,
+                    "revision": 2,
+                    "pending": null,
+                    "conflict": remote_conflict,
+                    "attachments": [],
+                    "source": null
+                });
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                    .bind(format!("gpui.share.{ACCOUNT}.{}", sess.0.as_ref()))
+                    .bind(journal.to_string())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // Guarded write must refuse if asked to resolve a different/older revision than cached web edit.
+    {
+        let sess = session.clone();
+        let older = json!({
+            "shareId": SHARE_ID,
+            "schemaVersion": 1,
+            "contentRevision": 2,
+            "accessVersion": 1,
+            "publishedAt": "2026-01-02T00:00:00Z",
+            "title": "Older",
+            "body": local_doc,
+            "attachments": [],
+            "webEditable": true
+        });
+        runtime
+            .submit(move |services| async move {
+                assert!(
+                    persist_reviewed_snapshot(
+                        services.db.pool(),
+                        ACCOUNT,
+                        &sess,
+                        ACCOUNT,
+                        &older,
+                        2,
+                    )
+                    .await
+                    .is_err()
+                );
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // "Keep Desktop" (PublishLocal) at the reviewed revision 3 clears web_edit_base and publishes rev 4.
+    let publish_mock = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE_ID}/snapshot")))
+        .respond_with(move |req: &WireRequest| {
+            let body: Value = serde_json::from_slice(&req.body).unwrap();
+            assert_eq!(body["baseRevision"], 3);
+            ResponseTemplate::new(200).set_body_json(json!({
+                "shareId": SHARE_ID,
+                "schemaVersion": 1,
+                "contentRevision": 4,
+                "accessVersion": 1,
+                "publishedAt": "2026-01-03T00:02:00Z",
+                "title": "Conflict Note",
+                "body": local_doc,
+                "attachments": [],
+                "webEditable": true
+            }))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session),
+        ..Scope::default()
+    };
+    cloud
+        .resolve_conflict(scope, 3, ConflictDecision::PublishLocal)
+        .await
+        .unwrap();
+    drop(publish_mock);
+
+    let (rev, web_base): (i64, Option<i64>) = runtime
+        .read(CancellationToken::new(), move |services| async move {
+            Ok(sqlx::query_as(
+                "SELECT content_revision, web_edit_base_content_revision
+                 FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE_ID)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(rev, 4);
+    assert_eq!(web_base, None);
+
+    // Part B: Orphaned attachment cache entry whose shared_session_cache row was already deleted
+    // (simulating DeleteShare) gets marked delete_pending by reconcile and removed by runner.
+    let orphan_share = Uuid::new_v4().to_string();
+    let orphan_att = Uuid::new_v4().to_string();
+    let scope_dir = paths.shared_scope_path(ACCOUNT).unwrap();
+    std::fs::create_dir_all(&scope_dir).unwrap();
+    let cache_id = anlg_attachment_sync_core::shared_cache_id(ACCOUNT, &orphan_att);
+    let cached_file = scope_dir.join(format!("{cache_id}.bin"));
+    std::fs::write(&cached_file, b"orphaned-bytes").unwrap();
+    {
+        let orphan_share = orphan_share.clone();
+        let orphan_att = orphan_att.clone();
+        let cache_id = cache_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO shared_session_attachment_cache (
+                       viewer_user_id, share_id, attachment_id, filename, content_type,
+                       size_bytes, sha256, cache_id, availability, access_version
+                     ) VALUES (?, ?, ?, 'orphan.ogg', 'audio/ogg', 14, ?, ?, 'present', 1)",
+                )
+                .bind(ACCOUNT)
+                .bind(&orphan_share)
+                .bind(&orphan_att)
+                .bind("a".repeat(64))
+                .bind(&cache_id)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let list_mock = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_my_session_share_snapshot_page_v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .reconcile_shared_with_paths(paths.clone(), CancellationToken::new())
+        .await
+        .unwrap();
+    drop(list_mock);
+
+    let runner = SharedAttachmentCacheRunner::with_paths(cloud, paths);
+    let report = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(report.processed, 1);
+    assert_eq!(report.updated, 1);
+    assert!(!cached_file.exists());
+    let remaining: i64 = runtime
+        .read(CancellationToken::new(), move |services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT COUNT(*) FROM shared_session_attachment_cache
+                 WHERE viewer_user_id = ? AND share_id = ? AND attachment_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(&orphan_share)
+            .bind(&orphan_att)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn download_restore_refuses_to_overwrite_path_occupied_by_another_live_attachment() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("restore-collision.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session = seed_session_with_workspace(&runtime, "Collision").await;
+    let vault = dir.path().join("vault");
+    let local_bytes = b"device-a-original-diagram-bytes".to_vec();
+    let remote_bytes = b"device-b-conflicting-diagram-bytes-longer".to_vec();
+    let saved = FsSyncCore::new(vault.clone())
+        .attachment_save(session.0.as_ref(), &local_bytes, "diagram.bin")
+        .unwrap();
+    let relative = format!("attachments/{}", saved.attachment_id);
+    let local_path = std::path::PathBuf::from(&saved.path);
+
+    let local_id = Uuid::new_v4().to_string();
+    let remote_id = Uuid::new_v4().to_string();
+    let object_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    {
+        let sess = session.clone();
+        let local_id = local_id.clone();
+        let remote_id = remote_id.clone();
+        let relative = relative.clone();
+        let local_sha = sha256_hex(&local_bytes);
+        let remote_sha = sha256_hex(&remote_bytes);
+        let local_len = local_bytes.len() as i64;
+        let remote_len = remote_bytes.len() as i64;
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'diagram.bin', ?, 'application/octet-stream',
+                               ?, ?, 'local_file', '', 0, 'note_upload', 'diagram.bin')",
+                )
+                .bind(&local_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&relative)
+                .bind(local_len)
+                .bind(&local_sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, ?, 'present')",
+                )
+                .bind(&local_id)
+                .bind(sess.0.as_ref())
+                .bind(&relative)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (?, ?, ?, 'diagram.bin', ?, 'application/octet-stream',
+                               ?, ?, 'private_cloud', ?, 1, 'note_upload', 'diagram.bin')",
+                )
+                .bind(&remote_id)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&relative)
+                .bind(remote_len)
+                .bind(&remote_sha)
+                .bind(&object_key)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // No download endpoint is mounted: collision pre-check fails permanently before any network call.
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud, vault, paths);
+    let report = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(report.processed, 1);
+    assert!(report.restored.is_empty());
+    assert_eq!(std::fs::read(&local_path).unwrap(), local_bytes);
+
+    let (phase, availability): (String, Option<String>) = runtime
+        .read(CancellationToken::new(), move |services| async move {
+            let phase: String = sqlx::query_scalar(
+                "SELECT phase FROM attachment_transfer_jobs WHERE attachment_id = ? AND direction = 'download'",
+            )
+            .bind(&remote_id)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let avail: Option<String> = sqlx::query_scalar(
+                "SELECT availability FROM attachment_local_state WHERE attachment_id = ?",
+            )
+            .bind(&remote_id)
+            .fetch_optional(services.db.pool())
+            .await
+            .unwrap();
+            Ok((phase, avail))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(phase, "failed");
+    assert_ne!(availability.as_deref(), Some("present"));
 
     runtime.shutdown().await.unwrap();
 }

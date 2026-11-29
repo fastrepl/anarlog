@@ -3,7 +3,10 @@ use std::{
     fs::OpenOptions,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use anlg_attachment_sync_core::enqueue_attachment_hydration;
@@ -20,6 +23,8 @@ pub use crate::product::cloud::attachments::{
 pub const MAX_BYTES: u64 = anlg_e2ee::ATTACHMENT_BLOB_MAX_PLAINTEXT_BYTES;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const CACHE_LIMIT: usize = 128;
+
+static GLOBAL_SYNC_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 enum Source {
     File(PathBuf),
@@ -117,7 +122,12 @@ fn save_file_streaming(
     vault: &Path,
     session_id: &str,
     source: &Path,
+    max_bytes: u64,
+    cancel: &CancellationToken,
 ) -> Result<(AttachmentPreview, String), ServiceError> {
+    if cancel.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
     let name = source
         .file_name()
         .and_then(|name| name.to_str())
@@ -129,7 +139,7 @@ fn save_file_streaming(
     if !metadata.is_file() {
         return Err(failure("Attachment source must be a regular file"));
     }
-    if metadata.len() > MAX_BYTES {
+    if metadata.len() > max_bytes {
         return Err(failure("Attachments must be smaller than 512 MB"));
     }
 
@@ -145,6 +155,9 @@ fn save_file_streaming(
     let mut total_bytes: u64 = 0;
 
     loop {
+        if cancel.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
         let read = input.read(&mut buffer).map_err(failure)?;
         if read == 0 {
             break;
@@ -152,7 +165,7 @@ fn save_file_streaming(
         total_bytes = total_bytes
             .checked_add(read as u64)
             .ok_or_else(|| failure("Attachment size overflow"))?;
-        if total_bytes > MAX_BYTES {
+        if total_bytes > max_bytes {
             return Err(failure("Attachments must be smaller than 512 MB"));
         }
         hasher.update(&buffer[..read]);
@@ -187,9 +200,15 @@ impl AttachmentService {
         Self {
             runtime,
             vault: Arc::new(vault),
-            generation: 0,
+            generation: GLOBAL_SYNC_GENERATION.load(Ordering::Acquire),
             ready_cache: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Advances the process-wide hydration generation so every live `AttachmentService` instance
+    /// bypasses stale entries after `AttachmentsSynced` bumps.
+    pub fn notify_synced(generation: u64) {
+        GLOBAL_SYNC_GENERATION.fetch_max(generation, Ordering::AcqRel);
     }
 
     pub fn with_generation(mut self, generation: u64) -> Self {
@@ -200,6 +219,7 @@ impl AttachmentService {
 
     pub fn generation(&self) -> u64 {
         self.generation
+            .max(GLOBAL_SYNC_GENERATION.load(Ordering::Acquire))
     }
 
     pub async fn import(
@@ -207,7 +227,8 @@ impl AttachmentService {
         session: SessionId,
         source: PathBuf,
     ) -> Result<AttachmentPreview, String> {
-        self.import_source(session, Source::File(source)).await
+        self.import_source_with_max_bytes(session, Source::File(source), MAX_BYTES)
+            .await
     }
 
     pub async fn import_bytes(
@@ -216,7 +237,7 @@ impl AttachmentService {
         name: String,
         bytes: Vec<u8>,
     ) -> Result<AttachmentPreview, String> {
-        self.import_source(session, Source::Bytes { name, bytes })
+        self.import_source_with_max_bytes(session, Source::Bytes { name, bytes }, MAX_BYTES)
             .await
     }
 
@@ -231,22 +252,33 @@ impl AttachmentService {
             .map_err(|error| error.to_string())
     }
 
-    async fn import_source(
+    async fn import_source_with_max_bytes(
         &self,
         session: SessionId,
         source: Source,
+        max_bytes: u64,
     ) -> Result<AttachmentPreview, String> {
         let vault = self.vault.clone();
+        // Run file I/O, SHA-256 hashing, and fsync on a service worker outside the sequential
+        // database queue so large imports never stall unrelated note reads or saves.
         self.runtime
-            .submit(move |services| async move {
+            .service(move |services| async move {
+                let shutdown = services.shutdown_requested.clone();
                 let worker_session = session.clone();
                 let worker_vault = vault.clone();
                 let (preview, checksum) = tokio::task::spawn_blocking(move || match source {
-                    Source::File(source) => {
-                        save_file_streaming(&worker_vault, &worker_session.0, &source)
-                    }
+                    Source::File(source) => save_file_streaming(
+                        &worker_vault,
+                        &worker_session.0,
+                        &source,
+                        max_bytes,
+                        &shutdown,
+                    ),
                     Source::Bytes { name, bytes } => {
-                        if bytes.len() as u64 > MAX_BYTES {
+                        if shutdown.is_cancelled() {
+                            return Err(ServiceError::Cancelled);
+                        }
+                        if bytes.len() as u64 > max_bytes {
                             return Err(failure("Attachments must be smaller than 512 MB"));
                         }
                         let checksum = Sha256::digest(&bytes)
@@ -273,57 +305,78 @@ impl AttachmentService {
                 })
                 .await
                 .map_err(failure)??;
-                let metadata_id = uuid::Uuid::new_v4().to_string();
-                let relative = format!("attachments/{}", preview.id);
-                let statement = |sql: &str, params, expected_rows_affected| TransactionStatement {
-                    sql: sql.into(),
-                    params,
-                    expected_rows_affected,
+
+                let db_session = session.clone();
+                let db_preview = preview.clone();
+                let db_result = match services.submit(move |services| async move {
+                    let metadata_id = uuid::Uuid::new_v4().to_string();
+                    let relative = format!("attachments/{}", db_preview.id);
+                    let statement =
+                        |sql: &str, params, expected_rows_affected| TransactionStatement {
+                            sql: sql.into(),
+                            params,
+                            expected_rows_affected,
+                        };
+                    // Matches shipping Tauri (`plugins/session/src/attachments.rs`): desktop note
+                    // uploads default `cloud_sync_enabled` to 0 so per-file backup consent stays
+                    // separate from the device-wide sync setting.
+                    services
+                        .executor
+                        .execute_transaction(vec![
+                            statement(
+                                "INSERT INTO session_attachments
+                                  (id,workspace_id,session_id,filename,relative_path,content_type,size_bytes,sha256,source_type,source_id)
+                                  SELECT ?,workspace_id,id,?,?,?,?,?,'note_upload',? FROM sessions WHERE id=? AND deleted_at IS NULL",
+                                vec![
+                                    json!(metadata_id),
+                                    json!(db_preview.name),
+                                    json!(relative),
+                                    json!(db_preview.mime),
+                                    json!(db_preview.size),
+                                    json!(checksum),
+                                    json!(db_preview.id),
+                                    json!(db_session),
+                                ],
+                                Some(1),
+                            ),
+                            statement(
+                                "INSERT INTO attachment_local_state (attachment_id,session_id,relative_path,availability)
+                                  VALUES (?,?,?,'present')",
+                                vec![json!(metadata_id), json!(db_session), json!(relative)],
+                                Some(1),
+                            ),
+                            statement(
+                                "INSERT OR IGNORE INTO attachment_transfer_jobs
+                                  (id,attachment_id,session_id,workspace_id,direction,expected_sha256,expected_size_bytes)
+                                  SELECT ?,id,session_id,workspace_id,'upload',sha256,size_bytes FROM session_attachments
+                                  WHERE id=? AND cloud_sync_enabled=1 AND cloud_object_key='' AND deleted_at IS NULL",
+                                vec![json!(uuid::Uuid::new_v4().to_string()), json!(metadata_id)],
+                                None,
+                            ),
+                        ])
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                }) {
+                    Ok(reply) => reply.receive().await,
+                    Err(error) => Err(error),
                 };
-                let result = services
-                    .executor
-                    .execute_transaction(vec![
-                        statement(
-                            "INSERT INTO session_attachments
-                              (id,workspace_id,session_id,filename,relative_path,content_type,size_bytes,sha256,source_type,source_id)
-                              SELECT ?,workspace_id,id,?,?,?,?,?,'note_upload',? FROM sessions WHERE id=? AND deleted_at IS NULL",
-                            vec![
-                                json!(metadata_id),
-                                json!(preview.name),
-                                json!(relative),
-                                json!(preview.mime),
-                                json!(preview.size),
-                                json!(checksum),
-                                json!(preview.id),
-                                json!(session),
-                            ],
-                            Some(1),
-                        ),
-                        statement(
-                            "INSERT INTO attachment_local_state (attachment_id,session_id,relative_path,availability)
-                              VALUES (?,?,?,'present')",
-                            vec![json!(metadata_id), json!(session), json!(relative)],
-                            Some(1),
-                        ),
-                        statement(
-                            "INSERT OR IGNORE INTO attachment_transfer_jobs
-                              (id,attachment_id,session_id,workspace_id,direction,expected_sha256,expected_size_bytes)
-                              SELECT ?,id,session_id,workspace_id,'upload',sha256,size_bytes FROM session_attachments
-                              WHERE id=? AND cloud_sync_enabled=1 AND cloud_object_key='' AND deleted_at IS NULL",
-                            vec![json!(uuid::Uuid::new_v4().to_string()), json!(metadata_id)],
-                            None,
-                        ),
-                    ])
-                    .await;
-                if let Err(error) = result {
+
+                if let Err(error) = db_result {
                     let cleanup_id = preview.id.clone();
-                    tokio::task::spawn_blocking(move || {
-                        FsSyncCore::new((*vault).clone()).attachment_remove(&session.0, &cleanup_id)
+                    let cleanup_vault = vault.clone();
+                    let cleanup_session = session.clone();
+                    if let Err(cleanup_error) = tokio::task::spawn_blocking(move || {
+                        FsSyncCore::new((*cleanup_vault).clone())
+                            .attachment_remove(&cleanup_session.0, &cleanup_id)
                     })
                     .await
-                    .map_err(failure)?
-                    .map_err(failure)?;
-                    return Err(failure(error));
+                    .map_err(failure)
+                    .and_then(|res| res.map_err(failure))
+                    {
+                        tracing::warn!(%cleanup_error, "failed to remove staged attachment after DB error");
+                    }
+                    return Err(error);
                 }
                 Ok(preview)
             })
@@ -484,7 +537,8 @@ impl AttachmentService {
         id: String,
         cancel: CancellationToken,
     ) -> Result<AttachmentPreview, String> {
-        let cache_key = (session.clone(), id.clone(), self.generation);
+        let generation = self.generation();
+        let cache_key = (session.clone(), id.clone(), generation);
         if let Some(cached) = self
             .ready_cache
             .lock()
@@ -510,6 +564,7 @@ impl AttachmentService {
                     .ready_cache
                     .lock()
                     .unwrap_or_else(|error| error.into_inner());
+                cache.retain(|(_, _, entry_gen), _| *entry_gen == generation);
                 if cache.len() >= CACHE_LIMIT {
                     cache.clear();
                 }
@@ -674,6 +729,114 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(enabled, 0);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn import_rejects_oversized_files_and_cleans_up_on_db_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("oversized.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let note = runtime
+            .create_note("Size Limits".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let session = note.summary.id;
+        let vault = dir.path().join("vault");
+        let service = AttachmentService::new(runtime.clone(), vault.clone());
+
+        // Sparse file exceeding the real 512 MiB limit is rejected without touching vault or DB.
+        let sparse_path = dir.path().join("over-512mib.bin");
+        let sparse = std::fs::File::create(&sparse_path).unwrap();
+        sparse.set_len(MAX_BYTES + 1).unwrap();
+        drop(sparse);
+        let err = service
+            .import(session.clone(), sparse_path)
+            .await
+            .err()
+            .expect("file > 512 MiB must be rejected");
+        assert!(err.contains("512 MB"), "unexpected error: {err}");
+
+        // Parameterized limit exercises multi-chunk streaming and bytes size enforcement.
+        let chunked_path = dir.path().join("over-custom-limit.bin");
+        std::fs::write(&chunked_path, vec![0xab_u8; 150_000]).unwrap();
+        assert!(
+            service
+                .import_source_with_max_bytes(
+                    session.clone(),
+                    Source::File(chunked_path),
+                    128 * 1024,
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            service
+                .import_source_with_max_bytes(
+                    session.clone(),
+                    Source::Bytes {
+                        name: "big.bin".into(),
+                        bytes: vec![0xcd_u8; 2048],
+                    },
+                    1024,
+                )
+                .await
+                .is_err()
+        );
+
+        let attachments_dir = FsSyncCore::new(vault.clone())
+            .resolve_session_dir(session.0.as_ref())
+            .unwrap()
+            .join("attachments");
+        assert!(
+            !attachments_dir.exists()
+                || std::fs::read_dir(&attachments_dir)
+                    .unwrap()
+                    .next()
+                    .is_none(),
+            "rejected imports must leave no files in vault"
+        );
+
+        // Failed DB metadata transaction (missing session) cleans up the copied file on disk.
+        let missing_session = SessionId(uuid::Uuid::new_v4().to_string().into());
+        let valid_file = dir.path().join("orphan.txt");
+        std::fs::write(&valid_file, b"should be cleaned up").unwrap();
+        assert!(
+            service
+                .import(missing_session.clone(), valid_file)
+                .await
+                .is_err()
+        );
+        let missing_dir = FsSyncCore::new(vault)
+            .resolve_session_dir(missing_session.0.as_ref())
+            .unwrap()
+            .join("attachments");
+        assert!(
+            !missing_dir.exists() || std::fs::read_dir(&missing_dir).unwrap().next().is_none(),
+            "copied file must be removed when metadata transaction fails"
+        );
+
+        let row_count: i64 = runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(
+                    sqlx::query_scalar("SELECT COUNT(*) FROM session_attachments")
+                        .fetch_one(services.db.pool())
+                        .await
+                        .unwrap(),
+                )
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(row_count, 0);
 
         runtime.shutdown().await.unwrap();
     }

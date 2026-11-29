@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    io::Read,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -31,6 +32,7 @@ use chrono::{SecondsFormat, Utc};
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
 use gpui::Global;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
@@ -137,6 +139,64 @@ pub fn resolve_local_attachment_path(
     Ok(path)
 }
 
+fn file_matches_sha256(
+    path: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+) -> anlg_attachment_sync_core::Result<bool> {
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; 64 * 1024];
+    let mut total = 0_u64;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(read as u64);
+        if total > expected_size {
+            return Ok(false);
+        }
+        hasher.update(&buffer[..read]);
+    }
+    if total != expected_size {
+        return Ok(false);
+    }
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(digest == expected_sha256)
+}
+
+/// Resolves a restore destination inside `vault` only when the path is vacant or already holds the
+/// exact verified bytes for `attachment`, preventing background restores from overwriting another
+/// attachment's file.
+pub(crate) fn resolve_restore_destination_path(
+    vault: &Path,
+    attachment: &LocalAttachment,
+) -> anlg_attachment_sync_core::Result<PathBuf> {
+    let path = resolve_local_attachment_path(vault, attachment, false)?;
+    match std::fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(path),
+        Err(_) => Err(CoreError::LocalAttachmentUnavailable),
+        Ok(meta) => {
+            if !meta.is_file() {
+                return Err(CoreError::LocalAttachmentUnavailable);
+            }
+            let expected_size =
+                u64::try_from(attachment.size_bytes).map_err(|_| CoreError::InvalidMetadata)?;
+            if meta.len() != expected_size
+                || !file_matches_sha256(&path, expected_size, &attachment.sha256)?
+            {
+                return Err(CoreError::LocalAttachmentUnavailable);
+            }
+            Ok(path)
+        }
+    }
+}
+
 /// Toggles `cloud_sync_enabled` on a session attachment and updates its transfer queue using
 /// `anlg_db_app::attachment_ops`.
 pub async fn set_attachment_cloud_sync_enabled(
@@ -215,13 +275,22 @@ impl AttachmentSyncRunner {
         self.cloud
             .runtime()
             .service(move |services| async move {
+                let (cancel, _shutdown_bridge) =
+                    link_cancel_tokens(&services.shutdown_requested, &cancel);
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
                 if !runner.cloud.core.sync.enabled(&services).await? {
                     return Ok(AttachmentSyncPassReport::default());
                 }
-                let lease = runner.cloud.core.auth.lease(&account_id, false).await?;
+                let lease = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
+                    lease = runner.cloud.core.auth.lease(&account_id, false) => lease?,
+                };
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let access_token = lease.access_token()?.to_owned();
                 let client =
                     AttachmentBackupClient::new(runner.cloud.api_url().as_str(), access_token)
@@ -229,6 +298,9 @@ impl AttachmentSyncRunner {
                 let pool = services.db.pool();
 
                 runner.ensure_startup_maintenance(pool).await?;
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
 
                 let active = runner.active_attempts_snapshot();
                 let stale_before = (Utc::now() - chrono::Duration::minutes(STALE_ACTIVE_MINUTES))
@@ -517,6 +589,11 @@ impl AttachmentSyncRunner {
             return Ok(None);
         }
 
+        self.ensure_restore_path_available(pool, job).await?;
+        if cancel.is_cancelled() {
+            return Err(TransferError::Core(CoreError::Cancelled));
+        }
+
         let download = client.download(&job.object_key, cancel).await?;
         if download.object_key != job.object_key {
             return Err(TransferError::Permanent(
@@ -539,7 +616,7 @@ impl AttachmentSyncRunner {
             pool,
             &self.paths,
             Some(supabase_url.as_str()),
-            |att| resolve_local_attachment_path(&self.vault, att, false),
+            |att| resolve_restore_destination_path(&self.vault, att),
             |ws| self.workspace_key_or_err(ws),
             &operation,
             &job.id,
@@ -561,6 +638,76 @@ impl AttachmentSyncRunner {
             ));
         }
         Ok(Some(restored))
+    }
+
+    async fn ensure_restore_path_available(
+        &self,
+        pool: &SqlitePool,
+        job: &AttachmentTransferJob,
+    ) -> std::result::Result<(), TransferError> {
+        let row: Option<(String, String)> = sqlx::query_as(
+            "SELECT relative_path, source_type
+             FROM session_attachments
+             WHERE id = ? AND session_id = ? AND deleted_at IS NULL
+             LIMIT 1",
+        )
+        .bind(&job.attachment_id)
+        .bind(&job.session_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(CoreError::from)?;
+        let Some((relative_path, source_type)) = row else {
+            return Err(CoreError::InvalidTransferState.into());
+        };
+        let expected_size =
+            i64::try_from(job.expected_size_bytes).map_err(|_| CoreError::InvalidMetadata)?;
+        let conflicting_owner: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+               SELECT 1
+               FROM session_attachments AS other
+               WHERE other.session_id = ?
+                 AND other.relative_path = ?
+                 AND other.id <> ?
+                 AND other.deleted_at IS NULL
+                 AND (other.sha256 <> ? OR other.size_bytes <> ?)
+             )",
+        )
+        .bind(&job.session_id)
+        .bind(&relative_path)
+        .bind(&job.attachment_id)
+        .bind(&job.expected_sha256)
+        .bind(expected_size)
+        .fetch_one(pool)
+        .await
+        .map_err(CoreError::from)?;
+        if conflicting_owner {
+            return Err(TransferError::Permanent(
+                "Cannot restore attachment because another live attachment owns this file path."
+                    .into(),
+            ));
+        }
+        let local = LocalAttachment {
+            attachment_id: job.attachment_id.clone(),
+            session_id: job.session_id.clone(),
+            workspace_id: job.workspace_id.clone(),
+            relative_path,
+            source_type,
+            sha256: job.expected_sha256.clone(),
+            size_bytes: expected_size,
+        };
+        let vault = self.vault.clone();
+        let path_check =
+            tokio::task::spawn_blocking(move || resolve_restore_destination_path(&vault, &local))
+                .await
+                .map_err(|_| CoreError::CacheUnavailable)?;
+        match path_check {
+            Ok(_) => Ok(()),
+            Err(CoreError::LocalAttachmentUnavailable) => Err(TransferError::Permanent(
+                "Cannot restore attachment because the destination path already contains different bytes."
+                    .into(),
+            )),
+            Err(error) => Err(error.into()),
+        }
     }
 
     async fn run_delete(
@@ -790,6 +937,28 @@ impl Drop for CancelBridge {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+/// Derives a cancellation token that cancels immediately when either `parent` (such as runtime
+/// `shutdown_requested`) or `other` (such as a caller/lifecycle token) cancels.
+pub(super) fn link_cancel_tokens(
+    parent: &CancellationToken,
+    other: &CancellationToken,
+) -> (CancellationToken, CancelBridge) {
+    let linked = parent.child_token();
+    if other.is_cancelled() {
+        linked.cancel();
+    }
+    let target = linked.clone();
+    let other = other.clone();
+    let bridge = tokio::spawn(async move {
+        tokio::select! {
+            _ = target.cancelled() => {}
+            _ = other.cancelled() => target.cancel(),
+        }
+    })
+    .abort_handle();
+    (linked, CancelBridge(bridge))
 }
 
 pub(super) fn start_controlled_operation(

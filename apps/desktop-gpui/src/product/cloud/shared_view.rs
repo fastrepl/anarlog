@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use anlg_attachment_sync_core::{TransferPaths, valid_sha256};
-use desktop_runtime::{CancellationToken, Result, ServiceError};
+use desktop_runtime::{CancellationToken, Result, ServiceError, SessionId};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,11 +14,11 @@ use uuid::Uuid;
 
 use super::{
     CloudServices,
-    attachments::default_transfer_paths,
+    attachments::{default_transfer_paths, link_cancel_tokens},
     auth::SecureAuthProvider,
     shared_attachments::purge_foreign_viewer_caches,
     sharing::validate_document,
-    transport::{Transport, failure, uuid},
+    transport::{Transport, failure, text as json_text, uuid},
 };
 
 const MAX_SHARED_ATTACHMENTS: usize = 64;
@@ -71,6 +71,8 @@ impl CloudServices {
         this.runtime
             .clone()
             .service(move |services| async move {
+                let (cancel, _shutdown_bridge) =
+                    link_cancel_tokens(&services.shutdown_requested, &cancel);
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => Err(ServiceError::Cancelled),
@@ -118,6 +120,8 @@ impl CloudServices {
         this.runtime
             .clone()
             .service(move |services| async move {
+                let (cancel, _shutdown_bridge) =
+                    link_cancel_tokens(&services.shutdown_requested, &cancel);
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => Err(ServiceError::Cancelled),
@@ -153,6 +157,7 @@ impl CloudServices {
                         for row in &rows {
                             cache_snapshot(pool, &account, row).await?;
                         }
+                        evict_orphaned_attachment_cache(pool, &account).await?;
                         purge_foreign_viewer_caches(
                             pool,
                             &this.core.download_control,
@@ -406,14 +411,26 @@ async fn remove_cached_share(
     Ok(())
 }
 
-pub(crate) async fn reconcile_attachment_cache_tx(
-    conn: &mut sqlx::SqliteConnection,
-    viewer_user_id: &str,
+/// Atomically evicts a cached share, marks its cached attachment rows for disk deletion, and
+/// removes its activation and sync-state rows.
+#[allow(dead_code)]
+pub(crate) async fn evict_cached_share(
+    pool: &SqlitePool,
+    account: &str,
     share_id: &str,
-    access_version: i64,
-    attachments: &[SharedNoteAttachment],
-) -> std::result::Result<(), sqlx::Error> {
-    sqlx::query(
+) -> Result<()> {
+    remove_cached_share(pool, account, share_id, None).await
+}
+
+/// Marks any `shared_session_attachment_cache` rows whose parent `shared_session_cache` entry no
+/// longer exists (for example, after `DeleteShare`) as `delete_pending` so the cache runner
+/// deletes their files on disk.
+pub(crate) async fn evict_orphaned_attachment_cache(
+    pool: &SqlitePool,
+    account: &str,
+) -> Result<u64> {
+    let unwritable = |_| failure("Cannot update the shared-note cache");
+    let updated = sqlx::query(
         "UPDATE shared_session_attachment_cache
          SET availability = 'delete_pending',
              claim_token = '',
@@ -421,12 +438,73 @@ pub(crate) async fn reconcile_attachment_cache_tx(
              next_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
              last_error = '',
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE viewer_user_id = ? AND share_id = ?",
+         WHERE viewer_user_id = ?
+           AND availability NOT IN ('delete_pending', 'deleting')
+           AND NOT EXISTS (
+             SELECT 1
+             FROM shared_session_cache AS cache
+             WHERE cache.viewer_user_id = shared_session_attachment_cache.viewer_user_id
+               AND cache.share_id = shared_session_attachment_cache.share_id
+           )",
     )
-    .bind(viewer_user_id)
-    .bind(share_id)
-    .execute(&mut *conn)
-    .await?;
+    .bind(account)
+    .execute(pool)
+    .await
+    .map_err(unwritable)?;
+    Ok(updated.rows_affected())
+}
+
+pub(crate) async fn reconcile_attachment_cache_tx(
+    conn: &mut sqlx::SqliteConnection,
+    viewer_user_id: &str,
+    share_id: &str,
+    access_version: i64,
+    attachments: &[SharedNoteAttachment],
+) -> std::result::Result<(), sqlx::Error> {
+    // Only mark attachments removed from the incoming manifest as `delete_pending` so retained
+    // entries keep active download claims and retry scheduling.
+    if attachments.is_empty() {
+        sqlx::query(
+            "UPDATE shared_session_attachment_cache
+             SET availability = 'delete_pending',
+                 cache_generation = cache_generation + 1,
+                 claim_token = '',
+                 attempt_count = 0,
+                 next_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                 last_error = '',
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE viewer_user_id = ?
+               AND share_id = ?
+               AND availability NOT IN ('delete_pending', 'deleting')",
+        )
+        .bind(viewer_user_id)
+        .bind(share_id)
+        .execute(&mut *conn)
+        .await?;
+    } else {
+        let placeholders = vec!["?"; attachments.len()].join(", ");
+        let sql = format!(
+            "UPDATE shared_session_attachment_cache
+             SET availability = 'delete_pending',
+                 cache_generation = cache_generation + 1,
+                 claim_token = '',
+                 attempt_count = 0,
+                 next_attempt_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
+                 last_error = '',
+                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+             WHERE viewer_user_id = ?
+               AND share_id = ?
+               AND availability NOT IN ('delete_pending', 'deleting')
+               AND attachment_id NOT IN ({placeholders})"
+        );
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql))
+            .bind(viewer_user_id)
+            .bind(share_id);
+        for attachment in attachments {
+            query = query.bind(&attachment.id);
+        }
+        query.execute(&mut *conn).await?;
+    }
 
     for attachment in attachments {
         sqlx::query(
@@ -448,28 +526,43 @@ pub(crate) async fn reconcile_attachment_cache_tx(
                size_bytes = excluded.size_bytes,
                sha256 = excluded.sha256,
                cache_id = CASE
-                 WHEN shared_session_attachment_cache.sha256 = excluded.sha256
+                 WHEN shared_session_attachment_cache.filename = excluded.filename
+                   AND shared_session_attachment_cache.content_type = excluded.content_type
                    AND shared_session_attachment_cache.size_bytes = excluded.size_bytes
+                   AND shared_session_attachment_cache.sha256 = excluded.sha256
+                   AND shared_session_attachment_cache.access_version = excluded.access_version
                    AND shared_session_attachment_cache.cache_id <> ''
-                   AND shared_session_attachment_cache.availability IN ('present', 'delete_pending')
+                   AND shared_session_attachment_cache.availability = 'delete_pending'
                  THEN shared_session_attachment_cache.cache_id
                  ELSE ''
                END,
                availability = CASE
-                 WHEN shared_session_attachment_cache.sha256 = excluded.sha256
+                 WHEN shared_session_attachment_cache.filename = excluded.filename
+                   AND shared_session_attachment_cache.content_type = excluded.content_type
                    AND shared_session_attachment_cache.size_bytes = excluded.size_bytes
+                   AND shared_session_attachment_cache.sha256 = excluded.sha256
+                   AND shared_session_attachment_cache.access_version = excluded.access_version
                    AND shared_session_attachment_cache.cache_id <> ''
-                   AND shared_session_attachment_cache.availability IN ('present', 'delete_pending')
+                   AND shared_session_attachment_cache.availability = 'delete_pending'
                  THEN 'present'
                  ELSE 'pending'
                END,
+               cache_generation = shared_session_attachment_cache.cache_generation + 1,
                access_version = excluded.access_version,
                claim_token = '',
                attempt_count = 0,
                next_attempt_at = excluded.updated_at,
                last_attempt_at = NULL,
                last_error = '',
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at
+             WHERE shared_session_attachment_cache.filename <> excluded.filename
+                OR shared_session_attachment_cache.content_type <> excluded.content_type
+                OR shared_session_attachment_cache.size_bytes <> excluded.size_bytes
+                OR shared_session_attachment_cache.sha256 <> excluded.sha256
+                OR shared_session_attachment_cache.access_version <> excluded.access_version
+                OR shared_session_attachment_cache.availability IN ('delete_pending', 'deleting')
+                OR (shared_session_attachment_cache.availability = 'present'
+                    AND shared_session_attachment_cache.cache_id = '')",
         )
         .bind(viewer_user_id)
         .bind(share_id)
@@ -482,6 +575,176 @@ pub(crate) async fn reconcile_attachment_cache_tx(
         .execute(&mut *conn)
         .await?;
     }
+    Ok(())
+}
+
+/// Atomically persists a published receipt snapshot into `shared_session_cache` and reconciles its
+/// `shared_session_attachment_cache` entries in one transaction. Attachment jobs are reconciled
+/// only when the snapshot write accepts that revision.
+pub(super) async fn persist_published_snapshot_with_attachments(
+    pool: &SqlitePool,
+    account: &str,
+    session: &SessionId,
+    workspace: &str,
+    value: &Value,
+    attachments: &[SharedNoteAttachment],
+) -> Result<()> {
+    let share_id = json_text(value, "shareId")?;
+    let content_revision = value["contentRevision"]
+        .as_i64()
+        .filter(|rev| *rev > 0)
+        .ok_or_else(|| failure("Invalid published revision"))?;
+    let access_version = value["accessVersion"]
+        .as_i64()
+        .filter(|ver| *ver > 0)
+        .ok_or_else(|| failure("Invalid published snapshot"))?;
+    let published_at = json_text(value, "publishedAt")?;
+    let body_json =
+        serde_json::to_string(&value["body"]).map_err(|_| failure("Cannot persist snapshot"))?;
+    let attachments_json =
+        serde_json::to_string(attachments).map_err(|_| failure("Cannot persist snapshot"))?;
+
+    let unwritable =
+        |_| failure("Share published but local receipt could not be saved. Retry to reconcile");
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(unwritable)?;
+    let written = sqlx::query(
+        "INSERT INTO shared_session_cache
+          (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+           title, body_json, capability, manage_access, access_version, published_at,
+           attachments_json, web_editable)
+         VALUES (?, ?, ?, ?, 1, ?, ?, ?, 'editor', 1, ?, ?, ?, ?)
+         ON CONFLICT(viewer_user_id, share_id) DO UPDATE SET
+           content_revision = excluded.content_revision,
+           title = excluded.title,
+           body_json = excluded.body_json,
+           access_version = excluded.access_version,
+           published_at = excluded.published_at,
+           attachments_json = excluded.attachments_json,
+           web_editable = excluded.web_editable
+         WHERE shared_session_cache.content_revision <= excluded.content_revision
+           AND shared_session_cache.web_edit_base_content_revision IS NULL",
+    )
+    .bind(share_id)
+    .bind(account)
+    .bind(workspace)
+    .bind(session.0.as_ref())
+    .bind(content_revision)
+    .bind(value["title"].as_str().unwrap_or_default())
+    .bind(&body_json)
+    .bind(access_version)
+    .bind(published_at)
+    .bind(&attachments_json)
+    .bind(value["webEditable"].as_bool().unwrap_or(false))
+    .execute(&mut *tx)
+    .await
+    .map_err(unwritable)?;
+
+    if written.rows_affected() == 0 {
+        return Err(failure(
+            "A newer or edited shared cache exists. Its draft was retained; reconcile it before publishing again",
+        ));
+    }
+
+    reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, attachments)
+        .await
+        .map_err(unwritable)?;
+    tx.commit().await.map_err(unwritable)?;
+    Ok(())
+}
+
+/// Guarded cache write for explicit share conflict resolution (`resolve_share_conflict`): clears a
+/// cached `web_edit_base_*` ONLY when the cached row's `content_revision` matches the exact
+/// `reviewed_revision` that the owner reviewed, while continuing to refuse newer cache revisions
+/// and unreviewed web edits at any other revision.
+pub(super) async fn persist_reviewed_snapshot(
+    pool: &SqlitePool,
+    account: &str,
+    session: &SessionId,
+    workspace: &str,
+    value: &Value,
+    reviewed_revision: u64,
+) -> Result<()> {
+    let share_id = json_text(value, "shareId")?;
+    let content_revision = value["contentRevision"]
+        .as_u64()
+        .filter(|rev| *rev == reviewed_revision && *rev > 0)
+        .ok_or(ServiceError::Conflict)?;
+    let reviewed_i64 =
+        i64::try_from(content_revision).map_err(|_| failure("Invalid published revision"))?;
+    let access_version = value["accessVersion"]
+        .as_i64()
+        .filter(|ver| *ver > 0)
+        .ok_or_else(|| failure("Invalid published snapshot"))?;
+    let published_at = json_text(value, "publishedAt")?;
+    let body_json =
+        serde_json::to_string(&value["body"]).map_err(|_| failure("Cannot persist snapshot"))?;
+    let attachments_raw = value["attachments"].to_string();
+    let parsed_attachments = parse_attachments(&value["attachments"]).ok();
+
+    let unwritable =
+        |_| failure("Share published but local receipt could not be saved. Retry to reconcile");
+    let mut tx = pool
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(unwritable)?;
+    let written = sqlx::query(
+        "INSERT INTO shared_session_cache
+          (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+           title, body_json, capability, manage_access, access_version, published_at,
+           attachments_json, web_editable, web_edit_base_content_revision,
+           web_edit_base_title, web_edit_base_body_json)
+         VALUES (?, ?, ?, ?, 1, ?, ?, ?, 'editor', 1, ?, ?, ?, ?, NULL, NULL, NULL)
+         ON CONFLICT(viewer_user_id, share_id) DO UPDATE SET
+           content_revision = excluded.content_revision,
+           title = excluded.title,
+           body_json = excluded.body_json,
+           access_version = excluded.access_version,
+           published_at = excluded.published_at,
+           attachments_json = excluded.attachments_json,
+           web_editable = excluded.web_editable,
+           web_edit_base_content_revision = NULL,
+           web_edit_base_title = NULL,
+           web_edit_base_body_json = NULL
+         WHERE (
+           shared_session_cache.content_revision <= excluded.content_revision
+           AND shared_session_cache.web_edit_base_content_revision IS NULL
+         ) OR (
+           shared_session_cache.content_revision = ?
+           AND shared_session_cache.web_edit_base_content_revision IS NOT NULL
+         )",
+    )
+    .bind(share_id)
+    .bind(account)
+    .bind(workspace)
+    .bind(session.0.as_ref())
+    .bind(reviewed_i64)
+    .bind(value["title"].as_str().unwrap_or_default())
+    .bind(&body_json)
+    .bind(access_version)
+    .bind(published_at)
+    .bind(&attachments_raw)
+    .bind(value["webEditable"].as_bool().unwrap_or(false))
+    .bind(reviewed_i64)
+    .execute(&mut *tx)
+    .await
+    .map_err(unwritable)?;
+
+    if written.rows_affected() == 0 {
+        return Err(failure(
+            "A newer or edited shared cache exists. Its draft was retained; reconcile it before publishing again",
+        ));
+    }
+
+    if let Some(attachments) = parsed_attachments.as_deref() {
+        reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, attachments)
+            .await
+            .map_err(unwritable)?;
+    }
+
+    tx.commit().await.map_err(unwritable)?;
     Ok(())
 }
 

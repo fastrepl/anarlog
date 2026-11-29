@@ -4,7 +4,6 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use desktop_runtime::CancellationToken;
 use gpui::Context;
 
 use super::ApplicationView;
@@ -31,7 +30,12 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
                 !paused && pro && cloud.identity().account_id.is_some() && cloud.e2ee_unlocked();
             if eligible {
                 loop {
-                    let cancel = CancellationToken::new();
+                    let Ok(cancel) = this.update(cx, |this, _| this.background_cancel()) else {
+                        break;
+                    };
+                    if cancel.is_cancelled() {
+                        break;
+                    }
                     match runner.run_pass(&cancel).await {
                         Ok(report) => {
                             if !report.restored.is_empty() {

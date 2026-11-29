@@ -156,12 +156,13 @@ impl Core {
         if remote["contentRevision"].as_u64() != Some(reviewed_revision) {
             return Err(ServiceError::Conflict);
         }
-        super::sharing::persist_snapshot(
-            services,
+        super::shared_view::persist_reviewed_snapshot(
+            services.db.pool(),
             super::account(lease)?,
             session,
             &state.workspace_id,
             remote,
+            reviewed_revision,
         )
         .await?;
         state.revision = reviewed_revision;

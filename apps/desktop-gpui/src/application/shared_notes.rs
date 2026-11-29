@@ -4,7 +4,6 @@
 
 use std::{path::PathBuf, time::Duration};
 
-use desktop_runtime::CancellationToken;
 use gpui::Context;
 
 use super::ApplicationView;
@@ -37,17 +36,19 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
             }
             was_signed_in = signed_in;
             if !paused && signed_in {
-                match reconcile_cloud
-                    .reconcile_shared(CancellationToken::new())
-                    .await
-                {
-                    Ok(()) => cx.update(|cx| {
-                        let next = cx
-                            .try_global::<SharedNotesSynced>()
-                            .map_or(1, |synced| synced.0.saturating_add(1));
-                        cx.set_global(SharedNotesSynced(next));
-                    }),
-                    Err(error) => tracing::warn!(%error, "shared notes were not refreshed"),
+                let Ok(cancel) = this.update(cx, |this, _| this.background_cancel()) else {
+                    break;
+                };
+                if !cancel.is_cancelled() {
+                    match reconcile_cloud.reconcile_shared(cancel).await {
+                        Ok(()) => cx.update(|cx| {
+                            let next = cx
+                                .try_global::<SharedNotesSynced>()
+                                .map_or(1, |synced| synced.0.saturating_add(1));
+                            cx.set_global(SharedNotesSynced(next));
+                        }),
+                        Err(error) => tracing::warn!(%error, "shared notes were not refreshed"),
+                    }
                 }
             }
             cx.background_executor().timer(REFRESH).await;
@@ -65,7 +66,12 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
                 .unwrap_or(true);
             if !paused && cloud.identity().account_id.is_some() {
                 loop {
-                    let cancel = CancellationToken::new();
+                    let Ok(cancel) = this.update(cx, |this, _| this.background_cancel()) else {
+                        break;
+                    };
+                    if cancel.is_cancelled() {
+                        break;
+                    }
                     match cache_runner.run_pass(&cancel).await {
                         Ok(report) => {
                             if report.updated > 0 {
