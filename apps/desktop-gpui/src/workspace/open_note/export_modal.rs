@@ -108,6 +108,7 @@ pub struct ExportModal {
     focus: FocusHandle,
     /// The note's open editors, saved before reading the note so recent typing is exported.
     editors: Vec<WeakEntity<EditorPane>>,
+    _locale: gpui::Subscription,
 }
 
 impl EventEmitter<ExportEvent> for ExportModal {}
@@ -155,6 +156,7 @@ impl ExportModal {
             }
         })
         .detach();
+        let locale = cx.observe_global::<crate::i18n::LocaleState>(|_, cx| cx.notify());
         Self {
             runtime,
             session,
@@ -169,6 +171,7 @@ impl ExportModal {
             failed: false,
             focus,
             editors,
+            _locale: locale,
         }
     }
 
@@ -327,7 +330,7 @@ impl ExportModal {
     fn checkbox(
         &self,
         id: &'static str,
-        label: &'static str,
+        label: crate::i18n::LocalizedText,
         checked: bool,
         toggle: fn(&mut Self),
         colors: Theme,
@@ -335,7 +338,8 @@ impl ExportModal {
     ) -> gpui::Stateful<gpui::Div> {
         div()
             .id(id)
-            .a11y_checkbox(label, checked)
+            .a11y_checkbox(label.text, checked)
+            .a11y_language(label.locale)
             .flex()
             .items_center()
             .gap(px(6.))
@@ -368,7 +372,7 @@ impl ExportModal {
                         }
                     }),
             )
-            .child(label)
+            .child(label.text)
     }
 }
 
@@ -482,7 +486,7 @@ impl Render for ExportModal {
                                     .gap_4()
                                     .child(self.checkbox(
                                         "export-memo",
-                                        crate::i18n::t("Memo", cx),
+                                        crate::i18n::t_resolved("Memo", cx),
                                         self.memo,
                                         |this| this.memo = !this.memo,
                                         colors,
@@ -490,7 +494,7 @@ impl Render for ExportModal {
                                     ))
                                     .child(self.checkbox(
                                         "export-summary",
-                                        crate::i18n::t("Summary", cx),
+                                        crate::i18n::t_resolved("Summary", cx),
                                         self.summary,
                                         |this| this.summary = !this.summary,
                                         colors,
@@ -498,7 +502,7 @@ impl Render for ExportModal {
                                     ))
                                     .child(self.checkbox(
                                         "export-transcript",
-                                        crate::i18n::t("Transcript", cx),
+                                        crate::i18n::t_resolved("Transcript", cx),
                                         self.transcript,
                                         |this| this.transcript = !this.transcript,
                                         colors,
@@ -729,43 +733,93 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn export_modal_localizes_validation_and_labels_when_locale_switches(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        cx.executor().allow_parking();
+    #[test]
+    fn export_modal_exposes_localized_controls_and_disabled_state_across_locale_switches() {
+        use gpui::Role;
+
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
-        cx.update(crate::ui::theme::UiFonts::init);
-        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::new("ko")));
-        let (modal, cx) = cx.add_window_view(|window, cx| {
-            ExportModal::new(
-                runtime.clone(),
-                SessionId("s".into()),
-                "Sync".into(),
-                None,
-                Vec::new(),
-                window,
-                cx,
-            )
-        });
-        modal.update(cx, |modal, cx| {
-            modal.memo = false;
-            modal.summary = false;
-            modal.transcript = false;
-            assert_eq!(
-                crate::i18n::t("Choose at least one section to export.", cx),
-                "내보낼 섹션을 하나 이상 선택하세요."
-            );
-            assert_eq!(crate::i18n::t("Preview", cx), "미리보기");
-            assert_eq!(crate::i18n::t("Filename", cx), "파일 이름");
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let modal_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(480.), px(480.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            move |window, cx| {
+                let modal = cx.new(|cx| {
+                    ExportModal::new(
+                        modal_runtime,
+                        SessionId("s".into()),
+                        "Sync".into(),
+                        None,
+                        Vec::new(),
+                        window,
+                        cx,
+                    )
+                });
+                crate::i18n::LocalizedRoot::new(modal, cx)
+            },
+        );
+
+        let assert_controls =
+            |tree: &crate::ui::a11y::test_tree::Tree, locale: &str, expect_disabled: bool| {
+                let export = crate::i18n::t_resolved_for(locale, "Export");
+                let file_format = crate::i18n::t_resolved_for(locale, "File format");
+                let include = crate::i18n::t_resolved_for(locale, "Include");
+                assert_eq!(
+                    tree.find(Role::Dialog, export.text).effective_language(),
+                    Some(export.locale)
+                );
+                assert_eq!(
+                    tree.find(Role::RadioGroup, file_format.text)
+                        .effective_language(),
+                    Some(file_format.locale)
+                );
+                assert_eq!(
+                    tree.find(Role::Group, include.text).effective_language(),
+                    Some(include.locale)
+                );
+                for msgid in ["Memo", "Summary", "Transcript"] {
+                    let item = crate::i18n::t_resolved_for(locale, msgid);
+                    assert_eq!(
+                        tree.find(Role::CheckBox, item.text).effective_language(),
+                        Some(item.locale)
+                    );
+                }
+                let submit = tree.find(Role::Button, export.text);
+                assert_eq!(submit.effective_language(), Some(export.locale));
+                assert_eq!(submit.disabled(), expect_disabled);
+            };
+
+        let en_tree = window.draw_tree();
+        assert_eq!(
+            en_tree.root().items(Role::GenericContainer)[0]
+                .raw()
+                .language(),
+            Some("en")
+        );
+        assert_controls(&en_tree, "en", false);
+
+        window.set_locale("ko");
+        let ko_tree = window.draw_tree();
+        assert_eq!(
+            ko_tree.root().items(Role::GenericContainer)[0]
+                .raw()
+                .language(),
+            Some("ko")
+        );
+        assert_controls(&ko_tree, "ko", false);
+
+        // Unchecking the sole selected section through its AccessKit Click action disables Export
+        // while keeping the button's resolved language through `locale_scope`.
+        let summary = crate::i18n::t_resolved_for("ko", "Summary");
+        window.press(ko_tree.find(Role::CheckBox, summary.text).id);
+        let disabled_tree = window.draw_tree();
+        assert_controls(&disabled_tree, "ko", true);
+
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

@@ -176,7 +176,7 @@ fn row_keys(timeline: &Timeline, page: &LibraryPage, events: &EventWindow) -> Ve
         .iter()
         .map(|row| match row {
             Row::TopSpacer => RowKey::Spacer,
-            Row::Heading(label) => RowKey::Heading(label.clone()),
+            Row::Heading { label, .. } => RowKey::Heading(label.clone()),
             Row::Now { above, below } => RowKey::Now(*above as u32, *below as u32),
             Row::Item { item, .. } => match timeline.items[*item].source {
                 Source::Session(index) => RowKey::Session(page.items[index].id.clone()),
@@ -540,9 +540,10 @@ impl LibraryView {
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
             Some(Row::TopSpacer) => div().h(px(36.)).into_any_element(),
-            Some(Row::Heading(label)) => heading(label.clone(), colors)
+            Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
                 .id(("timeline-heading", row))
                 .a11y_heading(gpui::SharedString::from(label), 3)
+                .when_some(locale, |heading, locale| heading.a11y_language(locale))
                 .block_mouse_except_scroll()
                 .into_any_element(),
             Some(Row::Now { above, below }) => div()
@@ -1065,7 +1066,8 @@ impl LibraryView {
         let open_calendar = self.timeline.later && offset <= px(12.);
         let upcoming = self.timeline.upcoming.as_ref().and_then(|upcoming| {
             let row = self.timeline.item_row(upcoming.item)?;
-            (self.visibility(row) != Visibility::Visible).then(|| (row, upcoming.label.clone()))
+            (self.visibility(row) != Visibility::Visible)
+                .then(|| (row, upcoming.label.clone(), upcoming.locale))
         });
         let now = self
             .timeline
@@ -1119,7 +1121,7 @@ impl LibraryView {
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenNote::Calendar))),
                     )
                 })
-                .when_some(upcoming, |view, (row, label)| {
+                .when_some(upcoming, |view, (row, label, locale)| {
                     view.child(
                         chip("upcoming-meeting", colors)
                             .w(px(112.))
@@ -1134,6 +1136,7 @@ impl LibraryView {
                                     .text_color(colors.destructive_foreground),
                             )
                             .a11y_button(label.clone())
+                            .a11y_language(locale)
                             .child(label)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.scroll_row_to(row, 0.45);
@@ -1761,5 +1764,134 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         assert!(cx.debug_bounds("timeline-current-time-badge").is_none());
+    }
+
+    #[test]
+    fn timeline_headings_tag_resolved_language_without_tagging_user_folders() {
+        use chrono::Timelike;
+        use gpui::{Entity, Role};
+
+        struct Host {
+            library: Entity<LibraryView>,
+        }
+
+        impl Render for Host {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                crate::i18n::locale_scope(
+                    "app-locale-root",
+                    crate::i18n::SOURCE_LOCALE,
+                    div().size_full().child(self.library.clone()),
+                )
+            }
+        }
+
+        let now = Utc::now();
+        let tz = if (2..22).contains(&now.hour()) {
+            chrono_tz::UTC
+        } else {
+            chrono_tz::Pacific::Honolulu
+        };
+        let session = |id: &str, title: &str, at: chrono::DateTime<Utc>, folder: &str| {
+            let at: Arc<str> = at.to_rfc3339().into();
+            desktop_runtime::SessionSummary {
+                id: SessionId(id.into()),
+                title: title.into(),
+                updated_at: at.clone(),
+                created_at: at,
+                folder_path: folder.into(),
+                tag_line: "".into(),
+                event_start: "".into(),
+                event_end: "".into(),
+            }
+        };
+        let page = Arc::new(LibraryPage {
+            items: Arc::from([
+                session("today", "Morning notes", now, "Clients"),
+                session(
+                    "last-week",
+                    "Last week",
+                    now - chrono::Duration::days(7),
+                    "",
+                ),
+            ]),
+            offset: 0,
+            has_more: false,
+        });
+        let tomorrow = now + chrono::Duration::days(1);
+        let events = EventWindow {
+            events: Arc::from([super::timeline::TimelineEvent {
+                id: "ev-tomorrow".into(),
+                title: "Standup".into(),
+                start: tomorrow,
+                end: Some(tomorrow + chrono::Duration::minutes(30)),
+                all_day: false,
+                tracking: "".into(),
+                series: "".into(),
+            }]),
+            later: false,
+        };
+
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(280.), px(480.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("es")),
+            move |_, cx| {
+                let library = cx.new(LibraryView::new);
+                library.update(cx, |library, cx| {
+                    library.set_clock(false, Some(tz), cx);
+                    library.set_events(events, cx);
+                    library.set_page(page, cx);
+                });
+                Host { library }
+            },
+        );
+
+        let tree = window.draw_tree();
+        assert_eq!(
+            tree.find(Role::Heading, "Hoy").effective_language(),
+            Some("es")
+        );
+        assert_eq!(
+            tree.find(Role::Heading, "Mañana").effective_language(),
+            Some("es")
+        );
+        assert_eq!(
+            tree.find(Role::Heading, "a week ago").effective_language(),
+            Some("en")
+        );
+
+        window.set_locale("ko");
+        let ko_tree = window.draw_tree();
+        assert_eq!(
+            ko_tree.find(Role::Heading, "오늘").effective_language(),
+            Some("ko")
+        );
+        assert_eq!(
+            ko_tree.find(Role::Heading, "내일").effective_language(),
+            Some("ko")
+        );
+
+        window.update_view(|host, _, cx| {
+            host.library.update(cx, |library, cx| {
+                library.set_view(
+                    View {
+                        grouping: Grouping::Folder,
+                        ordering: super::timeline::Ordering::Newest,
+                    },
+                    cx,
+                );
+            });
+        });
+        let folder_tree = window.draw_tree();
+        assert_eq!(
+            folder_tree.find(Role::Heading, "Clients").raw().language(),
+            None
+        );
+        let no_folder = crate::i18n::t_resolved_for("ko", "No folder");
+        assert_eq!(
+            folder_tree
+                .find(Role::Heading, no_folder.text)
+                .effective_language(),
+            Some(no_folder.locale)
+        );
     }
 }

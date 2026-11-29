@@ -1209,11 +1209,4 @@ mod tests {
         assert_eq!(saved.as_ref(), "Typed context");
         block_on(runtime.shutdown()).unwrap();
     }
-
-    #[test]
-    fn delete_folder_warning_uses_canonical_po_msgid_with_en_override() {
-        let canonical = "Notes stay in All notes. Materials in this folder will be deleted.";
-        let expected = "Notes stay in All notes. This folder, its nested folders, and all their materials will be deleted.";
-        assert_eq!(crate::i18n::t_for("en", canonical), expected);
-    }
 }

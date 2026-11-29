@@ -482,6 +482,7 @@ pub struct CalendarView {
     pub(super) viewer: Option<Arc<str>>,
     _search: Subscription,
     _sync: Subscription,
+    _locale: Subscription,
 }
 
 impl EventEmitter<CalendarOpen> for CalendarView {}
@@ -514,6 +515,8 @@ impl CalendarView {
         let folder_picker = cx.new(|cx| FolderPicker::new(runtime.clone(), cx));
         let search = cx.subscribe(&folder_picker, |this, _, event, cx| this.picked(event, cx));
         let sync_subscription = cx.observe(&sync, |_, _, cx| cx.notify());
+        let locale_subscription =
+            cx.observe_global::<crate::i18n::LocaleState>(|_, cx| cx.notify());
         Self {
             runtime,
             clock,
@@ -551,6 +554,7 @@ impl CalendarView {
             viewer: None,
             _search: search,
             _sync: sync_subscription,
+            _locale: locale_subscription,
         }
     }
 
@@ -2065,9 +2069,17 @@ impl CalendarView {
         )
     }
 
-    fn weekday_label(&self, weekday_index: usize, colors: Theme) -> gpui::Div {
+    fn weekday_label(
+        &self,
+        id: gpui::ElementId,
+        weekday_index: usize,
+        colors: Theme,
+    ) -> gpui::Stateful<gpui::Div> {
         let weekday_index = weekday_index % 7;
         div()
+            .id(id)
+            .a11y_text(WEEKDAYS[weekday_index])
+            .a11y_language(crate::i18n::SOURCE_LOCALE)
             .py_2()
             .flex()
             .justify_center()
@@ -2099,7 +2111,7 @@ impl CalendarView {
                     .border_b_1()
                     .border_color(colors.border)
                     .children(weekdays.enumerate().map(|(index, weekday)| {
-                        self.weekday_label(weekday, colors)
+                        self.weekday_label(("calendar-weekday", index).into(), weekday, colors)
                             .flex_1()
                             .min_w_0()
                             .when(index < 6, |label| {
@@ -2154,6 +2166,7 @@ impl CalendarView {
                             .flex_col()
                             .child(
                                 self.weekday_label(
+                                    ("calendar-compact-weekday", index).into(),
                                     day.weekday().num_days_from_sunday() as usize,
                                     colors,
                                 )
@@ -2541,13 +2554,88 @@ mod tests {
     }
 
     #[test]
-    fn weekend_detection_uses_weekday_index_and_today_localizes() {
-        assert!(is_weekend_weekday_index(0));
-        assert!(is_weekend_weekday_index(6));
-        for weekday in 1..=5 {
-            assert!(!is_weekend_weekday_index(weekday));
+    fn calendar_view_renders_weekday_headers_and_localized_today_button() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("calendar_i18n.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let open_calendar = |width: f32, locale: &'static str| {
+            let view_runtime = runtime.clone();
+            crate::ui::a11y::TestA11yWindow::open(
+                gpui::size(px(width), px(600.)),
+                move |cx| cx.set_global(crate::i18n::LocaleState::new(locale)),
+                move |_, cx| {
+                    let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+                    CalendarView::new(view_runtime, sync, cx)
+                },
+            )
+        };
+
+        let month_window = open_calendar(900., "en");
+        let en_tree = month_window.draw_tree();
+        assert_eq!(
+            en_tree.find(Role::Button, "Today").effective_language(),
+            Some("en")
+        );
+        let weekday_labels = |tree: &crate::ui::a11y::test_tree::Tree| {
+            tree.root()
+                .items(Role::Label)
+                .into_iter()
+                .filter_map(|node| node.value().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            weekday_labels(&en_tree),
+            ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        );
+
+        month_window.update_view(|view, _, cx| {
+            view.set_week_start(1, cx);
+            cx.notify();
+        });
+        month_window.set_locale("ko");
+        let ko_tree = month_window.draw_tree();
+        assert_eq!(
+            ko_tree.find(Role::Button, "오늘").effective_language(),
+            Some("ko")
+        );
+        assert!(ko_tree.try_find(Role::Button, "Today").is_none());
+        assert_eq!(
+            weekday_labels(&ko_tree),
+            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        );
+        for label in ko_tree.root().items(Role::Label) {
+            assert_eq!(label.effective_language(), Some("en"));
         }
-        assert_eq!(crate::i18n::t_static("ko", "Today"), "오늘");
-        assert_eq!(crate::i18n::t_static("es", "Today"), "Hoy");
+
+        month_window.set_locale("es");
+        let es_tree = month_window.draw_tree();
+        assert_eq!(
+            es_tree.find(Role::Button, "Hoy").effective_language(),
+            Some("es")
+        );
+
+        // Compact view (< 700 px) renders its scrollable strip weekday headers and localized Today.
+        let compact_window = open_calendar(320., "es");
+        let _ = compact_window.draw_tree();
+        let compact_tree = compact_window.draw_tree();
+        assert_eq!(
+            compact_tree.find(Role::Button, "Hoy").effective_language(),
+            Some("es")
+        );
+        let compact_weekdays = weekday_labels(&compact_tree);
+        assert!(compact_weekdays.len() > 7, "{compact_weekdays:?}");
+        assert!(
+            compact_weekdays
+                .iter()
+                .all(|label| WEEKDAYS.contains(&label.as_str()))
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

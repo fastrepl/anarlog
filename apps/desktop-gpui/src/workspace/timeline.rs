@@ -181,7 +181,7 @@ pub enum Precision {
 
 #[cfg(test)]
 pub fn bucket(date: NaiveDate, today: NaiveDate) -> (String, Precision) {
-    let (label, precision, _, _) = bucket_for_locale(date, today, crate::i18n::SOURCE_LOCALE);
+    let (label, _, precision, _, _) = bucket_for_locale(date, today, crate::i18n::SOURCE_LOCALE);
     (label, precision)
 }
 
@@ -189,17 +189,26 @@ fn bucket_for_locale(
     date: NaiveDate,
     today: NaiveDate,
     locale: &str,
-) -> (String, Precision, bool, bool) {
+) -> (String, &'static str, Precision, bool, bool) {
     let days = date.signed_duration_since(today).num_days();
     let is_today = days == 0;
     let is_future = days > 0;
-    let label = match days {
-        0 => crate::i18n::t_for(locale, "Today").into_owned(),
-        -1 => crate::i18n::t_for(locale, "Yesterday").into_owned(),
-        1 => crate::i18n::t_for(locale, "Tomorrow").into_owned(),
+    let (label, resolved_locale) = match days {
+        0 => {
+            let text = crate::i18n::t_resolved_for(locale, "Today");
+            (text.text.to_owned(), text.locale)
+        }
+        -1 => {
+            let text = crate::i18n::t_resolved_for(locale, "Yesterday");
+            (text.text.to_owned(), text.locale)
+        }
+        1 => {
+            let text = crate::i18n::t_resolved_for(locale, "Tomorrow");
+            (text.text.to_owned(), text.locale)
+        }
         -6..=-2 => {
             let abs_days = (-days).to_string();
-            crate::i18n::tf_for(
+            crate::i18n::tf_resolved_for(
                 locale,
                 "{absDays} days ago",
                 &[("absDays", abs_days.as_str())],
@@ -207,7 +216,7 @@ fn bucket_for_locale(
         }
         2..=6 => {
             let abs_days = days.to_string();
-            crate::i18n::tf_for(
+            crate::i18n::tf_resolved_for(
                 locale,
                 "in {absDays} days",
                 &[("absDays", abs_days.as_str())],
@@ -216,21 +225,27 @@ fn bucket_for_locale(
         -27..=27 => {
             let weeks = (days.unsigned_abs() + 3) / 7;
             let weeks_str = weeks.to_string();
-            let label = match (days < 0, weeks) {
-                (true, 1) => crate::i18n::t_for(locale, "a week ago").into_owned(),
-                (true, _) => crate::i18n::tf_for(
+            let (label, resolved_locale) = match (days < 0, weeks) {
+                (true, 1) => {
+                    let text = crate::i18n::t_resolved_for(locale, "a week ago");
+                    (text.text.to_owned(), text.locale)
+                }
+                (true, _) => crate::i18n::tf_resolved_for(
                     locale,
                     "{weeks} weeks ago",
                     &[("weeks", weeks_str.as_str())],
                 ),
-                (false, 1) => crate::i18n::t_for(locale, "next week").into_owned(),
-                (false, _) => crate::i18n::tf_for(
+                (false, 1) => {
+                    let text = crate::i18n::t_resolved_for(locale, "next week");
+                    (text.text.to_owned(), text.locale)
+                }
+                (false, _) => crate::i18n::tf_resolved_for(
                     locale,
                     "in {weeks} weeks",
                     &[("weeks", weeks_str.as_str())],
                 ),
             };
-            return (label, Precision::Date, false, is_future);
+            return (label, resolved_locale, Precision::Date, false, is_future);
         }
         _ => {
             let months = ((date.year() - today.year()) * 12 + date.month() as i32
@@ -238,24 +253,30 @@ fn bucket_for_locale(
                 .unsigned_abs()
                 .max(1);
             let months_str = months.to_string();
-            let label = match (days < 0, months) {
-                (true, 1) => crate::i18n::t_for(locale, "a month ago").into_owned(),
-                (true, _) => crate::i18n::tf_for(
+            let (label, resolved_locale) = match (days < 0, months) {
+                (true, 1) => {
+                    let text = crate::i18n::t_resolved_for(locale, "a month ago");
+                    (text.text.to_owned(), text.locale)
+                }
+                (true, _) => crate::i18n::tf_resolved_for(
                     locale,
                     "{months} months ago",
                     &[("months", months_str.as_str())],
                 ),
-                (false, 1) => crate::i18n::t_for(locale, "next month").into_owned(),
-                (false, _) => crate::i18n::tf_for(
+                (false, 1) => {
+                    let text = crate::i18n::t_resolved_for(locale, "next month");
+                    (text.text.to_owned(), text.locale)
+                }
+                (false, _) => crate::i18n::tf_resolved_for(
                     locale,
                     "in {months} months",
                     &[("months", months_str.as_str())],
                 ),
             };
-            return (label, Precision::Date, false, is_future);
+            return (label, resolved_locale, Precision::Date, false, is_future);
         }
     };
-    (label, Precision::Time, is_today, is_future)
+    (label, resolved_locale, Precision::Time, is_today, is_future)
 }
 
 /// The item time; date precision (week and month buckets, folder grouping) adds the date and,
@@ -322,24 +343,23 @@ pub struct Item {
 pub enum Row {
     /// Room for the "Open calendar" chip above the first bucket.
     TopSpacer,
-    Heading(Arc<str>),
+    Heading {
+        label: Arc<str>,
+        /// Resolved BCP 47 locale for translated headings (`None` for user-named folders).
+        locale: Option<&'static str>,
+    },
     /// `indicator` places the current-time line inside an ongoing item, as a fraction of its
     /// height from the top.
-    Item {
-        item: usize,
-        indicator: Option<f32>,
-    },
+    Item { item: usize, indicator: Option<f32> },
     /// The current-time line between items, with the shipping gaps around it.
-    Now {
-        above: f32,
-        below: f32,
-    },
+    Now { above: f32, below: f32 },
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Upcoming {
     pub item: usize,
     pub label: String,
+    pub locale: &'static str,
     /// Time left in the five-minute lead-up; 1 while the meeting is in progress.
     pub progress: f32,
 }
@@ -383,7 +403,7 @@ impl Timeline {
             .enumerate()
             .rev()
             .find_map(|(index, row)| match row {
-                Row::Heading(label) => Some((index, label)),
+                Row::Heading { label, .. } => Some((index, label)),
                 _ => None,
             })
     }
@@ -395,7 +415,7 @@ impl Timeline {
     pub fn sticky(&self, row: usize) -> Option<(usize, &Arc<str>, Option<usize>)> {
         let (index, label) = self.heading_for(row)?;
         let end = (index + 1..self.rows.len())
-            .find(|next| matches!(self.rows[*next], Row::Heading(_)))
+            .find(|next| matches!(self.rows[*next], Row::Heading { .. }))
             .map(|next| {
                 if Some(index) != self.today_heading
                     && matches!(self.rows[next - 1], Row::Now { .. })
@@ -444,6 +464,7 @@ impl Timeline {
 
 struct Bucket {
     label: Arc<str>,
+    locale: Option<&'static str>,
     is_today: bool,
     is_future: bool,
     items: Vec<usize>,
@@ -527,17 +548,24 @@ pub fn build_for_locale(
     match view.grouping {
         Grouping::Date => {
             for (index, item) in items.iter_mut().enumerate() {
-                let (label, precision, is_today, is_future) = match item.start {
+                let (label, resolved_locale, precision, is_today, is_future) = match item.start {
                     Some(start) => {
                         bucket_for_locale(local_time(start, timezone).date_naive(), today, locale)
                     }
-                    None => ("Undated".into(), Precision::Date, false, false),
+                    None => (
+                        "Undated".into(),
+                        crate::i18n::SOURCE_LOCALE,
+                        Precision::Date,
+                        false,
+                        false,
+                    ),
                 };
                 item.precision = precision;
                 match buckets.last_mut() {
                     Some(bucket) if *bucket.label == *label => bucket.items.push(index),
                     _ => buckets.push(Bucket {
                         label: label.into(),
+                        locale: Some(resolved_locale),
                         is_today,
                         is_future,
                         items: vec![index],
@@ -567,18 +595,23 @@ pub fn build_for_locale(
                         .then(left.cmp(right)),
                 },
             );
-            let no_folder: Arc<str> = crate::i18n::t_for(locale, "No folder").into_owned().into();
+            let no_folder = crate::i18n::t_resolved_for(locale, "No folder");
+            let no_folder_label: Arc<str> = no_folder.text.into();
             buckets = folders
                 .into_iter()
-                .map(|(folder, items)| Bucket {
-                    label: if folder.is_empty() {
-                        no_folder.clone()
+                .map(|(folder, items)| {
+                    let (label, locale) = if folder.is_empty() {
+                        (no_folder_label.clone(), Some(no_folder.locale))
                     } else {
-                        folder.into()
-                    },
-                    is_today: false,
-                    is_future: false,
-                    items,
+                        (folder.into(), None)
+                    };
+                    Bucket {
+                        label,
+                        locale,
+                        is_today: false,
+                        is_future: false,
+                        items,
+                    }
                 })
                 .collect();
         }
@@ -603,7 +636,10 @@ pub fn build_for_locale(
         if today_bucket == Some(index) {
             today_heading = Some(rows.len());
         }
-        rows.push(Row::Heading(bucket.label.clone()));
+        rows.push(Row::Heading {
+            label: bucket.label.clone(),
+            locale: bucket.locale,
+        });
         let placement = (today_bucket == Some(index))
             .then(|| today_placement(&bucket.items, &items, now, view.ordering));
         for (position, &item) in bucket.items.iter().enumerate() {
@@ -770,35 +806,39 @@ fn upcoming(
         }
     }
     if let Some((item, _)) = active {
+        let now = crate::i18n::t_resolved_for(locale, "Now");
         return Some(Upcoming {
             item,
-            label: crate::i18n::t_for(locale, "Now").into_owned(),
+            label: now.text.to_owned(),
+            locale: now.locale,
             progress: 1.,
         });
     }
     let (item, diff) = nearest?;
     let seconds = (diff / 1000).max(1);
+    let (label, resolved_locale) = if seconds < 60 {
+        let total_seconds = seconds.to_string();
+        crate::i18n::tf_resolved_for(
+            locale,
+            "In {totalSeconds}s",
+            &[("totalSeconds", total_seconds.as_str())],
+        )
+    } else {
+        let minutes = (seconds / 60).to_string();
+        let rem_seconds = (seconds % 60).to_string();
+        crate::i18n::tf_resolved_for(
+            locale,
+            "In {minutes}m {seconds}s",
+            &[
+                ("minutes", minutes.as_str()),
+                ("seconds", rem_seconds.as_str()),
+            ],
+        )
+    };
     Some(Upcoming {
         item,
-        label: if seconds < 60 {
-            let total_seconds = seconds.to_string();
-            crate::i18n::tf_for(
-                locale,
-                "In {totalSeconds}s",
-                &[("totalSeconds", total_seconds.as_str())],
-            )
-        } else {
-            let minutes = (seconds / 60).to_string();
-            let rem_seconds = (seconds % 60).to_string();
-            crate::i18n::tf_for(
-                locale,
-                "In {minutes}m {seconds}s",
-                &[
-                    ("minutes", minutes.as_str()),
-                    ("seconds", rem_seconds.as_str()),
-                ],
-            )
-        },
+        label,
+        locale: resolved_locale,
         progress: (diff as f32 / UPCOMING_WINDOW_MS as f32).clamp(0., 1.),
     })
 }
@@ -847,7 +887,7 @@ mod tests {
             .iter()
             .map(|row| match row {
                 Row::TopSpacer => "spacer".into(),
-                Row::Heading(label) => format!("# {label}"),
+                Row::Heading { label, .. } => format!("# {label}"),
                 Row::Now { .. } => "now".into(),
                 Row::Item { item, indicator } => {
                     let title = match timeline.items[*item].source {
@@ -945,7 +985,10 @@ mod tests {
         assert_eq!(
             timeline.rows,
             [
-                Row::Heading("Today".into()),
+                Row::Heading {
+                    label: "Today".into(),
+                    locale: Some("en"),
+                },
                 Row::Item {
                     item: 0,
                     indicator: Some(0.75)
@@ -957,6 +1000,7 @@ mod tests {
             Some(Upcoming {
                 item: 0,
                 label: "Now".into(),
+                locale: "en",
                 progress: 1.
             })
         );

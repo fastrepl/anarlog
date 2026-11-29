@@ -836,34 +836,76 @@ mod tests {
         assert_eq!(container_size(true, true), size(px(368.), px(459.)));
     }
 
-    #[gpui::test]
-    fn floating_bar_tracks_locale_state_switches(cx: &mut gpui::TestAppContext) {
-        cx.update(crate::ui::theme::UiFonts::init);
-        let live = cx.update(LiveState::install);
-        let mut meeting = LiveMeeting::new(
-            SessionId("live-1".into()),
-            super::super::live::SessionMode::Active,
+    #[test]
+    fn floating_bar_updates_accesskit_language_and_controls_across_locale_switches() {
+        use gpui::{Role, accesskit::TextDirection};
+
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            container_size(false, true),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            |_, cx| {
+                let live = LiveState::install(cx);
+                let mut meeting = LiveMeeting::new(
+                    SessionId("live-1".into()),
+                    super::super::live::SessionMode::Active,
+                );
+                meeting.segments = Arc::from([segment(
+                    "a",
+                    ChannelProfile::DirectMic,
+                    None,
+                    (0, 1000),
+                    &["Hello"],
+                )]);
+                live.update(cx, |state, cx| state.set(Some(meeting), cx));
+                FloatingBar::new(live, cx)
+            },
         );
-        meeting.segments = Arc::from([segment(
-            "a",
-            ChannelProfile::DirectMic,
-            None,
-            (0, 1000),
-            &["Hello"],
-        )]);
-        live.update(cx, |state, cx| state.set(Some(meeting), cx));
-        let (bar, cx) = cx.add_window_view(|_, cx| FloatingBar::new(live, cx));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        bar.read_with(cx, |bar, _| assert_eq!(bar.locale, "en"));
 
-        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("ko")));
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        bar.read_with(cx, |bar, _| assert_eq!(bar.locale, "ko"));
+        let assert_locale = |expected_locale: &str, expected_dir: TextDirection| {
+            let tree = window.draw_tree();
+            let scope = tree.root().items(Role::GenericContainer)[0];
+            assert_eq!(scope.raw().language(), Some(expected_locale));
+            assert_eq!(scope.raw().text_direction(), Some(expected_dir));
 
-        cx.update(|_, cx| cx.set_global(crate::i18n::LocaleState::new("es")));
-        cx.run_until_parked();
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        bar.read_with(cx, |bar, _| assert_eq!(bar.locale, "es"));
+            let meeting = crate::i18n::t_resolved_for(expected_locale, "Meeting");
+            let toolbar = tree.find(Role::Toolbar, meeting.text);
+            assert_eq!(toolbar.effective_language(), Some(meeting.locale));
+            assert_eq!(
+                toolbar.effective_text_direction(),
+                Some(if crate::i18n::is_rtl(meeting.locale) {
+                    TextDirection::RightToLeft
+                } else {
+                    TextDirection::LeftToRight
+                })
+            );
+
+            let stop_listening = crate::i18n::t_resolved_for(expected_locale, "Stop listening");
+            let stop = tree.find(Role::Button, stop_listening.text);
+            assert_eq!(stop.effective_language(), Some(stop_listening.locale));
+
+            let expand = tree.find(Role::Button, "Expand");
+            assert_eq!(
+                expand.effective_language(),
+                Some(crate::i18n::SOURCE_LOCALE)
+            );
+            assert_eq!(
+                expand.effective_text_direction(),
+                Some(TextDirection::LeftToRight)
+            );
+        };
+
+        assert_locale("en", TextDirection::LeftToRight);
+
+        for (locale, dir) in [
+            ("ko", TextDirection::LeftToRight),
+            ("es", TextDirection::LeftToRight),
+            ("ar", TextDirection::RightToLeft),
+        ] {
+            window.app.update(|cx| {
+                cx.set_global(crate::i18n::LocaleState::new(locale));
+            });
+            window.platform.dispatcher.run_until_parked();
+            assert_locale(locale, dir);
+        }
     }
 }
