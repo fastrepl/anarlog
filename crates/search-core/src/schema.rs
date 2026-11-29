@@ -1,6 +1,6 @@
 use tantivy::TantivyDocument;
 use tantivy::schema::{
-    DateOptions, DateTimePrecision, FAST, FacetOptions, Field, STORED, STRING, Schema,
+    DateOptions, DateTimePrecision, FAST, FacetOptions, Field, FieldType, STORED, STRING, Schema,
     TextFieldIndexing, TextOptions, Value,
 };
 
@@ -37,6 +37,56 @@ pub fn build_schema() -> Schema {
     );
     schema_builder.add_facet_field("facets", FacetOptions::default());
     schema_builder.build()
+}
+
+pub fn try_get_fields(schema: &Schema) -> crate::Result<SchemaFields> {
+    let fields = SchemaFields {
+        id: schema.get_field("id")?,
+        doc_type: schema.get_field("doc_type")?,
+        language: schema.get_field("language")?,
+        title: schema.get_field("title")?,
+        content: schema.get_field("content")?,
+        created_at: schema.get_field("created_at")?,
+        facets: schema.get_field("facets")?,
+    };
+
+    for (name, field) in [
+        ("id", fields.id),
+        ("doc_type", fields.doc_type),
+        ("language", fields.language),
+        ("title", fields.title),
+        ("content", fields.content),
+    ] {
+        if !matches!(
+            schema.get_field_entry(field).field_type(),
+            FieldType::Str(_)
+        ) {
+            return Err(tantivy::TantivyError::SchemaError(format!(
+                "Field '{name}' must be a text field"
+            ))
+            .into());
+        }
+    }
+    if !matches!(
+        schema.get_field_entry(fields.created_at).field_type(),
+        FieldType::Date(_)
+    ) {
+        return Err(tantivy::TantivyError::SchemaError(
+            "Field 'created_at' must be a date field".to_string(),
+        )
+        .into());
+    }
+    if !matches!(
+        schema.get_field_entry(fields.facets).field_type(),
+        FieldType::Facet(_)
+    ) {
+        return Err(tantivy::TantivyError::SchemaError(
+            "Field 'facets' must be a facet field".to_string(),
+        )
+        .into());
+    }
+
+    Ok(fields)
 }
 
 pub fn get_fields(schema: &Schema) -> SchemaFields {

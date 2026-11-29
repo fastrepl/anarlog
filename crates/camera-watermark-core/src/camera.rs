@@ -27,7 +27,8 @@ const CHECK_ANSWER: Duration = Duration::from_secs(2);
 const LOGIN_ITEMS_AND_EXTENSIONS: &str =
     "x-apple.systempreferences:com.apple.LoginItems-Settings.extension";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableReason {
     /// Not macOS.
@@ -36,7 +37,8 @@ pub enum UnavailableReason {
     NotBundled,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum CameraAvailability {
     Available,
@@ -44,7 +46,8 @@ pub enum CameraAvailability {
 }
 
 /// Whether macOS has the extension, as far as Anarlog can tell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionSetup {
     NotAdded,
@@ -55,7 +58,8 @@ pub enum ExtensionSetup {
 
 /// Which apps Anarlog drives itself, and which stay manual. Static: these are what the code and
 /// its fixtures support, not a live check.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AutomationSupport {
     /// Apps whose camera Anarlog switches through Accessibility. Meet is the browser extension's.
     pub switches_camera: Vec<CameraApp>,
@@ -83,7 +87,8 @@ impl AutomationSupport {
 }
 
 /// Everything settings shows about Anarlog Camera.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CameraWatermarkState {
     pub prefs: CameraPrefs,
     pub availability: CameraAvailability,
@@ -379,5 +384,77 @@ impl SwitchHost for NativeHost {
         cancelled: &dyn Fn() -> bool,
     ) -> meeting_camera::Result<BackgroundOutcome> {
         meeting_camera::turn_off_background(app, pid, Some(known), NATIVE_TIMEOUT, cancelled)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unavailable_when_helper_binary_is_missing_and_refuses_enable() {
+        let dir = tempfile::tempdir().unwrap();
+        let prefs_path = dir.path().join("prefs.json");
+        let missing_helper = dir.path().join("missing-anarlog-camera");
+        let camera = CameraWatermark::new(
+            Some(prefs_path),
+            Some(missing_helper),
+            dir.path().join("agent"),
+            Arc::new(|_| {}),
+        );
+
+        let expected = if meeting_camera::is_supported() {
+            CameraAvailability::Unavailable {
+                reason: UnavailableReason::NotBundled,
+            }
+        } else {
+            CameraAvailability::Unavailable {
+                reason: UnavailableReason::UnsupportedPlatform,
+            }
+        };
+        assert_eq!(camera.availability(), expected);
+        assert!(matches!(
+            camera.set_enabled(true),
+            Err(crate::Error::Unavailable)
+        ));
+        assert!(!camera.state().prefs.enabled);
+
+        // Disabling and toggling auto_switch/background still succeed and persist locally.
+        let state = camera.set_auto_switch(true).unwrap();
+        assert!(state.prefs.auto_switch);
+        let state = camera.set_background(CameraBackground::Blur).unwrap();
+        assert_eq!(state.prefs.background, CameraBackground::Blur);
+        let state = camera.set_enabled(false).unwrap();
+        assert!(!state.prefs.enabled);
+    }
+
+    #[test]
+    fn state_derives_active_extension_and_consumers_from_fresh_agent_status() {
+        let dir = tempfile::tempdir().unwrap();
+        let agent_dir = dir.path().join("agent");
+        std::fs::create_dir_all(&agent_dir).unwrap();
+        let status = serde_json::json!({
+            "event": "status",
+            "camera_installed": true,
+            "consumers": ["us.zoom.caphost", "com.microsoft.teams2"],
+            "camera_permission": "allowed",
+            "recording": true,
+            "badge": true
+        });
+        std::fs::write(agent_dir.join("status.json"), status.to_string()).unwrap();
+
+        let camera = CameraWatermark::new(None, None, agent_dir, Arc::new(|_| {}));
+        let state = camera.state();
+        assert_eq!(state.extension, ExtensionSetup::Active);
+        assert_eq!(state.extension_failure, None);
+        assert_eq!(state.camera_access, CameraAccess::Allowed);
+        assert!(state.agent_running);
+        assert_eq!(
+            state.in_use_by,
+            vec![
+                "us.zoom.caphost".to_string(),
+                "com.microsoft.teams2".to_string()
+            ]
+        );
     }
 }

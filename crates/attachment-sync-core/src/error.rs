@@ -8,14 +8,26 @@ pub enum Error {
     InvalidTransferState,
     #[error("attachment transfer range is invalid")]
     InvalidRange,
+    #[error("attachment exceeds the {max_bytes}-byte limit ({size_bytes} bytes)")]
+    AttachmentTooLarge { size_bytes: u64, max_bytes: u64 },
     #[error("attachment is unavailable locally")]
     LocalAttachmentUnavailable,
     #[error("attachment workspace key is unavailable")]
     WorkspaceKeyUnavailable,
     #[error("attachment download URL is invalid")]
     InvalidDownloadUrl,
+    #[error("attachment upload URL is invalid")]
+    InvalidUploadUrl,
+    #[error("attachment upload grant is invalid")]
+    InvalidUploadGrant,
     #[error("attachment download failed")]
     Download(#[source] reqwest::Error),
+    #[error("attachment upload failed")]
+    Upload(#[source] reqwest::Error),
+    #[error("attachment upload failed ({status}: {message})")]
+    UploadFailed { status: u16, message: String },
+    #[error("attachment gateway request failed ({status}: {code})")]
+    Gateway { status: u16, code: String },
     #[error("attachment download was incomplete")]
     IncompleteDownload,
     #[error("attachment checksum does not match")]

@@ -12,28 +12,33 @@ use std::{
 };
 
 use anlg_audio::meeting::{CaptureAuthority, CaptureIdentity, NoticeOutcome};
-use anlg_detect::{
+use tokio_util::sync::CancellationToken;
+
+use crate::{
     MeetingChatSendResult, MeetingPlatform,
     meeting_chat::{NativeMeetingApp, Outcome},
 };
-use tokio_util::sync::CancellationToken;
 
-pub(crate) const MEETING_DISCLOSURE_MESSAGE_VERSION: &str = "anarlog-disclosure-v1";
+/// The disclosure Anarlog posts in the meeting chat. Chat capture ignores it as a consent reply.
+pub const MEETING_DISCLOSURE_MESSAGE: &str =
+    "I'm using Anarlog to record and transcribe this meeting. https://anarlog.so";
+
+pub const MEETING_DISCLOSURE_MESSAGE_VERSION: &str = "anarlog-disclosure-v1";
 
 /// Attempts at a recording with no confirmed call, a retry interval apart, while each one
 /// definitely sent nothing: the call's chat may not be up yet when the recording starts.
-pub(crate) const DISCOVERY_ATTEMPTS: usize = 30;
+pub const DISCOVERY_ATTEMPTS: usize = 30;
 
 /// The confirmed call's app and process, where a notice may go.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct NoticeTarget {
-    pub(crate) app: NativeMeetingApp,
-    pub(crate) pid: i32,
+pub struct NoticeTarget {
+    pub app: NativeMeetingApp,
+    pub pid: i32,
 }
 
 /// What a poster answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PostResult {
+pub enum PostResult {
     Posted(Outcome),
     /// Refused before Return could be pressed (permission, platform, Accessibility failure).
     Refused(&'static str),
@@ -43,15 +48,15 @@ pub(crate) enum PostResult {
 
 /// One attempt of the sender that finds the call itself, with the platform it acted in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct DiscoveredPost {
-    pub(crate) result: PostResult,
-    pub(crate) platform: &'static str,
+pub struct DiscoveredPost {
+    pub result: PostResult,
+    pub platform: &'static str,
 }
 
 impl DiscoveredPost {
     /// The Accessibility sender's answer. A failed press of the send control may still have sent
     /// the message, so it is unconfirmed rather than unsent.
-    pub(crate) fn of(sent: &MeetingChatSendResult) -> Self {
+    pub fn of(sent: &MeetingChatSendResult) -> Self {
         let outcome = if sent.sent {
             Outcome::Sent
         } else if sent.may_have_sent() {
@@ -93,34 +98,34 @@ impl DiscoveredPost {
 
 /// Asked on the Accessibility thread right before an attempt starts: the recording is still current
 /// and nobody cancelled its notice.
-pub(crate) type StillWanted = Box<dyn Fn() -> bool + Send + 'static>;
+pub type StillWanted = Box<dyn Fn() -> bool + Send + 'static>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Settlement {
+pub enum Settlement {
     Sent,
     Unconfirmed,
 }
 
 /// The local evidence of one outcome.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Delivery {
-    pub(crate) platform: &'static str,
-    pub(crate) message: String,
-    pub(crate) delivery: &'static str,
-    pub(crate) reason: &'static str,
-    pub(crate) at_ms: i64,
+pub struct Delivery {
+    pub platform: &'static str,
+    pub message: String,
+    pub delivery: &'static str,
+    pub reason: &'static str,
+    pub at_ms: i64,
 }
 
 /// How a notice ended, for the person: shown when it went wrong or may have gone out.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NoticeReport {
-    pub(crate) capture: CaptureIdentity,
-    pub(crate) outcome: NoticeOutcome,
-    pub(crate) reason: &'static str,
+pub struct NoticeReport {
+    pub capture: CaptureIdentity,
+    pub outcome: NoticeOutcome,
+    pub reason: &'static str,
 }
 
 /// The app around the rules: settings, the call settling, the posters.
-pub(crate) trait NoticeHost: Send + Sync + 'static {
+pub trait NoticeHost: Send + Sync + 'static {
     /// The "post a disclosure in the meeting chat" setting.
     fn enabled(&self) -> bool;
     fn message(&self) -> String;
@@ -148,7 +153,7 @@ pub(crate) trait NoticeHost: Send + Sync + 'static {
 }
 
 /// Durable claims and evidence; an error is a failure, never a claim.
-pub(crate) trait NoticeStore: Send + Sync + 'static {
+pub trait NoticeStore: Send + Sync + 'static {
     fn claim(
         &self,
         capture: &CaptureIdentity,
@@ -244,7 +249,7 @@ enum Target {
 }
 
 /// The single owner of notice dispatch for app-owned recordings.
-pub(crate) struct NoticeDispatcher<H, S> {
+pub struct NoticeDispatcher<H, S> {
     host: H,
     store: S,
     /// The notice under way for each capture, so its end can cancel it.
@@ -252,7 +257,7 @@ pub(crate) struct NoticeDispatcher<H, S> {
 }
 
 impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
-    pub(crate) fn new(host: H, store: S) -> Self {
+    pub fn new(host: H, store: S) -> Self {
         Self {
             host,
             store,
@@ -262,7 +267,7 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
 
     /// An app-owned recording started. Returns its notice work to spawn, once per capture. The
     /// durable claim, not this run, decides whether the session's notice may still be posted.
-    pub(crate) fn start(
+    pub fn start(
         self: &Arc<Self>,
         capture: CaptureIdentity,
         authority: Arc<dyn CaptureAuthority>,
@@ -285,7 +290,7 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
 
     /// Stops the capture's notice before the send is pressed. Once it may have been pressed it is
     /// too late and the notice ends as it went.
-    pub(crate) fn cancel(&self, capture: &CaptureIdentity) {
+    pub fn cancel(&self, capture: &CaptureIdentity) {
         if let Some(cancel) = lock(&self.runs).get(&capture.capture_id) {
             cancel.cancel();
         }
@@ -421,7 +426,7 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
     /// so the extension and this dispatcher never both post a session's notice: the disclosure to
     /// post, or `None` when the setting is off, the capture is no longer current, an earlier notice
     /// holds the claim, or the claim could not be written.
-    pub(crate) async fn claim_for_extension(
+    pub async fn claim_for_extension(
         &self,
         capture: &CaptureIdentity,
         authority: &dyn CaptureAuthority,
@@ -449,7 +454,7 @@ impl<H: NoticeHost, S: NoticeStore> NoticeDispatcher<H, S> {
 
     /// Settles the extension's claim with how its notice went: kept once it was or may have been
     /// sent, given back only when it definitely was not.
-    pub(crate) async fn settle_for_extension(
+    pub async fn settle_for_extension(
         &self,
         capture: &CaptureIdentity,
         outcome: NoticeOutcome,
@@ -551,5 +556,4 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-#[path = "dispatch_tests.rs"]
 mod tests;

@@ -1,8 +1,6 @@
 //! Meeting chat notice delivery, run from the meeting runtime's lifecycle: the one sender for every
 //! app-owned recording, whatever engine opened it. Provenance: crates/detect/PROVENANCE.md.
 
-mod dispatch;
-
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -13,20 +11,17 @@ use anlg_audio::meeting::{
     MeetingLifecycleObserver, NoticeOutcome,
 };
 use anlg_detect::meeting_chat;
+pub use anlg_detect::meeting_notice::MEETING_DISCLOSURE_MESSAGE;
+use anlg_detect::meeting_notice::{
+    Delivery, DiscoveredPost, NoticeDispatcher, NoticeHost, NoticeReport, NoticeStore,
+    NoticeTarget, PostResult, Settlement, StillWanted,
+};
 use tauri::{AppHandle, EventTarget, Manager, Runtime};
 use tauri_plugin_windows::WindowImpl;
 use tauri_specta::Event;
 use tokio_util::sync::CancellationToken;
 
 use crate::{DetectPluginExt, ax_worker::AxWorker};
-use dispatch::{
-    Delivery, DiscoveredPost, NoticeDispatcher, NoticeHost, NoticeReport, NoticeStore,
-    NoticeTarget, PostResult, Settlement, StillWanted,
-};
-
-/// The disclosure Anarlog posts in the meeting chat. Chat capture ignores it as a consent reply.
-pub const MEETING_DISCLOSURE_MESSAGE: &str =
-    "I'm using Anarlog to record and transcribe this meeting. https://anarlog.so";
 
 /// Time for the call's window to settle after the recording starts, before the chat is looked for.
 const SETTLE: Duration = Duration::from_secs(4);

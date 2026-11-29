@@ -557,3 +557,168 @@ async fn attachment_transfer_jobs_require_complete_ciphertext_metadata() {
     .await;
     assert!(oversized.is_err());
 }
+
+#[tokio::test]
+async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
+    let db = test_db().await;
+    let sha256 = "a".repeat(64);
+
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, title)
+         VALUES ('session-1', 'workspace-1', 'Meeting')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO session_attachments (
+            id, workspace_id, session_id, filename, relative_path,
+            content_type, size_bytes, sha256, storage_kind,
+            cloud_object_key, cloud_sync_enabled, source_type, source_id
+         ) VALUES (
+            'att-local', 'workspace-1', 'session-1', 'deck.pdf', 'attachments/deck.pdf',
+            'application/pdf', 128, ?, 'local_file', '', 0, 'note_upload', 's1'
+         )",
+    )
+    .bind(&sha256)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO attachment_local_state (
+            attachment_id, session_id, relative_path, availability
+         ) VALUES ('att-local', 'session-1', 'attachments/deck.pdf', 'present')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+            id, attachment_id, session_id, workspace_id, direction,
+            expected_sha256, expected_size_bytes, object_key, phase
+         ) VALUES ('job-del', 'att-local', 'session-1', 'workspace-1', 'delete', ?, 128, 'old/key', 'queued')",
+    )
+    .bind(&sha256)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let updated = set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-local", true)
+        .await
+        .unwrap();
+    assert!(updated);
+
+    let enabled: i64 = sqlx::query_scalar(
+        "SELECT cloud_sync_enabled FROM session_attachments WHERE id = 'att-local'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(enabled, 1);
+
+    let delete_phase: String =
+        sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(delete_phase, "completed");
+
+    let upload_jobs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-local' AND direction = 'upload' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(upload_jobs, 1);
+
+    // Simulate uploaded attachment, then disable cloud sync.
+    sqlx::query(
+        "UPDATE session_attachments
+         SET cloud_object_key = 'private/obj-1', storage_kind = 'cloud_backed'
+         WHERE id = 'att-local'",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let disabled = set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-local", false)
+        .await
+        .unwrap();
+    assert!(disabled);
+
+    let enabled_after: i64 = sqlx::query_scalar(
+        "SELECT cloud_sync_enabled FROM session_attachments WHERE id = 'att-local'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(enabled_after, 0);
+
+    let queued_uploads: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-local' AND direction = 'upload' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_uploads, 0);
+
+    let queued_deletes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-local' AND direction = 'delete' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_deletes, 1);
+
+    // Cloud-only absent attachment schedules preservation download when disabling sync.
+    sqlx::query(
+        "INSERT INTO session_attachments (
+            id, workspace_id, session_id, filename, relative_path,
+            content_type, size_bytes, sha256, storage_kind,
+            cloud_object_key, cloud_sync_enabled, source_type, source_id
+         ) VALUES (
+            'att-cloud-only', 'workspace-1', 'session-1', 'notes.pdf', 'attachments/notes.pdf',
+            'application/pdf', 256, ?, 'cloud_backed', 'private/obj-2', 1, 'note_upload', 's2'
+         )",
+    )
+    .bind(&sha256)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    assert!(
+        set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-cloud-only", false)
+            .await
+            .unwrap()
+    );
+    let queued_downloads: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-cloud-only' AND direction = 'download' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_downloads, 1);
+
+    let queued_cloud_deletes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-cloud-only' AND direction = 'delete' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_cloud_deletes, 0);
+
+    // Missing attachment returns false.
+    assert!(
+        !set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-missing", true)
+            .await
+            .unwrap()
+    );
+}

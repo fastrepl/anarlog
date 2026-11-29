@@ -34,7 +34,8 @@ pub const CAMERA_NAME: &str = "Anarlog Camera";
 /// Time for the call's window and controls to settle after the recording starts.
 pub const SETTLE: Duration = Duration::from_millis(1_500);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum CameraApp {
     Zoom,
@@ -44,7 +45,8 @@ pub enum CameraApp {
 }
 
 /// What the person is asked to do. The copy is the UI's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum CameraGuidanceKind {
     /// Anarlog couldn't switch the camera: choose Anarlog Camera in the app's camera menu.
@@ -58,7 +60,8 @@ pub enum CameraGuidanceKind {
     AppBackgroundLeftOn,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CameraGuidance {
     pub session_id: String,
     pub kind: CameraGuidanceKind,
@@ -66,7 +69,8 @@ pub struct CameraGuidance {
 }
 
 /// What the browser extension answers after trying Meet's own camera settings.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum MeetCameraOutcome {
     Switched,

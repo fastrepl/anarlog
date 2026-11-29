@@ -54,6 +54,34 @@ impl Locations {
     pub fn database(&self) -> PathBuf {
         self.database_dir.join(DB_FILENAME)
     }
+
+    /// Tauri's `app_data_dir`: `dirs::data_dir()/<identifier>`.
+    pub fn app_data_dir(&self) -> Option<PathBuf> {
+        app_data_dir(&self.identifier)
+    }
+
+    /// Tauri's `app_cache_dir`: `dirs::cache_dir()/<identifier>`.
+    pub fn app_cache_dir(&self) -> Option<PathBuf> {
+        app_cache_dir(&self.identifier)
+    }
+}
+
+/// Canonical OS app data directory (`dirs::data_dir()/<identifier>`), matching Tauri's `app_data_dir`.
+pub fn app_data_dir(identifier: &str) -> Option<PathBuf> {
+    Some(app_data_dir_in(&dirs::data_dir()?, identifier))
+}
+
+pub fn app_data_dir_in(data_dir: &Path, identifier: &str) -> PathBuf {
+    data_dir.join(identifier)
+}
+
+/// Canonical OS app cache directory (`dirs::cache_dir()/<identifier>`), matching Tauri's `app_cache_dir`.
+pub fn app_cache_dir(identifier: &str) -> Option<PathBuf> {
+    Some(app_cache_dir_in(&dirs::cache_dir()?, identifier))
+}
+
+pub fn app_cache_dir_in(cache_dir: &Path, identifier: &str) -> PathBuf {
+    cache_dir.join(identifier)
 }
 
 // Nightly previews run against the user's real notes, so it opens stable's
@@ -271,5 +299,38 @@ mod tests {
         std::fs::write(data.path().join("anarlog").join(DB_FILENAME), "").unwrap();
         let stable = Locations::resolve_in(data.path(), local.path(), STABLE_IDENTIFIER, false);
         assert_eq!(relative(data.path(), &stable.database_dir), "anarlog");
+    }
+
+    #[test]
+    fn app_data_and_cache_dirs_join_the_channel_identifier() {
+        let data = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let local = tempfile::tempdir().unwrap();
+
+        for channel in Channel::ALL {
+            let identifier = channel.identifier();
+            assert_eq!(
+                app_data_dir_in(data.path(), identifier),
+                data.path().join(identifier)
+            );
+            assert_eq!(
+                app_cache_dir_in(cache.path(), identifier),
+                cache.path().join(identifier)
+            );
+
+            let resolved_data = app_data_dir(identifier).unwrap();
+            let resolved_cache = app_cache_dir(identifier).unwrap();
+            assert!(resolved_data.ends_with(identifier));
+            assert!(resolved_cache.ends_with(identifier));
+
+            let locations = Locations::resolve_in(
+                data.path(),
+                local.path(),
+                identifier,
+                channel == Channel::Dev,
+            );
+            assert_eq!(locations.app_data_dir(), Some(resolved_data));
+            assert_eq!(locations.app_cache_dir(), Some(resolved_cache));
+        }
     }
 }

@@ -225,77 +225,17 @@ pub async fn set_attachment_cloud_sync_enabled(
     request: SetAttachmentCloudSyncEnabledRequest,
 ) -> Result<(), String> {
     let now = js_iso8601_timestamp();
-    let mut transaction = pool
-        .begin_with("BEGIN IMMEDIATE")
-        .await
-        .map_err(|error| error.to_string())?;
-
-    let updated = anlg_db_app::set_attachment_cloud_sync_flag(
-        &mut transaction,
-        i64::from(request.enabled),
-        &now,
-        &request.attachment_id,
+    let updated = anlg_db_app::set_attachment_cloud_sync_enabled_at(
+        pool,
         &request.session_id,
+        &request.attachment_id,
+        request.enabled,
+        &now,
     )
     .await
     .map_err(|error| error.to_string())?;
 
-    if request.enabled {
-        anlg_db_app::complete_attachment_delete_jobs(
-            &mut transaction,
-            &now,
-            &request.attachment_id,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        anlg_db_app::enqueue_attachment_upload_by_id(
-            &mut transaction,
-            &uuid::Uuid::new_v4().to_string(),
-            &request.session_id,
-            &request.attachment_id,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        anlg_db_app::enqueue_attachment_download_job_enabled(
-            &mut transaction,
-            &uuid::Uuid::new_v4().to_string(),
-            &request.attachment_id,
-            &request.session_id,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    } else {
-        anlg_db_app::complete_attachment_upload_download_jobs(
-            &mut transaction,
-            &now,
-            &request.attachment_id,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        anlg_db_app::enqueue_attachment_download_job_disabled(
-            &mut transaction,
-            &uuid::Uuid::new_v4().to_string(),
-            &request.attachment_id,
-            &request.session_id,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-        anlg_db_app::enqueue_attachment_delete_job_disabled(
-            &mut transaction,
-            &uuid::Uuid::new_v4().to_string(),
-            &request.attachment_id,
-            &request.session_id,
-        )
-        .await
-        .map_err(|error| error.to_string())?;
-    }
-
-    transaction
-        .commit()
-        .await
-        .map_err(|error| error.to_string())?;
-
-    if updated != 1 {
+    if !updated {
         return Err("attachment is unavailable".to_string());
     }
     Ok(())
