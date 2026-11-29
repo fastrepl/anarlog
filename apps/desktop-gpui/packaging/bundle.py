@@ -198,20 +198,23 @@ def resolve_meeting_helpers(
     target,
     *,
     no_sign=False,
+    include_meeting_helpers=False,
     tauri_dir=TAURI_DIR,
     helpers_dir=MEETING_HELPERS_DIR,
 ):
     """Collects macOS direct-distribution meeting helpers (capture helper, Meet extension, and
-    Anarlog Camera.app). Skips App Store and non-macOS builds. Signed release bundling fails
-    closed if any helper artifact is missing; `--no-sign` dev bundling tolerates missing helpers
-    and bundles whichever ones are staged."""
+    Anarlog Camera.app) when `--meeting-helpers` is enabled, mirroring shipping Tauri's opt-in
+    `tauri.conf.meeting-helpers.json` overlay. Standard release builds without `--meeting-helpers`,
+    App Store builds, and non-macOS builds skip them. Signed helper builds fail closed if any
+    helper artifact is missing; `--no-sign` dev bundling tolerates missing helpers and bundles
+    whichever ones are staged."""
     plan = {
         "external_bin": [],
         "resources": {},
         "macos_files": {},
         "missing": [],
     }
-    if not is_macos_direct_distribution(config, target):
+    if not include_meeting_helpers or not is_macos_direct_distribution(config, target):
         return plan
 
     capture_sidecar = tauri_dir / f"{MEETING_CAPTURE_BIN}-{target}"
@@ -277,7 +280,12 @@ def bundle(args):
             + ". Stage them as desktop_cd.yaml does (see apps/desktop-gpui/README.md)."
         )
 
-    helpers = resolve_meeting_helpers(config, args.target, no_sign=args.no_sign)
+    helpers = resolve_meeting_helpers(
+        config,
+        args.target,
+        no_sign=args.no_sign,
+        include_meeting_helpers=args.meeting_helpers,
+    )
     external_bin = sorted(set(EXTERNAL_BIN[platform] + helpers["external_bin"]))
     bundle_overrides = {"externalBin": external_bin}
     if helpers["resources"]:
@@ -490,15 +498,16 @@ def verify_macos_meeting_helpers(config, args, contents, checks):
         )
         return
 
-    if not args.no_sign or capture_helper.exists():
+    require_helpers = getattr(args, "meeting_helpers", False) and not args.no_sign
+    if require_helpers or capture_helper.exists():
         checks.expect(
             capture_helper.is_file() and not capture_helper.is_symlink(),
             f"Missing meeting capture helper {capture_helper}",
         )
-    if not args.no_sign or extension_cfg.exists():
+    if require_helpers or extension_dir.exists() or extension_cfg.exists():
         error = validate_native_host_config(extension_cfg, config["identifier"])
         checks.expect(error is None, error or "")
-    if not args.no_sign or camera_app.exists():
+    if require_helpers or camera_app.exists():
         checks.expect(
             camera_bin.is_file() and not camera_bin.is_symlink(),
             f"Missing Anarlog Camera helper executable {camera_bin}",
@@ -816,6 +825,12 @@ def main():
             "--bundles",
             help="Tauri bundle types, e.g. app,dmg; verify checks only these "
             "(default: every type the platform builds)",
+        )
+        command.add_argument(
+            "--meeting-helpers",
+            action="store_true",
+            help="Bundle and verify macOS direct-distribution meeting helpers "
+            "(mirrors shipping's tauri.conf.meeting-helpers.json qualification overlay)",
         )
     commands.choices["bundle"].add_argument("--binary", required=True, type=Path)
     commands.choices["bundle"].add_argument(

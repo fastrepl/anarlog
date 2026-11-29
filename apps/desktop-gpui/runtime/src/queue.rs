@@ -20,23 +20,41 @@ pub(crate) async fn run(
     state: &watch::Sender<RuntimeState>,
 ) -> Result<()> {
     let services_ended = CancellationToken::new();
-    let (mut participants, jobs) = tokio::join!(
-        database_queue(
-            receiver,
-            background_receiver,
-            services.clone(),
-            services_ended.clone(),
-            state,
-        ),
-        async {
-            let (jobs, ()) = tokio::join!(
-                service_queue(service_receiver, services.clone()),
-                crate::search::run_indexer(services.clone()),
-            );
-            services_ended.cancel();
-            jobs
-        },
-    );
+    // Keep the service queue and background search indexer on separate Tokio tasks so
+    // synchronous disk commits never stall foreground database reads or writes.
+    let service_task = tokio::spawn(service_queue(service_receiver, services.clone()));
+    let indexer_task = tokio::spawn(crate::search::run_indexer(services.clone()));
+    let ended = services_ended.clone();
+    let jobs_task = tokio::spawn(async move {
+        let (jobs, indexer) = tokio::join!(service_task, indexer_task);
+        ended.cancel();
+        let mut task_errors = Vec::new();
+        match jobs {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => task_errors.push(error.to_string()),
+            Err(error) => task_errors.push(format!("Service queue panicked: {error}")),
+        }
+        if let Err(error) = indexer {
+            task_errors.push(format!("Search indexer panicked: {error}"));
+        }
+        if task_errors.is_empty() {
+            Ok(())
+        } else {
+            Err(failure(task_errors.join("; ")))
+        }
+    });
+    let mut participants = database_queue(
+        receiver,
+        background_receiver,
+        services.clone(),
+        services_ended,
+        state,
+    )
+    .await;
+    let jobs = match jobs_task.await {
+        Ok(result) => result,
+        Err(error) => Err(failure(format!("Runtime services task panicked: {error}"))),
+    };
     state.send_replace(RuntimeState::Flushing);
     let mut errors = Vec::new();
     if let Err(error) = jobs {

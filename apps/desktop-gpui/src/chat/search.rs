@@ -173,10 +173,10 @@ pub fn mentions(
                     label: path,
                 })
                 .collect();
-            let result = query(
+            let hits = match query(
                 &runtime,
                 SearchRequest {
-                    query: normalize(&search_query),
+                    query: desktop_runtime::escape_literal_query(&normalize(&search_query)),
                     collection: None,
                     filters: SearchFilters::default(),
                     limit: LIMIT,
@@ -184,10 +184,21 @@ pub fn mentions(
                 },
                 cancel,
             )
-            .await?;
+            .await
+            {
+                Ok(result) => result.hits,
+                Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                Err(error) => {
+                    tracing::debug!(
+                        %error,
+                        "mention search query failed; returning folder matches only"
+                    );
+                    Vec::new()
+                }
+            };
             let mut groups: Vec<Vec<MentionItem>> = Vec::new();
             let mut order: Vec<MentionKind> = Vec::new();
-            for hit in result.hits {
+            for hit in hits {
                 let Some(kind) = MentionKind::parse(&hit.document.doc_type) else {
                     continue;
                 };
@@ -357,6 +368,31 @@ mod tests {
                 .await
                 .unwrap();
             assert!(after_delete.is_empty());
+
+            // Colon and query-parser punctuation in mention text stay literal and keep folder hits.
+            run("INSERT INTO sessions (id, title, folder_path, created_at, updated_at) VALUES ('s-colon', 'Client:Roadmap', 'Client:Roadmap/Q4', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z')").await.unwrap();
+            runtime.sync_search().unwrap().receive().await.unwrap();
+            let colon_items = mentions(&runtime, "Client:Roadmap".into(), CancellationToken::new())
+                .await
+                .unwrap();
+            assert!(
+                colon_items
+                    .iter()
+                    .any(|item| item.kind == MentionKind::Session && item.id == "s-colon")
+            );
+            assert!(
+                colon_items
+                    .iter()
+                    .any(|item| item.kind == MentionKind::Folder && item.id == "Client:Roadmap")
+            );
+
+            // Cancellation must not be swallowed into folder-only results.
+            let cancelled = CancellationToken::new();
+            cancelled.cancel();
+            let err = mentions(&runtime, "Client:Roadmap".into(), cancelled)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, ServiceError::Cancelled));
 
             runtime.shutdown().await.unwrap();
         });

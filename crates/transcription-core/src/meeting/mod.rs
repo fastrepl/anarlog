@@ -370,6 +370,62 @@ impl MeetingRuntime {
         ))
     }
 
+    /// Like [`Self::begin_recording`], but verifies under the same state lock that `account_id`
+    /// matches the runtime's current account (treating a missing or empty account as
+    /// `local_account`). Refuses a start whose account changed concurrently with
+    /// [`MeetingError::AccountMismatch`].
+    pub fn begin_recording_for_account(
+        &self,
+        account_id: &str,
+        local_account: &str,
+        session_id: &str,
+        extension_start: Option<&str>,
+    ) -> Result<CaptureIdentity, MeetingError> {
+        let mut state = self.state();
+        let current_account = state
+            .account_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .unwrap_or(local_account);
+        if current_account != account_id {
+            return Err(MeetingError::AccountMismatch);
+        }
+        if let Some(request_id) = extension_start {
+            let reserved = state
+                .extension_reservation
+                .as_ref()
+                .is_some_and(|reservation| {
+                    reservation.request_id == request_id && reservation.session_id == session_id
+                });
+            if !reserved {
+                return Err(MeetingError::StaleExtensionStart);
+            }
+            if state.active.is_some() {
+                return Err(MeetingError::CaptureActive);
+            }
+            let reservation = state.extension_reservation.take().expect("checked above");
+            let identity = CaptureIdentity {
+                account_id: account_id.to_string(),
+                session_id: session_id.to_string(),
+                capture_id: reservation.capture_id,
+            };
+            return Ok(state.start(
+                identity,
+                LifecycleOwner::Extension,
+                Some(reservation.request_id),
+            ));
+        }
+        if state.active.is_some() {
+            return Err(MeetingError::CaptureActive);
+        }
+        let identity = CaptureIdentity {
+            account_id: account_id.to_string(),
+            session_id: session_id.to_string(),
+            capture_id: uuid::Uuid::new_v4().to_string(),
+        };
+        Ok(state.start(identity, LifecycleOwner::App, None))
+    }
+
     /// A capture with exactly this owner. Never takes an extension reservation.
     pub fn begin(
         &self,

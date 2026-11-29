@@ -323,7 +323,9 @@ async fn execute(
                 runtime,
                 query.unwrap_or_default(),
                 filters,
-                limit.unwrap_or(5) as usize,
+                limit
+                    .unwrap_or(super::tool_search::DEFAULT_MEETINGS_LIMIT)
+                    .min(super::tool_search::MAX_MEETINGS_LIMIT as u32) as usize,
                 &context.folders,
                 cancellation,
             )

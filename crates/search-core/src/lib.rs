@@ -12,7 +12,10 @@ use tantivy::{Index, IndexReader, IndexWriter};
 use tokio::sync::RwLock;
 
 pub use error::{Error, Result};
-pub use ext::{detect_language, parse_query_parts, truncate_utf8_boundary};
+pub use ext::{
+    detect_language, escape_literal_query, is_index_corruption, parse_query_parts,
+    truncate_utf8_boundary,
+};
 pub use query::build_created_at_range_query;
 pub use schema::{SchemaFields, build_schema, extract_search_document, get_fields, try_get_fields};
 pub use tokenizer::{get_tokenizer_name_for_language, register_tokenizers};

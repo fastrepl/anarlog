@@ -28,7 +28,7 @@ pub use tokio_util::sync::CancellationToken;
 
 pub use anlg_search_core::{
     CreatedAtFilter, HighlightRange, SearchDocument, SearchFilters, SearchHit, SearchOptions,
-    SearchRequest, SearchResult, Snippet,
+    SearchRequest, SearchResult, Snippet, escape_literal_query,
 };
 pub use metrics::RuntimeMetrics;
 pub use shutdown::ShutdownPhase;
@@ -404,7 +404,7 @@ impl RuntimeHandle {
             tokio::select! {
                 biased;
                 () = cancel.cancelled() => Err(ServiceError::Cancelled),
-                result = services.search.search(req) => result,
+                result = search::search(&services, req) => result,
             }
         })
     }

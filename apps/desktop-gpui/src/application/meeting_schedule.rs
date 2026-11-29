@@ -5,7 +5,7 @@
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
-use anlg_audio::meeting::{CaptureAuthority, CaptureEngine, NoticeOutcome};
+use anlg_audio::meeting::NoticeOutcome;
 use anlg_transcription_core::browser_meeting::StartReply;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId, ShutdownPhase};
 use futures::{
@@ -19,7 +19,8 @@ use super::ApplicationView;
 use crate::{
     meeting::{
         browser::{
-            ExtensionStartCommand, MeetingBrowserBridge, NEEDS_CALL_RECORDER, NoticeCoordinator,
+            ExtensionStartCommand, MeetingBrowserBridge, NoticeCoordinator,
+            check_extension_start_capability,
         },
         camera::{self, CameraService},
         capture::Phase,
@@ -256,9 +257,11 @@ impl ApplicationView {
             .capture
             .set_account(viewer.map(|account| account.to_string()));
 
-        let sandbox_root = self.editor_vault.parent();
-        let (camera, mut guidance_rx) =
-            CameraService::new(crate::platform::package::channel(), sandbox_root);
+        let (camera, mut guidance_rx) = CameraService::new(
+            crate::platform::package::channel(),
+            self.storage_channel,
+            Some(self.storage_root.as_path()),
+        );
         CameraService::install(cx, camera.clone());
         let watermark = camera.watermark().clone();
         services.capture.register_observer(watermark.observer());
@@ -311,15 +314,10 @@ impl ApplicationView {
                                         "Anarlog is still starting. Try again shortly.".to_string()
                                     );
                                 };
-                                if services.capture.meeting_router().capability(None).engine
-                                    != CaptureEngine::NativeMeeting
-                                {
-                                    return Err(NEEDS_CALL_RECORDER.to_string());
-                                }
-                                Ok(this.runtime.clone())
+                                Ok((this.runtime.clone(), services.capture.clone()))
                             });
-                            let runtime = match check {
-                                Ok(Ok(runtime)) => runtime,
+                            let (runtime, capture) = match check {
+                                Ok(Ok(ready)) => ready,
                                 Ok(Err(message)) => {
                                     starts.reply(StartReply::Refused {
                                         request_id: request.request_id,
@@ -336,6 +334,17 @@ impl ApplicationView {
                                     return;
                                 }
                             };
+                            // Resolve the same effective microphone `CaptureService` will use
+                            // before creating a note so a legacy-only microphone refuses cleanly.
+                            if let Err(message) =
+                                check_extension_start_capability(&runtime, &capture).await
+                            {
+                                starts.reply(StartReply::Refused {
+                                    request_id: request.request_id,
+                                    message,
+                                });
+                                return;
+                            }
                             let created = match runtime.create_note("".into()) {
                                 Ok(reply) => reply.receive().await,
                                 Err(error) => Err(error),
@@ -975,38 +984,35 @@ impl ApplicationView {
             .and_then(|services| services.capture.active_capture())
             .filter(|capture| capture.session_id == session.0.as_ref());
         cx.spawn(async move |this, cx| {
-            let claimed = match (&notices, &capture, &authority) {
+            let mut claim = match (&notices, &capture, &authority) {
                 (Some(notices), Some(capture), Some(authority)) => {
-                    if !notices.claim_native(capture, authority.as_ref()).await {
+                    let Some(claim) = notices.claim_native(capture, authority.as_ref()).await
+                    else {
                         return;
-                    }
-                    true
+                    };
+                    Some(claim)
                 }
-                _ => false,
+                _ => None,
             };
             let cancelled = |cx: &mut gpui::AsyncApp| {
                 this.update(cx, |this, _| !this.listening(&session))
                     .unwrap_or(true)
             };
-            let extension_took_over = || {
-                capture
-                    .as_ref()
-                    .zip(authority.as_ref())
-                    .is_some_and(|(capture, authority)| {
-                        authority.extension_handles_actions(capture)
-                    })
-            };
             let mut target = ("unknown", "unknown");
             let mut reason = "meeting chat disclosure was not sent".to_owned();
             for attempt in 0..capture::DISCLOSURE_ATTEMPTS {
                 if attempt > 0 {
-                    cx.background_executor()
-                        .timer(capture::DISCLOSURE_RETRY)
-                        .await;
+                    let retry_wait = cx.background_executor().timer(capture::DISCLOSURE_RETRY);
+                    if let Some(active_claim) = claim.as_ref() {
+                        let handoff = active_claim.handoff_requested().boxed();
+                        select(retry_wait, handoff).await;
+                    } else {
+                        retry_wait.await;
+                    }
                 }
-                if cancelled(cx) || extension_took_over() {
-                    if claimed && let (Some(notices), Some(capture)) = (&notices, &capture) {
-                        notices
+                if cancelled(cx) {
+                    if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
+                        active_claim
                             .settle(
                                 capture,
                                 NoticeOutcome::CancelledBeforeDispatch,
@@ -1017,6 +1023,24 @@ impl ApplicationView {
                     }
                     record_disclosure(&runtime, &session, target, Delivery::Cancelled, "").await;
                     return;
+                }
+                // Hand off only when the Meet extension is actively waiting to claim; otherwise
+                // complete the native claim so takeover never drops the disclosure.
+                if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
+                    match active_claim.yield_if_requested(capture, target.0).await {
+                        Some(kept) => claim = Some(kept),
+                        None => {
+                            record_disclosure(
+                                &runtime,
+                                &session,
+                                target,
+                                Delivery::Cancelled,
+                                "extension_takeover",
+                            )
+                            .await;
+                            return;
+                        }
+                    }
                 }
                 let sent = match apps.mic_apps().await {
                     Err(error) => Err(error),
@@ -1035,9 +1059,8 @@ impl ApplicationView {
                     Ok(result) => {
                         target = capture::disclosure_target(&result.platform, &result.surface);
                         if result.sent {
-                            if claimed && let (Some(notices), Some(capture)) = (&notices, &capture)
-                            {
-                                notices
+                            if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
+                                active_claim
                                     .settle(capture, NoticeOutcome::Sent, target.0, "")
                                     .await;
                             }
@@ -1060,8 +1083,8 @@ impl ApplicationView {
                     }
                 }
             }
-            if claimed && let (Some(notices), Some(capture)) = (&notices, &capture) {
-                notices
+            if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
+                active_claim
                     .settle(capture, NoticeOutcome::NotSent, target.0, &reason)
                     .await;
             }

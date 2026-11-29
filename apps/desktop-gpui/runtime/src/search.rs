@@ -1,4 +1,5 @@
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{
         Arc,
@@ -8,8 +9,8 @@ use std::{
 };
 
 use anlg_search_core::{
-    CollectionConfig, DEFAULT_COLLECTION_NAME, SearchDocument, SearchEngine, SearchFilters,
-    SearchOptions, SearchRequest, SearchResult,
+    CollectionConfig, DEFAULT_COLLECTION_NAME, DEFAULT_INDEX_PATH, SearchDocument, SearchEngine,
+    SearchFilters, SearchOptions, SearchRequest, SearchResult, is_index_corruption,
 };
 use chrono::DateTime;
 use serde_json::{Map, Value};
@@ -49,27 +50,89 @@ enum DrainOutcome {
 }
 
 pub(crate) struct SearchService {
-    engine: SearchEngine,
+    engine: Arc<SearchEngine>,
     vault: Arc<PathBuf>,
     drain_lock: tokio::sync::Mutex<()>,
     initialized: AtomicBool,
+    needs_rebuild: AtomicBool,
 }
 
 impl SearchService {
     pub(crate) fn new(vault: Arc<PathBuf>) -> Self {
         Self {
-            engine: SearchEngine::new(),
+            engine: Arc::new(SearchEngine::new()),
             vault,
             drain_lock: tokio::sync::Mutex::new(()),
             initialized: AtomicBool::new(false),
+            needs_rebuild: AtomicBool::new(false),
         }
     }
 
-    pub(crate) async fn try_register(&self) -> Result<()> {
-        self.engine
-            .register_collection_in(self.vault.as_ref(), CollectionConfig::default_collection())
+    async fn run_blocking<T, F, Fut>(
+        &self,
+        work: F,
+    ) -> std::result::Result<T, anlg_search_core::Error>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<SearchEngine>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = std::result::Result<T, anlg_search_core::Error>>
+            + Send
+            + 'static,
+    {
+        let engine = self.engine.clone();
+        let handle = tokio::runtime::Handle::current();
+        tokio::task::spawn_blocking(move || handle.block_on(work(engine)))
             .await
-            .map_err(failure)
+            .map_err(|error| {
+                anlg_search_core::Error::Io(std::io::Error::other(error.to_string()))
+            })?
+    }
+
+    pub(crate) async fn try_register(&self) -> Result<()> {
+        let vault = self.vault.clone();
+        match self
+            .run_blocking(move |engine| async move {
+                engine
+                    .register_collection_in(vault.as_ref(), CollectionConfig::default_collection())
+                    .await
+            })
+            .await
+        {
+            Ok(()) => Ok(()),
+            Err(error) if is_index_corruption(&error) => {
+                let index_dir = self.vault.join(DEFAULT_INDEX_PATH);
+                tracing::warn!(
+                    %error,
+                    path = %index_dir.display(),
+                    "corrupt search index detected; recreating derived search_index directory"
+                );
+                let remove_dir = index_dir.clone();
+                tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+                    if remove_dir.exists() {
+                        std::fs::remove_dir_all(&remove_dir)?;
+                    }
+                    Ok(())
+                })
+                .await
+                .map_err(failure)?
+                .map_err(failure)?;
+
+                let vault = self.vault.clone();
+                self.run_blocking(move |engine| async move {
+                    engine
+                        .register_collection_in(
+                            vault.as_ref(),
+                            CollectionConfig::default_collection(),
+                        )
+                        .await
+                })
+                .await
+                .map_err(failure)?;
+                self.needs_rebuild.store(true, Ordering::Release);
+                Ok(())
+            }
+            Err(error) => Err(failure(error)),
+        }
     }
 
     async fn is_registered(&self) -> bool {
@@ -81,35 +144,41 @@ impl SearchService {
             .contains_key(DEFAULT_COLLECTION_NAME)
     }
 
-    pub(crate) async fn search(&self, mut request: SearchRequest) -> Result<SearchResult> {
-        // Tantivy's `TopDocs::with_limit(0)` panics; fetch one hit for total count and clear it.
-        let count_only = request.limit == 0;
-        if count_only {
-            request.limit = 1;
-        }
-        let mut result = self.engine.search(request).await.map_err(failure)?;
-        if count_only {
-            result.hits.clear();
-        }
-        Ok(result)
+    async fn search_with_locked_sessions(
+        &self,
+        request: SearchRequest,
+        locked_session_ids: HashSet<String>,
+    ) -> Result<SearchResult> {
+        self.run_blocking(move |engine| async move {
+            engine
+                .search_with_locked_sessions(request, &locked_session_ids)
+                .await
+        })
+        .await
+        .map_err(failure)
     }
 
     async fn document_count(&self) -> std::result::Result<usize, anlg_search_core::Error> {
         let result = self
-            .engine
-            .search(SearchRequest {
-                query: String::new(),
-                collection: None,
-                filters: SearchFilters::default(),
-                limit: 1,
-                options: SearchOptions::default(),
+            .run_blocking(|engine| async move {
+                engine
+                    .search(SearchRequest {
+                        query: String::new(),
+                        collection: None,
+                        filters: SearchFilters::default(),
+                        limit: 0,
+                        options: SearchOptions::default(),
+                    })
+                    .await
             })
             .await?;
         Ok(result.count)
     }
 
     async fn reindex(&self) -> Result<()> {
-        self.engine.reindex(None).await.map_err(failure)
+        self.run_blocking(|engine| async move { engine.reindex(None).await })
+            .await
+            .map_err(failure)
     }
 
     async fn apply_document_batch(
@@ -117,10 +186,11 @@ impl SearchService {
         documents: Vec<SearchDocument>,
         removals: Vec<String>,
     ) -> Result<()> {
-        self.engine
-            .apply_document_batch(None, documents, removals)
-            .await
-            .map_err(failure)
+        self.run_blocking(move |engine| async move {
+            engine.apply_document_batch(None, documents, removals).await
+        })
+        .await
+        .map_err(failure)
     }
 
     /// Drops the Tantivy `IndexWriter` and readers so `<vault>/search_index/.tantivy-writer.lock`
@@ -128,6 +198,34 @@ impl SearchService {
     pub(crate) async fn close(&self) {
         self.engine.inner.write().await.collections.clear();
     }
+}
+
+pub(crate) async fn search(services: &Services, request: SearchRequest) -> Result<SearchResult> {
+    let locked_session_ids = if request
+        .filters
+        .doc_type
+        .as_deref()
+        .is_none_or(|doc_type| doc_type == "session")
+    {
+        services
+            .submit(|services| async move {
+                let ids: Vec<String> =
+                    sqlx::query_scalar("SELECT id FROM sessions WHERE locked != 0")
+                        .fetch_all(services.db.pool())
+                        .await
+                        .map_err(failure)?;
+                Ok(ids.into_iter().collect::<HashSet<String>>())
+            })?
+            .receive()
+            .await?
+    } else {
+        HashSet::new()
+    };
+
+    services
+        .search
+        .search_with_locked_sessions(request, locked_session_ids)
+        .await
 }
 
 pub(crate) async fn run_indexer(services: Services) {
@@ -205,7 +303,9 @@ pub(crate) async fn sync_now(services: &Services) -> Result<()> {
     if !services.search.is_registered().await {
         services.search.try_register().await?;
     }
-    if !services.search.initialized.load(Ordering::Acquire) {
+    if !services.search.initialized.load(Ordering::Acquire)
+        || services.search.needs_rebuild.load(Ordering::Acquire)
+    {
         while initialize_locked(services).await? == DrainOutcome::Deferred {
             if sleep_or_shutdown(&services.shutdown_requested, Duration::from_millis(25)).await {
                 return Err(ServiceError::Closed);
@@ -303,9 +403,15 @@ async fn initialize_locked(services: &Services) -> Result<DrainOutcome> {
         return Ok(DrainOutcome::Deferred);
     };
 
-    if projection_version != PROJECTION_VERSION {
+    if services.search.needs_rebuild.load(Ordering::Acquire)
+        || projection_version != PROJECTION_VERSION
+    {
         return match rebuild_locked(services).await? {
             DrainOutcome::Complete => {
+                services
+                    .search
+                    .needs_rebuild
+                    .store(false, Ordering::Release);
                 services.search.initialized.store(true, Ordering::Release);
                 Ok(DrainOutcome::Complete)
             }
@@ -1263,5 +1369,164 @@ mod tests {
         .unwrap();
         assert_eq!(current_generation, queued_generation + 1);
         assert_eq!(acknowledged_generation, 0);
+    }
+
+    #[tokio::test]
+    async fn locking_indexed_session_immediately_hides_body_without_sync() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let (runtime, ready) = RuntimeHandle::start_with(
+            Profile {
+                database: dir.path().join("lock.sqlite"),
+            },
+            Startup {
+                vault: Some(vault),
+                ..Startup::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        exec(
+            &runtime,
+            "INSERT INTO sessions (id, title, created_at, locked) VALUES ('s1', 'Board Prep', '2026-04-01T10:00:00.000Z', 0)",
+        )
+        .await;
+        exec(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES \
+             ('s1', 's1', 'note', 'prosemirror_json', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Confidential merger figure\"}]}]}')",
+        )
+        .await;
+        runtime.sync_search().unwrap().receive().await.unwrap();
+
+        let before_lock = runtime
+            .search(search_req("merger"), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(before_lock.count, 1);
+
+        // Lock the already-indexed session without forcing an index sync.
+        exec(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's1'").await;
+
+        let pending_dirty: i64 = runtime
+            .submit(|services| async move {
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM search_index_dirty
+                     WHERE entity_type = 'session' AND entity_id = 's1'
+                       AND generation > acknowledged_generation",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(pending_dirty, 1, "index sync must still be pending");
+
+        let body_match = runtime
+            .search(search_req("merger"), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(body_match.count, 0);
+        assert!(body_match.hits.is_empty());
+
+        let title_match = runtime
+            .search(
+                SearchRequest {
+                    options: SearchOptions {
+                        snippets: Some(true),
+                        ..SearchOptions::default()
+                    },
+                    ..search_req("Board")
+                },
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(title_match.count, 1);
+        assert_eq!(title_match.hits[0].document.id, "s1");
+        assert!(title_match.hits[0].document.content.is_empty());
+        assert!(title_match.hits[0].content_snippet.is_none());
+
+        let empty_match = runtime
+            .search(search_req(""), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(empty_match.count, 1);
+        assert!(empty_match.hits[0].document.content.is_empty());
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recovers_from_corrupt_meta_json_by_rebuilding_derived_index_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = dir.path().join("vault");
+        let profile = Profile {
+            database: dir.path().join("corrupt.sqlite"),
+        };
+        let (runtime, ready) = RuntimeHandle::start_with(
+            profile.clone(),
+            Startup {
+                vault: Some(vault.clone()),
+                ..Startup::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        exec(
+            &runtime,
+            "INSERT INTO sessions (id, title, created_at) VALUES ('s1', 'Recovery Plan', '2026-04-02T10:00:00.000Z')",
+        )
+        .await;
+        exec(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES \
+             ('s1', 's1', 'note', 'prosemirror_json', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Phoenix rebuild succeeded\"}]}]}')",
+        )
+        .await;
+        runtime.sync_search().unwrap().receive().await.unwrap();
+        runtime.shutdown().await.unwrap();
+
+        // Corrupt meta.json while keeping schema_version current and a sibling vault file intact.
+        let keep_file = vault.join("keep.txt");
+        std::fs::write(&keep_file, "preserve me").unwrap();
+        let index_dir = vault.join(DEFAULT_INDEX_PATH);
+        assert!(index_dir.join("schema_version").exists());
+        std::fs::write(index_dir.join("meta.json"), b"{corrupt tantivy metadata").unwrap();
+
+        let (reopened, ready) = RuntimeHandle::start_with(
+            profile,
+            Startup {
+                vault: Some(vault.clone()),
+                ..Startup::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+        reopened.sync_search().unwrap().receive().await.unwrap();
+
+        let found = reopened
+            .search(search_req("Phoenix"), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(found.count, 1);
+        assert_eq!(found.hits[0].document.id, "s1");
+        assert_eq!(std::fs::read_to_string(&keep_file).unwrap(), "preserve me");
+        reopened.shutdown().await.unwrap();
     }
 }

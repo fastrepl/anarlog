@@ -13,15 +13,16 @@
 use std::{
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Weak,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anlg_audio::meeting::{
-    CallPlatform, CaptureAuthority, CaptureEngine, CaptureIdentity, LifecycleOwner, NoticeOutcome,
-    ObservationSource, ObservedParticipant, SpeakerObservation, SpeakingCue,
+    CallPlatform, CaptureAuthority, CaptureEngine, CaptureIdentity, LifecycleOwner,
+    MeetingLifecycleEvent, MeetingLifecycleObserver, NoticeOutcome, ObservationSource,
+    ObservedParticipant, SpeakerObservation, SpeakingCue,
 };
 use anlg_camera_watermark_core::{CameraWatermark, MeetCameraOutcome};
 use anlg_db_app::{
@@ -32,14 +33,14 @@ use anlg_desktop_identity::Channel;
 use anlg_detect::meeting_notice::{MEETING_DISCLOSURE_MESSAGE, MEETING_DISCLOSURE_MESSAGE_VERSION};
 #[cfg(unix)]
 use anlg_transcription_core::browser_meeting::{
-    BrowserMeetingRoute, Endpoint, allowed_origin, endpoint_dir, register_host, serve,
+    BrowserMeetingRoute, Endpoint, allowed_origin, endpoint_dir, register_host_tracking, serve,
 };
 use anlg_transcription_core::{
     browser_meeting::{
         BrowserMeetingPort, CameraOutcome, ChatOutcome, DEV_EXTENSION_ID_ENV, DetachOutcome,
         ExtensionStart, ExtensionStarts, MeetObservation, NATIVE_HOST_BINARY_NAME, NoticeKind,
         Owner, PortError, RecordedCall, RecorderStatus, RecorderView, StartGo, StartHost,
-        StartRequest, browsers_base, host_name, resolve_extension_id, unregister_host,
+        StartRequest, browsers_base, host_name, resolve_extension_id,
     },
     meeting::{self as runtime, LinkToken, MeetingError},
 };
@@ -51,13 +52,159 @@ use super::{capture::CaptureService, model::failure};
 const SANDBOX_IDENTIFIER: &str = "com.anarlog.gpui.sandbox";
 const DEV_IDENTIFIER: &str = "com.hyprnote.dev";
 const LOCAL_ACCOUNT: &str = "local";
+const NATIVE_HANDOFF_TIMEOUT: Duration = Duration::from_millis(500);
 pub const NEEDS_CALL_RECORDER: &str = "Only Anarlog's call recorder can confirm a Meet call, and it isn't on. Start the recording in Anarlog instead.";
+
+/// Resolves the same effective microphone device that `CaptureService` and `meeting::config`
+/// select when starting a recording.
+pub async fn effective_microphone(
+    runtime: &RuntimeHandle,
+    capture: &CaptureService,
+) -> desktop_runtime::Result<Option<String>> {
+    if let Some(selected) = capture.selected_microphone() {
+        return Ok(selected.filter(|device| !device.trim().is_empty()));
+    }
+    let preferences = super::config::preferences(runtime).await?;
+    Ok(Some(preferences.text("microphone_device")).filter(|device| !device.is_empty()))
+}
+
+/// Refuses an extension start when the effective microphone selection routes capture to the
+/// legacy recorder instead of the native call recorder.
+pub async fn check_extension_start_capability(
+    runtime: &RuntimeHandle,
+    capture: &CaptureService,
+) -> Result<(), String> {
+    let mic = effective_microphone(runtime, capture)
+        .await
+        .map_err(|error| error.to_string())?;
+    if capture.meeting_router().capability(mic.as_deref()).engine != CaptureEngine::NativeMeeting {
+        return Err(NEEDS_CALL_RECORDER.to_string());
+    }
+    Ok(())
+}
 
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX))
         .unwrap_or(0)
+}
+
+struct NativeClaim {
+    capture_id: String,
+    handoff_requested: bool,
+    yielding: bool,
+    handoff_waiter: Arc<tokio::sync::Notify>,
+    released: Arc<tokio::sync::Notify>,
+}
+
+/// Active native disclosure claim guard. Coordinates cooperative handoff if the Meet extension
+/// attaches between native retries, and unblocks any waiting handoff on drop.
+pub struct NativeNoticeClaim {
+    coordinator: NoticeCoordinator,
+    capture_id: String,
+    active: bool,
+}
+
+impl NativeNoticeClaim {
+    /// Resolves as soon as an attached browser extension asks to take over this claim.
+    pub async fn handoff_requested(&self) {
+        let waiter = {
+            let state = self.coordinator.native_claim();
+            match state
+                .as_ref()
+                .filter(|claim| claim.capture_id == self.capture_id)
+            {
+                Some(claim) if claim.handoff_requested => return,
+                Some(claim) => claim.handoff_waiter.clone(),
+                None => return,
+            }
+        };
+        let notified = waiter.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        {
+            let state = self.coordinator.native_claim();
+            match state
+                .as_ref()
+                .filter(|claim| claim.capture_id == self.capture_id)
+            {
+                Some(claim) if !claim.handoff_requested => {}
+                _ => return,
+            }
+        }
+        notified.await;
+    }
+
+    /// Releases the durable claim for an actively waiting extension handoff. Returns `Some(self)`
+    /// when no extension is waiting, so the native path keeps ownership and never drops the
+    /// disclosure.
+    pub async fn yield_if_requested(
+        mut self,
+        capture: &CaptureIdentity,
+        platform: &str,
+    ) -> Option<Self> {
+        let should_yield = {
+            let mut state = self.coordinator.native_claim();
+            match state
+                .as_mut()
+                .filter(|claim| claim.capture_id == self.capture_id)
+            {
+                Some(claim) if claim.handoff_requested => {
+                    claim.yielding = true;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !should_yield {
+            return Some(self);
+        }
+        self.coordinator
+            .settle(
+                capture,
+                NoticeOutcome::CancelledBeforeDispatch,
+                platform,
+                "extension_takeover",
+            )
+            .await;
+        self.finish();
+        None
+    }
+
+    pub async fn settle(
+        mut self,
+        capture: &CaptureIdentity,
+        outcome: NoticeOutcome,
+        platform: &str,
+        reason: &str,
+    ) {
+        self.coordinator
+            .settle(capture, outcome, platform, reason)
+            .await;
+        self.finish();
+    }
+
+    fn finish(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let mut state = self.coordinator.native_claim();
+        if state
+            .as_ref()
+            .is_some_and(|claim| claim.capture_id == self.capture_id)
+            && let Some(claim) = state.take()
+        {
+            claim.released.notify_waiters();
+        }
+    }
+}
+
+impl Drop for NativeNoticeClaim {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 /// Shared durable notice claim & delivery ledger for both GPUI native auto-disclosure and the
@@ -67,6 +214,7 @@ fn now_ms() -> i64 {
 pub struct NoticeCoordinator {
     runtime: RuntimeHandle,
     enabled: Arc<AtomicBool>,
+    native_claim: Arc<Mutex<Option<NativeClaim>>>,
 }
 
 impl NoticeCoordinator {
@@ -74,7 +222,18 @@ impl NoticeCoordinator {
         Self {
             runtime,
             enabled: Arc::new(AtomicBool::new(false)),
+            native_claim: Arc::new(Mutex::new(None)),
         }
+    }
+
+    fn native_claim(&self) -> std::sync::MutexGuard<'_, Option<NativeClaim>> {
+        self.native_claim
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
+    pub fn runtime(&self) -> &RuntimeHandle {
+        &self.runtime
     }
 
     pub fn set_enabled(&self, enabled: bool) {
@@ -85,32 +244,52 @@ impl NoticeCoordinator {
         self.enabled.load(Ordering::Acquire)
     }
 
-    /// Durable claim for GPUI's native auto-disclosure path. Returns `false` when the capture is
+    /// Durable claim for GPUI's native auto-disclosure path. Returns `None` when the capture is
     /// no longer current, an attached browser extension owns actions for this capture, another
     /// attempt already claimed the session, or storage failed.
     pub async fn claim_native(
         &self,
         capture: &CaptureIdentity,
         authority: &dyn CaptureAuthority,
-    ) -> bool {
+    ) -> Option<NativeNoticeClaim> {
         if capture.account_id.trim().is_empty()
             || !authority.is_current(capture)
             || authority.extension_handles_actions(capture)
         {
-            return false;
+            return None;
         }
+        {
+            let mut state = self.native_claim();
+            if let Some(previous) = state.replace(NativeClaim {
+                capture_id: capture.capture_id.clone(),
+                handoff_requested: false,
+                yielding: false,
+                handoff_waiter: Arc::new(tokio::sync::Notify::new()),
+                released: Arc::new(tokio::sync::Notify::new()),
+            }) {
+                previous.released.notify_waiters();
+            }
+        }
+        let mut guard = NativeNoticeClaim {
+            coordinator: self.clone(),
+            capture_id: capture.capture_id.clone(),
+            active: true,
+        };
         if !self.try_claim(capture).await {
-            return false;
+            guard.finish();
+            return None;
         }
-        if !authority.is_current(capture) || authority.extension_handles_actions(capture) {
+        if !authority.is_current(capture) {
             self.release(capture).await;
-            return false;
+            guard.finish();
+            return None;
         }
-        true
+        Some(guard)
     }
 
     /// Durable claim for the browser extension attached to `capture`. Shares the exact same
-    /// `local_meeting_notice_claims` key as `claim_native` so neither side can double-post.
+    /// `local_meeting_notice_claims` key as `claim_native` so neither side can double-post, and
+    /// coordinates handoff if native disclosure currently holds the claim between retries.
     pub async fn claim_extension(
         &self,
         capture: &CaptureIdentity,
@@ -123,13 +302,75 @@ impl NoticeCoordinator {
             return None;
         }
         if !self.try_claim(capture).await {
-            return None;
+            if !self.wait_for_native_handoff(capture).await {
+                return None;
+            }
+            if !self.is_enabled() || !authority.is_current(capture) {
+                return None;
+            }
+            if !self.try_claim(capture).await {
+                return None;
+            }
         }
-        if !authority.is_current(capture) {
+        if !self.is_enabled() || !authority.is_current(capture) {
             self.release(capture).await;
             return None;
         }
         Some(MEETING_DISCLOSURE_MESSAGE.to_string())
+    }
+
+    async fn wait_for_native_handoff(&self, capture: &CaptureIdentity) -> bool {
+        let (released, handoff_waiter) = {
+            let mut state = self.native_claim();
+            let Some(claim) = state
+                .as_mut()
+                .filter(|claim| claim.capture_id == capture.capture_id)
+            else {
+                return false;
+            };
+            claim.handoff_requested = true;
+            (claim.released.clone(), claim.handoff_waiter.clone())
+        };
+        let notified = released.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        {
+            let state = self.native_claim();
+            if state
+                .as_ref()
+                .is_none_or(|claim| claim.capture_id != capture.capture_id)
+            {
+                return true;
+            }
+        }
+        handoff_waiter.notify_one();
+
+        if tokio::time::timeout(NATIVE_HANDOFF_TIMEOUT, notified.as_mut())
+            .await
+            .is_ok()
+        {
+            return true;
+        }
+
+        let yielding = {
+            let mut state = self.native_claim();
+            match state
+                .as_mut()
+                .filter(|claim| claim.capture_id == capture.capture_id)
+            {
+                Some(claim) if claim.yielding => true,
+                Some(claim) => {
+                    claim.handoff_requested = false;
+                    false
+                }
+                None => return true,
+            }
+        };
+        if yielding {
+            notified.await;
+            return true;
+        }
+        false
     }
 
     pub async fn settle(
@@ -477,9 +718,9 @@ impl BrowserMeetingPort for GpuiBrowserPort {
     }
 
     async fn start(&self, _request: ExtensionStart) -> Result<CaptureIdentity, PortError> {
-        if self.capture.meeting_router().capability(None).engine != CaptureEngine::NativeMeeting {
-            return Err(PortError::Failed(NEEDS_CALL_RECORDER.into()));
-        }
+        check_extension_start_capability(self.notices.runtime(), &self.capture)
+            .await
+            .map_err(PortError::Failed)?;
         self.starts.start().await.map_err(PortError::Failed)
     }
 
@@ -635,6 +876,18 @@ fn current_host_binary() -> Result<PathBuf, String> {
         .map_err(|error| error.to_string())
 }
 
+/// Weak forwarding observer that prevents an ownership cycle between `MeetingRuntime` and
+/// `ExtensionStarts` (whose `GpuiStartHost` owns a `CaptureService` clone).
+struct WeakStartsObserver(Weak<ExtensionStarts<GpuiStartHost>>);
+
+impl MeetingLifecycleObserver for WeakStartsObserver {
+    fn on_lifecycle(&self, event: &MeetingLifecycleEvent, authority: Arc<dyn CaptureAuthority>) {
+        if let Some(starts) = self.0.upgrade() {
+            starts.on_lifecycle(event, authority);
+        }
+    }
+}
+
 /// Hosts the Meet native-messaging Unix socket and browser host manifests for GPUI.
 pub struct MeetingBrowserBridge {
     identifier: String,
@@ -643,6 +896,7 @@ pub struct MeetingBrowserBridge {
     camera: Arc<CameraWatermark>,
     notices: NoticeCoordinator,
     starts: Arc<ExtensionStarts<GpuiStartHost>>,
+    registered_manifests: Mutex<Vec<PathBuf>>,
     #[cfg(unix)]
     serving: Mutex<Option<Serving>>,
 }
@@ -653,23 +907,34 @@ impl MeetingBrowserBridge {
         camera: Arc<CameraWatermark>,
         notices: NoticeCoordinator,
     ) -> (Arc<Self>, mpsc::UnboundedReceiver<ExtensionStartCommand>) {
+        let identifier = bridge_identifier(
+            crate::platform::package::channel(),
+            std::env::var_os(DEV_EXTENSION_ID_ENV).is_some(),
+        );
+        Self::new_with(capture, camera, notices, identifier, current_resource_dir())
+    }
+
+    fn new_with(
+        capture: CaptureService,
+        camera: Arc<CameraWatermark>,
+        notices: NoticeCoordinator,
+        identifier: String,
+        resource_dir: Option<PathBuf>,
+    ) -> (Arc<Self>, mpsc::UnboundedReceiver<ExtensionStartCommand>) {
         let (commands, rx) = mpsc::unbounded();
         let starts = ExtensionStarts::new(GpuiStartHost {
             capture: capture.clone(),
             commands,
         });
-        capture.register_observer(starts.clone());
-        let identifier = bridge_identifier(
-            crate::platform::package::channel(),
-            std::env::var_os(DEV_EXTENSION_ID_ENV).is_some(),
-        );
+        capture.register_observer(Arc::new(WeakStartsObserver(Arc::downgrade(&starts))));
         let bridge = Arc::new(Self {
             identifier,
-            resource_dir: current_resource_dir(),
+            resource_dir,
             capture,
             camera,
             notices,
             starts,
+            registered_manifests: Mutex::new(Vec::new()),
             #[cfg(unix)]
             serving: Mutex::new(None),
         });
@@ -688,6 +953,12 @@ impl MeetingBrowserBridge {
         )
     }
 
+    fn registered_manifests(&self) -> std::sync::MutexGuard<'_, Vec<PathBuf>> {
+        self.registered_manifests
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+
     #[cfg(unix)]
     fn serving(&self) -> std::sync::MutexGuard<'_, Option<Serving>> {
         self.serving
@@ -699,10 +970,20 @@ impl MeetingBrowserBridge {
     /// Must run on a Tokio runtime.
     #[cfg(unix)]
     pub async fn enable(&self) -> Result<(), String> {
+        self.enable_with(current_host_binary()?, endpoint_dir(), browsers_base())
+            .await
+    }
+
+    #[cfg(unix)]
+    async fn enable_with(
+        &self,
+        host_path: PathBuf,
+        endpoint_base: Option<PathBuf>,
+        browsers_root: Option<PathBuf>,
+    ) -> Result<(), String> {
         let extension_id = self.extension_id()?;
         let host = host_name(&self.identifier).ok_or("this build has no Meet bridge")?;
-        let host_path = current_host_binary()?;
-        let dir = endpoint_dir().ok_or("no data directory")?;
+        let dir = endpoint_base.ok_or("no data directory")?;
         let route = Arc::new(BrowserMeetingRoute::new(GpuiBrowserPort::new(
             self.capture.clone(),
             self.camera.clone(),
@@ -716,9 +997,18 @@ impl MeetingBrowserBridge {
         if let Some(previous) = previous {
             previous.retire().await;
         }
-        let base = browsers_base().ok_or("no browser folder")?;
-        register_host(&base, host, &host_path, &extension_id).map_err(|error| error.to_string())?;
-        Ok(())
+        let base = browsers_root.ok_or("no browser folder")?;
+        let mut written = Vec::new();
+        let result = register_host_tracking(&base, host, &host_path, &extension_id, &mut written);
+        if !written.is_empty() {
+            let mut manifests = self.registered_manifests();
+            for path in written {
+                if !manifests.contains(&path) {
+                    manifests.push(path);
+                }
+            }
+        }
+        result.map_err(|error| error.to_string())
     }
 
     #[cfg(not(unix))]
@@ -726,13 +1016,16 @@ impl MeetingBrowserBridge {
         Err("the Meet bridge isn't available on this system yet".into())
     }
 
-    /// Unregisters browser host manifests (for real channel builds) and retires any open socket
-    /// connections cleanly before shutdown.
+    /// Removes only the browser host manifests written by this bridge instance and retires any
+    /// open socket connections cleanly before shutdown.
     pub async fn disable(&self) {
-        if let (Some(base), Some(host)) = (browsers_base(), host_name(&self.identifier))
-            && let Err(error) = unregister_host(&base, host)
-        {
-            tracing::warn!(%error, "browser_meeting_host_unregister_failed");
+        let manifests = std::mem::take(&mut *self.registered_manifests());
+        for path in manifests {
+            if let Err(error) = std::fs::remove_file(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, path = %path.display(), "browser_meeting_host_unregister_failed");
+            }
         }
         #[cfg(unix)]
         let serving = self.serving().take();
@@ -746,16 +1039,130 @@ impl MeetingBrowserBridge {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use anlg_audio::meeting::{
-        CaptureEngine, CaptureProvenance, CaptureScope, ConfirmedCall, MicProcessing,
+    use anlg_audio::{
+        AudioProvider, CaptureConfig, CaptureStream, Error as AudioError,
+        meeting::{
+            CallApp, CaptureEngine, CaptureProvenance, CaptureScope, ConfirmedCall,
+            EngineAvailability, MeetingCapture, MeetingCaptureEngine, MeetingCaptureRequest,
+            MicProcessing,
+        },
     };
+    use anlg_storage::StorageRuntime;
     use anlg_transcription_core::{
-        browser_meeting::{BROWSER_FOLDERS, PACKAGED_CONFIG, packaged_extension_id},
+        browser_meeting::{
+            BROWSER_FOLDERS, PACKAGED_CONFIG, packaged_extension_id, register_host, unregister_host,
+        },
         meeting::MeetingRuntime,
     };
     use desktop_runtime::Profile;
 
     const EXT_ID: &str = "abcdefghijklmnopabcdefghijklmnop";
+
+    struct TempStorage(PathBuf);
+
+    impl StorageRuntime for TempStorage {
+        fn global_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            Ok(self.0.clone())
+        }
+
+        fn vault_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            Ok(self.0.join("vault"))
+        }
+    }
+
+    struct DefaultMicOnlyNativeEngine;
+
+    impl MeetingCaptureEngine for DefaultMicOnlyNativeEngine {
+        fn availability(&self) -> EngineAvailability {
+            EngineAvailability::Available {
+                selects_microphone: false,
+            }
+        }
+
+        fn calls_in_progress(&self) -> Result<Vec<CallApp>, AudioError> {
+            Ok(Vec::new())
+        }
+
+        fn open(&self, _request: MeetingCaptureRequest) -> Result<MeetingCapture, AudioError> {
+            Err(AudioError::MeetingCaptureUnavailable("test stub".into()))
+        }
+    }
+
+    struct NativeMockAudio(anlg_audio_mock::MockAudio);
+
+    impl AudioProvider for NativeMockAudio {
+        fn open_capture(&self, config: CaptureConfig) -> Result<CaptureStream, AudioError> {
+            self.0.open_capture(config)
+        }
+
+        fn open_speaker_capture(
+            &self,
+            sample_rate: u32,
+            chunk_size: usize,
+        ) -> Result<CaptureStream, AudioError> {
+            self.0.open_speaker_capture(sample_rate, chunk_size)
+        }
+
+        fn open_mic_capture(
+            &self,
+            device: Option<String>,
+            sample_rate: u32,
+            chunk_size: usize,
+        ) -> Result<CaptureStream, AudioError> {
+            self.0.open_mic_capture(device, sample_rate, chunk_size)
+        }
+
+        fn default_device_name(&self) -> String {
+            self.0.default_device_name()
+        }
+
+        fn list_mic_devices(&self) -> Vec<String> {
+            self.0.list_mic_devices()
+        }
+
+        fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+            self.0.play_silence()
+        }
+
+        fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+            self.0.play_bytes(bytes)
+        }
+
+        fn probe_mic(&self, device: Option<String>) -> Result<(), AudioError> {
+            self.0.probe_mic(device)
+        }
+
+        fn probe_speaker(&self) -> Result<(), AudioError> {
+            self.0.probe_speaker()
+        }
+
+        fn meeting_engine(&self) -> Option<Arc<dyn MeetingCaptureEngine>> {
+            Some(Arc::new(DefaultMicOnlyNativeEngine))
+        }
+    }
+
+    fn stub_watermark(dir: &Path) -> Arc<CameraWatermark> {
+        CameraWatermark::new(None, None, dir.join("camera-agent"), Arc::new(|_| {}))
+    }
+
+    fn confirm_meet_call(meeting: &MeetingRuntime, capture: &CaptureIdentity) {
+        meeting
+            .confirm(
+                capture,
+                CaptureScope::Call(ConfirmedCall {
+                    pid: 42,
+                    bundle_id: "com.google.Chrome".into(),
+                    platform: CallPlatform::GoogleMeet,
+                    call_url: Some("https://meet.google.com/abc-defg-hij".into()),
+                }),
+                CaptureProvenance {
+                    engine: CaptureEngine::NativeMeeting,
+                    source_sample_rate: 48_000,
+                    mic: MicProcessing::Raw,
+                },
+            )
+            .unwrap();
+    }
 
     #[test]
     fn channel_identifiers_and_fail_closed_packaged_extension_id() {
@@ -841,22 +1248,7 @@ mod tests {
 
         let meeting = MeetingRuntime::new(dir.path().join("staging"));
         let capture = meeting.begin_recording("acct-1", "s1", None).unwrap();
-        meeting
-            .confirm(
-                &capture,
-                CaptureScope::Call(ConfirmedCall {
-                    pid: 42,
-                    bundle_id: "com.google.Chrome".into(),
-                    platform: CallPlatform::GoogleMeet,
-                    call_url: Some("https://meet.google.com/abc-defg-hij".into()),
-                }),
-                CaptureProvenance {
-                    engine: CaptureEngine::NativeMeeting,
-                    source_sample_rate: 48_000,
-                    mic: MicProcessing::Raw,
-                },
-            )
-            .unwrap();
+        confirm_meet_call(&meeting, &capture);
 
         let coordinator = NoticeCoordinator::new(runtime.clone());
         // Setting off: extension gets nothing.
@@ -873,7 +1265,12 @@ mod tests {
             .claim_extension(&capture, meeting.as_ref())
             .await;
         assert_eq!(message.as_deref(), Some(MEETING_DISCLOSURE_MESSAGE));
-        assert!(!coordinator.claim_native(&capture, meeting.as_ref()).await);
+        assert!(
+            coordinator
+                .claim_native(&capture, meeting.as_ref())
+                .await
+                .is_none()
+        );
 
         // Settling as NotSent releases the claim so native can claim and send.
         coordinator
@@ -884,10 +1281,13 @@ mod tests {
                 "chat_unavailable",
             )
             .await;
-        assert!(coordinator.claim_native(&capture, meeting.as_ref()).await);
+        let native_claim = coordinator
+            .claim_native(&capture, meeting.as_ref())
+            .await
+            .expect("native should claim after NotSent release");
 
         // Settling as Sent keeps the claim durably so a second attempt is refused.
-        coordinator
+        native_claim
             .settle(&capture, NoticeOutcome::Sent, "google_meet", "")
             .await;
         assert_eq!(
@@ -896,7 +1296,12 @@ mod tests {
                 .await,
             None
         );
-        assert!(!coordinator.claim_native(&capture, meeting.as_ref()).await);
+        assert!(
+            coordinator
+                .claim_native(&capture, meeting.as_ref())
+                .await
+                .is_none()
+        );
 
         // Both outcomes were recorded in `session_disclosure_deliveries`.
         let deliveries: i64 = runtime
@@ -914,6 +1319,399 @@ mod tests {
             .unwrap();
         assert_eq!(deliveries, 2);
 
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn extension_takeover_during_native_retry_hands_off_disclosure_without_losing_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("takeover.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Meet handoff'), ('s2', 'Meet busy')".into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let capture = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture);
+
+        let coordinator = NoticeCoordinator::new(runtime.clone());
+        coordinator.set_enabled(true);
+
+        // Native claims first (simulating sleeping between retries when extension links).
+        let native_claim = coordinator
+            .claim_native(&capture, meeting.as_ref())
+            .await
+            .expect("native claim should succeed");
+        meeting
+            .link(&capture, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture.clone();
+        let ext_task = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+
+        native_claim.handoff_requested().await;
+        assert!(
+            native_claim
+                .yield_if_requested(&capture, "google_meet")
+                .await
+                .is_none(),
+            "native should yield once extension requested handoff"
+        );
+
+        let handed_notice = ext_task.await.unwrap();
+        assert_eq!(handed_notice.as_deref(), Some(MEETING_DISCLOSURE_MESSAGE));
+        // Single-claim deduplication still prevents a duplicate claim while extension holds it.
+        assert!(
+            coordinator
+                .claim_native(&capture, meeting.as_ref())
+                .await
+                .is_none()
+        );
+        meeting.finish(&capture, anlg_audio::meeting::CaptureEndReason::UserStopped);
+
+        // If native does not yield before handoff timeout, extension returns None and native
+        // retains ownership instead of dropping the disclosure.
+        let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
+        confirm_meet_call(&meeting, &capture2);
+        let native_claim2 = coordinator
+            .claim_native(&capture2, meeting.as_ref())
+            .await
+            .unwrap();
+        meeting
+            .link(&capture2, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+        assert_eq!(
+            coordinator
+                .claim_extension(&capture2, meeting.as_ref())
+                .await,
+            None
+        );
+        let kept = native_claim2
+            .yield_if_requested(&capture2, "google_meet")
+            .await
+            .expect("native must keep claim after extension timed out");
+        kept.settle(&capture2, NoticeOutcome::Sent, "google_meet", "")
+            .await;
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn disabling_auto_disclosure_during_claim_wait_releases_claim_and_returns_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("recheck.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Toggle test')".into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let capture = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture);
+
+        let coordinator = NoticeCoordinator::new(runtime.clone());
+        coordinator.set_enabled(true);
+
+        // Hold the serialized DB queue so `try_claim()` waits inside SQLite submission.
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = entered_tx.send(());
+                let _ = release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        entered_rx.await.unwrap();
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture.clone();
+        let claim_task = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+
+        // Give `claim_extension` time to pass the initial `is_enabled()` check and enqueue its DB write.
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        coordinator.set_enabled(false);
+        let _ = release_tx.send(());
+        blocker.receive().await.unwrap();
+
+        assert_eq!(claim_task.await.unwrap(), None);
+
+        // The undispatched claim must have been released so re-enabling can claim cleanly.
+        coordinator.set_enabled(true);
+        assert_eq!(
+            coordinator
+                .claim_extension(&capture, meeting.as_ref())
+                .await
+                .as_deref(),
+            Some(MEETING_DISCLOSURE_MESSAGE)
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn extension_start_capability_uses_effective_microphone_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("mic.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let resolver: super::super::capture::StartResolver =
+            Arc::new(|_| Box::pin(async { Err(failure("unused")) }));
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(NativeMockAudio(anlg_audio_mock::MockAudio::new(0))),
+            Arc::new(TempStorage(dir.path().to_path_buf())),
+            resolver,
+        )
+        .unwrap();
+
+        // Default microphone uses NativeMeeting -> extension start allowed.
+        assert_eq!(
+            check_extension_start_capability(&runtime, &capture).await,
+            Ok(())
+        );
+
+        // Saved named microphone routes to legacy -> extension start refused before creating a note.
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO app_settings (id, value_json) VALUES ('microphone_device', '\"USB Podcast Mic\"')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(
+            check_extension_start_capability(&runtime, &capture).await,
+            Err(NEEDS_CALL_RECORDER.to_string())
+        );
+
+        // Runtime selection back to System Default overrides the saved setting and restores native.
+        capture.microphone(None).unwrap().await.unwrap().unwrap();
+        assert_eq!(
+            check_extension_start_capability(&runtime, &capture).await,
+            Ok(())
+        );
+
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropping_bridge_and_capture_breaks_observer_cycle_and_releases_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("cycle.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let resolver: super::super::capture::StartResolver =
+            Arc::new(|_| Box::pin(async { Err(failure("unused")) }));
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(0)),
+            Arc::new(TempStorage(dir.path().to_path_buf())),
+            resolver,
+        )
+        .unwrap();
+        let (bridge, rx) = MeetingBrowserBridge::new_with(
+            capture.clone(),
+            stub_watermark(dir.path()),
+            NoticeCoordinator::new(runtime.clone()),
+            SANDBOX_IDENTIFIER.to_string(),
+            None,
+        );
+        let weak_runtime = Arc::downgrade(capture.meeting_runtime());
+        let weak_starts = Arc::downgrade(bridge.starts());
+
+        drop(bridge);
+        drop(rx);
+        drop(capture);
+
+        let mut released = false;
+        for _ in 0..100 {
+            if weak_runtime.upgrade().is_none() && weak_starts.upgrade().is_none() {
+                released = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            released,
+            "dropping bridge and CaptureService must break observer cycle and release MeetingRuntime"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn disable_removes_only_manifests_written_by_this_bridge() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("manifests.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let resolver: super::super::capture::StartResolver =
+            Arc::new(|_| Box::pin(async { Err(failure("unused")) }));
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(0)),
+            Arc::new(TempStorage(dir.path().to_path_buf())),
+            resolver,
+        )
+        .unwrap();
+
+        let host = host_name("com.hyprnote.stable").unwrap();
+        let browsers = dir.path().join("browsers");
+        let existing_hosts = browsers
+            .join(BROWSER_FOLDERS[0])
+            .join("NativeMessagingHosts");
+        std::fs::create_dir_all(&existing_hosts).unwrap();
+        let existing_manifest = existing_hosts.join(format!("{host}.json"));
+        std::fs::write(&existing_manifest, r#"{"existing":true}"#).unwrap();
+
+        // 1. Failing enable() before writing manifests (missing packaged config) must leave the
+        // pre-existing Stable manifest intact when disable() runs.
+        let empty_resources = dir.path().join("missing-resources");
+        std::fs::create_dir_all(&empty_resources).unwrap();
+        let (failing_bridge, _rx1) = MeetingBrowserBridge::new_with(
+            capture.clone(),
+            stub_watermark(dir.path()),
+            NoticeCoordinator::new(runtime.clone()),
+            "com.hyprnote.stable".to_string(),
+            Some(empty_resources),
+        );
+        assert!(
+            failing_bridge
+                .enable_with(
+                    PathBuf::from(
+                        "/Applications/Anarlog.app/Contents/MacOS/char-chrome-native-host"
+                    ),
+                    Some(dir.path().join("ep1")),
+                    Some(browsers.clone()),
+                )
+                .await
+                .is_err()
+        );
+        failing_bridge.disable().await;
+        assert_eq!(
+            std::fs::read_to_string(&existing_manifest).unwrap(),
+            r#"{"existing":true}"#
+        );
+
+        // 2. Partial registration failure removes only the manifests written by this attempt and
+        // leaves pre-existing manifests in later folders untouched.
+        let resources = dir.path().join("valid-resources");
+        let cfg_path = resources.join(PACKAGED_CONFIG);
+        std::fs::create_dir_all(cfg_path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &cfg_path,
+            format!(r#"{{"version":1,"extensionId":"{EXT_ID}","nativeHost":"{host}"}}"#),
+        )
+        .unwrap();
+
+        // Place a regular file where BROWSER_FOLDERS[1]/NativeMessagingHosts directory would be
+        // created so registration fails after writing BROWSER_FOLDERS[0].
+        let second_browser = browsers.join(BROWSER_FOLDERS[1]);
+        std::fs::create_dir_all(&second_browser).unwrap();
+        std::fs::write(second_browser.join("NativeMessagingHosts"), "blocker").unwrap();
+
+        let third_hosts = browsers
+            .join(BROWSER_FOLDERS[2])
+            .join("NativeMessagingHosts");
+        std::fs::create_dir_all(&third_hosts).unwrap();
+        let third_manifest = third_hosts.join(format!("{host}.json"));
+        std::fs::write(&third_manifest, r#"{"keep":true}"#).unwrap();
+
+        let (partial_bridge, _rx2) = MeetingBrowserBridge::new_with(
+            capture.clone(),
+            stub_watermark(dir.path()),
+            NoticeCoordinator::new(runtime.clone()),
+            "com.hyprnote.stable".to_string(),
+            Some(resources),
+        );
+        assert!(
+            partial_bridge
+                .enable_with(
+                    PathBuf::from(
+                        "/Applications/Anarlog.app/Contents/MacOS/char-chrome-native-host"
+                    ),
+                    Some(dir.path().join("ep2")),
+                    Some(browsers.clone()),
+                )
+                .await
+                .is_err()
+        );
+        partial_bridge.disable().await;
+        // BROWSER_FOLDERS[0] was written by this attempt -> cleaned up.
+        assert!(!existing_manifest.exists());
+        // BROWSER_FOLDERS[2] was never written by this attempt -> untouched.
+        assert_eq!(
+            std::fs::read_to_string(&third_manifest).unwrap(),
+            r#"{"keep":true}"#
+        );
+
+        drop(failing_bridge);
+        drop(partial_bridge);
+        drop(capture);
         runtime.shutdown().await.unwrap();
     }
 }

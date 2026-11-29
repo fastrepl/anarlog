@@ -1,22 +1,86 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use tantivy::collector::{Count, TopDocs};
+use tantivy::directory::error::OpenReadError;
 use tantivy::indexer::IndexWriterOptions;
 use tantivy::query::{
     AllQuery, BooleanQuery, BoostQuery, FuzzyTermQuery, Occur, PhraseQuery, Query, QueryParser,
-    TermQuery,
+    TermQuery, TermSetQuery,
 };
 use tantivy::schema::{Facet, IndexRecordOption, Schema};
 use tantivy::snippet::SnippetGenerator;
-use tantivy::{DateTime, Index, ReloadPolicy, TantivyDocument, Term};
+use tantivy::{DateTime, Index, Order, ReloadPolicy, TantivyDocument, TantivyError, Term};
 
 use crate::query::build_created_at_range_query;
 use crate::schema::{SchemaFields, extract_search_document, get_fields, try_get_fields};
 use crate::tokenizer::register_tokenizers;
 use crate::{
-    CollectionConfig, CollectionIndex, HighlightRange, IndexState, SearchDocument, SearchHit,
-    SearchRequest, SearchResult, Snippet,
+    CollectionConfig, CollectionIndex, CreatedAtFilter, HighlightRange, IndexState, SearchDocument,
+    SearchHit, SearchRequest, SearchResult, Snippet,
 };
+
+/// Returns `true` only for confirmed on-disk index corruption or schema mismatch, leaving
+/// transient lock, permission, and I/O errors to normal retry backoff.
+pub fn is_index_corruption(error: &crate::Error) -> bool {
+    matches!(
+        error,
+        crate::Error::Tantivy(
+            TantivyError::DataCorruption(_)
+                | TantivyError::IncompatibleIndex(_)
+                | TantivyError::SchemaError(_)
+                | TantivyError::FieldNotFound(_)
+                | TantivyError::OpenReadError(
+                    OpenReadError::FileDoesNotExist(_) | OpenReadError::IncompatibleIndex(_)
+                )
+        )
+    )
+}
+
+/// Escapes arbitrary user input so Tantivy's `QueryParser` treats punctuation (such as `:`) and
+/// boolean operators (`AND`, `OR`, `NOT`, `IN`, `TO`) as literal search terms.
+pub fn escape_literal_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 8);
+    for (index, token) in input.split_whitespace().enumerate() {
+        if index > 0 {
+            out.push(' ');
+        }
+        if matches!(token, "AND" | "OR" | "NOT" | "IN" | "TO") {
+            out.push('"');
+            out.push_str(token);
+            out.push('"');
+            continue;
+        }
+        for ch in token.chars() {
+            if matches!(
+                ch,
+                '\\' | ':'
+                    | '+'
+                    | '-'
+                    | '!'
+                    | '('
+                    | ')'
+                    | '{'
+                    | '}'
+                    | '['
+                    | ']'
+                    | '^'
+                    | '"'
+                    | '~'
+                    | '*'
+                    | '?'
+                    | '/'
+                    | '\''
+                    | '`'
+                    | '.'
+            ) {
+                out.push('\\');
+            }
+            out.push(ch);
+        }
+    }
+    out
+}
 
 fn create_index_writer(index: &Index) -> tantivy::Result<tantivy::IndexWriter> {
     index.writer_with_options(
@@ -137,6 +201,134 @@ fn resolve_collection_name(collection: Option<String>) -> String {
     collection.unwrap_or_else(|| crate::DEFAULT_COLLECTION_NAME.to_string())
 }
 
+fn escape_field_colons(query: &str) -> String {
+    let mut out = String::with_capacity(query.len() + 4);
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for ch in query.chars() {
+        if escaped {
+            out.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' {
+            out.push(ch);
+            escaped = true;
+            continue;
+        }
+        if ch == '"' {
+            in_quotes = !in_quotes;
+            out.push(ch);
+            continue;
+        }
+        if ch == ':' && !in_quotes {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn build_text_query(
+    index: &Index,
+    fields: &SchemaFields,
+    query: &str,
+    use_fuzzy: bool,
+    distance: u8,
+    phrase_slop: u32,
+    include_content: bool,
+) -> crate::Result<Box<dyn Query>> {
+    // Title boost factor (3x) to match Orama's title:3, content:1 behavior
+    const TITLE_BOOST: f32 = 3.0;
+
+    if use_fuzzy {
+        let (phrases, regular_terms) = parse_query_parts(query);
+        let mut term_queries: Vec<(Occur, Box<dyn Query>)> = Vec::new();
+
+        for phrase in phrases {
+            let words: Vec<&str> = phrase.split_whitespace().collect();
+            if words.len() > 1 {
+                let title_terms: Vec<Term> = words
+                    .iter()
+                    .map(|w| Term::from_field_text(fields.title, w))
+                    .collect();
+                let mut title_phrase = PhraseQuery::new(title_terms);
+                title_phrase.set_slop(phrase_slop);
+                let boosted_title: Box<dyn Query> =
+                    Box::new(BoostQuery::new(Box::new(title_phrase), TITLE_BOOST));
+
+                if include_content {
+                    let content_terms: Vec<Term> = words
+                        .iter()
+                        .map(|w| Term::from_field_text(fields.content, w))
+                        .collect();
+                    let mut content_phrase = PhraseQuery::new(content_terms);
+                    content_phrase.set_slop(phrase_slop);
+                    let phrase_field_query = BooleanQuery::new(vec![
+                        (Occur::Should, boosted_title),
+                        (Occur::Should, Box::new(content_phrase)),
+                    ]);
+                    term_queries.push((Occur::Must, Box::new(phrase_field_query)));
+                } else {
+                    term_queries.push((Occur::Must, boosted_title));
+                }
+            } else if !words.is_empty() {
+                let word = words[0];
+                let title_fuzzy =
+                    FuzzyTermQuery::new(Term::from_field_text(fields.title, word), distance, true);
+                let boosted_title: Box<dyn Query> =
+                    Box::new(BoostQuery::new(Box::new(title_fuzzy), TITLE_BOOST));
+
+                if include_content {
+                    let content_fuzzy = FuzzyTermQuery::new(
+                        Term::from_field_text(fields.content, word),
+                        distance,
+                        true,
+                    );
+                    let term_field_query = BooleanQuery::new(vec![
+                        (Occur::Should, boosted_title),
+                        (Occur::Should, Box::new(content_fuzzy)),
+                    ]);
+                    term_queries.push((Occur::Must, Box::new(term_field_query)));
+                } else {
+                    term_queries.push((Occur::Must, boosted_title));
+                }
+            }
+        }
+
+        for term in regular_terms {
+            let title_fuzzy =
+                FuzzyTermQuery::new(Term::from_field_text(fields.title, term), distance, true);
+            let boosted_title: Box<dyn Query> =
+                Box::new(BoostQuery::new(Box::new(title_fuzzy), TITLE_BOOST));
+
+            if include_content {
+                let content_fuzzy = FuzzyTermQuery::new(
+                    Term::from_field_text(fields.content, term),
+                    distance,
+                    true,
+                );
+                let term_field_query = BooleanQuery::new(vec![
+                    (Occur::Should, boosted_title),
+                    (Occur::Should, Box::new(content_fuzzy)),
+                ]);
+                term_queries.push((Occur::Must, Box::new(term_field_query)));
+            } else {
+                term_queries.push((Occur::Must, boosted_title));
+            }
+        }
+
+        Ok(Box::new(BooleanQuery::new(term_queries)))
+    } else if include_content {
+        let query_parser = QueryParser::for_index(index, vec![fields.title, fields.content]);
+        Ok(query_parser.parse_query(query)?)
+    } else {
+        let query_parser = QueryParser::for_index(index, vec![fields.title]);
+        let sanitized = escape_field_colons(query);
+        Ok(query_parser.parse_query_lenient(&sanitized).0)
+    }
+}
+
 impl IndexState {
     pub fn new() -> Self {
         Self::default()
@@ -173,7 +365,9 @@ impl IndexState {
         };
 
         let index = if index_path.join("meta.json").exists() && !needs_reindex {
-            Index::open_in_dir(&index_path)?
+            let opened = Index::open_in_dir(&index_path)?;
+            try_get_fields(&opened.schema())?;
+            opened
         } else {
             if needs_reindex {
                 tracing::debug!(
@@ -260,6 +454,15 @@ impl IndexState {
     }
 
     pub async fn search(&self, request: SearchRequest) -> crate::Result<SearchResult> {
+        self.search_with_locked_sessions(request, &HashSet::new())
+            .await
+    }
+
+    pub async fn search_with_locked_sessions(
+        &self,
+        request: SearchRequest,
+        locked_session_ids: &HashSet<String>,
+    ) -> crate::Result<SearchResult> {
         let collection_name = resolve_collection_name(request.collection);
         let guard = self.inner.read().await;
 
@@ -278,97 +481,68 @@ impl IndexState {
         let use_fuzzy = request.options.fuzzy.unwrap_or(false);
         let phrase_slop = request.options.phrase_slop.unwrap_or(0);
         let has_query = !request.query.trim().is_empty();
-
-        // Title boost factor (3x) to match Orama's title:3, content:1 behavior
-        const TITLE_BOOST: f32 = 3.0;
+        let enforce_locked = !locked_session_ids.is_empty()
+            && request
+                .filters
+                .doc_type
+                .as_deref()
+                .is_none_or(|doc_type| doc_type == "session");
 
         let mut combined_query: Box<dyn Query> = if !has_query {
             Box::new(AllQuery)
-        } else if use_fuzzy {
-            let distance = request.options.distance.unwrap_or(1);
-
-            let (phrases, regular_terms) = parse_query_parts(&request.query);
-
-            let mut term_queries: Vec<(Occur, Box<dyn Query>)> = Vec::new();
-
-            for phrase in phrases {
-                let words: Vec<&str> = phrase.split_whitespace().collect();
-                if words.len() > 1 {
-                    let title_terms: Vec<Term> = words
-                        .iter()
-                        .map(|w| Term::from_field_text(fields.title, w))
-                        .collect();
-                    let mut title_phrase = PhraseQuery::new(title_terms);
-                    title_phrase.set_slop(phrase_slop);
-
-                    let content_terms: Vec<Term> = words
-                        .iter()
-                        .map(|w| Term::from_field_text(fields.content, w))
-                        .collect();
-                    let mut content_phrase = PhraseQuery::new(content_terms);
-                    content_phrase.set_slop(phrase_slop);
-
-                    let boosted_title: Box<dyn Query> =
-                        Box::new(BoostQuery::new(Box::new(title_phrase), TITLE_BOOST));
-                    let content_query: Box<dyn Query> = Box::new(content_phrase);
-
-                    let phrase_field_query = BooleanQuery::new(vec![
-                        (Occur::Should, boosted_title),
-                        (Occur::Should, content_query),
-                    ]);
-
-                    term_queries.push((Occur::Must, Box::new(phrase_field_query)));
-                } else if !words.is_empty() {
-                    let word = words[0];
-                    let title_fuzzy = FuzzyTermQuery::new(
-                        Term::from_field_text(fields.title, word),
-                        distance,
-                        true,
-                    );
-                    let content_fuzzy = FuzzyTermQuery::new(
-                        Term::from_field_text(fields.content, word),
-                        distance,
-                        true,
-                    );
-
-                    let boosted_title: Box<dyn Query> =
-                        Box::new(BoostQuery::new(Box::new(title_fuzzy), TITLE_BOOST));
-                    let content_query: Box<dyn Query> = Box::new(content_fuzzy);
-
-                    let term_field_query = BooleanQuery::new(vec![
-                        (Occur::Should, boosted_title),
-                        (Occur::Should, content_query),
-                    ]);
-
-                    term_queries.push((Occur::Must, Box::new(term_field_query)));
-                }
-            }
-
-            for term in regular_terms {
-                let title_fuzzy =
-                    FuzzyTermQuery::new(Term::from_field_text(fields.title, term), distance, true);
-                let content_fuzzy = FuzzyTermQuery::new(
-                    Term::from_field_text(fields.content, term),
-                    distance,
-                    true,
-                );
-
-                let boosted_title: Box<dyn Query> =
-                    Box::new(BoostQuery::new(Box::new(title_fuzzy), TITLE_BOOST));
-                let content_query: Box<dyn Query> = Box::new(content_fuzzy);
-
-                let term_field_query = BooleanQuery::new(vec![
-                    (Occur::Should, boosted_title),
-                    (Occur::Should, content_query),
-                ]);
-
-                term_queries.push((Occur::Must, Box::new(term_field_query)));
-            }
-
-            Box::new(BooleanQuery::new(term_queries))
         } else {
-            let query_parser = QueryParser::for_index(index, vec![fields.title, fields.content]);
-            query_parser.parse_query(&request.query)?
+            let text_query = build_text_query(
+                index,
+                &fields,
+                &request.query,
+                use_fuzzy,
+                request.options.distance.unwrap_or(1),
+                phrase_slop,
+                true,
+            )?;
+
+            if enforce_locked {
+                let title_only_query = build_text_query(
+                    index,
+                    &fields,
+                    &request.query,
+                    use_fuzzy,
+                    request.options.distance.unwrap_or(1),
+                    phrase_slop,
+                    false,
+                )?;
+                let locked_sessions_query: Box<dyn Query> = Box::new(BooleanQuery::new(vec![
+                    (
+                        Occur::Must,
+                        Box::new(TermQuery::new(
+                            Term::from_field_text(fields.doc_type, "session"),
+                            IndexRecordOption::Basic,
+                        )),
+                    ),
+                    (
+                        Occur::Must,
+                        Box::new(TermSetQuery::new(
+                            locked_session_ids
+                                .iter()
+                                .map(|id| Term::from_field_text(fields.id, id)),
+                        )),
+                    ),
+                ]));
+                let unlocked_branch = BooleanQuery::new(vec![
+                    (Occur::Must, text_query),
+                    (Occur::MustNot, locked_sessions_query.box_clone()),
+                ]);
+                let locked_branch = BooleanQuery::new(vec![
+                    (Occur::Must, title_only_query),
+                    (Occur::Must, locked_sessions_query),
+                ]);
+                Box::new(BooleanQuery::new(vec![
+                    (Occur::Should, Box::new(unlocked_branch)),
+                    (Occur::Should, Box::new(locked_branch)),
+                ]))
+            } else {
+                text_query
+            }
         };
 
         if let Some(ref created_at_filter) = request.filters.created_at {
@@ -401,10 +575,13 @@ impl IndexState {
             ]));
         }
 
-        let (top_docs, count) = searcher.search(
-            &combined_query,
-            &(TopDocs::with_limit(request.limit), Count),
-        )?;
+        if request.limit == 0 {
+            let count = searcher.search(&combined_query, &Count)?;
+            return Ok(SearchResult {
+                hits: Vec::new(),
+                count,
+            });
+        }
 
         let generate_snippets = request.options.snippets.unwrap_or(false);
         let snippet_max_chars = request.options.snippet_max_chars.unwrap_or(150);
@@ -423,25 +600,116 @@ impl IndexState {
             (None, None)
         };
 
-        let mut hits = Vec::new();
+        let make_hit = |score: f32, retrieved_doc: &TantivyDocument| -> Option<SearchHit> {
+            let mut search_doc = extract_search_document(schema, &fields, retrieved_doc)?;
+            let is_locked = enforce_locked
+                && search_doc.doc_type == "session"
+                && locked_session_ids.contains(&search_doc.id);
+            let title_snippet = title_snippet_gen
+                .as_ref()
+                .map(|generator| build_snippet(generator, retrieved_doc));
+            let content_snippet = if is_locked {
+                search_doc.content.clear();
+                None
+            } else {
+                content_snippet_gen
+                    .as_ref()
+                    .map(|generator| build_snippet(generator, retrieved_doc))
+            };
+            Some(SearchHit {
+                score,
+                document: search_doc,
+                title_snippet,
+                content_snippet,
+            })
+        };
+
+        if !has_query {
+            let (top_docs, count) = searcher.search(
+                &combined_query,
+                &(
+                    TopDocs::with_limit(request.limit)
+                        .order_by_fast_field::<DateTime>("created_at", Order::Desc),
+                    Count,
+                ),
+            )?;
+
+            let mut hits = Vec::with_capacity(top_docs.len());
+            let mut tie_overflow = false;
+            if top_docs.len() == request.limit
+                && count > request.limit
+                && let Some((boundary_ts, _)) = top_docs.last().copied()
+            {
+                let boundary_in_top = top_docs.iter().filter(|(ts, _)| *ts == boundary_ts).count();
+                if let Some(eq_query) = build_created_at_range_query(
+                    fields.created_at,
+                    &CreatedAtFilter {
+                        eq: Some(boundary_ts.into_timestamp_millis()),
+                        ..Default::default()
+                    },
+                ) {
+                    let boundary_query: Box<dyn Query> = Box::new(BooleanQuery::new(vec![
+                        (Occur::Must, combined_query.box_clone()),
+                        (Occur::Must, eq_query),
+                    ]));
+                    let boundary_total = searcher.search(&boundary_query, &Count)?;
+                    if boundary_total > boundary_in_top {
+                        tie_overflow = true;
+                        for (ts, doc_address) in &top_docs {
+                            if *ts > boundary_ts {
+                                let retrieved_doc: TantivyDocument = searcher.doc(*doc_address)?;
+                                if let Some(hit) = make_hit(1.0, &retrieved_doc) {
+                                    hits.push(hit);
+                                }
+                            }
+                        }
+                        let boundary_docs = searcher.search(
+                            &boundary_query,
+                            &TopDocs::with_limit(boundary_total.min(100_000)),
+                        )?;
+                        let mut boundary_hits = Vec::with_capacity(boundary_docs.len());
+                        for (_, doc_address) in boundary_docs {
+                            let retrieved_doc: TantivyDocument = searcher.doc(doc_address)?;
+                            if let Some(hit) = make_hit(1.0, &retrieved_doc) {
+                                boundary_hits.push(hit);
+                            }
+                        }
+                        boundary_hits.sort_by(|a, b| a.document.id.cmp(&b.document.id));
+                        let remaining = request.limit.saturating_sub(hits.len());
+                        hits.extend(boundary_hits.into_iter().take(remaining));
+                    }
+                }
+            }
+
+            if !tie_overflow {
+                for (_, doc_address) in top_docs {
+                    let retrieved_doc: TantivyDocument = searcher.doc(doc_address)?;
+                    if let Some(hit) = make_hit(1.0, &retrieved_doc) {
+                        hits.push(hit);
+                    }
+                }
+            }
+
+            hits.sort_by(|a, b| {
+                b.document
+                    .created_at
+                    .cmp(&a.document.created_at)
+                    .then_with(|| a.document.id.cmp(&b.document.id))
+            });
+            hits.truncate(request.limit);
+            return Ok(SearchResult { hits, count });
+        }
+
+        let (top_docs, count) = searcher.search(
+            &combined_query,
+            &(TopDocs::with_limit(request.limit), Count),
+        )?;
+
+        let mut hits = Vec::with_capacity(top_docs.len());
         for (score, doc_address) in top_docs {
             let retrieved_doc: TantivyDocument = searcher.doc(doc_address)?;
-
-            if let Some(search_doc) = extract_search_document(schema, &fields, &retrieved_doc) {
-                let title_snippet = title_snippet_gen
-                    .as_ref()
-                    .map(|generator| build_snippet(generator, &retrieved_doc));
-
-                let content_snippet = content_snippet_gen
-                    .as_ref()
-                    .map(|generator| build_snippet(generator, &retrieved_doc));
-
-                hits.push(SearchHit {
-                    score,
-                    document: search_doc,
-                    title_snippet,
-                    content_snippet,
-                });
+            if let Some(hit) = make_hit(score, &retrieved_doc) {
+                hits.push(hit);
             }
         }
 
@@ -947,5 +1215,163 @@ mod tests {
             .register_collection_in_ram("default", build_schema)
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn empty_query_selects_newest_documents_above_limit_with_stable_id_tie_breaker() {
+        let state = IndexState::new();
+        state
+            .register_collection_in_ram("default", build_schema)
+            .await
+            .unwrap();
+
+        let mut docs = Vec::with_capacity(125);
+        for i in 0..120 {
+            docs.push(sample_doc(
+                &format!("older-{i:03}"),
+                "Meeting",
+                "Notes",
+                1_000 + i as i64,
+            ));
+        }
+        // Insert newest meetings last (higher doc addresses) including a timestamp tie.
+        docs.push(sample_doc("newest-top", "Newest", "Notes", 9_000));
+        for id in ["tie-d", "tie-b", "tie-c", "tie-a"] {
+            docs.push(sample_doc(id, "Tied", "Notes", 8_000));
+        }
+        state
+            .apply_document_batch(None, docs, Vec::new())
+            .await
+            .unwrap();
+
+        let result = state
+            .search(SearchRequest {
+                query: String::new(),
+                collection: None,
+                filters: SearchFilters::default(),
+                limit: 3,
+                options: SearchOptions::default(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(result.count, 125);
+        let ids: Vec<&str> = result
+            .hits
+            .iter()
+            .map(|hit| hit.document.id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["newest-top", "tie-a", "tie-b"]);
+    }
+
+    #[tokio::test]
+    async fn escape_literal_query_matches_colons_and_operators_literally() {
+        let state = IndexState::new();
+        state
+            .register_collection_in_ram("default", build_schema)
+            .await
+            .unwrap();
+        state
+            .apply_document_batch(
+                None,
+                vec![
+                    sample_doc("s1", "Client:Roadmap", "Q4 goals", 1_000),
+                    sample_doc("s2", "AND gate review", "Hardware", 2_000),
+                ],
+                Vec::new(),
+            )
+            .await
+            .unwrap();
+
+        let colon = state
+            .search(SearchRequest {
+                query: escape_literal_query("Client:Roadmap"),
+                collection: None,
+                filters: SearchFilters::default(),
+                limit: 10,
+                options: SearchOptions::default(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(colon.count, 1);
+        assert_eq!(colon.hits[0].document.id, "s1");
+
+        let keyword = state
+            .search(SearchRequest {
+                query: escape_literal_query("AND"),
+                collection: None,
+                filters: SearchFilters::default(),
+                limit: 10,
+                options: SearchOptions::default(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(keyword.count, 1);
+        assert_eq!(keyword.hits[0].document.id, "s2");
+    }
+
+    #[tokio::test]
+    async fn locked_sessions_suppress_stale_body_matches_and_excerpts_while_preserving_titles() {
+        let state = IndexState::new();
+        state
+            .register_collection_in_ram("default", build_schema)
+            .await
+            .unwrap();
+        state
+            .apply_document_batch(
+                None,
+                vec![
+                    sample_doc("s1", "Roadmap Review", "TopSecret launch code", 1_000),
+                    sample_doc("s2", "Public Sync", "TopSecret launch code", 2_000),
+                ],
+                Vec::new(),
+            )
+            .await
+            .unwrap();
+
+        let locked = HashSet::from(["s1".to_string()]);
+
+        // Body-only query suppresses s1 (even via content: field syntax) while keeping s2.
+        for query in ["TopSecret", "content:TopSecret"] {
+            let result = state
+                .search_with_locked_sessions(
+                    SearchRequest {
+                        query: query.to_string(),
+                        collection: None,
+                        filters: SearchFilters::default(),
+                        limit: 10,
+                        options: SearchOptions {
+                            snippets: Some(true),
+                            ..Default::default()
+                        },
+                    },
+                    &locked,
+                )
+                .await
+                .unwrap();
+            assert_eq!(result.count, 1, "query={query}");
+            assert_eq!(result.hits[0].document.id, "s2");
+        }
+
+        // Title match preserves s1, but clears stale content and content snippet.
+        let title_hit = state
+            .search_with_locked_sessions(
+                SearchRequest {
+                    query: "Roadmap".to_string(),
+                    collection: None,
+                    filters: SearchFilters::default(),
+                    limit: 10,
+                    options: SearchOptions {
+                        snippets: Some(true),
+                        ..Default::default()
+                    },
+                },
+                &locked,
+            )
+            .await
+            .unwrap();
+        assert_eq!(title_hit.count, 1);
+        assert_eq!(title_hit.hits[0].document.id, "s1");
+        assert!(title_hit.hits[0].document.content.is_empty());
+        assert!(title_hit.hits[0].content_snippet.is_none());
     }
 }

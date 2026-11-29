@@ -883,3 +883,44 @@ async fn a_reopened_helper_reports_on_the_captures_timeline_not_its_own() {
         observations[1].at
     );
 }
+
+#[test]
+fn begin_recording_for_account_checks_active_account_under_lock() {
+    let (_dir, runtime) = runtime();
+
+    // Signed out maps to the local account and refuses stale signed-in snapshots.
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-1", "local", "s1", None),
+        Err(MeetingError::AccountMismatch)
+    );
+    assert!(runtime.active().is_none());
+
+    let local = runtime
+        .begin_recording_for_account("local", "local", "s1", None)
+        .unwrap();
+    assert_eq!(local.account_id, "local");
+    runtime.finish(&local, CaptureEndReason::UserStopped);
+
+    // Signed-in account must match the active account; switching or signing out rejects stale starts.
+    runtime.set_account(Some("acct-1".into()));
+    assert_eq!(
+        runtime.begin_recording_for_account("local", "local", "s2", None),
+        Err(MeetingError::AccountMismatch)
+    );
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-2", "local", "s2", None),
+        Err(MeetingError::AccountMismatch)
+    );
+    let active = runtime
+        .begin_recording_for_account("acct-1", "local", "s2", None)
+        .unwrap();
+    assert_eq!(active.account_id, "acct-1");
+    runtime.finish(&active, CaptureEndReason::UserStopped);
+
+    runtime.set_account(None);
+    assert_eq!(
+        runtime.begin_recording_for_account("acct-1", "local", "s3", None),
+        Err(MeetingError::AccountMismatch)
+    );
+    assert!(runtime.active().is_none());
+}

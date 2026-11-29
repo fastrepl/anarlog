@@ -425,6 +425,54 @@ class MacOsMeetingHelperBundlingTests(unittest.TestCase):
             cam_bin.write_bytes(b"camera-bin")
         return tauri_dir, helpers_dir
 
+    def test_clean_signed_macos_release_succeeds_without_meeting_helpers_opt_in(self):
+        config = make_config()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            tauri_dir, helpers_dir = self._stage_helpers(
+                root,
+                include_capture=False,
+                include_extension=False,
+                include_camera=False,
+            )
+            plan = bundle.resolve_meeting_helpers(
+                config,
+                self.TARGET,
+                no_sign=False,
+                include_meeting_helpers=False,
+                tauri_dir=tauri_dir,
+                helpers_dir=helpers_dir,
+            )
+            self.assertEqual(plan["external_bin"], [])
+            self.assertEqual(plan["resources"], {})
+            self.assertEqual(plan["macos_files"], {})
+            self.assertEqual(plan["missing"], [])
+
+            contents = root / "Contents"
+            (contents / "MacOS").mkdir(parents=True)
+            signed_default_args = SimpleNamespace(
+                channel="staging",
+                target=self.TARGET,
+                version="1.5.0",
+                no_sign=False,
+                meeting_helpers=False,
+            )
+            ok = bundle.Checks()
+            bundle.verify_macos_meeting_helpers(
+                config, signed_default_args, contents, ok
+            )
+            self.assertEqual(ok.failures, [])
+
+            # Even without --meeting-helpers, a broken extension directory still fails verification.
+            (contents / "Resources" / bundle.MEETING_EXTENSION_RESOURCE).mkdir(
+                parents=True
+            )
+            bad = bundle.Checks()
+            bundle.verify_macos_meeting_helpers(
+                config, signed_default_args, contents, bad
+            )
+            self.assertEqual(len(bad.failures), 1)
+
     def test_macos_direct_distribution_resolves_all_helpers_and_fails_closed_when_signed(
         self,
     ):
@@ -436,6 +484,7 @@ class MacOsMeetingHelperBundlingTests(unittest.TestCase):
                 config,
                 self.TARGET,
                 no_sign=False,
+                include_meeting_helpers=True,
                 tauri_dir=tauri_dir,
                 helpers_dir=helpers_dir,
             )
@@ -459,6 +508,7 @@ class MacOsMeetingHelperBundlingTests(unittest.TestCase):
                         config,
                         self.TARGET,
                         no_sign=False,
+                        include_meeting_helpers=True,
                         tauri_dir=tauri_dir,
                         helpers_dir=helpers_dir,
                     )
@@ -476,6 +526,7 @@ class MacOsMeetingHelperBundlingTests(unittest.TestCase):
                 make_config(),
                 self.TARGET,
                 no_sign=True,
+                include_meeting_helpers=True,
                 tauri_dir=tauri_dir,
                 helpers_dir=helpers_dir,
             )
@@ -494,6 +545,7 @@ class MacOsMeetingHelperBundlingTests(unittest.TestCase):
                 app_store_config,
                 self.TARGET,
                 no_sign=False,
+                include_meeting_helpers=True,
                 tauri_dir=tauri_dir,
                 helpers_dir=helpers_dir,
             )
@@ -524,7 +576,11 @@ class MacOsMeetingHelperBundlingTests(unittest.TestCase):
             cam_bin.write_bytes(b"cam")
 
             signed_args = SimpleNamespace(
-                channel="staging", target=self.TARGET, version="1.5.0", no_sign=False
+                channel="staging",
+                target=self.TARGET,
+                version="1.5.0",
+                no_sign=False,
+                meeting_helpers=True,
             )
             ok = bundle.Checks()
             bundle.verify_macos_meeting_helpers(
