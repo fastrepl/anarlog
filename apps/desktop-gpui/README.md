@@ -96,11 +96,11 @@ or runtime. `VITE_API_URL` and `VITE_WEB_APP_URL` can select another deployment.
 A sandbox profile keeps its own keyring namespace. Models are stored under the
 isolated profile.
 
-Packaged files are found where Tauri's bundler puts them for the shipping app
-(`src/platform/package.rs`): icons and notification icons in the resource folder
+Packaged files are found in the bundle layout (`src/platform/package.rs`):
+icons and notification icons in the resource folder
 (macOS `Contents/Resources`, the deb's `/usr/lib/<product>`, the AppImage's
 `usr/lib/<product>`, Windows' install folder), and the CLI (`anarlog-cli`) beside
-the executable. Debug builds read icons from `apps/desktop/src-tauri/resources`.
+the executable. Debug builds read icons from `apps/desktop-gpui/packaging/resources`.
 `ANARLOG_NATIVE_RESOURCES` overrides both with one folder in the packaged layout
 (`icons/<name>.icns`, `notification-icons/`, `anarlog-cli`). The release version is
 `APP_VERSION` at build time, as for the shipping app, else Cargo's.
@@ -139,17 +139,14 @@ move ahead. The repository workspace and its lockfile are unchanged.
 
 ## Package
 
-`packaging/bundle.py` runs Tauri's bundler (`tauri bundle`, the `@tauri-apps/cli`
-in `apps/desktop`) over a prebuilt release binary. The Tauri project is still
-`apps/desktop/src-tauri`, with the same `--config` files as `desktop_cd.yaml`, so the
-bundle ID, executable name, Info.plist, entitlements, resources, sidecars, DMG/NSIS/deb/
-AppImage layout, signing, notarization and updater artifacts come from shipping's
-configuration. `packaging/tauri.gpui.json` holds the only differences: GPUI's Linux
-runtime dependencies and no WebView2 installer on Windows.
+`packaging/bundle.py` packages a prebuilt release binary directly with native platform
+packagers (`hdiutil`/`codesign` on macOS, `dpkg-deb`/`appimagetool` on Linux, `makensis`
+on Windows) using the GPUI-owned configs in `packaging/config/desktop.conf*.json` and
+resources in `packaging/`.
 
 ```sh
 # Stage the sidecars as desktop_cd.yaml does: `cargo xtask prepare-binaries` for the
-# CLI and Chrome host; on macOS also check-permissions (built by shipping's build.rs).
+# CLI and Chrome host.
 # The channel is compiled in; keep it the one you bundle, which verify checks.
 ANARLOG_CHANNEL=staging APP_VERSION=1.5.0-dev.1+abc1234 cargo build --locked --release \
   --target aarch64-apple-darwin
