@@ -192,7 +192,7 @@ impl ApplicationView {
                 }
             }),
             cx.subscribe(&summary_jobs, |this, _, event, cx| {
-                if let crate::workspace::SummaryEvent::Completed { session, title } = event {
+                if let crate::workspace::SummaryEvent::Completed { session, title, .. } = event {
                     this.summary_completed(session.clone(), title, cx);
                 }
             }),

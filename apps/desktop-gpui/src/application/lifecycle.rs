@@ -3397,21 +3397,29 @@ mod tests {
     ) {
         use std::sync::{
             Mutex,
-            atomic::{AtomicUsize, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
         };
 
-        use futures::{StreamExt, channel::oneshot};
+        use futures::{SinkExt, StreamExt, channel::oneshot};
         use wiremock::{
             Mock, MockServer, ResponseTemplate,
             matchers::{header, method},
         };
 
+        struct AbortOnDrop(tokio::task::JoinHandle<()>);
+        impl Drop for AbortOnDrop {
+            fn drop(&mut self) {
+                self.0.abort();
+            }
+        }
+
         let fixture = open_app_with_detached_note(cx);
         let delivered = Arc::new(AtomicUsize::new(0));
         let delivered_hook = delivered.clone();
-        let sid = fixture.session_id.clone();
-        let long_transcript = json!(
-            "We agreed to ship the pricing update next Tuesday after legal and finance finish signing off on every enterprise billing clause across all regions and notify customers immediately after launch."
+        let closing_session = SessionId("closing-eligible-session".into());
+        let finalized_sentence = "We agreed to ship the pricing update next Tuesday after legal and finance finish signing off on every enterprise billing clause across all regions and notify customers immediately after launch.";
+        let closing_transcript = json!(
+            finalized_sentence
                 .split(' ')
                 .enumerate()
                 .map(|(index, word)| {
@@ -3428,10 +3436,151 @@ mod tests {
         )
         .to_string();
 
-        let server = futures::executor::block_on(
+        let audio_received = Arc::new(AtomicBool::new(false));
+        let audio_received_ws = audio_received.clone();
+        let finalized_sent = Arc::new(AtomicBool::new(false));
+        let finalized_sent_ws = finalized_sent.clone();
+        let closing_sid = closing_session.clone();
+
+        let (server, stt_url, _stt_task) = futures::executor::block_on(
             fixture
                 .runtime
                 .service(move |services| async move {
+                    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    let stt_url = format!("http://{}", listener.local_addr().unwrap());
+                    let stt_task = tokio::spawn(async move {
+                        while let Ok((stream, _)) = listener.accept().await {
+                            let audio_received = audio_received_ws.clone();
+                            let finalized_sent = finalized_sent_ws.clone();
+                            tokio::spawn(async move {
+                                let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await
+                                else {
+                                    return;
+                                };
+                                let mut sent_initial = false;
+                                while let Some(Ok(message)) = socket.next().await {
+                                    if message.is_binary() && !sent_initial {
+                                        sent_initial = true;
+                                        audio_received.store(true, Ordering::SeqCst);
+                                        // Emit only 2 words during live listening (below summary
+                                        // thresholds); the eligible transcript only arrives on
+                                        // Finalize during capture stop.
+                                        let initial = json!({
+                                            "type": "Results",
+                                            "start": 0.0,
+                                            "duration": 1.0,
+                                            "is_final": true,
+                                            "speech_final": true,
+                                            "from_finalize": false,
+                                            "channel_index": [0, 2],
+                                            "channel": {
+                                                "alternatives": [{
+                                                    "transcript": "Opening remarks",
+                                                    "confidence": 1.0,
+                                                    "words": [
+                                                        {"word": "Opening", "start": 0.0, "end": 0.4, "confidence": 1.0, "speaker": 0},
+                                                        {"word": "remarks", "start": 0.4, "end": 1.0, "confidence": 1.0, "speaker": 0}
+                                                    ]
+                                                }]
+                                            },
+                                            "metadata": {
+                                                "request_id": "fixture",
+                                                "model_uuid": "fixture",
+                                                "model_info": {"name": "fixture", "version": "1", "arch": "test"}
+                                            }
+                                        });
+                                        let _ = socket
+                                            .send(tokio_tungstenite::tungstenite::Message::Text(
+                                                initial.to_string().into(),
+                                            ))
+                                            .await;
+                                    }
+                                    if message
+                                        .to_text()
+                                        .is_ok_and(|text| text.contains("Finalize"))
+                                    {
+                                        if !finalized_sent.swap(true, Ordering::SeqCst) {
+                                            let words: Vec<_> = finalized_sentence
+                                                .split(' ')
+                                                .enumerate()
+                                                .map(|(index, word)| {
+                                                    let start = 2.0 + (index as f64) * 0.2;
+                                                    json!({
+                                                        "word": word,
+                                                        "start": start,
+                                                        "end": start + 0.15,
+                                                        "confidence": 1.0,
+                                                        "speaker": 0
+                                                    })
+                                                })
+                                                .collect();
+                                            let duration = (words.len() as f64) * 0.2;
+                                            let finalized = json!({
+                                                "type": "Results",
+                                                "start": 2.0,
+                                                "duration": duration,
+                                                "is_final": true,
+                                                "speech_final": true,
+                                                "from_finalize": false,
+                                                "channel_index": [0, 2],
+                                                "channel": {
+                                                    "alternatives": [{
+                                                        "transcript": finalized_sentence,
+                                                        "confidence": 1.0,
+                                                        "words": words
+                                                    }]
+                                                },
+                                                "metadata": {
+                                                    "request_id": "fixture",
+                                                    "model_uuid": "fixture",
+                                                    "model_info": {"name": "fixture", "version": "1", "arch": "test"}
+                                                }
+                                            });
+                                            let _ = socket
+                                                .send(tokio_tungstenite::tungstenite::Message::Text(
+                                                    finalized.to_string().into(),
+                                                ))
+                                                .await;
+                                        }
+                                        for channel in 0..2 {
+                                            let flush = json!({
+                                                "type": "Results",
+                                                "start": 10.0,
+                                                "duration": 0.0,
+                                                "is_final": true,
+                                                "speech_final": true,
+                                                "from_finalize": true,
+                                                "channel_index": [channel, 2],
+                                                "channel": {
+                                                    "alternatives": [{
+                                                        "transcript": "",
+                                                        "confidence": 1.0,
+                                                        "words": []
+                                                    }]
+                                                },
+                                                "metadata": {
+                                                    "request_id": "fixture",
+                                                    "model_uuid": "fixture",
+                                                    "model_info": {"name": "fixture", "version": "1", "arch": "test"}
+                                                }
+                                            });
+                                            let _ = socket
+                                                .send(tokio_tungstenite::tungstenite::Message::Text(
+                                                    flush.to_string().into(),
+                                                ))
+                                                .await;
+                                        }
+                                    }
+                                    if message.is_close() {
+                                        break;
+                                    }
+                                }
+                            });
+                        }
+                    });
+
                     services
                         .executor
                         .execute(
@@ -3443,19 +3592,35 @@ mod tests {
                     services
                         .executor
                         .execute(
-                            "INSERT OR REPLACE INTO app_settings (id, value_json)
-                             VALUES ('current_llm_provider', '\"openai\"'), ('current_llm_model', '\"gpt-5\"')"
+                            "INSERT INTO sessions (id, title) VALUES (?, 'Closing eligible note')"
                                 .into(),
-                            vec![],
+                            vec![json!(closing_sid)],
                         )
                         .await
                         .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
                     services
                         .executor
                         .execute(
-                            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-auto', ?, ?)"
+                            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-closing', ?, ?)"
                                 .into(),
-                            vec![json!(sid), json!(long_transcript)],
+                            vec![json!(closing_sid), json!(closing_transcript)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    let deepgram_config = json!({"base_url": stt_url}).to_string();
+                    services
+                        .executor
+                        .execute(
+                            "INSERT OR REPLACE INTO app_settings (id, value_json)
+                             VALUES ('current_llm_provider', '\"openai\"'),
+                                    ('current_llm_model', '\"gpt-5\"'),
+                                    ('current_stt_provider', '\"deepgram\"'),
+                                    ('current_stt_model', '\"nova-3\"'),
+                                    ('spoken_languages', '[\"en\"]'),
+                                    ('audio_retention', '\"none\"'),
+                                    ('ai_provider:stt:deepgram', ?)"
+                                .into(),
+                            vec![json!(deepgram_config)],
                         )
                         .await
                         .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
@@ -3479,21 +3644,58 @@ mod tests {
                     )
                     .await
                     .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-                    Ok(server)
+                    Ok((server, stt_url, AbortOnDrop(stt_task)))
                 })
                 .unwrap()
                 .receive(),
         )
         .unwrap();
 
+        let provider_services = crate::meeting::config::ProviderServices {
+            runtime: fixture.runtime.clone(),
+            api_url: stt_url.clone(),
+            device_fingerprint: "fixture-device".into(),
+            cloud: Arc::new(|| {
+                Box::pin(async {
+                    Ok(crate::meeting::config::CloudAccess {
+                        access_token: "fixture-token".into(),
+                        user_id: "fixture-owner".into(),
+                        is_paid: true,
+                    })
+                })
+            }),
+            local: Arc::new(move |_| {
+                let url = stt_url.clone();
+                Box::pin(async move { Ok(url) })
+            }),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+        };
+        let storage = Arc::new(super::super::ProfileStorage {
+            root: fixture._profile.path().to_path_buf(),
+            vault: fixture._profile.path().to_path_buf(),
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            storage,
+            provider_services.start_resolver(),
+        )
+        .unwrap();
+        let mut ready_rx = capture.devices().unwrap();
+        wait_until(cx, |_| ready_rx.try_recv().is_ok());
+
         struct ControlledProvider {
+            calls: Arc<AtomicUsize>,
+            prompts: Arc<Mutex<Vec<String>>>,
             started: Mutex<Option<oneshot::Sender<()>>>,
             release: Mutex<Option<oneshot::Receiver<()>>>,
         }
         impl crate::meeting::ai::ProviderAdapter for ControlledProvider {
             fn stream(
                 &self,
-                _request: crate::meeting::ai::Request,
+                request: crate::meeting::ai::Request,
             ) -> futures::future::BoxFuture<
                 'static,
                 desktop_runtime::Result<
@@ -3503,6 +3705,18 @@ mod tests {
                     >,
                 >,
             > {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                let prompt = request
+                    .messages
+                    .iter()
+                    .flat_map(|message| message.parts.iter())
+                    .filter_map(|part| match part {
+                        crate::meeting::ai::Part::Text { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                self.prompts.lock().unwrap().push(prompt);
                 let started = self.started.lock().unwrap().take();
                 let release = self.release.lock().unwrap().take();
                 Box::pin(async move {
@@ -3527,13 +3741,24 @@ mod tests {
             }
         }
 
+        let provider_calls = Arc::new(AtomicUsize::new(0));
+        let captured_prompts = Arc::new(Mutex::new(Vec::new()));
         let (started_tx, mut started_rx) = oneshot::channel::<()>();
         let (release_tx, release_rx) = oneshot::channel::<()>();
         let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> = Arc::new(ControlledProvider {
+            calls: provider_calls.clone(),
+            prompts: captured_prompts.clone(),
             started: Mutex::new(Some(started_tx)),
             release: Mutex::new(Some(release_rx)),
         });
-        cx.update(|cx| {
+        let transcribed_events = Arc::new(Mutex::new(Vec::<SessionId>::new()));
+        let transcribed_events_sub = transcribed_events.clone();
+        let capture_for_ai = capture.clone();
+        let _uploads_sub = cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
             let existing = cx
                 .global::<crate::meeting::ai_view::AiViewServices>()
                 .clone();
@@ -3545,7 +3770,7 @@ mod tests {
                         Box::pin(async move { Ok(provider) })
                     }),
                     existing.ai.execute.clone(),
-                    existing.ai.capture_active.clone(),
+                    Arc::new(move |session| capture_for_ai.is_active(session)),
                 )
                 .unwrap(),
             );
@@ -3554,34 +3779,165 @@ mod tests {
                 context: existing.context,
                 approvals: existing.approvals,
             });
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            cx.subscribe(&uploads, move |_, event, _| {
+                if let crate::meeting::upload::UploadEvent::Transcribed(session) = event {
+                    transcribed_events_sub.lock().unwrap().push(session.clone());
+                }
+            })
         });
 
-        // Closing skips enqueueing an automatic summary when capture stops.
-        let ignored = SessionId("ignored-while-closing".into());
+        // Closing skips enqueueing an automatic summary even for an eligible session; observe the
+        // Transcribed event stream, SummaryJobs, and provider calls directly rather than relying on
+        // `claim_summary` after normal subscribers could have already drained the slot.
         fixture.app_entity.update(cx, |app, cx| {
             app.closing = true;
-            app.capture_session = Some(ignored.clone());
+            app.capture_session = Some(closing_session.clone());
             app.native_tick(cx);
             app.closing = false;
         });
-        assert_eq!(
-            cx.update(|cx| {
-                crate::meeting::upload::Uploads::global(cx)
-                    .update(cx, |uploads, _| uploads.claim_summary(&ignored))
-            }),
-            None
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+        }
+        assert!(
+            transcribed_events.lock().unwrap().is_empty(),
+            "closing must suppress capture_transcribed before any subscriber can claim it"
         );
+        assert!(cx.read(|cx| {
+            crate::workspace::SummaryJobs::try_global(cx)
+                .is_none_or(|jobs| !jobs.read(cx).has_job(&closing_session))
+        }));
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
 
-        // Live capture stop starts auto-summary, survives closing the standalone note window
-        // mid-stream, saves to SQLite, and fires the note.enhanced webhook once.
-        fixture.app_entity.update(cx, |app, cx| {
-            app.capture_session = Some(fixture.session_id.clone());
-            app.native_tick(cx);
+        // Start a real live capture where only 2 words arrive while listening and the full
+        // eligible transcript arrives on Finalize during stop.
+        let mut start_rx = capture.start(fixture.session_id.clone()).unwrap();
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            matches!(start_rx.try_recv(), Ok(Ok(())))
+        });
+        let store = crate::meeting::store::TranscriptStore(fixture.runtime.clone());
+        let mut live_ready = false;
+        for _ in 0..1000 {
+            cx.run_until_parked();
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            let update = capture.take_update(u64::MAX);
+            assert_ne!(
+                update.phase,
+                crate::meeting::capture::Phase::Failed,
+                "capture failed while listening: {:?}",
+                update.error
+            );
+            if audio_received.load(Ordering::SeqCst)
+                && update.phase == crate::meeting::capture::Phase::Listening
+                && cx.read(|cx| {
+                    fixture.app_entity.read(cx).capture_session.as_ref()
+                        == Some(&fixture.session_id)
+                })
+                && futures::executor::block_on(
+                    store
+                        .load(fixture.session_id.clone(), CancellationToken::new())
+                        .unwrap()
+                        .receive(),
+                )
+                .is_ok_and(|loaded| {
+                    loaded.transcripts.iter().any(|transcript| {
+                        transcript
+                            .words
+                            .iter()
+                            .any(|word| word.text.trim() == "Opening")
+                    })
+                })
+            {
+                live_ready = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            live_ready,
+            "capture did not reach live listening with journaled initial words: audio_received={}, phase={:?}, error={:?}, capture_session={:?}, loaded={:?}",
+            audio_received.load(Ordering::SeqCst),
+            capture.take_update(u64::MAX).phase,
+            capture.take_update(u64::MAX).error,
+            cx.read(|cx| fixture.app_entity.read(cx).capture_session.clone()),
+            futures::executor::block_on(
+                store
+                    .load(fixture.session_id.clone(), CancellationToken::new())
+                    .unwrap()
+                    .receive()
+            )
+            .map(|l| l
+                .transcripts
+                .into_iter()
+                .map(|t| t.words.into_iter().map(|w| w.text).collect::<Vec<_>>())
+                .collect::<Vec<_>>())
+        );
+        assert!(transcribed_events.lock().unwrap().is_empty());
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 0);
+        assert!(!finalized_sent.load(Ordering::SeqCst));
+
+        // Stop the real capture: finalization persists the Finalize transcript before transitioning
+        // to Idle, then native_tick triggers auto-summary which reads that finalized transcript.
+        let mut stop_rx = capture.stop().unwrap();
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            matches!(stop_rx.try_recv(), Ok(Ok(())))
         });
         wait_until(cx, |cx| {
             cx.executor().advance_clock(Duration::from_millis(5));
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            let update = capture.take_update(u64::MAX);
+            assert_ne!(
+                update.phase,
+                crate::meeting::capture::Phase::Failed,
+                "capture failed while finalizing: {:?}",
+                update.error
+            );
             started_rx.try_recv().ok().flatten().is_some()
         });
+        assert!(finalized_sent.load(Ordering::SeqCst));
+        assert_eq!(
+            transcribed_events.lock().unwrap().as_slice(),
+            std::slice::from_ref(&fixture.session_id)
+        );
+        assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
+        assert!(
+            captured_prompts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|prompt| prompt.contains("enterprise billing clause across all regions")),
+            "auto-summary must read the final transcript persisted during capture stop finalization"
+        );
+        let ended_rows = futures::executor::block_on(
+            fixture
+                .runtime
+                .read(CancellationToken::new(), {
+                    let sid = fixture.session_id.clone();
+                    move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT ended_at_ms FROM transcripts WHERE session_id = ? AND deleted_at IS NULL"
+                                    .into(),
+                                vec![json!(sid)],
+                            )
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    }
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(
+            ended_rows
+                .iter()
+                .any(|row| row["ended_at_ms"].as_i64().is_some()),
+            "transcript must be finalized before auto-summary starts"
+        );
 
         let _ = cx.update(|cx| {
             cx.update_window(fixture.detached_window, |_, win, _| win.remove_window())

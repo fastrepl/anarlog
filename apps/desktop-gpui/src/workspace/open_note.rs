@@ -117,6 +117,9 @@ pub struct NoteView {
     view: Option<NoteTab>,
     /// Every summary editor opened for the shown note, kept until another note shows.
     summary_editors: HashMap<DocumentId, SummaryEditor>,
+    /// Held true between `flush_summaries(true)` and `resume_summaries`, so editors recreated
+    /// while writers are paused also start read-only.
+    summaries_read_only: bool,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
     compact_folder: bool,
@@ -612,10 +615,17 @@ impl NoteView {
                         cx.notify();
                     }
                 }
-                summary::SummaryEvent::Completed { session, .. } => {
+                summary::SummaryEvent::Completed {
+                    session, document, ..
+                } => {
                     if this.session_id() == Some(session) {
-                        this.summary_editors
-                            .retain(|_, summary| summary.editor.read(cx).is_dirty());
+                        if this
+                            .summary_editors
+                            .get(document)
+                            .is_some_and(|summary| !summary.editor.read(cx).is_dirty())
+                        {
+                            this.summary_editors.remove(document);
+                        }
                         cx.notify();
                     }
                 }
@@ -677,6 +687,7 @@ impl NoteView {
             details: Details::default(),
             view: None,
             summary_editors: HashMap::new(),
+            summaries_read_only: false,
             transcript: None,
             details_task: None,
             compact_folder: false,
@@ -2518,6 +2529,7 @@ impl NoteView {
         let attachments = self
             .memo()
             .and_then(|memo| memo.read(cx).attachment_service());
+        let read_only = self.summaries_read_only;
         // Shipping's summary editor leads with the note title and shows no other placeholder.
         let editor = cx.new(|cx| {
             let mut editor = EditorPane::titled(
@@ -2528,6 +2540,9 @@ impl NoteView {
                 cx,
             );
             editor.set_placeholder(None);
+            if read_only {
+                editor.set_read_only(true, cx);
+            }
             if let Some(service) = attachments {
                 editor.set_attachment_service(service, cx);
             }
@@ -2600,6 +2615,9 @@ impl NoteView {
     /// Saves the summary editors' edits, as quitting and closing a window do the memo's;
     /// `read_only` holds the editors until `resume_summaries`.
     pub fn flush_summaries(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
+        if read_only {
+            self.summaries_read_only = true;
+        }
         self.summary_editors
             .values()
             .filter_map(|summary| {
@@ -2614,6 +2632,7 @@ impl NoteView {
     }
 
     pub fn resume_summaries(&mut self, cx: &mut Context<Self>) {
+        self.summaries_read_only = false;
         for summary in self.summary_editors.values() {
             summary
                 .editor
@@ -5059,5 +5078,121 @@ mod tests {
             ),
             Some(DocumentId("sum-1".into()))
         );
+    }
+
+    #[gpui::test]
+    fn summary_completion_invalidates_only_completed_clean_editor_and_preserves_locks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Sync", &["first", "second"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let first_doc = DocumentId("first".into());
+        let second_doc = DocumentId("second".into());
+
+        let first_editor = summary_editor(&note, "first", cx);
+        let first_id = first_editor.entity_id();
+
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&second_doc))
+        });
+        let second_editor = summary_editor(&note, "second", cx);
+        let second_id = second_editor.entity_id();
+
+        // Edit and autosave the second summary so it is clean with live undo history.
+        edit_summary(&second_editor, summary_body("Sync", "Saved decision"), cx);
+        settle(cx, |cx| {
+            stored_body(&runtime, "second").contains("Saved decision")
+                && !second_editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+
+        // Pause writers as `pause_writers` does while displaying the clean second summary.
+        note.update(cx, |note, cx| {
+            let _ = note.flush_summaries(true, cx);
+        });
+        assert!(first_editor.read_with(cx, |editor, _| editor.is_read_only()));
+        assert!(second_editor.read_with(cx, |editor, _| editor.is_read_only()));
+
+        // Completing the first summary evicts only its clean editor, leaving the second intact.
+        let session = fixture.open.summary.id.clone();
+        cx.update(|_, cx| {
+            SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(SummaryEvent::Completed {
+                    session: session.clone(),
+                    document: first_doc.clone(),
+                    title: "Sync".into(),
+                });
+            });
+        });
+        cx.run_until_parked();
+
+        assert!(
+            !note.read_with(cx, |note, _| note.summary_editors.contains_key(&first_doc)),
+            "completed clean summary editor should be evicted so it reloads fresh"
+        );
+        let kept_second = summary_editor(&note, "second", cx);
+        assert_eq!(
+            kept_second.entity_id(),
+            second_id,
+            "unrelated clean summary editor must stay intact"
+        );
+        assert!(
+            kept_second.read_with(cx, |editor, _| editor.is_read_only()),
+            "unrelated clean summary editor must remain locked while writers are paused"
+        );
+
+        // Recreating the completed summary while writers remain paused also starts read-only.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("first".into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&first_doc))
+        });
+        let reopened_first = summary_editor(&note, "first", cx);
+        assert_ne!(reopened_first.entity_id(), first_id);
+        assert!(
+            reopened_first.read_with(cx, |editor, _| editor.is_read_only()),
+            "recreated summary editor must inherit active pause lock"
+        );
+
+        // Resuming unlocks both editors and undo still reverses the saved edit on the second tab.
+        note.update(cx, |note, cx| {
+            note.resume_summaries(cx);
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+        });
+        cx.run_until_parked();
+        assert!(!reopened_first.read_with(cx, |editor, _| editor.is_read_only()));
+        assert!(!kept_second.read_with(cx, |editor, _| editor.is_read_only()));
+
+        cx.update(|window, cx| {
+            kept_second.focus_handle(cx).focus(window, cx);
+        });
+        cx.simulate_keystrokes("secondary-z");
+        settle(cx, |cx| {
+            stored_body(&runtime, "second").contains("Body")
+                && !kept_second.read_with(cx, |editor, _| editor.is_dirty())
+        });
+
+        // A dirty editor for the completed document is preserved instead of discarded.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("first".into()), cx)
+        });
+        edit_summary(&reopened_first, summary_body("Sync", "Local draft"), cx);
+        let dirty_first_id = reopened_first.entity_id();
+        cx.update(|_, cx| {
+            SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(SummaryEvent::Completed {
+                    session,
+                    document: first_doc.clone(),
+                    title: "Sync".into(),
+                });
+            });
+        });
+        cx.run_until_parked();
+        let kept_first = summary_editor(&note, "first", cx);
+        assert_eq!(kept_first.entity_id(), dirty_first_id);
+        assert!(kept_first.read_with(cx, |editor, _| editor.is_dirty()));
     }
 }

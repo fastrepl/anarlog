@@ -408,7 +408,11 @@ impl gpui::Global for SummaryJobsGlobal {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SummaryEvent {
     AutoStarted(SessionId),
-    Completed { session: SessionId, title: String },
+    Completed {
+        session: SessionId,
+        document: DocumentId,
+        title: String,
+    },
 }
 
 /// Summary generations by session, scoped to the app so closing a standalone note window does
@@ -438,6 +442,11 @@ impl SummaryJobs {
 
     pub(super) fn job(&self, session: &SessionId) -> Option<&SummaryJob> {
         self.jobs.get(session)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_job(&self, session: &SessionId) -> bool {
+        self.jobs.contains_key(session)
     }
 
     fn take_error_document(
@@ -516,7 +525,7 @@ impl SummaryJobs {
                 used_template,
                 &result,
             );
-            result?;
+            let saved = result?;
             let title = match runtime.read(CancellationToken::new(), move |services| async move {
                 services
                     .executor
@@ -539,7 +548,7 @@ impl SummaryJobs {
                     .unwrap_or_default(),
                 Err(_) => String::new(),
             };
-            Ok(title)
+            Ok((saved.id, title))
         }));
         self.jobs.insert(session.clone(), job);
         self.poll_jobs(cx);
@@ -550,9 +559,13 @@ impl SummaryJobs {
             };
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(title) => {
+                    Ok((document, title)) => {
                         this.jobs.remove(&session);
-                        cx.emit(SummaryEvent::Completed { session, title });
+                        cx.emit(SummaryEvent::Completed {
+                            session,
+                            document,
+                            title,
+                        });
                     }
                     Err(desktop_runtime::ServiceError::Cancelled) => {
                         this.jobs.remove(&session);
