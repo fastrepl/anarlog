@@ -22,6 +22,11 @@ pub fn copy(document: &Document, selection: Selection, source: &str) -> EditResu
             .visit(&mut |node| blocks.push(node.clone()));
         return payload(blocks, 0, source);
     }
+    if !range.is_empty() && (range.start == 0 || range.end == document.units()) {
+        let mut blocks = Vec::new();
+        super::transform::copy_range(document, range)?.visit(&mut |node| blocks.push(node.clone()));
+        return payload(blocks, 1, source);
+    }
     if range.start == 0 {
         range.start = document.normalize_caret(range.start, false);
     }

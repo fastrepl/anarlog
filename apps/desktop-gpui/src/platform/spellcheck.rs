@@ -210,13 +210,51 @@ fn skipped_spans(text: &str) -> Vec<Range<usize>> {
                 || lower.starts_with("https://")
                 || lower.starts_with("www.")
                 || lower.starts_with("mailto:");
-            let is_email = !is_url
-                && trimmed.split_once('@').is_some_and(|(local, domain)| {
-                    !local.is_empty() && domain.contains('.') && !domain.starts_with('.')
-                });
-            if is_url || is_email {
+            if is_url {
                 let span_start = start + trimmed_start;
                 spans.push(span_start..span_start + trimmed.len());
+            } else {
+                let bytes = token.as_bytes();
+                for (at, &byte) in bytes.iter().enumerate() {
+                    if byte != b'@' {
+                        continue;
+                    }
+                    let mut local_start = at;
+                    while local_start > 0 {
+                        let b = bytes[local_start - 1];
+                        if b.is_ascii_alphanumeric()
+                            || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-')
+                        {
+                            local_start -= 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    while local_start < at && bytes[local_start] == b'.' {
+                        local_start += 1;
+                    }
+                    let mut domain_end = at + 1;
+                    while domain_end < bytes.len() {
+                        let b = bytes[domain_end];
+                        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.') {
+                            domain_end += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    while domain_end > at + 1 && bytes[domain_end - 1] == b'.' {
+                        domain_end -= 1;
+                    }
+                    let local = &token[local_start..at];
+                    let domain = &token[at + 1..domain_end];
+                    if !local.is_empty()
+                        && domain.contains('.')
+                        && !domain.starts_with('.')
+                        && !domain.contains("..")
+                    {
+                        spans.push(start + local_start..start + domain_end);
+                    }
+                }
             }
         }
         start += part.len();
@@ -1146,6 +1184,14 @@ mod tests {
             .map(|range| &text[range])
             .collect();
         assert_eq!(words, ["Check", "and", "for", "wrng", "don't"]);
+
+        // Email skip-span ends at the address boundary so adjacent prose is still spellchecked.
+        let adjacent = "team@example.com,wrng,";
+        let adjacent_words: Vec<&str> = tokenize_words(adjacent)
+            .into_iter()
+            .map(|range| &adjacent[range])
+            .collect();
+        assert_eq!(adjacent_words, ["wrng"]);
     }
 
     #[test]

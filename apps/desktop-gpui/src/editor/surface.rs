@@ -16,8 +16,9 @@ use super::{
 use crate::ui::{
     a11y::Accessible,
     input::{
-        hit_test_visual_row, hit_test_wrapped_line, position_in_wrapped_line,
-        range_rects_in_wrapped_line, visual_row_for_index, visual_row_x, wrapped_visual_rows,
+        glyph_index_in_wrapped_line, hit_test_visual_row, hit_test_wrapped_line,
+        position_in_wrapped_line, range_rects_in_wrapped_line, visual_row_for_index, visual_row_x,
+        wrapped_visual_rows,
     },
     theme::theme,
 };
@@ -426,6 +427,30 @@ impl VisibleLayout {
         self.position_with_affinity(point).0
     }
 
+    pub fn glyph_position_at(&self, point: Point<Pixels>) -> Option<usize> {
+        let lines = self.layout.line_layouts();
+        let bounds = self.layout.bounds();
+        if lines.is_empty() || !bounds.contains(&point) {
+            return None;
+        }
+        let line_height = self.layout.line_height();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for line in &lines {
+            let line_h = line.size(line_height).height.max(line_height);
+            let line_bottom = line_top + line_h;
+            if point.y < line_bottom {
+                let local = gpui::point(point.x - bounds.left(), point.y - line_top);
+                let local_byte = glyph_index_in_wrapped_line(line, local, line_height)?;
+                let byte = (line_start_byte + local_byte).min(self.row.text.len());
+                return Some(self.block_start + self.row.position(byte));
+            }
+            line_top = line_bottom;
+            line_start_byte += line.len() + 1;
+        }
+        None
+    }
+
     pub fn byte_at_point(&self, point: Point<Pixels>) -> Option<usize> {
         if self.row.text.is_empty() {
             return None;
@@ -510,18 +535,21 @@ impl VisibleLayout {
         let mut rects = Vec::new();
         let mut line_top = bounds.top();
         let mut line_start_byte = 0usize;
-        for line in &lines {
+        for (idx, line) in lines.iter().enumerate() {
             let line_end_byte = line_start_byte + line.len();
             if range.end >= line_start_byte && range.start <= line_end_byte {
                 let local_start = range.start.saturating_sub(line_start_byte).min(line.len());
                 let local_end = range.end.saturating_sub(line_start_byte).min(line.len());
-                if local_start < local_end {
+                let covers_hard_break = idx + 1 < lines.len()
+                    && range.start <= line_end_byte
+                    && range.end > line_end_byte;
+                if local_start < local_end || covers_hard_break {
                     rects.extend(range_rects_in_wrapped_line(
                         line,
                         point(bounds.left(), line_top),
                         line_height,
                         local_start..local_end,
-                        false,
+                        covers_hard_break,
                     ));
                 }
             }
@@ -975,8 +1003,6 @@ pub fn render_row(
         _ => text_stack.into_any_element(),
     };
 
-    let parent_is_item = row.style.parent_is_item;
-    let row_id = row.id;
     let outer = div()
         .relative()
         .w_full()
@@ -1130,14 +1156,7 @@ pub fn render_row(
         })
         .child(content);
 
-    if parent_is_item {
-        outer
-            .id(("editor-list-item", row_id))
-            .role(gpui::Role::ListItem)
-            .into_any_element()
-    } else {
-        outer.into_any_element()
-    }
+    outer.into_any_element()
 }
 
 /// Splits `TextRun`s overlapping `marked` so IME marked composition text renders with a

@@ -1964,3 +1964,525 @@ fn ime_marked_underline_splits_overlapping_formatted_runs() {
     assert_eq!(marked[1].color, gpui::red());
     assert_eq!(marked[2].color, gpui::blue());
 }
+
+#[test]
+fn inline_and_block_input_rules_handle_multibyte_arrows_mentions_and_u64_max() {
+    // Typing `>` after multibyte CJK or emoji must not slice inside a UTF-8 char.
+    for seed in ["abc界x", "hi😀a"] {
+        let mut editor = model(seed);
+        let end = editor.document.edge_caret(true);
+        editor.type_text(end..end, ">").unwrap();
+        assert_eq!(
+            editor.document.root.value()["content"][0]["content"][0]["text"],
+            format!("{seed}>")
+        );
+    }
+    // `<u>text</u>` underline rule still triggers on `>`.
+    let mut editor = model("<u>text</u");
+    let end = editor.document.edge_caret(true);
+    editor.type_text(end..end, ">").unwrap();
+    let run = &editor.document.root.value()["content"][0]["content"][0];
+    assert_eq!(run["text"], "text");
+    assert_eq!(run["marks"][0]["type"], "underline");
+
+    // Typing `<->` one character at a time produces `↔`, while standalone `<-` produces `←`.
+    let mut editor = model("");
+    for ch in ["<", "-"] {
+        let end = editor.document.edge_caret(true);
+        editor.type_text(end..end, ch).unwrap();
+    }
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "←"
+    );
+    let end = editor.document.edge_caret(true);
+    editor.type_text(end..end, ">").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "↔"
+    );
+
+    // Code block rule that fails on a mention rolls back and inserts the third backtick literally.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"paragraph","content":[
+            {"type":"text","text":"``"},
+            {"type":"mention-@","attrs":{"id":"u1","type":"human","label":"@Ada"}}
+        ]}
+    ]}));
+    let at = caret_at(&editor, &[0], 2);
+    editor.type_text(at..at, "`").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "paragraph"
+    );
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "```"
+    );
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][1]["type"],
+        "mention-@"
+    );
+
+    // Ordered-list continuation check does not overflow at `start = u64::MAX`.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"orderedList","attrs":{"start": u64::MAX},"content":[
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"max"}]}]}
+        ]},
+        {"type":"paragraph","content":[{"type":"text","text":"1."}]}
+    ]}));
+    let at = caret_at(&editor, &[1], 2);
+    editor.type_text(at..at, " ").unwrap();
+    assert_eq!(editor.document.root.children.len(), 2);
+}
+
+#[test]
+fn compose_tracks_normalized_insertion_start_for_marked_range() {
+    let mut editor = model("alpha");
+    editor.compose(Some(0..3), "あ", 1..1).unwrap();
+    assert_eq!(editor.marked_range(), Some(1..2));
+    assert_eq!(editor.selection, Selection::caret(2));
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "あpha"
+    );
+    editor.compose(None, "い", 1..1).unwrap();
+    assert_eq!(editor.marked_range(), Some(1..2));
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "いpha"
+    );
+}
+
+#[test]
+fn task_list_outdent_blocks_mixed_lists_and_empty_prev_task_does_not_panic() {
+    // Nested taskList under bulletList must not splice taskItem into bulletList.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"bulletList","content":[
+            {"type":"listItem","content":[
+                {"type":"paragraph","content":[{"type":"text","text":"bullet"}]},
+                {"type":"taskList","content":[
+                    {"type":"taskItem","attrs":{"status":"todo"},"content":[
+                        {"type":"paragraph","content":[{"type":"text","text":"task"}]}
+                    ]}
+                ]}
+            ]}
+        ]}
+    ]}));
+    let at = caret_at(&editor, &[0, 0, 1, 0, 0], 0);
+    editor.select(Selection::caret(at));
+    assert!(editor.backspace_smart(false).is_err());
+    Document::parse(editor.document.serialize().unwrap()).unwrap();
+
+    // Task-to-task outdenting remains valid.
+    let mut nested_tasks = fixture(json!({"type":"doc","content":[
+        {"type":"taskList","content":[
+            {"type":"taskItem","attrs":{"status":"todo"},"content":[
+                {"type":"paragraph","content":[{"type":"text","text":"outer"}]},
+                {"type":"taskList","content":[
+                    {"type":"taskItem","attrs":{"status":"todo"},"content":[
+                        {"type":"paragraph","content":[{"type":"text","text":"inner"}]}
+                    ]}
+                ]}
+            ]}
+        ]}
+    ]}));
+    let inner_start = caret_at(&nested_tasks, &[0, 0, 1, 0, 0], 0);
+    nested_tasks.select(Selection::caret(inner_start));
+    nested_tasks.indent_list(true).unwrap();
+    Document::parse(nested_tasks.document.serialize().unwrap()).unwrap();
+    assert_eq!(
+        nested_tasks
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .children
+            .len(),
+        2
+    );
+
+    // Backspace after an empty previous taskItem must not panic.
+    let mut empty_prev = fixture(json!({"type":"doc","content":[
+        {"type":"taskList","content":[
+            {"type":"taskItem","attrs":{"status":"todo"},"content":[]},
+            {"type":"taskItem","attrs":{"status":"todo"},"content":[
+                {"type":"paragraph","content":[{"type":"text","text":"second"}]}
+            ]}
+        ]}
+    ]}));
+    let second_start = caret_at(&empty_prev, &[0, 1, 0], 0);
+    empty_prev.select(Selection::caret(second_start));
+    let _ = empty_prev.backspace_smart(false);
+}
+
+#[test]
+fn image_repair_remaps_caret_undo_checkpoint_and_moved_image_caret() {
+    // Converting paragraph below an image into a heading inserts an empty paragraph before it;
+    // both live caret and undo checkpoint's after-selection must stay inside the heading.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"image","attrs":{"src":"https://example.com/a.png"}},
+        {"type":"paragraph","content":[{"type":"text","text":"#"}]}
+    ]}));
+    let at = caret_at(&editor, &[1], 1);
+    editor.type_text(at..at, " ").unwrap();
+    assert!(editor.ensure_image_trailing_paragraphs());
+    assert_eq!(
+        editor
+            .document
+            .resolve(editor.selection.head)
+            .unwrap()
+            .node
+            .kind(),
+        "heading"
+    );
+    let head = editor.selection.head;
+    editor.type_text(head..head, "Title").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][2]["content"][0]["text"],
+        "Title"
+    );
+    // Undo typing "Title", then undo heading, then redo heading -> caret still lands in heading.
+    editor.undo().unwrap();
+    editor.undo().unwrap();
+    editor.redo().unwrap();
+    assert_eq!(
+        editor
+            .document
+            .resolve(editor.selection.head)
+            .unwrap()
+            .node
+            .kind(),
+        "heading"
+    );
+
+    // Dropping image B right below image A repairs [A, empty, B, P, Q] and puts caret in P.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"image","attrs":{"src":"https://example.com/a.png"}},
+        {"type":"paragraph","content":[{"type":"text","text":"P"}]},
+        {"type":"image","attrs":{"src":"https://example.com/b.png"}},
+        {"type":"paragraph","content":[{"type":"text","text":"Q"}]}
+    ]}));
+    let b_pos = editor.document.root.children.prefix(2);
+    let b_id = editor.document.root.children.get(2).unwrap().id;
+    editor.move_block_atom(b_pos, b_id, 1).unwrap();
+    let resolved = editor.document.resolve(editor.selection.head).unwrap();
+    assert_eq!(super::document::inline_text(&resolved.node.children), "P");
+}
+
+#[test]
+fn caret_movement_invalidates_input_rule_undo_only_when_selection_moves() {
+    let mut editor = model("hello..");
+    let end = editor.document.edge_caret(true);
+    editor.type_text(end..end, ".").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "hello…"
+    );
+    // No-op right movement at doc end leaves immediate Backspace undo intact.
+    editor.move_grapheme(true, false).unwrap();
+    editor.backspace_smart(true).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "hello..."
+    );
+
+    // Moving left invalidates `last_input_rule`, so Backspace deletes before the moved caret.
+    let mut editor = model("hello..");
+    let end = editor.document.edge_caret(true);
+    editor.type_text(end..end, ".").unwrap();
+    editor.move_grapheme(false, false).unwrap();
+    editor.backspace_smart(true).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "hell…"
+    );
+
+    // Same for `move_word`.
+    let mut editor = model("hello world ..");
+    let end = editor.document.edge_caret(true);
+    editor.type_text(end..end, ".").unwrap();
+    editor.move_word(false, false).unwrap();
+    editor.backspace_smart(true).unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "helloworld …"
+    );
+}
+
+#[test]
+fn select_all_trim_preserves_image_wrap_block_and_list_item_selection_remap() {
+    // Select All + Shift+Left on `[image, "abc"]` keeps anchor 0 and copies image + "ab".
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"image","attrs":{"src":"https://example.com/a.png","alt":"A"}},
+        {"type":"paragraph","content":[{"type":"text","text":"abc"}]}
+    ]}));
+    editor.select(Selection {
+        anchor: 0,
+        head: editor.document.units(),
+    });
+    editor.move_grapheme(false, true).unwrap();
+    assert_eq!(editor.selection.anchor, 0);
+    let copied = super::clipboard::copy(&editor.document, editor.selection, "doc").unwrap();
+    assert_eq!(copied.text, "![A](https://example.com/a.png)\n\nab");
+
+    // Select All on a single paragraph then wrapping into bulletList or blockquote succeeds.
+    let mut editor = model("hello");
+    editor.select(Selection {
+        anchor: 0,
+        head: editor.document.units(),
+    });
+    editor.toggle_list("bulletList").unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["type"],
+        "bulletList"
+    );
+
+    // `move_list_item` remaps cross-item anchor and head independently within document bounds.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"bulletList","content":[
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"a"}]}]},
+            {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"b"}]}]}
+        ]}
+    ]}));
+    let item1 = caret_at(&editor, &[0, 0, 0], 0);
+    let item2 = caret_at(&editor, &[0, 1, 0], 1);
+    editor.select(Selection {
+        anchor: item2,
+        head: item1,
+    });
+    assert!(editor.move_list_item(false).unwrap());
+    assert!(editor.selection.anchor <= editor.document.units());
+    assert!(editor.selection.head <= editor.document.units());
+    assert_eq!(
+        editor
+            .document
+            .resolve(editor.selection.anchor)
+            .unwrap()
+            .offset,
+        1
+    );
+    assert_eq!(
+        editor
+            .document
+            .resolve(editor.selection.head)
+            .unwrap()
+            .offset,
+        0
+    );
+}
+
+#[test]
+fn image_metadata_decodes_title_once_and_strips_src_query_before_slash() {
+    let (fragment, _) = super::html::parse(
+        r#"<img src="https://example.com/a.png" title="char-editor-width=65|char-editor-width=70" /><img src="https://example.com/b.png" data-editor-width="40" title="char-editor-width=65|char-editor-width=70" />"#,
+    )
+    .unwrap();
+    let img_a = fragment.root.children.get(0).unwrap();
+    let img_b = fragment.root.children.get(1).unwrap();
+    let meta_a = super::document::parse_image_metadata(img_a);
+    assert_eq!(meta_a.editor_width, Some(65.0));
+    assert_eq!(meta_a.title.as_deref(), Some("char-editor-width=70"));
+    assert_eq!(
+        super::document::image_accessible_label(img_a),
+        "char-editor-width=70"
+    );
+    let meta_b = super::document::parse_image_metadata(img_b);
+    assert_eq!(meta_b.editor_width, Some(40.0));
+    assert_eq!(meta_b.title.as_deref(), Some("char-editor-width=70"));
+
+    let doc = Document::parse(
+        json!({"type":"doc","content":[
+            {"type":"image","attrs":{"src":"https://example.com/assets/diagram.png?next=/other.png#frag/x"}}
+        ]})
+        .to_string()
+        .into(),
+    )
+    .unwrap();
+    assert_eq!(
+        super::document::image_accessible_label(doc.root.children.get(0).unwrap()),
+        "diagram.png"
+    );
+}
+
+#[test]
+fn boundary_attachment_insert_and_atom_only_title_transfer() {
+    // Inserting an attachment at a block boundary preserves an unrelated text selection.
+    let mut editor = fixture(json!({"type":"doc","content":[
+        {"type":"paragraph","content":[{"type":"text","text":"keep selected"}]},
+        {"type":"image","attrs":{"attachmentId":"img-1"}},
+        {"type":"paragraph","content":[{"type":"text","text":"after"}]}
+    ]}));
+    let p_start = caret_at(&editor, &[0], 0);
+    editor.select(Selection {
+        anchor: p_start,
+        head: p_start + 13,
+    });
+    let after_img = editor.document.root.children.prefix(2);
+    let attrs = serde_json::Map::from_iter([
+        ("attachmentId".into(), json!("pdf-1")),
+        ("name".into(), json!("spec.pdf")),
+    ]);
+    editor
+        .insert_block_atom_at_boundary(after_img, "fileAttachment", attrs)
+        .unwrap();
+    assert_eq!(
+        editor.document.root.value()["content"][0]["content"][0]["text"],
+        "keep selected"
+    );
+    assert_eq!(
+        editor.document.root.value()["content"][2]["type"],
+        "fileAttachment"
+    );
+
+    // Title transfer into an atom-only document prepends a paragraph in one undoable step.
+    let mut divider_only = fixture(json!({"type":"doc","content":[{"type":"horizontalRule"}]}));
+    divider_only.insert_text_at_start(" notes").unwrap();
+    assert_eq!(
+        divider_only.document.root.value()["content"][0]["content"][0]["text"],
+        " notes"
+    );
+    assert_eq!(
+        divider_only.document.root.value()["content"][1]["type"],
+        "horizontalRule"
+    );
+    assert_eq!(divider_only.selection, Selection::caret(1));
+    divider_only.undo().unwrap();
+    assert_eq!(divider_only.document.root.children.len(), 1);
+    assert_eq!(
+        divider_only.document.root.value()["content"][0]["type"],
+        "horizontalRule"
+    );
+}
+
+#[test]
+fn accesskit_editor_maps_multibyte_atoms_leading_empty_para_and_list_items() {
+    use crate::ui::a11y::TestA11ySink;
+    use gpui::Role;
+    use std::collections::HashMap;
+
+    // 1. Multibyte + surrogate pair + inline mention + long paragraph in one O(N) pass.
+    let long_tail = "x".repeat(20_000);
+    let doc = Document::parse(
+        json!({"type":"doc","content":[
+            {"type":"paragraph","content":[
+                {"type":"text","text":"a界😀"},
+                {"type":"mention-@","attrs":{"id":"u1","type":"human","label":"@Ada"}},
+                {"type":"text","text": long_tail}
+            ]}
+        ]})
+        .to_string()
+        .into(),
+    )
+    .unwrap();
+    let mut sink = TestA11ySink::new(Role::MultilineTextInput);
+    let map = super::accessibility::emit_editor_a11y(
+        &mut sink,
+        &doc,
+        Selection::caret(1),
+        &HashMap::new(),
+        1.0,
+        false,
+    );
+    sink.assert_valid_tree();
+    let first_run = sink.parent.children()[0];
+    // 'a'=1, '界'=1, '😀'=2 UTF-16 units => start of "@Ada" is doc pos 1+4=5; end is 6.
+    assert_eq!(
+        map.resolve(gpui::accesskit::TextPosition {
+            node: first_run,
+            character_index: 3,
+        }),
+        Some(5)
+    );
+    assert_eq!(
+        map.resolve(gpui::accesskit::TextPosition {
+            node: first_run,
+            character_index: 7,
+        }),
+        Some(6)
+    );
+
+    // 2. Leading empty paragraph has a distinct accessible position from the following paragraph.
+    let doc = Document::parse(
+        json!({"type":"doc","content":[
+            {"type":"paragraph"},
+            {"type":"paragraph","content":[{"type":"text","text":"abc"}]}
+        ]})
+        .to_string()
+        .into(),
+    )
+    .unwrap();
+    let mut sink_first = TestA11ySink::new(Role::MultilineTextInput);
+    let map_first = super::accessibility::emit_editor_a11y(
+        &mut sink_first,
+        &doc,
+        Selection::caret(1),
+        &HashMap::new(),
+        1.0,
+        false,
+    );
+    let sel_first = sink_first.parent.text_selection().expect("sel first");
+    let mut sink_second = TestA11ySink::new(Role::MultilineTextInput);
+    let map_second = super::accessibility::emit_editor_a11y(
+        &mut sink_second,
+        &doc,
+        Selection::caret(3),
+        &HashMap::new(),
+        1.0,
+        false,
+    );
+    let sel_second = sink_second.parent.text_selection().expect("sel second");
+    assert_ne!(sel_first.focus, sel_second.focus);
+    assert_eq!(map_first.resolve(sel_first.focus), Some(1));
+    assert_eq!(map_second.resolve(sel_second.focus), Some(3));
+
+    // 3. Lists contain their ListItem children in one hierarchy (including virtualized & nested).
+    let list_doc = Document::parse(
+        json!({"type":"doc","content":[
+            {"type":"bulletList","content":[
+                {"type":"listItem","content":[
+                    {"type":"paragraph","content":[{"type":"text","text":"one"}]},
+                    {"type":"taskList","content":[
+                        {"type":"taskItem","attrs":{"status":"todo"},"content":[
+                            {"type":"paragraph","content":[{"type":"text","text":"subtask"}]}
+                        ]}
+                    ]}
+                ]},
+                {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"two"}]}]}
+            ]}
+        ]})
+        .to_string()
+        .into(),
+    )
+    .unwrap();
+    let mut list_sink = TestA11ySink::new(Role::MultilineTextInput);
+    super::accessibility::emit_editor_a11y(
+        &mut list_sink,
+        &list_doc,
+        Selection::caret(3),
+        &HashMap::new(),
+        1.0,
+        false,
+    );
+    list_sink.assert_valid_tree();
+    let top_lists: Vec<_> = list_sink
+        .parent
+        .children()
+        .iter()
+        .filter_map(|id| list_sink.nodes.get(id))
+        .filter(|node| node.role() == Role::List)
+        .collect();
+    assert_eq!(top_lists.len(), 1);
+    assert_eq!(top_lists[0].children().len(), 2);
+    let item0 = list_sink.nodes.get(&top_lists[0].children()[0]).unwrap();
+    assert_eq!(item0.role(), Role::ListItem);
+    assert_eq!(item0.label(), Some("one"));
+    assert_eq!(item0.children().len(), 1);
+    let nested_list = list_sink.nodes.get(&item0.children()[0]).unwrap();
+    assert_eq!(nested_list.role(), Role::List);
+    assert_eq!(nested_list.children().len(), 1);
+    let subtask = list_sink.nodes.get(&nested_list.children()[0]).unwrap();
+    assert_eq!(subtask.role(), Role::ListItem);
+    assert_eq!(subtask.label(), Some("subtask"));
+}

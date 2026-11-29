@@ -198,8 +198,8 @@ fn convert(
                     node_attrs.insert(name.into(), json!(id));
                 }
             }
-            let (title_width, clean_title) =
-                super::document::parse_image_title_metadata(attr("title"));
+            let raw_title = attr("title").filter(|title| !title.is_empty());
+            let (title_width, _) = super::document::parse_image_title_metadata(raw_title);
             let explicit_width = attr("data-editor-width")
                 .and_then(|width| width.parse::<f64>().ok())
                 .filter(|width| width.is_finite())
@@ -220,7 +220,7 @@ fn convert(
                     node_attrs.insert(dim.into(), json!(value));
                 }
             }
-            if let Some(title) = clean_title {
+            if let Some(title) = raw_title {
                 node_attrs.insert("title".into(), json!(title));
             }
             for key in ["src", "alt"] {

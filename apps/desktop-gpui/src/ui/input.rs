@@ -31,7 +31,7 @@ pub enum TitleToEditorAction {
     TransferContent(String),
 }
 
-type EditorBridgeHandler = Rc<dyn Fn(TitleToEditorAction, &mut Window, &mut App)>;
+type EditorBridgeHandler = Rc<dyn Fn(TitleToEditorAction, &mut Window, &mut App) -> bool>;
 
 #[derive(Default)]
 struct WindowTitleEditorPair {
@@ -91,8 +91,7 @@ fn dispatch_title_to_editor(
         .and_then(|bridge| bridge.windows.get(&window.window_handle()))
         .and_then(|pair| pair.editor.as_ref().map(|(_, handler)| handler.clone()));
     if let Some(handler) = handler {
-        handler(action, window, cx);
-        true
+        handler(action, window, cx)
     } else {
         false
     }
@@ -229,6 +228,27 @@ pub(crate) fn hit_test_wrapped_line(
     hit_test_visual_row(layout, &rows[row_ix], rows.len(), local.x)
 }
 
+pub(crate) fn glyph_index_in_wrapped_line(
+    layout: &WrappedLineLayout,
+    local: Point<Pixels>,
+    line_height: Pixels,
+) -> Option<usize> {
+    if local.x < px(0.) || local.y < px(0.) || line_height <= px(0.) {
+        return None;
+    }
+    let rows = wrapped_visual_rows(layout);
+    let row_ix = (local.y / line_height).floor() as usize;
+    let row = rows.get(row_ix)?;
+    let unwrapped_x = row.start_x + local.x;
+    if unwrapped_x >= row.end_x {
+        return None;
+    }
+    let index = layout.unwrapped_layout.index_for_x(unwrapped_x)?;
+    (row.bytes.start..row.bytes.end)
+        .contains(&index)
+        .then_some(index)
+}
+
 pub(crate) fn position_in_wrapped_line(
     layout: &WrappedLineLayout,
     local_byte: usize,
@@ -363,6 +383,8 @@ pub struct TextInput {
     reveal: bool,
     dragging: bool,
     drag_mode: DragMode,
+    drag_position: Option<Point<Pixels>>,
+    drag_scroll: Option<gpui::Task<()>>,
     /// Trailing wrap-boundary caret affinity for soft-wrapped multiline rows.
     wrap_end: bool,
     /// Sticky horizontal pixel offset preserved across consecutive vertical moves.
@@ -402,6 +424,8 @@ impl TextInput {
             reveal: false,
             dragging: false,
             drag_mode: DragMode::Character,
+            drag_position: None,
+            drag_scroll: None,
             wrap_end: false,
             preferred_x: None,
             caret: None,
@@ -637,16 +661,18 @@ impl TextInput {
                     let sel = self.buffer.selection();
                     let after = self.buffer.text[sel.end..].to_owned();
                     if !after.is_empty() && !self.read_only {
-                        let start_utf16 = self.buffer.utf16(sel.start);
-                        let end_utf16 = self.buffer.utf16(self.buffer.text.len());
-                        self.buffer.replace(Some(start_utf16..end_utf16), "", None);
-                        cx.emit(InputEvent::Changed);
-                        cx.notify();
-                        dispatch_title_to_editor(
+                        if dispatch_title_to_editor(
                             window,
                             TitleToEditorAction::TransferContent(after),
                             cx,
-                        );
+                        ) {
+                            let start_utf16 = self.buffer.utf16(sel.start);
+                            let end_utf16 = self.buffer.utf16(self.buffer.text.len());
+                            self.buffer.replace(Some(start_utf16..end_utf16), "", None);
+                            cx.emit(InputEvent::Changed);
+                            cx.notify();
+                            dispatch_title_to_editor(window, TitleToEditorAction::FocusStart, cx);
+                        }
                     } else {
                         dispatch_title_to_editor(window, TitleToEditorAction::FocusStart, cx);
                     }
@@ -827,27 +853,137 @@ impl TextInput {
         cx.notify();
     }
 
+    fn stop_drag(&mut self) {
+        self.dragging = false;
+        self.drag_position = None;
+        self.drag_scroll = None;
+    }
+
+    fn apply_drag_hit(&mut self, byte: usize, wrap_end: bool, cx: &mut Context<Self>) {
+        match self.drag_mode {
+            DragMode::Character => {
+                self.buffer.move_to(byte, true);
+                self.wrap_end = wrap_end;
+            }
+            DragMode::Word(w_start, w_end) => {
+                let target = self.buffer.word_range(byte);
+                if target.start < w_start {
+                    self.buffer.anchor = w_end;
+                    self.buffer.cursor = target.start;
+                } else {
+                    self.buffer.anchor = w_start;
+                    self.buffer.cursor = target.end;
+                }
+                self.wrap_end = false;
+            }
+            DragMode::Line(l_start, l_end) => {
+                let target_start = self.buffer.text[..byte].rfind('\n').map_or(0, |i| i + 1);
+                let target_end = self.buffer.text[byte..]
+                    .find('\n')
+                    .map_or(self.buffer.text.len(), |i| {
+                        (byte + i + 1).min(self.buffer.text.len())
+                    });
+                if target_start < l_start {
+                    self.buffer.anchor = l_end;
+                    self.buffer.cursor = target_start;
+                } else {
+                    self.buffer.anchor = l_start;
+                    self.buffer.cursor = target_end;
+                }
+                self.wrap_end = false;
+            }
+        }
+        self.preferred_x = None;
+        self.reset_caret(cx);
+        cx.notify();
+    }
+
+    fn step_multiline_drag_scroll(&mut self, position: Point<Pixels>) -> bool {
+        let Some(bounds) = self.viewport_bounds else {
+            return false;
+        };
+        let content = self.multiline_content_height();
+        let max_scroll = (content - bounds.size.height).max(px(0.));
+        if max_scroll <= px(0.) {
+            return false;
+        }
+        let delta = if position.y < bounds.top() {
+            -px(16.)
+        } else if position.y > bounds.bottom() {
+            px(16.)
+        } else {
+            return false;
+        };
+        let next = (self.scroll_y + delta).clamp(px(0.), max_scroll);
+        let applied = next - self.scroll_y;
+        if applied == px(0.) {
+            return false;
+        }
+        self.scroll_y = next;
+        for (_, origin, _) in &mut self.rows {
+            origin.y -= applied;
+        }
+        true
+    }
+
+    fn start_drag_scroll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag_scroll.is_some() {
+            return;
+        }
+        self.drag_scroll = Some(cx.spawn_in(window, async move |entity, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(30))
+                    .await;
+                let keep_running = entity
+                    .update_in(cx, |this, window, cx| {
+                        if !this.dragging || !this.focus.is_focused(window) {
+                            this.stop_drag();
+                            return false;
+                        }
+                        let Some(position) = this.drag_position else {
+                            this.drag_scroll = None;
+                            return false;
+                        };
+                        if !this.step_multiline_drag_scroll(position) {
+                            this.drag_scroll = None;
+                            return false;
+                        }
+                        if let Some((byte, wrap_end)) = this.hit_test_multiline(position) {
+                            this.apply_drag_hit(byte, wrap_end, cx);
+                        } else {
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_running {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.pressed_button != Some(MouseButton::Left) || !self.focus.is_focused(window) {
-            self.dragging = false;
+            self.stop_drag();
             return;
         }
         if !self.dragging {
             return;
         }
-        if self.multiline
-            && let Some(bounds) = self.viewport_bounds
-        {
-            let content = self.multiline_content_height();
-            let max_scroll = (content - bounds.size.height).max(px(0.));
-            if max_scroll > px(0.) {
-                if event.position.y < bounds.top() {
-                    self.scroll_y = (self.scroll_y - px(16.)).clamp(px(0.), max_scroll);
-                } else if event.position.y > bounds.bottom() {
-                    self.scroll_y = (self.scroll_y + px(16.)).clamp(px(0.), max_scroll);
-                }
+        self.drag_position = Some(event.position);
+        let scrolled_outside = if self.multiline {
+            if self.step_multiline_drag_scroll(event.position) {
+                self.start_drag_scroll(window, cx);
+                true
+            } else {
+                self.drag_scroll = None;
+                false
             }
-        }
+        } else {
+            false
+        };
         let hit = if self.multiline {
             self.hit_test_multiline(event.position)
         } else {
@@ -855,42 +991,12 @@ impl TextInput {
                 .map(|utf16| (self.buffer.utf8(utf16), false))
         };
         if let Some((byte, wrap_end)) = hit {
-            match self.drag_mode {
-                DragMode::Character => {
-                    self.buffer.move_to(byte, true);
-                    self.wrap_end = wrap_end;
-                }
-                DragMode::Word(w_start, w_end) => {
-                    let target = self.buffer.word_range(byte);
-                    if target.start < w_start {
-                        self.buffer.anchor = w_end;
-                        self.buffer.cursor = target.start;
-                    } else {
-                        self.buffer.anchor = w_start;
-                        self.buffer.cursor = target.end;
-                    }
-                    self.wrap_end = false;
-                }
-                DragMode::Line(l_start, l_end) => {
-                    let target_start = self.buffer.text[..byte].rfind('\n').map_or(0, |i| i + 1);
-                    let target_end = self.buffer.text[byte..]
-                        .find('\n')
-                        .map_or(self.buffer.text.len(), |i| {
-                            (byte + i + 1).min(self.buffer.text.len())
-                        });
-                    if target_start < l_start {
-                        self.buffer.anchor = l_end;
-                        self.buffer.cursor = target_start;
-                    } else {
-                        self.buffer.anchor = l_start;
-                        self.buffer.cursor = target_end;
-                    }
-                    self.wrap_end = false;
-                }
+            self.apply_drag_hit(byte, wrap_end, cx);
+            if !scrolled_outside {
+                self.reveal = true;
             }
-            self.preferred_x = None;
-            self.reset_caret(cx);
-            self.reveal = true;
+            cx.stop_propagation();
+        } else if scrolled_outside {
             cx.stop_propagation();
             cx.notify();
         }
@@ -1079,6 +1185,9 @@ impl Render for TextInput {
         if self.breadcrumb {
             register_title_bridge(window, cx.weak_entity(), cx);
         }
+        if self.dragging && !self.focus.is_focused(window) {
+            self.stop_drag();
+        }
         let caret = self
             .caret
             .get_or_insert_with(|| Caret::new(&self.focus, window, cx));
@@ -1232,11 +1341,11 @@ impl Render for TextInput {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.dragging = false),
+                cx.listener(|this, _, _, _| this.stop_drag()),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _, _, _| this.dragging = false),
+                cx.listener(|this, _, _, _| this.stop_drag()),
             )
             .when(self.multiline, |view| {
                 view.on_scroll(cx.listener(Self::scroll_wheel))
@@ -1826,8 +1935,8 @@ struct TextRunGeometry<'a> {
     measure_x: Option<&'a dyn Fn(usize) -> Pixels>,
 }
 
-fn push_text_run_chunks(
-    builder: &mut gpui::A11ySubtreeBuilder,
+fn push_text_run_chunks<B: super::a11y::A11yTreeSink>(
+    builder: &mut B,
     runs: &mut Vec<(accesskit::NodeId, accesskit::Node, usize, Vec<usize>)>,
     slice: &str,
     global_byte_start: usize,
@@ -1918,8 +2027,8 @@ fn push_text_run_chunks(
     }
 }
 
-fn emit_input_a11y_runs(
-    builder: &mut gpui::A11ySubtreeBuilder,
+fn emit_input_a11y_runs<B: super::a11y::A11yTreeSink>(
+    builder: &mut B,
     text: &str,
     selection: Option<(usize, usize)>,
     multiline: bool,
@@ -1999,6 +2108,7 @@ fn emit_input_a11y_runs(
             }
             covered = range.end + usize::from(has_newline);
             if source_ix + 1 == geometry.multiline.len()
+                && has_newline
                 && text.ends_with('\n')
                 && covered == text.len()
             {
@@ -2489,13 +2599,16 @@ mod tests {
 
     #[gpui::test]
     fn accesskit_selection_and_value_actions_update_input_buffer(cx: &mut gpui::TestAppContext) {
+        use crate::ui::a11y::TestA11ySink;
+
         cx.update(crate::ui::theme::UiFonts::init);
         let (input, cx) = cx.add_window_view(|_, cx| {
             let mut field = TextInput::new("", cx).label("Notes");
             field.set_text("hello world".into(), cx);
             field
         });
-        let run_id = accesskit::NodeId(42);
+        cx.refresh().unwrap();
+
         let rect = to_accesskit_rect(
             Bounds::new(point(px(10.), px(20.)), size(px(50.), px(15.))),
             2.0,
@@ -2505,45 +2618,127 @@ mod tests {
             (20.0, 40.0, 120.0, 70.0)
         );
 
-        let spans = vec![A11yRunSpan {
-            id: run_id,
-            byte_start: 0,
-            char_lengths: vec![1; 11],
-        }];
-        assert_eq!(
-            resolve_a11y_position(
-                &spans,
-                accesskit::TextPosition {
-                    node: run_id,
-                    character_index: 6
-                }
-            ),
-            Some(6)
-        );
-
+        // Emit real AccessKit TextRuns from the field's layout instead of fabricating node IDs.
         input.update_in(cx, |this, window, cx| {
+            let mut sink = TestA11ySink::new(Role::TextInput);
+            let spans = emit_input_a11y_runs(
+                &mut sink,
+                &this.buffer.text,
+                Some((0, 0)),
+                false,
+                &this.a11y_layout.borrow(),
+            );
+            sink.assert_valid_tree();
+            assert_eq!(spans.len(), 1);
+            let emitted_run_id = spans[0].id;
+            assert_eq!(sink.parent.children(), &[emitted_run_id]);
+            assert_eq!(
+                resolve_a11y_position(
+                    &spans,
+                    accesskit::TextPosition {
+                        node: emitted_run_id,
+                        character_index: 6,
+                    }
+                ),
+                Some(6)
+            );
             *this.a11y_runs.borrow_mut() = spans;
             this.apply_a11y_selection(
                 accesskit::TextSelection {
                     anchor: accesskit::TextPosition {
-                        node: run_id,
+                        node: emitted_run_id,
                         character_index: 6,
                     },
                     focus: accesskit::TextPosition {
-                        node: run_id,
+                        node: emitted_run_id,
                         character_index: 11,
                     },
                 },
                 cx,
             );
             assert_eq!(this.buffer.selection(), 6..11);
-            // ReplaceSelectedText replaces the active selection.
             this.replace_text_in_range(None, "GPUI", window, cx);
             assert_eq!(this.buffer.text, "hello GPUI");
-            // SetValue replaces the entire field.
             let end = this.buffer.utf16(this.buffer.text.len());
             this.replace_text_in_range(Some(0..end), "replaced", window, cx);
             assert_eq!(this.buffer.text, "replaced");
         });
+
+        // Multiline trailing newline uses GPUI's existing empty row instead of emitting a duplicate.
+        let (multi, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline().rows(3, Some(5));
+            field.set_text("a\n".into(), cx);
+            field
+        });
+        cx.refresh().unwrap();
+        multi.update(cx, |this, _| {
+            let mut sink = TestA11ySink::new(Role::MultilineTextInput);
+            let spans = emit_input_a11y_runs(
+                &mut sink,
+                &this.buffer.text,
+                Some((2, 2)),
+                true,
+                &this.a11y_layout.borrow(),
+            );
+            sink.assert_valid_tree();
+            let empty_at_end: Vec<_> = spans
+                .iter()
+                .filter(|span| span.byte_start == 2 && span.char_lengths.is_empty())
+                .collect();
+            assert_eq!(
+                empty_at_end.len(),
+                1,
+                "trailing newline must emit exactly one empty run, got {spans:?}"
+            );
+            assert_eq!(
+                sink.parent.text_selection().unwrap().focus.node,
+                empty_at_end[0].id
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn multiline_drag_scroll_continues_outside_bounds_until_release(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let text = (1..=20)
+            .map(|i| format!("line {i:02}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (input, cx) = cx.add_window_view(|_, cx| {
+            let mut field = TextInput::new("", cx).multiline().rows(3, Some(3));
+            field.set_text(text.clone(), cx);
+            field
+        });
+        cx.refresh().unwrap();
+
+        let (start_pt, below_pt) = input.read_with(cx, |this, _| {
+            let bounds = this.viewport_bounds.expect("viewport bounds");
+            (
+                point(bounds.left() + px(8.), bounds.top() + px(8.)),
+                point(bounds.left() + px(8.), bounds.bottom() + px(30.)),
+            )
+        });
+        cx.simulate_mouse_down(start_pt, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(below_pt, MouseButton::Left, gpui::Modifiers::none());
+        let after_first_move = input.read_with(cx, |this, _| this.scroll_y);
+        assert!(after_first_move > px(0.));
+
+        // Holding mouse stationary outside bounds continues advancing scroll and selection.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(120));
+        cx.run_until_parked();
+        let after_hold = input.read_with(cx, |this, _| (this.scroll_y, this.buffer.cursor));
+        assert!(
+            after_hold.0 > after_first_move,
+            "expected scroll_y to keep advancing while held outside bounds: {after_hold:?} vs {after_first_move:?}"
+        );
+
+        // Mouse release stops drag scrolling.
+        cx.simulate_mouse_up(below_pt, MouseButton::Left, gpui::Modifiers::none());
+        let at_release = input.read_with(cx, |this, _| this.scroll_y);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(120));
+        cx.run_until_parked();
+        assert_eq!(input.read_with(cx, |this, _| this.scroll_y), at_release);
     }
 }

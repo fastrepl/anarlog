@@ -312,7 +312,7 @@ impl EditorPane {
                             0
                         };
                     let anchor = if modifiers.shift {
-                        model.normalize_endpoint(model.selection.anchor, false)
+                        model.selection.anchor
                     } else {
                         target
                     };
@@ -389,16 +389,20 @@ impl EditorPane {
             "h" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
                 model.toggle_mark("highlight")
             }
-            // Block & list shortcuts (TipTap / StarterKit parity)
+            // Block & list shortcuts (TipTap / StarterKit parity).
+            // On macOS, GPUI reports shifted digits as `&`, `*`, `(` with `shift` cleared.
             "7" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
                 model.toggle_list("orderedList")
             }
+            "&" if modifiers.secondary(cx) && !modifiers.alt => model.toggle_list("orderedList"),
             "8" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
                 model.toggle_list("bulletList")
             }
+            "*" if modifiers.secondary(cx) && !modifiers.alt => model.toggle_list("bulletList"),
             "9" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
                 model.toggle_list("taskList")
             }
+            "(" if modifiers.secondary(cx) && !modifiers.alt => model.toggle_list("taskList"),
             "b" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
                 model.toggle_blockquote()
             }
@@ -419,6 +423,7 @@ impl EditorPane {
                     anchor: 0,
                     head: model.document.units(),
                 });
+                self.selected_image = None;
                 self.wrap_end = false;
                 Ok(())
             }
@@ -449,10 +454,7 @@ impl EditorPane {
                     model.selection.head >= model.document.units(),
                 );
                 let anchor = if modifiers.shift {
-                    model.normalize_endpoint(
-                        model.selection.anchor,
-                        model.selection.anchor >= model.document.units(),
-                    )
+                    model.selection.anchor
                 } else {
                     head
                 };
@@ -562,10 +564,7 @@ impl EditorPane {
                     model.selection.head >= model.document.units(),
                 );
                 let anchor = if modifiers.shift {
-                    model.normalize_endpoint(
-                        model.selection.anchor,
-                        model.selection.anchor >= model.document.units(),
-                    )
+                    model.selection.anchor
                 } else {
                     head
                 };

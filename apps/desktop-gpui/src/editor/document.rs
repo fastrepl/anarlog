@@ -126,6 +126,10 @@ impl Measured for NodeRef {
         }
     }
 
+    fn is_image(&self) -> bool {
+        self.kind() == "image"
+    }
+
     fn units(&self) -> usize {
         if let Some(text) = &self.text {
             text.units()
@@ -462,6 +466,21 @@ impl Document {
         self.root.children.units()
     }
 
+    pub fn top_level_drop_index(&self, position: usize) -> usize {
+        let len = self.root.children.len();
+        if position >= self.units() {
+            len
+        } else if let Some((idx, inner, child)) = self.root.children.locate(position) {
+            if inner > child.units() / 2 {
+                idx + 1
+            } else {
+                idx
+            }
+        } else {
+            len
+        }
+    }
+
     pub fn resolve(&self, position: usize) -> EditResult<Resolved> {
         fn descend(
             node: &NodeRef,
@@ -554,25 +573,42 @@ impl Document {
     /// Shipping's `ensureImageTrailingParagraphs`: ensures every top-level `image` block is
     /// followed by a `paragraph` so the user can always place a caret below an image.
     pub fn ensure_image_trailing_paragraphs(&mut self) -> bool {
-        let len = self.root.children.len();
-        let mut next = Vec::with_capacity(len);
-        let mut changed = false;
-        for index in 0..len {
-            let child = self.root.children.get(index).expect("child").clone();
-            let is_image = child.kind() == "image";
-            next.push(child);
-            if is_image {
-                let after = self.root.children.get(index + 1);
-                if !after.is_some_and(|node| node.kind() == "paragraph") {
-                    next.push(Node::fresh("paragraph", Sequence::default()));
-                    changed = true;
-                }
+        !self.ensure_image_trailing_paragraphs_offsets().is_empty()
+    }
+
+    /// Inserts trailing empty paragraphs after any top-level `image` not already followed by a
+    /// `paragraph`, returning the pre-repair document offsets where empty paragraphs were inserted.
+    pub fn ensure_image_trailing_paragraphs_offsets(&mut self) -> Vec<usize> {
+        if !self.root.children.has_image() {
+            return Vec::new();
+        }
+        let mut needs_after = Vec::new();
+        self.root.children.visit_images(0, &mut |index, _| {
+            if !self
+                .root
+                .children
+                .get(index + 1)
+                .is_some_and(|node| node.kind() == "paragraph")
+            {
+                needs_after.push(index);
             }
+        });
+        if needs_after.is_empty() {
+            return Vec::new();
         }
-        if changed {
-            self.root = self.root.with_children(Sequence::from_items(next));
+        let offsets: Vec<usize> = needs_after
+            .iter()
+            .map(|&index| self.root.children.prefix(index + 1))
+            .collect();
+        let mut children = self.root.children.clone();
+        for &index in needs_after.iter().rev() {
+            children = children.splice(
+                index + 1..index + 1,
+                &Sequence::one(Node::fresh("paragraph", Sequence::default())),
+            );
         }
-        changed
+        self.root = self.root.with_children(children);
+        offsets
     }
 
     pub fn edge_caret(&self, end: bool) -> usize {
@@ -777,9 +813,9 @@ pub fn image_accessible_label(node: &NodeRef) -> String {
     }
     if let Some(src) = meta.src
         && let Some(file) = src
-            .rsplit('/')
+            .split(['?', '#'])
             .next()
-            .map(|s| s.split(['?', '#']).next().unwrap_or(s))
+            .and_then(|path| path.rsplit('/').next())
             .filter(|s| !s.trim().is_empty())
     {
         return file.to_owned();

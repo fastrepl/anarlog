@@ -10,7 +10,10 @@ use super::{
     sequence::Measured,
     surface::VisibleLayout,
 };
-use crate::ui::input::{to_accesskit_rect, visual_row_x, wrapped_visual_rows};
+use crate::ui::{
+    a11y::A11yTreeSink,
+    input::{to_accesskit_rect, visual_row_x, wrapped_visual_rows},
+};
 
 struct Segment {
     position: usize,
@@ -28,9 +31,15 @@ struct BlockRecord {
     segments: Vec<Segment>,
 }
 
+struct ListItemRecord {
+    row_ids: Vec<NodeId>,
+    label: String,
+    nested_lists: Vec<ListRecord>,
+}
+
 struct ListRecord {
     kind: String,
-    row_ids: Vec<NodeId>,
+    items: Vec<ListItemRecord>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -56,32 +65,17 @@ impl A11yEditorMap {
 }
 
 fn collect_document(document: &Document) -> (String, Vec<BlockRecord>, Vec<ListRecord>) {
-    fn collect_row_ids(node: &NodeRef, out: &mut Vec<NodeId>) {
-        if node.is_textblock() {
-            out.push(node.id);
-            return;
-        }
-        if !node.known() || node.is_atom() {
-            return;
-        }
-        for index in 0..node.children.len() {
-            let child = node.children.get(index).expect("child");
-            collect_row_ids(child, out);
-        }
-    }
-
     fn walk(
         node: &NodeRef,
         start: usize,
         out: &mut String,
         blocks: &mut Vec<BlockRecord>,
         lists: &mut Vec<ListRecord>,
+        current_item: Option<&mut ListItemRecord>,
     ) {
         if node.is_textblock() {
-            if !out.is_empty() {
-                if let Some(prev) = blocks.last_mut() {
-                    prev.has_trailing_newline = true;
-                }
+            if let Some(prev) = blocks.last_mut() {
+                prev.has_trailing_newline = true;
                 out.push('\n');
             }
             let block_byte_start = out.len();
@@ -118,6 +112,16 @@ fn collect_document(document: &Document) -> (String, Vec<BlockRecord>, Vec<ListR
                 });
                 position += units;
             }
+            if let Some(item) = current_item {
+                item.row_ids.push(node.id);
+                let block_text = &out[block_byte_start..out.len()];
+                if !block_text.is_empty() {
+                    if !item.label.is_empty() {
+                        item.label.push('\n');
+                    }
+                    item.label.push_str(block_text);
+                }
+            }
             blocks.push(BlockRecord {
                 node_id: node.id,
                 doc_start: start,
@@ -132,13 +136,44 @@ fn collect_document(document: &Document) -> (String, Vec<BlockRecord>, Vec<ListR
             return;
         }
         if matches!(node.kind(), "bulletList" | "orderedList" | "taskList") {
-            let mut row_ids = Vec::new();
-            collect_row_ids(node, &mut row_ids);
-            lists.push(ListRecord {
+            let mut items = Vec::new();
+            for index in 0..node.children.len() {
+                let child = node.children.get(index).expect("child");
+                let child_start = start + node.children.prefix(index) + 1;
+                if matches!(child.kind(), "listItem" | "taskItem") {
+                    let mut item = ListItemRecord {
+                        row_ids: Vec::new(),
+                        label: String::new(),
+                        nested_lists: Vec::new(),
+                    };
+                    for grandchild_idx in 0..child.children.len() {
+                        let grandchild = child.children.get(grandchild_idx).expect("child");
+                        walk(
+                            grandchild,
+                            child_start + child.children.prefix(grandchild_idx) + 1,
+                            out,
+                            blocks,
+                            lists,
+                            Some(&mut item),
+                        );
+                    }
+                    items.push(item);
+                } else {
+                    walk(child, child_start, out, blocks, lists, None);
+                }
+            }
+            let record = ListRecord {
                 kind: node.kind().to_owned(),
-                row_ids,
-            });
+                items,
+            };
+            if let Some(item) = current_item {
+                item.nested_lists.push(record);
+            } else {
+                lists.push(record);
+            }
+            return;
         }
+        let mut current_item = current_item;
         for index in 0..node.children.len() {
             let child = node.children.get(index).expect("child");
             walk(
@@ -147,6 +182,7 @@ fn collect_document(document: &Document) -> (String, Vec<BlockRecord>, Vec<ListR
                 out,
                 blocks,
                 lists,
+                current_item.as_deref_mut(),
             );
         }
     }
@@ -154,31 +190,70 @@ fn collect_document(document: &Document) -> (String, Vec<BlockRecord>, Vec<ListR
     let mut out = String::new();
     let mut blocks = Vec::new();
     let mut lists = Vec::new();
-    walk(&document.root, 0, &mut out, &mut blocks, &mut lists);
+    walk(&document.root, 0, &mut out, &mut blocks, &mut lists, None);
     (out, blocks, lists)
 }
 
-fn block_byte_to_doc_pos(block: &BlockRecord, full_text: &str, byte: usize) -> usize {
-    if byte <= block.plain_bytes.start {
-        return block.doc_start;
-    }
-    if byte >= block.plain_bytes.end {
-        return block.doc_end;
-    }
-    for segment in block.segments.iter().rev() {
-        if byte >= segment.bytes.start {
-            if byte >= segment.bytes.end {
-                return segment.position + segment.units;
-            }
-            if segment.text {
-                return segment.position
-                    + full_text[segment.bytes.start..byte].encode_utf16().count();
-            }
-            let mid = segment.bytes.start + segment.bytes.len() / 2;
-            return segment.position + if byte > mid { segment.units } else { 0 };
+struct BlockDocCursor<'a> {
+    block: &'a BlockRecord,
+    full_text: &'a str,
+    seg_idx: usize,
+    scanned_byte: usize,
+    scanned_doc_pos: usize,
+}
+
+impl<'a> BlockDocCursor<'a> {
+    fn new(block: &'a BlockRecord, full_text: &'a str) -> Self {
+        Self {
+            block,
+            full_text,
+            seg_idx: 0,
+            scanned_byte: block.plain_bytes.start,
+            scanned_doc_pos: block.doc_start,
         }
     }
-    block.doc_start
+
+    fn doc_pos_at(&mut self, byte: usize) -> usize {
+        if byte <= self.block.plain_bytes.start {
+            return self.block.doc_start;
+        }
+        if byte >= self.block.plain_bytes.end {
+            return self.block.doc_end;
+        }
+        if byte < self.block.segments[self.seg_idx].bytes.start {
+            self.seg_idx = 0;
+            self.scanned_byte = self.block.plain_bytes.start;
+            self.scanned_doc_pos = self.block.doc_start;
+        }
+        while self.seg_idx + 1 < self.block.segments.len()
+            && self.block.segments[self.seg_idx + 1].bytes.start <= byte
+        {
+            self.seg_idx += 1;
+            let seg = &self.block.segments[self.seg_idx];
+            self.scanned_byte = seg.bytes.start;
+            self.scanned_doc_pos = seg.position;
+        }
+        let seg = &self.block.segments[self.seg_idx];
+        if byte >= seg.bytes.end {
+            return seg.position + seg.units;
+        }
+        if seg.text {
+            if byte < self.scanned_byte {
+                self.scanned_byte = seg.bytes.start;
+                self.scanned_doc_pos = seg.position;
+            }
+            if byte > self.scanned_byte {
+                self.scanned_doc_pos += self.full_text[self.scanned_byte..byte]
+                    .encode_utf16()
+                    .count();
+                self.scanned_byte = byte;
+            }
+            self.scanned_doc_pos
+        } else {
+            let mid = seg.bytes.start + seg.bytes.len() / 2;
+            seg.position + if byte > mid { seg.units } else { 0 }
+        }
+    }
 }
 
 fn doc_pos_to_byte(blocks: &[BlockRecord], full_text: &str, position: usize) -> Option<usize> {
@@ -233,11 +308,10 @@ struct RunGeometry<'a> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn push_block_run_chunks(
-    builder: &mut gpui::A11ySubtreeBuilder,
+fn push_block_run_chunks<B: A11yTreeSink>(
+    builder: &mut B,
     runs: &mut Vec<EmittedRun>,
-    full_text: &str,
-    block: Option<&BlockRecord>,
+    mut cursor: Option<&mut BlockDocCursor<'_>>,
     slice_global_start: usize,
     slice: &str,
     geometry: Option<RunGeometry<'_>>,
@@ -319,19 +393,11 @@ fn push_block_run_chunks(
         }
         let char_lengths: Vec<usize> = chunk.iter().map(|(_, g)| g.len()).collect();
         let mut char_doc_positions = Vec::with_capacity(chunk.len() + 1);
-        if let Some(block) = block {
+        if let Some(cursor) = cursor.as_deref_mut() {
             for (offset, _) in chunk {
-                char_doc_positions.push(block_byte_to_doc_pos(
-                    block,
-                    full_text,
-                    slice_global_start + *offset,
-                ));
+                char_doc_positions.push(cursor.doc_pos_at(slice_global_start + *offset));
             }
-            char_doc_positions.push(block_byte_to_doc_pos(
-                block,
-                full_text,
-                slice_global_start + end,
-            ));
+            char_doc_positions.push(cursor.doc_pos_at(slice_global_start + end));
         } else {
             char_doc_positions.resize(chunk.len() + 1, 0);
         }
@@ -349,8 +415,8 @@ fn push_block_run_chunks(
 /// current frame's laid-out `VisibleLayout`s) plus structural `Role::List` and `Role::Link`
 /// nodes, sets `text_selection` on the editor node, and returns the `A11yEditorMap` used to
 /// map `Action::SetTextSelection` requests back to ProseMirror document positions.
-pub fn emit_editor_a11y(
-    builder: &mut gpui::A11ySubtreeBuilder,
+pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
+    builder: &mut B,
     document: &Document,
     selection: Selection,
     layouts: &HashMap<NodeId, VisibleLayout>,
@@ -365,11 +431,12 @@ pub fn emit_editor_a11y(
     let mut runs: Vec<EmittedRun> = Vec::new();
 
     if blocks.is_empty() {
-        push_block_run_chunks(builder, &mut runs, &full_text, None, 0, "", None);
+        push_block_run_chunks(builder, &mut runs, None, 0, "", None);
     } else {
         for block in &blocks {
             let block_slice = &full_text[block.plain_bytes.clone()];
             let visible = layouts.get(&block.node_id);
+            let mut cursor = BlockDocCursor::new(block, &full_text);
 
             if let Some(visible) = visible
                 && scale > 0.0
@@ -384,8 +451,7 @@ pub fn emit_editor_a11y(
                     push_block_run_chunks(
                         builder,
                         &mut runs,
-                        &full_text,
-                        Some(block),
+                        Some(&mut cursor),
                         block.plain_bytes.start,
                         slice,
                         Some(RunGeometry {
@@ -434,8 +500,7 @@ pub fn emit_editor_a11y(
                         push_block_run_chunks(
                             builder,
                             &mut runs,
-                            &full_text,
-                            Some(block),
+                            Some(&mut cursor),
                             global_start,
                             slice,
                             Some(RunGeometry {
@@ -464,8 +529,7 @@ pub fn emit_editor_a11y(
                     push_block_run_chunks(
                         builder,
                         &mut runs,
-                        &full_text,
-                        Some(block),
+                        Some(&mut cursor),
                         block.plain_bytes.start,
                         "",
                         geom.map(|(row_origin_x, row_top, line_height, scale)| RunGeometry {
@@ -477,6 +541,8 @@ pub fn emit_editor_a11y(
                         }),
                     );
                 } else {
+                    let measure_cursor =
+                        std::cell::RefCell::new(BlockDocCursor::new(block, &full_text));
                     let mut offset = 0usize;
                     for piece in slice_with_nl.split_inclusive('\n') {
                         let global_start = block.plain_bytes.start + offset;
@@ -484,18 +550,16 @@ pub fn emit_editor_a11y(
                             let bounds = visible.layout.bounds();
                             let lh = visible.layout.line_height();
                             let piece_start_doc =
-                                block_byte_to_doc_pos(block, &full_text, global_start);
+                                measure_cursor.borrow_mut().doc_pos_at(global_start);
                             let row_y = piece_start_doc
                                 .checked_sub(visible.block_start)
                                 .and_then(|pos| visible.row.byte(pos))
                                 .and_then(|byte| visible.point_for_byte(byte, false))
                                 .map_or(bounds.top(), |p| p.y);
                             let measure = |local_offset: usize| {
-                                let doc_pos = block_byte_to_doc_pos(
-                                    block,
-                                    &full_text,
-                                    global_start + local_offset,
-                                );
+                                let doc_pos = measure_cursor
+                                    .borrow_mut()
+                                    .doc_pos_at(global_start + local_offset);
                                 doc_pos
                                     .checked_sub(visible.block_start)
                                     .and_then(|pos| visible.row.byte(pos))
@@ -505,8 +569,7 @@ pub fn emit_editor_a11y(
                             push_block_run_chunks(
                                 builder,
                                 &mut runs,
-                                &full_text,
-                                Some(block),
+                                Some(&mut cursor),
                                 global_start,
                                 piece,
                                 Some(RunGeometry {
@@ -521,8 +584,7 @@ pub fn emit_editor_a11y(
                             push_block_run_chunks(
                                 builder,
                                 &mut runs,
-                                &full_text,
-                                Some(block),
+                                Some(&mut cursor),
                                 global_start,
                                 piece,
                                 None,
@@ -586,27 +648,19 @@ pub fn emit_editor_a11y(
         });
     }
 
-    // Structural Role::List nodes for bullet, numbered, and task lists.
-    for (list_index, list) in lists.iter().enumerate() {
-        let mut node = accesskit::Node::new(Role::List);
-        let (label, list_style) = match list.kind.as_str() {
-            "orderedList" => ("Numbered list", accesskit::ListStyle::Numeric),
-            "taskList" => ("Task list", accesskit::ListStyle::Other),
-            _ => ("Bullet list", accesskit::ListStyle::Disc),
-        };
-        node.set_label(label);
-        node.set_list_style(list_style);
-        if scale > 0.0
-            && let Some(union) = union_bounds(
-                list.row_ids
-                    .iter()
-                    .filter_map(|id| layouts.get(id).map(|l| l.layout.bounds())),
-            )
-        {
-            node.set_bounds(to_accesskit_rect(union, scale));
-        }
-        let id = builder.synthetic_node_id(("editor-list", list_index));
-        builder.push_child(id, node);
+    // Structural Role::List nodes with their Role::ListItem children (including virtualized rows).
+    let mut next_list_id = 0usize;
+    let mut next_item_id = 0usize;
+    for list in &lists {
+        emit_list_subtree(
+            builder,
+            list,
+            layouts,
+            scale,
+            &mut next_list_id,
+            &mut next_item_id,
+            true,
+        );
     }
 
     // Structural Role::Link nodes for inline link marks and appLink chips on laid-out rows.
@@ -667,6 +721,109 @@ pub fn emit_editor_a11y(
     }
 
     A11yEditorMap { runs: spans }
+}
+
+fn push_detached_child<B: A11yTreeSink>(
+    builder: &mut B,
+    id: accesskit::NodeId,
+    node: accesskit::Node,
+) -> bool {
+    if !builder.push_child(id, node) {
+        return false;
+    }
+    let parent_children: Vec<accesskit::NodeId> = builder
+        .parent_node()
+        .children()
+        .iter()
+        .copied()
+        .filter(|&child| child != id)
+        .collect();
+    builder.parent_node().set_children(parent_children);
+    true
+}
+
+fn collect_list_item_bounds(
+    item: &ListItemRecord,
+    layouts: &HashMap<NodeId, VisibleLayout>,
+    out: &mut Vec<Bounds<Pixels>>,
+) {
+    for id in &item.row_ids {
+        if let Some(layout) = layouts.get(id) {
+            out.push(layout.layout.bounds());
+        }
+    }
+    for nested in &item.nested_lists {
+        for nested_item in &nested.items {
+            collect_list_item_bounds(nested_item, layouts, out);
+        }
+    }
+}
+
+fn emit_list_subtree<B: A11yTreeSink>(
+    builder: &mut B,
+    list: &ListRecord,
+    layouts: &HashMap<NodeId, VisibleLayout>,
+    scale: f32,
+    next_list_id: &mut usize,
+    next_item_id: &mut usize,
+    attach_to_editor: bool,
+) -> Option<accesskit::NodeId> {
+    let list_key = *next_list_id;
+    *next_list_id += 1;
+    let mut node = accesskit::Node::new(Role::List);
+    let (label, list_style) = match list.kind.as_str() {
+        "orderedList" => ("Numbered list", accesskit::ListStyle::Numeric),
+        "taskList" => ("Task list", accesskit::ListStyle::Other),
+        _ => ("Bullet list", accesskit::ListStyle::Disc),
+    };
+    node.set_label(label);
+    node.set_list_style(list_style);
+    let mut list_bounds = Vec::new();
+    for item in &list.items {
+        let item_key = *next_item_id;
+        *next_item_id += 1;
+        let mut item_node = accesskit::Node::new(Role::ListItem);
+        if !item.label.is_empty() {
+            item_node.set_label(item.label.clone());
+        }
+        let mut item_bounds = Vec::new();
+        collect_list_item_bounds(item, layouts, &mut item_bounds);
+        list_bounds.extend(item_bounds.iter().copied());
+        if scale > 0.0
+            && let Some(union) = union_bounds(item_bounds)
+        {
+            item_node.set_bounds(to_accesskit_rect(union, scale));
+        }
+        for nested in &item.nested_lists {
+            if let Some(nested_id) = emit_list_subtree(
+                builder,
+                nested,
+                layouts,
+                scale,
+                next_list_id,
+                next_item_id,
+                false,
+            ) {
+                item_node.push_child(nested_id);
+            }
+        }
+        let item_id = builder.synthetic_node_id(("editor-list-item", item_key));
+        if push_detached_child(builder, item_id, item_node) {
+            node.push_child(item_id);
+        }
+    }
+    if scale > 0.0
+        && let Some(union) = union_bounds(list_bounds)
+    {
+        node.set_bounds(to_accesskit_rect(union, scale));
+    }
+    let id = builder.synthetic_node_id(("editor-list", list_key));
+    let pushed = if attach_to_editor {
+        builder.push_child(id, node)
+    } else {
+        push_detached_child(builder, id, node)
+    };
+    pushed.then_some(id)
 }
 
 fn union_bounds(iter: impl IntoIterator<Item = Bounds<Pixels>>) -> Option<Bounds<Pixels>> {

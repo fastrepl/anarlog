@@ -225,13 +225,26 @@ impl EditorModel {
     }
 
     /// Shipping's `imageTrailingParagraphPlugin`: ensures every top-level image has a
-    /// trailing paragraph. Updates the latest undo checkpoint when called post-edit.
+    /// trailing paragraph. Updates live selection and the latest undo checkpoint when called post-edit.
     pub fn ensure_image_trailing_paragraphs(&mut self) -> bool {
-        if !self.document.ensure_image_trailing_paragraphs() {
+        let insertions = self.document.ensure_image_trailing_paragraphs_offsets();
+        if insertions.is_empty() {
             return false;
+        }
+        let remap = |pos: usize| pos + insertions.iter().filter(|&&at| at <= pos).count() * 2;
+        self.selection = Selection {
+            anchor: remap(self.selection.anchor),
+            head: remap(self.selection.head),
+        };
+        if let Some(composition) = &mut self.composition {
+            composition.range = remap(composition.range.start)..remap(composition.range.end);
         }
         if let Some(last) = self.undo.back_mut() {
             last.after.root = self.document.root.clone();
+            last.after.selection = Selection {
+                anchor: remap(last.after.selection.anchor),
+                head: remap(last.after.selection.head),
+            };
         }
         true
     }
@@ -254,7 +267,11 @@ impl EditorModel {
         self.composition.is_some()
     }
 
-    pub fn replace(&mut self, mut range: Range<usize>, text: &str) -> EditResult<()> {
+    pub fn replace(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
+        self.replace_inner(range, text).map(|_| ())
+    }
+
+    fn replace_inner(&mut self, mut range: Range<usize>, text: &str) -> EditResult<usize> {
         self.ensure_editable()?;
         self.last_input_rule = None;
         if text.len() > MAX_INSERT_BYTES {
@@ -282,7 +299,7 @@ impl EditorModel {
                 inserted: self.document.units(),
             });
             self.record(before, text.len() + range.len() * 4 + 4096);
-            return Ok(());
+            return Ok(1);
         }
         if range.start == 0 {
             range.start = self.document.normalize_caret(0, false);
@@ -321,7 +338,8 @@ impl EditorModel {
             });
             if from_cell != to_cell && (from_cell.is_some() || to_cell.is_some()) {
                 let blocks = super::transform::selected_blocks(&self.document, range.clone())?;
-                return self.transaction(|model| {
+                let start_pos = range.start;
+                self.transaction(|model| {
                     for block in blocks.iter().rev() {
                         let start = range.start.max(block.start);
                         let end = range.end.min(block.start + block.node.children.units());
@@ -336,7 +354,8 @@ impl EditorModel {
                     }
                     model.selection = Selection::caret(range.start + text.encode_utf16().count());
                     Ok(())
-                });
+                })?;
+                return Ok(start_pos);
             }
         }
         let (left, _) = split_inline(&from.node.children, from.offset)?;
@@ -362,7 +381,8 @@ impl EditorModel {
                 super::transform::replace_across(&self.document, &from, &to, children)?;
         }
         let inserted = text.encode_utf16().count();
-        self.selection = Selection::caret(range.start + inserted);
+        let insert_start = range.start;
+        self.selection = Selection::caret(insert_start + inserted);
         let removed = range.len();
         self.last_mapping = Some(Mapping {
             old: range,
@@ -372,14 +392,14 @@ impl EditorModel {
             before,
             text.len() + removed * 4 + 2048 * (from.path.len() + to.path.len()),
         );
-        Ok(())
+        Ok(insert_start)
     }
 
     pub fn type_text(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
+        self.ensure_editable()?;
         if range.is_empty() && text.chars().count() == 1 && self.composition.is_none() {
             let before = self.checkpoint();
-            if let Some(result) = self.try_input_rule(range.clone(), text) {
-                result?;
+            if let Some(Ok(())) = self.try_input_rule(range.clone(), text) {
                 self.last_input_rule = Some(InputRuleUndo {
                     before,
                     trigger_range: range,
@@ -604,7 +624,9 @@ impl EditorModel {
         {
             let can_merge = if kind == "orderedList" {
                 let prev_start = prev.attr("start").and_then(Value::as_u64).unwrap_or(1);
-                start_num.unwrap_or(1) == prev_start + prev.children.len() as u64
+                prev_start
+                    .checked_add(prev.children.len() as u64)
+                    .is_some_and(|expected| start_num.unwrap_or(1) == expected)
             } else {
                 true
             };
@@ -723,7 +745,14 @@ impl EditorModel {
                                 list_node.attr("start").and_then(Value::as_u64).unwrap_or(1);
                             let mut fields = (*after_list.fields).clone();
                             let mut attrs = after_list.attrs().cloned().unwrap_or_default();
-                            attrs.insert("start".into(), json!(old_start + item_index as u64 + 1));
+                            attrs.insert(
+                                "start".into(),
+                                json!(
+                                    old_start
+                                        .saturating_add(item_index as u64)
+                                        .saturating_add(1)
+                                ),
+                            );
                             fields.insert("attrs".into(), attrs.into());
                             after_list = after_list.with_fields(fields);
                         }
@@ -779,9 +808,10 @@ impl EditorModel {
         let candidate = format!("{tail}{text}");
         let trigger_units = text.encode_utf16().count();
 
-        // Symbols (longest match first so `<->` beats `->`, `<=>` beats `<=`, etc.)
-        const SYMBOLS: [(&str, &str); 9] = [
+        // Symbols (longest match first; `←>` continues `<-` into `↔` when typed char-by-char)
+        const SYMBOLS: [(&str, &str); 10] = [
             ("<->", "↔"),
+            ("←>", "↔"),
             ("==>", "⇒"),
             ("<==", "⇐"),
             ("<=>", "⇔"),
@@ -942,7 +972,7 @@ impl EditorModel {
         // HTML underline: `<u>content</u>$` (case-insensitive)
         if text == ">"
             && candidate.len() >= 8
-            && candidate[candidate.len() - 4..].eq_ignore_ascii_case("</u>")
+            && candidate.as_bytes()[candidate.len() - 4..].eq_ignore_ascii_case(b"</u>")
         {
             let before_close = &candidate[..candidate.len() - 4];
             let lower_before = before_close.to_ascii_lowercase();
@@ -1263,20 +1293,23 @@ impl EditorModel {
                 bytes: 0,
             });
         }
-        if let Err(error) = self.replace(replacement.clone(), text) {
-            if new_composition {
-                self.composition = None;
+        let start = match self.replace_inner(replacement.clone(), text) {
+            Ok(start) => start,
+            Err(error) => {
+                if new_composition {
+                    self.composition = None;
+                }
+                return Err(error);
             }
-            return Err(error);
-        }
-        let end = replacement.start + text.encode_utf16().count();
+        };
+        let end = start + text.encode_utf16().count();
         self.composition
             .as_mut()
             .expect("composition started")
-            .range = replacement.start..end;
+            .range = start..end;
         self.selection = Selection {
-            anchor: replacement.start + selected.start,
-            head: replacement.start + selected.end,
+            anchor: start + selected.start,
+            head: start + selected.end,
         };
         Ok(())
     }
@@ -1587,8 +1620,21 @@ impl EditorModel {
         self.transaction(|model| model.insert_block_atom_inner(kind, attrs))
     }
 
-    fn insert_block_atom_inner(&mut self, kind: &str, attrs: Map<String, Value>) -> EditResult<()> {
-        self.ensure_editable()?;
+    pub fn insert_block_atom_at_boundary(
+        &mut self,
+        boundary: usize,
+        kind: &str,
+        attrs: Map<String, Value>,
+    ) -> EditResult<usize> {
+        let mut next_boundary = boundary;
+        self.transaction(|model| {
+            next_boundary = model.insert_block_atom_at_boundary_inner(boundary, kind, attrs)?;
+            Ok(())
+        })?;
+        Ok(next_boundary)
+    }
+
+    fn validate_block_atom(kind: &str, attrs: &Map<String, Value>) -> EditResult<()> {
         if !matches!(kind, "horizontalRule" | "image" | "fileAttachment") {
             return Err("Unsupported block atom".into());
         }
@@ -1606,6 +1652,65 @@ impl EditorModel {
         {
             return Err("Attachment must have a catalogued attachment ID".into());
         }
+        Ok(())
+    }
+
+    fn insert_block_atom_at_boundary_inner(
+        &mut self,
+        boundary: usize,
+        kind: &str,
+        attrs: Map<String, Value>,
+    ) -> EditResult<usize> {
+        self.ensure_editable()?;
+        Self::validate_block_atom(kind, &attrs)?;
+        let Some((path, index)) = block_boundary_path(&self.document, boundary) else {
+            return Err("Drop target is no longer a valid block boundary".into());
+        };
+        let parent = self
+            .document
+            .node(&path)
+            .ok_or("Missing attachment parent")?;
+        let parent_content_start = self
+            .document
+            .position_at_path(&path)
+            .ok_or("Missing attachment parent")?
+            + usize::from(parent.kind() != "doc");
+        let atom = Node::fresh(kind, Sequence::default());
+        let mut fields = (*atom.fields).clone();
+        fields.insert("attrs".into(), attrs.into());
+        let atom = atom.with_fields(fields);
+        let atom_units = atom.units();
+        let inserted_at = parent_content_start + parent.children.prefix(index);
+        let before = self.checkpoint();
+        let next_is_textblock = parent
+            .children
+            .get(index)
+            .is_some_and(|node| node.is_textblock());
+        let inserted = if next_is_textblock {
+            Sequence::one(atom)
+        } else {
+            Sequence::from_items([atom, Node::fresh("paragraph", Sequence::default())])
+        };
+        self.document.replace_node(
+            &path,
+            parent.with_children(parent.children.splice(index..index, &inserted)),
+        );
+        let after_atom = inserted_at + atom_units;
+        let caret = self
+            .document
+            .resolve(after_atom + 1)
+            .map(|res| res.start)
+            .unwrap_or_else(|_| self.document.normalize_caret(after_atom, true));
+        self.selection = Selection::caret(caret);
+        self.stored_marks = None;
+        self.last_input_rule = None;
+        self.record(before, 8192);
+        Ok(after_atom)
+    }
+
+    fn insert_block_atom_inner(&mut self, kind: &str, attrs: Map<String, Value>) -> EditResult<()> {
+        self.ensure_editable()?;
+        Self::validate_block_atom(kind, &attrs)?;
         if !self.selection.is_empty() {
             self.replace(self.selection.range(), "")?;
         }
@@ -1769,18 +1874,7 @@ impl EditorModel {
         }
         let from_index = from_path[0];
         let root = &self.document.root;
-        let len = root.children.len();
-        let target_index = if target_position >= self.document.units() {
-            len
-        } else if let Some((idx, inner, child)) = root.children.locate(target_position) {
-            if inner > child.units() / 2 {
-                idx + 1
-            } else {
-                idx
-            }
-        } else {
-            len
-        };
+        let target_index = self.document.top_level_drop_index(target_position);
         if target_index == from_index || target_index == from_index + 1 {
             return Ok(());
         }
@@ -1799,7 +1893,16 @@ impl EditorModel {
         if node.kind() == "image" {
             self.document.ensure_image_trailing_paragraphs();
         }
-        let moved_pos = self.document.root.children.prefix(insert_at);
+        let moved_index = (insert_at..self.document.root.children.len())
+            .find(|&idx| {
+                self.document
+                    .root
+                    .children
+                    .get(idx)
+                    .is_some_and(|child| child.id == id)
+            })
+            .unwrap_or(insert_at);
+        let moved_pos = self.document.root.children.prefix(moved_index);
         let after_pos = moved_pos + node.units();
         let next_caret = self
             .document
@@ -1837,10 +1940,32 @@ impl EditorModel {
 
     pub fn insert_text_at_start(&mut self, text: &str) -> EditResult<()> {
         self.ensure_editable()?;
+        if text.len() > MAX_INSERT_BYTES {
+            return Err("Paste exceeds the 1 MiB transaction limit".into());
+        }
         let start = self.document.first_caret();
-        self.select(Selection::caret(start));
-        self.replace(start..start, text)?;
-        self.select(Selection::caret(start));
+        if self.document.resolve(start).is_ok() {
+            self.select(Selection::caret(start));
+            self.replace(start..start, text)?;
+            self.select(Selection::caret(start));
+            return Ok(());
+        }
+        let fields = Arc::new(Map::from_iter([("type".into(), json!("text"))]));
+        let paragraph = Node::fresh(
+            "paragraph",
+            if text.is_empty() {
+                Sequence::default()
+            } else {
+                Sequence::one(Node::text_node(text, fields))
+            },
+        );
+        let before = self.checkpoint();
+        let children = Sequence::one(paragraph).concat(&self.document.root.children);
+        self.document.root = self.document.root.with_children(children);
+        self.selection = Selection::caret(1);
+        self.stored_marks = None;
+        self.last_input_rule = None;
+        self.record(before, text.len() + 4096);
         Ok(())
     }
 
@@ -2170,8 +2295,7 @@ impl EditorModel {
             .document
             .position_at_path(item_path)
             .expect("item start");
-        let anchor_offset = self.selection.anchor.saturating_sub(current_start);
-        let head_offset = self.selection.head.saturating_sub(current_start);
+        let head_offset = head.saturating_sub(current_start);
 
         let at_boundary = if up {
             item_index == 0
@@ -2182,18 +2306,41 @@ impl EditorModel {
             let sibling_index = if up { item_index - 1 } else { item_index + 1 };
             let sibling = list.children.get(sibling_index).expect("sibling").clone();
             let sibling_units = sibling.units();
+            let current_units = current_item.units();
+            let sibling_start = if up {
+                current_start - sibling_units
+            } else {
+                current_start + current_units
+            };
+            let remap = |position: usize| {
+                if (current_start..current_start + current_units).contains(&position) {
+                    if up {
+                        position - sibling_units
+                    } else {
+                        position + sibling_units
+                    }
+                } else if (sibling_start..sibling_start + sibling_units).contains(&position) {
+                    if up {
+                        position + current_units
+                    } else {
+                        position - current_units
+                    }
+                } else {
+                    position
+                }
+            };
+            let new_anchor = remap(self.selection.anchor);
+            let new_head = remap(self.selection.head);
             let before = self.checkpoint();
-            let (replace_range, swapped, new_start) = if up {
+            let (replace_range, swapped) = if up {
                 (
                     sibling_index..item_index + 1,
                     Sequence::from_items([current_item, sibling]),
-                    current_start - sibling_units,
                 )
             } else {
                 (
                     item_index..sibling_index + 1,
                     Sequence::from_items([sibling, current_item]),
-                    current_start + sibling_units,
                 )
             };
             self.document.replace_node(
@@ -2201,8 +2348,8 @@ impl EditorModel {
                 list.with_children(list.children.splice(replace_range, &swapped)),
             );
             self.selection = Selection {
-                anchor: new_start + anchor_offset,
-                head: new_start + head_offset,
+                anchor: new_anchor,
+                head: new_head,
             };
             self.record(before, 8192);
             return Ok(true);
@@ -2271,14 +2418,22 @@ impl EditorModel {
                     .splice(insert_idx..insert_idx, &Sequence::one(current_item)),
             ),
         );
-        self.selection = Selection::caret(new_start + anchor_offset);
+        self.selection = Selection::caret(new_start + head_offset);
         self.record(before, 16384);
         Ok(true)
     }
 
     pub fn wrap_block(&mut self, kind: &str) -> EditResult<()> {
         self.ensure_editable()?;
-        let resolved = self.document.resolve(self.selection.head)?;
+        let head = self.normalize_endpoint(
+            self.selection.head,
+            self.selection.head >= self.document.units(),
+        );
+        let anchor = self.normalize_endpoint(
+            self.selection.anchor,
+            self.selection.anchor >= self.document.units(),
+        );
+        let resolved = self.document.resolve(head)?;
         let (replacement, depth) = match kind {
             "blockquote" => (Node::fresh(kind, Sequence::one(resolved.node.clone())), 1),
             "bulletList" | "orderedList" | "taskList" => {
@@ -2299,17 +2454,34 @@ impl EditorModel {
             }
             _ => return Err("Unsupported wrapping command".into()),
         };
+        let block_start = resolved.start - 1;
+        let block_end = block_start + resolved.node.units();
+        let remap = |pos: usize| {
+            if pos <= block_start {
+                pos
+            } else if pos < block_end {
+                pos + depth
+            } else {
+                pos + 2 * depth
+            }
+        };
         let before = self.checkpoint();
         self.document.replace_node(&resolved.path, replacement);
-        self.selection.anchor += depth;
-        self.selection.head += depth;
+        self.selection = Selection {
+            anchor: remap(anchor),
+            head: remap(head),
+        };
         self.record(before, 8192);
         Ok(())
     }
 
     pub fn indent_list(&mut self, outdent: bool) -> EditResult<()> {
         self.ensure_editable()?;
-        let resolved = self.document.resolve(self.selection.head)?;
+        let head = self.normalize_endpoint(
+            self.selection.head,
+            self.selection.head >= self.document.units(),
+        );
+        let resolved = self.document.resolve(head)?;
         if resolved.path.len() < 3 {
             return Err("Selection is not in a list".into());
         }
@@ -2405,7 +2577,10 @@ impl EditorModel {
             let outer_path = &parent_item_path[..parent_item_path.len() - 1];
             let parent_item = self.document.node(parent_item_path).expect("parent item");
             let outer = self.document.node(outer_path).expect("outer list");
-            if !matches!(parent_item.kind(), "listItem" | "taskItem") {
+            let compatible = (item.kind() == "listItem"
+                && matches!(outer.kind(), "bulletList" | "orderedList"))
+                || (item.kind() == "taskItem" && outer.kind() == "taskList");
+            if !matches!(parent_item.kind(), "listItem" | "taskItem") || !compatible {
                 return Err("Cannot outdent across this container".into());
             }
             let nested_index = *list_path.last().expect("nested list");
@@ -2501,12 +2676,6 @@ impl EditorModel {
             self.selection.head,
             self.selection.head >= self.document.units(),
         );
-        if extend {
-            self.selection.anchor = self.normalize_endpoint(
-                self.selection.anchor,
-                self.selection.anchor >= self.document.units(),
-            );
-        }
         let resolved = self.document.resolve(head)?;
         // Only the bounded neighborhood is materialized, even in a multi-megabyte paragraph.
         let start = resolved.offset.saturating_sub(128);
@@ -2567,11 +2736,17 @@ impl EditorModel {
         } else {
             position += resolved.start;
         }
-        self.selection.head = position;
-        if !extend {
-            self.selection.anchor = position;
+        let next = Selection {
+            anchor: if extend {
+                self.selection.anchor
+            } else {
+                position
+            },
+            head: position,
+        };
+        if next != self.selection {
+            self.select(next);
         }
-        self.stored_marks = None;
         Ok(())
     }
 
@@ -2625,12 +2800,6 @@ impl EditorModel {
             self.selection.head,
             self.selection.head >= self.document.units(),
         );
-        if extend {
-            self.selection.anchor = self.normalize_endpoint(
-                self.selection.anchor,
-                self.selection.anchor >= self.document.units(),
-            );
-        }
         let resolved = self.document.resolve(head)?;
         let mut start = resolved.offset.saturating_sub(4096);
         let mut end = (resolved.offset + 4096).min(resolved.node.children.units());
@@ -2667,11 +2836,18 @@ impl EditorModel {
                 .find(|position| *position < cursor)
         };
         if let Some(target) = target {
-            self.selection.head = resolved.start + start + target;
-            if !extend {
-                self.selection.anchor = self.selection.head;
+            let position = resolved.start + start + target;
+            let next = Selection {
+                anchor: if extend {
+                    self.selection.anchor
+                } else {
+                    position
+                },
+                head: position,
+            };
+            if next != self.selection {
+                self.select(next);
             }
-            self.stored_marks = None;
             Ok(())
         } else {
             self.move_grapheme(forward, extend)
@@ -2702,14 +2878,7 @@ impl EditorModel {
             self.selection.head,
             self.selection.head >= self.document.units(),
         );
-        let anchor = if extend {
-            self.normalize_endpoint(
-                self.selection.anchor,
-                self.selection.anchor >= self.document.units(),
-            )
-        } else {
-            head
-        };
+        let anchor = if extend { self.selection.anchor } else { head };
         let mut resolved = self.document.resolve(head)?;
         let column = resolved.offset;
         for _ in 0..count.clamp(1, 200) {
@@ -2725,10 +2894,13 @@ impl EditorModel {
             offset = offset.saturating_sub(1);
         }
         let position = resolved.start + offset;
-        self.select(Selection {
+        let next = Selection {
             anchor: if extend { anchor } else { position },
             head: position,
-        });
+        };
+        if next != self.selection {
+            self.select(next);
+        }
         Ok(())
     }
 
@@ -2956,9 +3128,15 @@ impl EditorModel {
         let list = self.document.node(list_path).expect("taskList");
         let prev_item = list.children.get(item_index - 1).expect("prev task");
         let cur_item = list.children.get(item_index).expect("cur task");
-        let prev_para_idx = prev_item.children.len().saturating_sub(1);
-        let prev_para = prev_item.children.get(prev_para_idx).expect("prev child");
-        let cur_para = cur_item.children.get(0).expect("cur child");
+        let Some(prev_para_idx) = prev_item.children.len().checked_sub(1) else {
+            return Ok(false);
+        };
+        let Some(prev_para) = prev_item.children.get(prev_para_idx) else {
+            return Ok(false);
+        };
+        let Some(cur_para) = cur_item.children.get(0) else {
+            return Ok(false);
+        };
         if prev_para.kind() != "paragraph" || cur_para.kind() != "paragraph" {
             return Ok(false);
         }
@@ -2985,6 +3163,39 @@ impl EditorModel {
         self.selection = Selection::caret(caret);
         self.record(before, 8192);
         Ok(true)
+    }
+}
+
+fn block_boundary_path(document: &Document, boundary: usize) -> Option<(Vec<usize>, usize)> {
+    let mut node = document.root.clone();
+    let mut offset = boundary;
+    let mut path = Vec::new();
+    loop {
+        if !matches!(
+            node.kind(),
+            "doc" | "blockquote" | "listItem" | "taskItem" | "tableCell" | "tableHeader"
+        ) {
+            return None;
+        }
+        if offset == 0 {
+            return Some((path, 0));
+        }
+        if offset == node.children.units() {
+            return Some((path, node.children.len()));
+        }
+        let (index, inner, child) = node.children.locate(offset)?;
+        if inner == 0 {
+            return Some((path, index));
+        }
+        if inner == child.units() {
+            return Some((path, index + 1));
+        }
+        if child.is_textblock() || child.is_atom() || !child.known() {
+            return None;
+        }
+        path.push(index);
+        offset = inner.checked_sub(1)?;
+        node = child.clone();
     }
 }
 

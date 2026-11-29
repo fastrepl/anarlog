@@ -897,13 +897,15 @@ fn drag_scroll_sign_word_block_drag_and_cmd_a_shift_click(cx: &mut TestAppContex
     cx.simulate_mouse_down(pt_second, MouseButton::Left, Modifiers::shift());
     cx.simulate_mouse_up(pt_second, MouseButton::Left, Modifiers::shift());
     let sel = editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection);
-    assert_eq!(sel.anchor, 1);
+    assert_eq!(sel.anchor, 0);
     assert!(sel.head > 17);
     assert!(editor.read_with(cx, |e, _| e.message.is_empty()));
 }
 
 #[gpui::test]
 fn accesskit_editor_actions_update_selection_and_plain_text(cx: &mut TestAppContext) {
+    use crate::ui::a11y::TestA11ySink;
+
     let (fixture, cx) = fixture(cx, vec![paragraph("first line"), paragraph("second line")]);
     let editor = fixture.editor.clone();
     editor.update(cx, |editor, cx| {
@@ -912,16 +914,492 @@ fn accesskit_editor_actions_update_selection_and_plain_text(cx: &mut TestAppCont
         let res = model.replace_all_plain_text("one\ntwo");
         editor.edited(before, res, cx);
     });
+    frame(cx);
     assert_eq!(texts(&editor, cx), ["one", "two"]);
 
-    // Verify plain_text and selection normalization on structural Select All edges.
-    editor.read_with(cx, |editor, _| {
-        let model = editor.model.as_ref().unwrap();
-        let (text, range) = super::accessibility::plain_text(
+    // Emit real AccessKit TextRuns and verify real emitted NodeIds resolve back into ProseMirror.
+    editor.update(cx, |editor, _| {
+        let model = editor.model.as_mut().unwrap();
+        let mut sink = TestA11ySink::new(gpui::Role::MultilineTextInput);
+        let map = super::accessibility::emit_editor_a11y(
+            &mut sink,
             &model.document,
             super::model::Selection { anchor: 1, head: 4 },
+            &editor.layouts,
+            1.0,
+            false,
         );
-        assert_eq!(text, "one\ntwo");
-        assert_eq!(range, Some((0, 3)));
+        sink.assert_valid_tree();
+        let emitted = sink.parent.text_selection().expect("text selection");
+        assert_eq!(map.resolve(emitted.anchor), Some(1));
+        assert_eq!(map.resolve(emitted.focus), Some(4));
+        *editor.a11y_map.borrow_mut() = map;
+        let run1 = sink.parent.children()[1];
+        let a = editor
+            .a11y_map
+            .borrow()
+            .resolve(gpui::accesskit::TextPosition {
+                node: run1,
+                character_index: 0,
+            })
+            .expect("second paragraph start");
+        let b = editor
+            .a11y_map
+            .borrow()
+            .resolve(gpui::accesskit::TextPosition {
+                node: run1,
+                character_index: 3,
+            })
+            .expect("second paragraph end");
+        model.select(super::model::Selection { anchor: a, head: b });
+        assert_eq!(
+            super::clipboard::copy(&model.document, model.selection, "doc")
+                .unwrap()
+                .text,
+            "two"
+        );
     });
+}
+
+#[gpui::test]
+fn drop_on_image_boundary_preserves_selection_and_block_drop_agrees_with_model(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            paragraph("keep selected"),
+            json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}}),
+            paragraph("abcdef"),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    let img_end = editor.read_with(cx, |e, _| {
+        let doc = &e.model.as_ref().unwrap().document;
+        doc.root.children.prefix(2)
+    });
+    editor.update(cx, |e, cx| {
+        let model = e.model.as_mut().unwrap();
+        model.select(super::model::Selection {
+            anchor: 1,
+            head: 14,
+        });
+        let preview = super::AttachmentPreview {
+            id: "pdf-1".into(),
+            path: std::sync::Arc::new(PathBuf::from("/tmp/spec.pdf")),
+            name: "spec.pdf".into(),
+            mime: "application/pdf".into(),
+            size: 128,
+        };
+        e.insert_attachments(
+            vec![preview],
+            Some(super::pane::DropTarget::BlockBoundary(img_end)),
+            cx,
+        );
+    });
+    let blocks = body(&editor, cx)["content"].as_array().unwrap().clone();
+    assert_eq!(blocks[0]["content"][0]["text"], "keep selected");
+    assert_eq!(blocks[1]["type"], "image");
+    assert_eq!(blocks[2]["type"], "paragraph");
+    assert_eq!(blocks[3]["type"], "fileAttachment");
+    assert_eq!(blocks[4]["content"][0]["text"], "abcdef");
+
+    // Caret in first half of paragraph resolves before the paragraph; second half resolves after.
+    editor.read_with(cx, |e, _| {
+        let doc = &e.model.as_ref().unwrap().document;
+        let para_idx = (0..doc.root.children.len())
+            .find(|&i| {
+                doc.root
+                    .children
+                    .get(i)
+                    .is_some_and(|n| inline_text(&n.children) == "abcdef")
+            })
+            .unwrap();
+        let para_start = doc.root.children.prefix(para_idx);
+        assert_eq!(doc.top_level_drop_index(para_start + 2), para_idx);
+        assert_eq!(doc.top_level_drop_index(para_start + 6), para_idx + 1);
+    });
+}
+
+#[gpui::test]
+fn title_enter_preserves_suffix_while_loading_and_splits_atom_only_notes(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let open = block_on(runtime.create_note("Project".into()).unwrap().receive()).unwrap();
+    let context = LaneContext {
+        runtime: runtime.clone(),
+    };
+    cx.update(crate::ui::theme::UiFonts::init);
+
+    let (harness, cx) = cx.add_window_view(|window, cx| {
+        let title = cx.new(|cx| {
+            let mut field = crate::ui::input::TextInput::new("Untitled", cx).breadcrumb();
+            field.set_text("Project notes".into(), cx);
+            field
+        });
+        let init = EditorInit {
+            session_id: open.summary.id.clone(),
+            document: open.note.unwrap(),
+            return_focus: title.focus_handle(cx),
+        };
+        let editor = cx.new(|cx| EditorPane::new(context, init, window, cx));
+        TitleAndEditorHarness { title, editor }
+    });
+    let (title, editor) = harness.read_with(cx, |h, _| (h.title.clone(), h.editor.clone()));
+    settle(cx, |cx| editor.read_with(cx, |e, _| e.model.is_some()));
+
+    // Simulate an unloaded editor model: Enter in title must keep the suffix intact.
+    let saved_model = editor.update(cx, |e, _| e.model.take());
+    frame(cx);
+    title.update_in(cx, |t, window, cx| {
+        t.focus_handle(cx).focus(window, cx);
+        t.buffer.move_to(7, false);
+    });
+    cx.simulate_keystrokes("enter");
+    frame(cx);
+    assert_eq!(
+        title.read_with(cx, |t, _| t.buffer.text.clone()),
+        "Project notes"
+    );
+
+    // Restore model as a divider-only note: Enter transfers " notes" into a new paragraph.
+    editor.update(cx, |e, cx| {
+        e.model = saved_model;
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let doc = Document::parse(
+            json!({"type": "doc", "content": [{"type": "horizontalRule"}]})
+                .to_string()
+                .into(),
+        )
+        .unwrap();
+        let res = model.replace_all(doc);
+        e.edited(before, res, cx);
+    });
+    frame(cx);
+    title.update_in(cx, |t, window, cx| {
+        t.focus_handle(cx).focus(window, cx);
+        t.buffer.move_to(7, false);
+    });
+    cx.simulate_keystrokes("enter");
+    frame(cx);
+    assert_eq!(title.read_with(cx, |t, _| t.buffer.text.clone()), "Project");
+    let content = body(&editor, cx)["content"].as_array().unwrap().clone();
+    assert_eq!(content[0]["content"][0]["text"], " notes");
+    assert_eq!(content[1]["type"], "horizontalRule");
+    assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
+}
+
+#[gpui::test]
+fn select_all_clears_selected_image_and_macos_shifted_list_shortcuts_work(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            json!({"type": "image", "attrs": {"src": "https://example.com/a.png"}}),
+            paragraph("keep me"),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    let img_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    editor.update_in(cx, |e, window, cx| {
+        e.focus.focus(window, cx);
+        e.selected_image = Some((0, img_id));
+    });
+    cx.simulate_keystrokes("cmd-a");
+    frame(cx);
+    assert!(editor.read_with(cx, |e, _| e.selected_image.is_none()));
+    cx.simulate_keystrokes("backspace");
+    frame(cx);
+    assert_eq!(texts(&editor, cx), [""]);
+
+    // Native macOS GPUI shifted list keystrokes (`&`, `*`, `(` with shift cleared).
+    editor.update_in(cx, |e, window, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let res = model.replace_all_plain_text("item");
+        e.edited(before, res, cx);
+        e.focus.focus(window, cx);
+    });
+    let mut secondary = Modifiers::none();
+    if cfg!(target_os = "macos") {
+        secondary.platform = true;
+    } else {
+        secondary.control = true;
+    }
+    for (key, expected) in [("&", "orderedList"), ("*", "bulletList"), ("(", "taskList")] {
+        editor.update(cx, |e, cx| {
+            let model = e.model.as_mut().unwrap();
+            let before = model.revision;
+            let res = model.replace_all_plain_text("item");
+            e.edited(before, res, cx);
+        });
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke {
+                modifiers: secondary,
+                key: key.into(),
+                key_char: None,
+            },
+            is_held: false,
+            prefer_character_input: false,
+        });
+        frame(cx);
+        assert_eq!(body(&editor, cx)["content"][0]["type"], expected);
+    }
+}
+
+#[gpui::test]
+fn spellcheck_discards_stale_menu_and_invalidates_on_formatting_and_generation(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Fix speling")]);
+    let editor = fixture.editor.clone();
+    let stub = std::sync::Arc::new(StubSpellChecker::new(&["speling"]));
+    editor.update(cx, |e, cx| e.set_spell_checker(stub.clone(), cx));
+    let para_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.row_misspellings(para_id).len() == 1)
+    });
+
+    // Open menu on "speling", then mutate the document directly before applying suggestion.
+    let target = editor.read_with(cx, |e, _| {
+        e.layouts.get(&para_id).unwrap().byte_rects(4..11)[0].center()
+    });
+    cx.simulate_mouse_down(target, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(target, MouseButton::Right, Modifiers::none());
+    assert!(editor.read_with(cx, |e, _| e.spell_menu.is_some()));
+
+    editor.update_in(cx, |e, window, cx| {
+        let model = e.model.as_mut().unwrap();
+        model.replace(1..1, "Please ").unwrap();
+        // Applying the stale suggestion must be discarded because revision changed.
+        e.apply_spell_suggestion("spelling", window, cx);
+    });
+    assert_eq!(texts(&editor, cx)[0], "Please Fix speling");
+
+    // Inline code formatting immediately invalidates cached misspellings on that word.
+    editor.update(cx, |e, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let res = model.replace_all_plain_text("Fix speling");
+        e.edited(before, res, cx);
+    });
+    let para_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.row_misspellings(para_id).len() == 1)
+    });
+    editor.update(cx, |e, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        model.select(super::model::Selection {
+            anchor: 5,
+            head: 12,
+        });
+        let res = model.toggle_mark("code");
+        e.edited(before, res, cx);
+    });
+    frame(cx);
+    assert!(
+        editor.read_with(cx, |e, _| e.row_misspellings(para_id).is_empty()),
+        "code-formatted word must not retain cached misspelling underline"
+    );
+
+    // Converting the block to a codeBlock also clears cached misspellings immediately.
+    editor.update(cx, |e, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        let res = model.replace_all_plain_text("Fix speling");
+        e.edited(before, res, cx);
+    });
+    let para_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.row_misspellings(para_id).len() == 1)
+    });
+    editor.update(cx, |e, cx| {
+        let model = e.model.as_mut().unwrap();
+        let before = model.revision;
+        model.select(super::model::Selection::caret(1));
+        let res = model.set_block("codeBlock", None);
+        e.edited(before, res, cx);
+    });
+    frame(cx);
+    assert!(
+        editor.read_with(cx, |e, _| e.row_misspellings(para_id).is_empty()),
+        "codeBlock must not retain cached paragraph misspellings"
+    );
+}
+
+#[gpui::test]
+fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_break_paints(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![
+            json!({"type": "paragraph", "content": [
+                {"type": "text", "text": "visit "},
+                {"type": "text", "text": "anarlog", "marks": [{"type": "link", "attrs": {"href": "https://anarlog.so"}}]},
+                {"type": "text", "text": " plain"}
+            ]}),
+            json!({"type": "paragraph", "content": [
+                {"type": "text", "text": "a"},
+                {"type": "hardBreak"},
+                {"type": "text", "text": "b"}
+            ]}),
+        ],
+    );
+    let editor = fixture.editor.clone();
+    let (p1_id, p2_id) = editor.read_with(cx, |e, _| {
+        let root = &e.model.as_ref().unwrap().document.root;
+        (
+            root.children.get(0).unwrap().id,
+            root.children.get(1).unwrap().id,
+        )
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            e.layouts.contains_key(&p1_id) && e.layouts.contains_key(&p2_id)
+        })
+    });
+
+    // Hard-break-only selection produces a visible sliver rectangle on the preceding visual row.
+    editor.read_with(cx, |e, _| {
+        let l2 = e.layouts.get(&p2_id).unwrap();
+        let rects = l2.byte_rects(1..2);
+        assert_eq!(rects.len(), 1);
+        assert!(rects[0].size.width > px(0.));
+    });
+
+    // Modifier-click on the right edge of the final glyph of a link still activates the link.
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let opened_sub = opened.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&editor, move |_, event, _| {
+            if let crate::contracts::EditorEvent::OpenLink(url) = event {
+                opened_sub.borrow_mut().push(url.to_string());
+            }
+        })
+        .detach();
+    });
+    let right_edge_of_link = editor.read_with(cx, |e, _| {
+        let l1 = e.layouts.get(&p1_id).unwrap();
+        let rect = l1.byte_rects(6..13)[0];
+        point(rect.right() - px(0.5), rect.center().y)
+    });
+    let mut secondary = Modifiers::none();
+    if cfg!(target_os = "macos") {
+        secondary.platform = true;
+    } else {
+        secondary.control = true;
+    }
+    cx.simulate_mouse_down(right_edge_of_link, MouseButton::Left, secondary);
+    cx.simulate_mouse_up(right_edge_of_link, MouseButton::Left, secondary);
+    assert_eq!(*opened.borrow(), ["https://anarlog.so"]);
+
+    // Flush so the editor is genuinely clean; blurring outside the editing session reloads remote.
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
+
+    let mut remote_snapshot = editor.read_with(cx, |e, _| e.init.document.clone());
+    remote_snapshot.updated_at = format!("{}-remote", remote_snapshot.updated_at).into();
+    remote_snapshot.body = json!({"type": "doc", "content": [paragraph("remote body")]})
+        .to_string()
+        .into();
+
+    // Focusing link URL field on a clean editor preserves selection and defers the remote reload.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    editor.update_in(cx, |e, window, cx| {
+        e.focus.focus(window, cx);
+    });
+    frame(cx);
+    editor.update_in(cx, |e, window, cx| {
+        e.apply_external_revision(remote_snapshot.clone(), window, cx);
+        let model = e.model.as_mut().unwrap();
+        model.select(super::model::Selection { anchor: 1, head: 6 });
+        e.open_link_editor(window, cx);
+    });
+    frame(cx);
+    assert_eq!(texts(&editor, cx)[0], "visit anarlog plain");
+    let sel = editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection);
+    assert_eq!((sel.anchor, sel.head), (1, 6));
+
+    // Blurring the link input outside the editor drains the deferred remote revision.
+    editor.update_in(cx, |e, window, cx| {
+        e.init.return_focus.focus(window, cx);
+    });
+    frame(cx);
+    assert!(editor.read_with(cx, |e, _| e.link_input.is_none()));
+    settle(cx, |cx| texts(&editor, cx) == ["remote body"]);
+
+    // Submitting a URL while another remote revision is deferred applies the link cleanly.
+    let mut remote_snapshot_2 = remote_snapshot;
+    remote_snapshot_2.updated_at = format!("{}-2", remote_snapshot_2.updated_at).into();
+    remote_snapshot_2.body = json!({"type": "doc", "content": [paragraph("remote body 2")]})
+        .to_string()
+        .into();
+    editor.update_in(cx, |e, window, cx| {
+        e.focus.focus(window, cx);
+    });
+    frame(cx);
+    editor.update_in(cx, |e, window, cx| {
+        e.apply_external_revision(remote_snapshot_2, window, cx);
+        let model = e.model.as_mut().unwrap();
+        model.select(super::model::Selection { anchor: 1, head: 7 });
+        e.open_link_editor(window, cx);
+    });
+    frame(cx);
+    let link_input = editor.read_with(cx, |e, _| e.link_input.as_ref().unwrap().input.clone());
+    link_input.update(cx, |i, cx| i.set_text("https://example.com".into(), cx));
+    cx.simulate_keystrokes("enter");
+    frame(cx);
+    assert_eq!(
+        editor.read_with(cx, |e, _| e.model.as_ref().unwrap().active_link_href()),
+        Some("https://example.com".into())
+    );
 }

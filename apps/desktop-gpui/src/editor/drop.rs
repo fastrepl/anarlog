@@ -87,21 +87,31 @@ pub fn is_audio(path: &Path) -> bool {
 /// The note itself takes a single dropped audio file as its recording, so the editor and
 /// the chat composer leave such a drop alone.
 pub fn note_audio_drop(paths: &[PathBuf]) -> bool {
-    matches!(paths, [path] if is_audio(path))
+    matches!(paths, [path] if !path.is_dir() && is_audio(path))
+}
+
+/// Filters directories once and routes the first remaining audio file to recording import
+/// and every other file to attachments.
+pub fn split_dropped_files(paths: &[PathBuf]) -> (Option<PathBuf>, Vec<PathBuf>) {
+    let mut audio = None;
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            continue;
+        }
+        if audio.is_none() && is_audio(path) {
+            audio = Some(path.clone());
+        } else {
+            files.push(path.clone());
+        }
+    }
+    (audio, files)
 }
 
 /// Shipping's `getAudioDrop`: the first audio file belongs to the note's recording; every
 /// other file is attached where it was dropped.
 pub fn attachable(paths: &[PathBuf]) -> Vec<PathBuf> {
-    let audio = paths
-        .iter()
-        .position(|path| !path.is_dir() && is_audio(path));
-    paths
-        .iter()
-        .enumerate()
-        .filter(|(index, path)| Some(*index) != audio && !path.is_dir())
-        .map(|(_, path)| path.clone())
-        .collect()
+    split_dropped_files(paths).1
 }
 
 #[cfg(test)]
@@ -123,5 +133,17 @@ mod tests {
             SessionDrag::new(SessionId("s".into()), "  ").title,
             "Untitled"
         );
+
+        let dir = tempfile::tempdir().unwrap();
+        let audio_dir = dir.path().join("archive.mp3");
+        std::fs::create_dir(&audio_dir).unwrap();
+        let wav = dir.path().join("meeting.wav");
+        std::fs::write(&wav, b"").unwrap();
+        let doc = dir.path().join("notes.pdf");
+        std::fs::write(&doc, b"").unwrap();
+        assert!(!note_audio_drop(std::slice::from_ref(&audio_dir)));
+        let (audio, files) = split_dropped_files(&[audio_dir, wav.clone(), doc.clone()]);
+        assert_eq!(audio, Some(wav));
+        assert_eq!(files, vec![doc]);
     }
 }

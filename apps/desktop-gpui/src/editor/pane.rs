@@ -98,7 +98,7 @@ pub struct EditorPane {
     /// `scrollIntoView({ block: "center" })`).
     find_center: Option<usize>,
     /// Shipping's `dropCursor`: where a dragged note, block, or file would land.
-    pub(super) drop_cursor: Option<usize>,
+    pub(super) drop_cursor: Option<DropTarget>,
     /// True when showing a block-level horizontal drop indicator rather than an inline caret.
     drop_block_mode: bool,
     /// The dragged files are one audio file, which the note takes as its recording instead.
@@ -113,14 +113,14 @@ pub struct EditorPane {
     pub(super) resize: Option<ImageResize>,
     /// Native spellcheck backend, per-row misspelling cache, and right-click context menu.
     spell_checker: Arc<dyn SpellChecker>,
-    spell_cache: HashMap<u64, (SharedString, Vec<Range<usize>>)>,
-    spell_pending: HashSet<u64>,
-    spell_generation: u64,
+    spell_cache: HashMap<u64, (SpellRowKey, Vec<Range<usize>>)>,
+    pub(super) spell_pending: HashMap<u64, SpellRowKey>,
+    pub(super) spell_generation: u64,
     pub(super) spell_menu: Option<SpellMenu>,
     /// Shared per-frame layout snapshot read by `a11y_synthetic_children` right after prepaint.
     a11y_layouts: Rc<RefCell<HashMap<u64, VisibleLayout>>>,
     a11y_scale: Rc<Cell<f32>>,
-    a11y_map: Rc<RefCell<super::accessibility::A11yEditorMap>>,
+    pub(super) a11y_map: Rc<RefCell<super::accessibility::A11yEditorMap>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -136,8 +136,53 @@ pub(super) struct LinkEditor {
     _subscriptions: Vec<Subscription>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DropTarget {
+    Caret(usize),
+    BlockBoundary(usize),
+}
+
+impl DropTarget {
+    fn position(self) -> usize {
+        match self {
+            Self::Caret(position) | Self::BlockBoundary(position) => position,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct SpellRowKey {
+    kind: String,
+    text: SharedString,
+    excluded: Vec<Range<usize>>,
+}
+
+fn spell_row_key(row: &surface::Row) -> Option<SpellRowKey> {
+    if row.kind == "codeBlock" || row.kind == "horizontalRule" || row.text.trim().is_empty() {
+        return None;
+    }
+    let excluded = row
+        .spans
+        .iter()
+        .filter(|span| {
+            span.atom
+                || span
+                    .marks
+                    .iter()
+                    .any(|mark| matches!(mark["type"].as_str(), Some("code" | "link")))
+        })
+        .map(|span| span.bytes.clone())
+        .collect();
+    Some(SpellRowKey {
+        kind: row.kind.clone(),
+        text: row.text.clone(),
+        excluded,
+    })
+}
+
 pub(super) struct SpellMenu {
     pub(super) doc_range: Range<usize>,
+    pub(super) revision: u64,
     pub(super) word: String,
     pub(super) suggestions: Vec<String>,
     pub(super) position: Point<Pixels>,
@@ -216,12 +261,7 @@ impl EditorPane {
             this.drag_scroll = None;
             this.spell_menu = None;
             this.dismiss_mention();
-            if !this.dirty
-                && !this.model.as_ref().is_some_and(EditorModel::composing)
-                && let Some(snapshot) = this.external.take()
-            {
-                this.load_clean_revision(snapshot, cx);
-            }
+            this.maybe_load_deferred_external(cx);
             cx.notify();
         })
         .detach();
@@ -403,7 +443,7 @@ impl EditorPane {
             resize: None,
             spell_checker: crate::platform::spellcheck::shared(),
             spell_cache: HashMap::new(),
-            spell_pending: HashSet::new(),
+            spell_pending: HashMap::new(),
             spell_generation: 0,
             spell_menu: None,
             a11y_layouts: Rc::new(RefCell::new(HashMap::new())),
@@ -488,16 +528,29 @@ impl EditorPane {
         content: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if !self.read_only
-            && !content.is_empty()
-            && let Some(model) = &mut self.model
-        {
-            let before = model.revision;
-            let result = model.insert_text_at_start(content);
-            self.edited(before, result, cx);
+    ) -> bool {
+        if !self.accept_title_transfer(content, cx) {
+            return false;
         }
         self.focus_at_start(window, cx);
+        true
+    }
+
+    fn accept_title_transfer(&mut self, content: &str, cx: &mut Context<Self>) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let Some(model) = &mut self.model else {
+            return false;
+        };
+        if content.is_empty() {
+            return true;
+        }
+        let before = model.revision;
+        let result = model.insert_text_at_start(content);
+        let ok = result.is_ok();
+        self.edited(before, result, cx);
+        ok
     }
 
     fn invalidate_spellcheck(&mut self) {
@@ -507,40 +560,31 @@ impl EditorPane {
     }
 
     fn schedule_spellcheck(&mut self, row: &Arc<surface::Row>, cx: &mut Context<Self>) {
-        if self.read_only
-            || self.spell_checker.is_noop()
-            || row.kind == "codeBlock"
-            || row.kind == "horizontalRule"
-            || row.text.trim().is_empty()
+        if self.read_only || self.spell_checker.is_noop() {
+            return;
+        }
+        let Some(key) = spell_row_key(row) else {
+            return;
+        };
+        if self
+            .spell_cache
+            .get(&row.id)
+            .is_some_and(|(cached, _)| *cached == key)
         {
             return;
         }
         if self
-            .spell_cache
+            .spell_pending
             .get(&row.id)
-            .is_some_and(|(cached, _)| *cached == row.text)
+            .is_some_and(|pending| *pending == key)
+            || (!self.spell_pending.contains_key(&row.id) && self.spell_pending.len() >= 8)
         {
             return;
         }
-        if self.spell_pending.contains(&row.id) || self.spell_pending.len() >= 8 {
-            return;
-        }
-        self.spell_pending.insert(row.id);
+        self.spell_pending.insert(row.id, key.clone());
         let id = row.id;
-        let text = row.text.clone();
-        let cached_text = row.text.clone();
-        let excluded: Vec<Range<usize>> = row
-            .spans
-            .iter()
-            .filter(|span| {
-                span.atom
-                    || span
-                        .marks
-                        .iter()
-                        .any(|mark| matches!(mark["type"].as_str(), Some("code" | "link")))
-            })
-            .map(|span| span.bytes.clone())
-            .collect();
+        let text = key.text.clone();
+        let excluded = key.excluded.clone();
         let checker = self.spell_checker.clone();
         let generation = self.spell_generation;
         let job = cx.background_executor().spawn(async move {
@@ -558,14 +602,17 @@ impl EditorPane {
         cx.spawn(async move |entity, cx| {
             let misspellings = job.await;
             let _ = entity.update(cx, |this, cx| {
-                this.spell_pending.remove(&id);
                 if this.spell_generation != generation {
                     return;
                 }
+                if this.spell_pending.get(&id) != Some(&key) {
+                    return;
+                }
+                this.spell_pending.remove(&id);
                 if this.spell_cache.len() >= 256 {
                     this.spell_cache.clear();
                 }
-                this.spell_cache.insert(id, (cached_text, misspellings));
+                this.spell_cache.insert(id, (key, misspellings));
                 cx.notify();
             });
         })
@@ -576,13 +623,16 @@ impl EditorPane {
         if self.read_only {
             return Vec::new();
         }
-        let Some((cached_text, ranges)) = self.spell_cache.get(&row_id) else {
+        let Some((cached_key, ranges)) = self.spell_cache.get(&row_id) else {
             return Vec::new();
         };
         let Some(layout) = self.layouts.get(&row_id) else {
             return Vec::new();
         };
-        if *cached_text != layout.row.text {
+        let Some(current_key) = spell_row_key(&layout.row) else {
+            return Vec::new();
+        };
+        if *cached_key != current_key {
             return Vec::new();
         }
         let marked_bytes = self
@@ -638,6 +688,9 @@ impl EditorPane {
         else {
             return false;
         };
+        let Some(revision) = self.model.as_ref().map(|model| model.revision) else {
+            return false;
+        };
         let Some(word) = layout.row.text.get(word_bytes.clone()) else {
             return false;
         };
@@ -659,6 +712,7 @@ impl EditorPane {
         };
         self.spell_menu = Some(SpellMenu {
             doc_range: doc_start..doc_end,
+            revision,
             word,
             suggestions,
             position,
@@ -697,7 +751,9 @@ impl EditorPane {
         let Some(menu) = self.spell_menu.take() else {
             return;
         };
-        if let Some(model) = &mut self.model {
+        if let Some(model) = &mut self.model
+            && model.revision == menu.revision
+        {
             let before = model.revision;
             let result = model.replace(menu.doc_range, replacement);
             self.edited(before, result, cx);
@@ -766,7 +822,7 @@ impl EditorPane {
             return;
         };
         let before = model.revision;
-        let result = model.move_block_atom(drag.start, drag.id, target);
+        let result = model.move_block_atom(drag.start, drag.id, target.position());
         self.edited(before, result, cx);
         self.focus.focus(window, cx);
     }
@@ -785,6 +841,10 @@ impl EditorPane {
         let position = self
             .drop_cursor
             .take()
+            .and_then(|target| match target {
+                DropTarget::Caret(position) => Some(position),
+                DropTarget::BlockBoundary(_) => None,
+            })
             .or_else(|| self.hit(window.mouse_position()));
         self.drop_block_mode = false;
         let Some(model) = &mut self.model else {
@@ -821,24 +881,20 @@ impl EditorPane {
         if self.read_only {
             return;
         }
-        let position = self
+        let target = self
             .drop_cursor
             .take()
-            .or_else(|| self.drop_hit(window.mouse_position(), true))
-            .or_else(|| {
-                self.model
-                    .as_ref()
-                    .map(|model| model.document.edge_caret(true))
-            });
+            .or_else(|| self.drop_hit(window.mouse_position(), true));
         self.drop_block_mode = false;
-        // Shipping's `getAudioDrop`: the first audio file becomes the note's recording.
-        if let Some(audio) = paths.iter().find(|path| super::drop::is_audio(path)) {
+        // Shipping's `getAudioDrop`: filter directories once so the first remaining audio
+        // file goes to recording import and every other file goes to attachments.
+        let (audio, files) = super::drop::split_dropped_files(paths);
+        if let Some(audio) = audio {
             let (runtime, session) = (self.context.runtime.clone(), self.init.session_id.clone());
             crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
-                uploads.drop_audio(&runtime, session, audio.clone(), cx)
+                uploads.drop_audio(&runtime, session, audio, cx)
             });
         }
-        let files = super::drop::attachable(paths);
         if files.is_empty() {
             return;
         }
@@ -871,7 +927,7 @@ impl EditorPane {
                     .into_iter()
                     .filter_map(|result| result.map_err(|failure| error = Some(failure)).ok())
                     .collect();
-                this.insert_attachments(previews, position, cx);
+                this.insert_attachments(previews, target, cx);
                 if let Some(error) = error {
                     this.message = error;
                 }
@@ -881,10 +937,10 @@ impl EditorPane {
         .detach();
     }
 
-    fn insert_attachments(
+    pub(super) fn insert_attachments(
         &mut self,
         previews: Vec<super::AttachmentPreview>,
-        position: Option<usize>,
+        target: Option<DropTarget>,
         cx: &mut Context<Self>,
     ) {
         if previews.is_empty() {
@@ -894,16 +950,28 @@ impl EditorPane {
             return;
         };
         let before = model.revision;
-        let result = model.transaction(|model| {
-            if let Some(position) =
-                position.filter(|position| model.document.resolve(*position).is_ok())
-            {
-                model.select(Selection::caret(position));
+        let result = model.transaction(|model| match target {
+            Some(DropTarget::BlockBoundary(mut boundary)) => {
+                for preview in &previews {
+                    let (kind, attrs) = attachment_node(preview);
+                    boundary = model.insert_block_atom_at_boundary(boundary, kind, attrs)?;
+                }
+                Ok(())
             }
-            previews.iter().try_for_each(|preview| {
+            Some(DropTarget::Caret(position)) => {
+                if model.document.resolve(position).is_err() {
+                    return Err("Drop target is no longer valid".into());
+                }
+                model.select(Selection::caret(position));
+                previews.iter().try_for_each(|preview| {
+                    let (kind, attrs) = attachment_node(preview);
+                    model.insert_block_atom(kind, attrs)
+                })
+            }
+            None => previews.iter().try_for_each(|preview| {
                 let (kind, attrs) = attachment_node(preview);
                 model.insert_block_atom(kind, attrs)
-            })
+            }),
         });
         for preview in previews {
             self.cache_attachment_preview(preview.id.clone(), Ok(preview));
@@ -912,40 +980,42 @@ impl EditorPane {
     }
 
     fn paint_drop_cursor(&self, window: &mut Window) {
-        let Some(position) = self.drop_cursor else {
+        let Some(target) = self.drop_cursor else {
             return;
         };
+        let position = target.position();
         let colors = theme(window);
         if self.drop_block_mode {
-            let line = self
-                .layouts
-                .values()
-                .find_map(|layout| {
-                    let row_start = layout.block_start + layout.row.start;
-                    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
-                    if (row_start..=row_end).contains(&position) {
-                        let b = layout.layout.bounds();
-                        let y = if position <= row_start {
-                            b.top()
-                        } else {
-                            b.bottom()
-                        };
-                        Some((b.left(), y, b.size.width))
-                    } else {
-                        None
-                    }
-                })
-                .or_else(|| {
+            let resolved_boundary = self.model.as_ref().map(|model| {
+                let idx = model.document.top_level_drop_index(position);
+                model.document.root.children.prefix(idx)
+            });
+            let line = match target {
+                DropTarget::BlockBoundary(boundary) => {
                     self.image_bounds.values().find_map(|(start, bounds)| {
-                        if position == *start {
+                        if boundary == *start {
                             Some((bounds.left(), bounds.top(), bounds.size.width))
-                        } else if position == *start + 1 {
+                        } else if boundary == *start + 1 {
                             Some((bounds.left(), bounds.bottom(), bounds.size.width))
                         } else {
                             None
                         }
                     })
-                });
+                }
+                DropTarget::Caret(_) => self.layouts.values().find_map(|layout| {
+                    let row_start = layout.block_start + layout.row.start;
+                    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+                    if (row_start..=row_end).contains(&position) {
+                        let b = layout.layout.bounds();
+                        let before = resolved_boundary
+                            .map_or(position <= row_start, |boundary| boundary <= row_start);
+                        let y = if before { b.top() } else { b.bottom() };
+                        Some((b.left(), y, b.size.width))
+                    } else {
+                        None
+                    }
+                }),
+            };
             if let Some((left, y, width)) = line {
                 window.paint_quad(gpui::fill(
                     gpui::Bounds::new(gpui::point(left, y), gpui::size(width.max(px(24.)), px(2.))),
@@ -1264,6 +1334,7 @@ impl EditorPane {
             return;
         };
         if model.revision != before {
+            self.spell_menu = None;
             model.ensure_image_trailing_paragraphs();
             self.dirty = true;
             if !model.composing()
@@ -2033,10 +2104,12 @@ impl EditorPane {
                             let path = path.clone();
                             move |this, _, cx| this.open_attachment_file(path.clone(), cx)
                         })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.open_attachment_file(path.clone(), cx);
+                        }))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.open_attachment_file(path.clone(), cx);
+                            cx.listener(|this, _, _, cx| {
                                 this.dragging = false;
                                 cx.stop_propagation();
                             }),
@@ -2291,6 +2364,21 @@ impl EditorPane {
         }).detach();
     }
 
+    fn defers_external_revision(&self) -> bool {
+        self.dirty
+            || self.focused
+            || self.link_input.is_some()
+            || self.model.as_ref().is_some_and(EditorModel::composing)
+    }
+
+    fn maybe_load_deferred_external(&mut self, cx: &mut Context<Self>) {
+        if !self.defers_external_revision()
+            && let Some(snapshot) = self.external.take()
+        {
+            self.load_clean_revision(snapshot, cx);
+        }
+    }
+
     pub fn apply_external_revision(
         &mut self,
         snapshot: DocumentSnapshot,
@@ -2309,7 +2397,7 @@ impl EditorPane {
             return;
         }
         self.external_generation += 1;
-        if self.dirty || self.focused || self.model.as_ref().is_some_and(EditorModel::composing) {
+        if self.defers_external_revision() {
             self.external = Some(snapshot);
             if self.save_failed {
                 // A failed save plus another revision is the note banner's save conflict.
@@ -2344,11 +2432,12 @@ impl EditorPane {
             let parsed = job.await;
             let _ = entity.update(cx, |this, cx| {
                 if this.external_generation != generation { return; }
-                if this.dirty || this.focused || this.model.as_ref().is_some_and(EditorModel::composing) {
+                if this.defers_external_revision() {
                     this.external = Some(snapshot); return;
                 }
                 match parsed {
                     Ok(document) if this.journal.as_ref().is_some_and(|journal| journal.rebase_if_clean(snapshot.clone())) => {
+                        this.spell_menu = None;
                         this.list_count = document.root.children.render_blocks();
                         this.list.reset(this.list_rows());
                         let mut model = EditorModel::new(document);
@@ -2584,23 +2673,38 @@ impl EditorPane {
         self.hit_with_affinity(position).map(|(pos, _)| pos)
     }
 
-    fn drop_hit(&self, position: Point<Pixels>, block_mode: bool) -> Option<usize> {
+    fn glyph_hit(&self, position: Point<Pixels>) -> Option<usize> {
+        self.layouts
+            .values()
+            .find(|layout| layout.layout.bounds().contains(&position))
+            .and_then(|layout| layout.glyph_position_at(position))
+    }
+
+    fn drop_hit(&self, position: Point<Pixels>, block_mode: bool) -> Option<DropTarget> {
         if block_mode
             && let Some((start, bounds)) = self
                 .image_bounds
                 .values()
                 .find(|(_, bounds)| bounds.contains(&position))
         {
-            return Some(if position.y < bounds.center().y {
-                *start
-            } else {
-                start + 1
-            });
+            return Some(DropTarget::BlockBoundary(
+                if position.y < bounds.center().y {
+                    *start
+                } else {
+                    start + 1
+                },
+            ));
         }
-        self.hit(position).or_else(|| {
-            self.model
-                .as_ref()
-                .map(|model| model.document.edge_caret(true))
+        if let Some(pos) = self.hit(position) {
+            return Some(DropTarget::Caret(pos));
+        }
+        self.model.as_ref().map(|model| {
+            let caret = model.document.edge_caret(true);
+            if model.document.resolve(caret).is_ok() {
+                DropTarget::Caret(caret)
+            } else {
+                DropTarget::BlockBoundary(model.document.units())
+            }
         })
     }
 
@@ -2613,12 +2717,8 @@ impl EditorPane {
         };
         match &self.drag_mode {
             EditorDragMode::Character => {
-                let anchor = model.normalize_endpoint(
-                    model.selection.anchor,
-                    model.selection.anchor >= model.document.units(),
-                );
                 model.select(Selection {
-                    anchor,
+                    anchor: model.selection.anchor,
                     head: hit_pos,
                 });
                 self.wrap_end = wrap_end;
@@ -2721,7 +2821,7 @@ impl EditorPane {
         let Some(caret) = self
             .layouts
             .values()
-            .find_map(|layout| layout.bounds_for(head..head))
+            .find_map(|layout| layout.caret_bounds(head, self.wrap_end))
         else {
             return;
         };
@@ -2775,23 +2875,26 @@ impl EditorPane {
                 this.commit_link(window, cx);
             }
         });
-        let sub_blur = cx.on_blur(&focus_handle, window, |this, _, cx| {
-            if this.link_input.is_some() {
-                this.link_input = None;
+        let sub_blur = cx.on_blur(&focus_handle, window, |this, window, cx| {
+            if this.link_input.take().is_some() {
+                this.focused = this.focus.is_focused(window);
+                this.maybe_load_deferred_external(cx);
                 cx.notify();
             }
         });
-        focus_handle.focus(window, cx);
         self.link_input = Some(LinkEditor {
             input,
             _subscriptions: vec![sub_input, sub_blur],
         });
+        focus_handle.focus(window, cx);
         cx.notify();
     }
 
     pub(super) fn close_link_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.link_input.take().is_some() {
             self.focus.focus(window, cx);
+            self.focused = self.focus.is_focused(window);
+            self.maybe_load_deferred_external(cx);
             cx.notify();
         }
     }
@@ -2810,8 +2913,12 @@ impl EditorPane {
             if result.is_ok() {
                 self.link_input = None;
                 self.focus.focus(window, cx);
+                self.focused = self.focus.is_focused(window);
             }
             self.edited(before, result, cx);
+            if self.link_input.is_none() {
+                self.maybe_load_deferred_external(cx);
+            }
         }
     }
 
@@ -2822,8 +2929,12 @@ impl EditorPane {
             if result.is_ok() {
                 self.link_input = None;
                 self.focus.focus(window, cx);
+                self.focused = self.focus.is_focused(window);
             }
             self.edited(before, result, cx);
+            if self.link_input.is_none() {
+                self.maybe_load_deferred_external(cx);
+            }
         }
     }
 
@@ -2943,15 +3054,21 @@ impl Render for EditorPane {
             window,
             cx.entity_id(),
             Rc::new(move |action, window, cx| {
-                let _ = bridge_entity.update(cx, |this, cx| match action {
-                    TitleToEditorAction::FocusStart => this.focus_at_start(window, cx),
-                    TitleToEditorAction::FocusPixelWidth(width) => {
-                        this.focus_at_pixel_width(width, window, cx)
-                    }
-                    TitleToEditorAction::TransferContent(content) => {
-                        this.transfer_from_title(&content, window, cx)
-                    }
-                });
+                bridge_entity
+                    .update(cx, |this, cx| match action {
+                        TitleToEditorAction::FocusStart => {
+                            this.focus_at_start(window, cx);
+                            true
+                        }
+                        TitleToEditorAction::FocusPixelWidth(width) => {
+                            this.focus_at_pixel_width(width, window, cx);
+                            true
+                        }
+                        TitleToEditorAction::TransferContent(content) => {
+                            this.accept_title_transfer(&content, cx)
+                        }
+                    })
+                    .unwrap_or(false)
             }),
             cx,
         );
@@ -3457,55 +3574,54 @@ impl Render for EditorPane {
                     this.preferred_x = None;
                     this.focus.focus(window, cx);
                     Caret::reset_entity(&this.caret, cx);
-                    if let Some((position, wrap_end)) = this.hit_with_affinity(event.position) {
-                        if event.modifiers.secondary(cx) {
+                    if event.modifiers.secondary(cx) {
+                        if let Some(position) = this.glyph_hit(event.position) {
                             this.activate_at(position, cx);
-                            return;
                         }
-                        if let Some(model) = &mut this.model {
-                            match event.click_count {
-                                2 => {
-                                    if let Ok(word) = model.word_range_at(position) {
-                                        model.select(Selection {
-                                            anchor: word.start,
-                                            head: word.end,
-                                        });
-                                        this.wrap_end = false;
-                                        this.drag_mode = EditorDragMode::Word(word);
-                                        this.dragging = true;
-                                        this.drag_position = Some(event.position);
-                                    }
-                                }
-                                3.. => {
-                                    if let Ok(block) = model.block_range_at(position) {
-                                        model.select(Selection {
-                                            anchor: block.start,
-                                            head: block.end,
-                                        });
-                                        this.wrap_end = false;
-                                        this.drag_mode = EditorDragMode::Block(block);
-                                        this.dragging = true;
-                                        this.drag_position = Some(event.position);
-                                    }
-                                }
-                                _ => {
-                                    let anchor = if event.modifiers.shift {
-                                        model.normalize_endpoint(
-                                            model.selection.anchor,
-                                            model.selection.anchor >= model.document.units(),
-                                        )
-                                    } else {
-                                        position
-                                    };
+                        return;
+                    }
+                    if let Some((position, wrap_end)) = this.hit_with_affinity(event.position)
+                        && let Some(model) = &mut this.model
+                    {
+                        match event.click_count {
+                            2 => {
+                                if let Ok(word) = model.word_range_at(position) {
                                     model.select(Selection {
-                                        anchor,
-                                        head: position,
+                                        anchor: word.start,
+                                        head: word.end,
                                     });
-                                    this.wrap_end = wrap_end;
-                                    this.drag_mode = EditorDragMode::Character;
+                                    this.wrap_end = false;
+                                    this.drag_mode = EditorDragMode::Word(word);
                                     this.dragging = true;
                                     this.drag_position = Some(event.position);
                                 }
+                            }
+                            3.. => {
+                                if let Ok(block) = model.block_range_at(position) {
+                                    model.select(Selection {
+                                        anchor: block.start,
+                                        head: block.end,
+                                    });
+                                    this.wrap_end = false;
+                                    this.drag_mode = EditorDragMode::Block(block);
+                                    this.dragging = true;
+                                    this.drag_position = Some(event.position);
+                                }
+                            }
+                            _ => {
+                                let anchor = if event.modifiers.shift {
+                                    model.selection.anchor
+                                } else {
+                                    position
+                                };
+                                model.select(Selection {
+                                    anchor,
+                                    head: position,
+                                });
+                                this.wrap_end = wrap_end;
+                                this.drag_mode = EditorDragMode::Character;
+                                this.dragging = true;
+                                this.drag_position = Some(event.position);
                             }
                         }
                     }
