@@ -432,6 +432,12 @@ impl Auth {
     /// Shipping's browser hand-off: the web `/auth` page signs in and returns to the app with
     /// tokens and this request's `state`.
     pub async fn begin_sign_in(&self) -> Result<Url> {
+        self.begin_sign_in_with(false).await
+    }
+
+    /// Starts sign-in, optionally requesting a fresh account picker (`account=switch`) when
+    /// switching from a personal email to a work email during onboarding.
+    pub async fn begin_sign_in_with(&self, switch_account: bool) -> Result<Url> {
         let _state = self.state.lock().await;
         let pending = PendingLogin {
             state: uuid::Uuid::new_v4().to_string(),
@@ -447,8 +453,13 @@ impl Auth {
             )
             .await?;
         let mut url = self.transport.config.web_flow("/auth")?;
-        url.query_pairs_mut()
-            .append_pair("desktop_state", &pending.state);
+        {
+            let mut pairs = url.query_pairs_mut();
+            pairs.append_pair("desktop_state", &pending.state);
+            if switch_account {
+                pairs.append_pair("account", "switch");
+            }
+        }
         Ok(url)
     }
 

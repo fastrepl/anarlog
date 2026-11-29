@@ -24,7 +24,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 
 const SEEN_KEY: &str = "gpui_trial_dialogs_seen";
-const PRO_TRIAL_DAYS: i64 = 14;
+const PRO_TRIAL_DAYS: i64 = super::onboarding::PRO_TRIAL_DAYS as i64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Dialog {
