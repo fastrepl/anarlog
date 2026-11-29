@@ -110,7 +110,16 @@ pub fn bubbles(
     segments: &[Arc<LiveTranscriptSegment>],
     labeler: &mut SpeakerLabeler,
 ) -> Vec<Bubble> {
+    bubbles_for_locale(segments, labeler, crate::i18n::SOURCE_LOCALE)
+}
+
+pub fn bubbles_for_locale(
+    segments: &[Arc<LiveTranscriptSegment>],
+    labeler: &mut SpeakerLabeler,
+    locale: &str,
+) -> Vec<Bubble> {
     let start = segments.len().saturating_sub(BUBBLE_LIMIT);
+    let self_label = crate::i18n::t_static(locale, "You");
     let mut bubbles: Vec<Bubble> = segments[start..]
         .iter()
         .filter_map(|segment| {
@@ -123,7 +132,7 @@ pub fn bubbles(
             let number = labeler.unknown_speaker_number(&anonymous(&segment.key));
             let is_self = segment.key.channel == ChannelProfile::DirectMic;
             let speaker = if is_self {
-                "You".to_owned()
+                self_label.to_owned()
             } else {
                 format!("Speaker {number}")
             };
@@ -208,8 +217,10 @@ pub struct FloatingBar {
     labeler: SpeakerLabeler,
     bubbles: Vec<Bubble>,
     segments: Option<Arc<[Arc<LiveTranscriptSegment>]>>,
+    locale: &'static str,
     scroll: BottomAnchor,
     _observe: Subscription,
+    _locale_observe: Subscription,
 }
 
 impl EventEmitter<FloatingEvent> for FloatingBar {}
@@ -217,6 +228,8 @@ impl EventEmitter<FloatingEvent> for FloatingBar {}
 impl FloatingBar {
     pub fn new(live: Entity<LiveState>, cx: &mut Context<Self>) -> Self {
         let observe = cx.observe(&live, |this, _, cx| this.refresh(cx));
+        let locale_observe =
+            cx.observe_global::<crate::i18n::LocaleState>(|this, cx| this.refresh(cx));
         let mut bar = Self {
             live,
             session: None,
@@ -226,8 +239,10 @@ impl FloatingBar {
             labeler: SpeakerLabeler::new(),
             bubbles: Vec::new(),
             segments: None,
+            locale: crate::i18n::current_locale(cx),
             scroll: BottomAnchor::new(true),
             _observe: observe,
+            _locale_observe: locale_observe,
         };
         bar.refresh(cx);
         bar
@@ -263,13 +278,16 @@ impl FloatingBar {
         if self.expanded && !shows_expand(&live) {
             self.set_expanded(false, cx);
         }
+        let locale = crate::i18n::current_locale(cx);
         let changed = self
             .segments
             .as_ref()
-            .is_none_or(|segments| !Arc::ptr_eq(segments, &live.segments));
+            .is_none_or(|segments| !Arc::ptr_eq(segments, &live.segments))
+            || self.locale != locale;
         if changed {
-            self.bubbles = bubbles(&live.segments, &mut self.labeler);
+            self.bubbles = bubbles_for_locale(&live.segments, &mut self.labeler, locale);
             self.segments = Some(live.segments.clone());
+            self.locale = locale;
         }
         cx.notify();
     }
@@ -348,6 +366,7 @@ impl FloatingBar {
                                 div()
                                     .id("floating-bottom")
                                     .a11y_button("Go to bottom")
+                                    .a11y_language(crate::i18n::SOURCE_LOCALE)
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
@@ -531,8 +550,13 @@ pub(crate) fn hover_handle(color: Hsla) -> impl IntoElement {
 
 impl Render for FloatingBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_locale = crate::i18n::current_locale(cx);
         let Some(live) = self.live.read(cx).current().cloned() else {
-            return div().id("floating-bar").size_full();
+            return crate::i18n::locale_scope(
+                "floating-bar-locale-root",
+                active_locale,
+                div().id("floating-bar").size_full(),
+            );
         };
         let palette = palette(theme(window).background.l < 0.5);
         let shows_expand = shows_expand(&live);
@@ -553,9 +577,12 @@ impl Render for FloatingBar {
         } else {
             SOLO_STOP_WIDTH
         };
+        let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
+        let stop_text = crate::i18n::t("Stop", cx);
         let stop = div()
             .id("floating-stop")
-            .a11y_button("Stop listening")
+            .a11y_button(stop_listening.text)
+            .a11y_language(stop_listening.locale)
             .w(px(stop_width))
             .h(px(ICON_SIZE))
             .flex()
@@ -586,7 +613,7 @@ impl Render for FloatingBar {
                                 div()
                                     .text_size(px(12.))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Stop"),
+                                    .child(stop_text),
                             ),
                     )
                 } else if error {
@@ -617,6 +644,7 @@ impl Render for FloatingBar {
                     div()
                         .id("floating-expand")
                         .a11y_button(if expanded { "Collapse" } else { "Expand" })
+                        .a11y_language(crate::i18n::SOURCE_LOCALE)
                         .aria_expanded(expanded)
                         .size(px(ICON_SIZE))
                         .flex()
@@ -640,63 +668,69 @@ impl Render for FloatingBar {
                 )
             });
         let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
-        div()
-            .id("floating-bar")
-            .a11y_group(gpui::Role::Toolbar, "Meeting")
-            .size_full()
-            .relative()
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.hovered = *hovered;
-                cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
-            .child(
-                div()
-                    .absolute()
-                    .left(px(INSET))
-                    .bottom(px(INSET))
-                    .w(width)
-                    .h(bar_height)
-                    .overflow_hidden()
-                    .bg(if handle {
-                        palette.envelope
-                    } else {
-                        palette.surface
-                    })
-                    .border(px(0.5))
-                    .border_color(palette.outer)
-                    .child(
-                        div()
-                            .absolute()
-                            .top(px(1.))
-                            .left(px(1.))
-                            .right(px(1.))
-                            .bottom(px(1.))
-                            .border(px(0.5))
-                            .border_color(palette.inner),
-                    )
-                    .when(handle, |bar| bar.child(hover_handle(palette.dots)))
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .bottom_0()
-                            .w(width)
-                            .h(body)
-                            .when(expanded, |view| {
-                                view.child(
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .left_0()
-                                        .w(width)
-                                        .h(body - px(COMPACT_HEIGHT))
-                                        .child(self.expanded_panel(&palette, notice, cx)),
-                                )
-                            })
-                            .child(controls),
-                    ),
-            )
+        let meeting_label = crate::i18n::t_resolved("Meeting", cx);
+        crate::i18n::locale_scope(
+            "floating-bar-locale-root",
+            active_locale,
+            div()
+                .id("floating-bar")
+                .a11y_group(gpui::Role::Toolbar, meeting_label.text)
+                .a11y_language(meeting_label.locale)
+                .size_full()
+                .relative()
+                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                    this.hovered = *hovered;
+                    cx.notify();
+                }))
+                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(INSET))
+                        .bottom(px(INSET))
+                        .w(width)
+                        .h(bar_height)
+                        .overflow_hidden()
+                        .bg(if handle {
+                            palette.envelope
+                        } else {
+                            palette.surface
+                        })
+                        .border(px(0.5))
+                        .border_color(palette.outer)
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(1.))
+                                .left(px(1.))
+                                .right(px(1.))
+                                .bottom(px(1.))
+                                .border(px(0.5))
+                                .border_color(palette.inner),
+                        )
+                        .when(handle, |bar| bar.child(hover_handle(palette.dots)))
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .bottom_0()
+                                .w(width)
+                                .h(body)
+                                .when(expanded, |view| {
+                                    view.child(
+                                        div()
+                                            .absolute()
+                                            .top_0()
+                                            .left_0()
+                                            .w(width)
+                                            .h(body - px(COMPACT_HEIGHT))
+                                            .child(self.expanded_panel(&palette, notice, cx)),
+                                    )
+                                })
+                                .child(controls),
+                        ),
+                ),
+        )
     }
 }
 
@@ -800,5 +834,78 @@ mod tests {
         assert_eq!(container_size(false, true), size(px(108.), px(67.)));
         assert_eq!(container_size(false, false), size(px(84.), px(67.)));
         assert_eq!(container_size(true, true), size(px(368.), px(459.)));
+    }
+
+    #[test]
+    fn floating_bar_updates_accesskit_language_and_controls_across_locale_switches() {
+        use gpui::{Role, accesskit::TextDirection};
+
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            container_size(false, true),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            |_, cx| {
+                let live = LiveState::install(cx);
+                let mut meeting = LiveMeeting::new(
+                    SessionId("live-1".into()),
+                    super::super::live::SessionMode::Active,
+                );
+                meeting.segments = Arc::from([segment(
+                    "a",
+                    ChannelProfile::DirectMic,
+                    None,
+                    (0, 1000),
+                    &["Hello"],
+                )]);
+                live.update(cx, |state, cx| state.set(Some(meeting), cx));
+                FloatingBar::new(live, cx)
+            },
+        );
+
+        let assert_locale = |expected_locale: &str, expected_dir: TextDirection| {
+            let tree = window.draw_tree();
+            let scope = tree.root().items(Role::GenericContainer)[0];
+            assert_eq!(scope.raw().language(), Some(expected_locale));
+            assert_eq!(scope.raw().text_direction(), Some(expected_dir));
+
+            let meeting = crate::i18n::t_resolved_for(expected_locale, "Meeting");
+            let toolbar = tree.find(Role::Toolbar, meeting.text);
+            assert_eq!(toolbar.effective_language(), Some(meeting.locale));
+            assert_eq!(
+                toolbar.effective_text_direction(),
+                Some(if crate::i18n::is_rtl(meeting.locale) {
+                    TextDirection::RightToLeft
+                } else {
+                    TextDirection::LeftToRight
+                })
+            );
+
+            let stop_listening = crate::i18n::t_resolved_for(expected_locale, "Stop listening");
+            let stop = tree.find(Role::Button, stop_listening.text);
+            assert_eq!(stop.effective_language(), Some(stop_listening.locale));
+
+            let expand = tree.find(Role::Button, "Expand");
+            assert_eq!(
+                expand.effective_language(),
+                Some(crate::i18n::SOURCE_LOCALE)
+            );
+            assert_eq!(
+                expand.effective_text_direction(),
+                Some(TextDirection::LeftToRight)
+            );
+        };
+
+        assert_locale("en", TextDirection::LeftToRight);
+
+        for (locale, dir) in [
+            ("ko", TextDirection::LeftToRight),
+            ("es", TextDirection::LeftToRight),
+            ("ar", TextDirection::RightToLeft),
+        ] {
+            window.app.update(|cx| {
+                cx.set_global(crate::i18n::LocaleState::new(locale));
+            });
+            window.platform.dispatcher.run_until_parked();
+            assert_locale(locale, dir);
+        }
     }
 }

@@ -163,17 +163,28 @@ impl Pending {
         format!("undo-delete:{}", self.key)
     }
 
-    fn label(&self) -> String {
+    fn label(&self, cx: &App) -> String {
         if self.batch {
             let count = self.notes.len();
-            format!(
-                "{count} {} deleted",
-                if count == 1 { "note" } else { "notes" }
+            let count_str = count.to_string();
+            let note_label = if count == 1 {
+                crate::i18n::t("note", cx)
+            } else {
+                crate::i18n::t("notes", cx)
+            };
+            crate::i18n::tf(
+                "{0} {noteLabel} deleted",
+                &[("0", count_str.as_str()), ("noteLabel", note_label)],
+                cx,
             )
         } else if self.title.trim().is_empty() {
-            "Untitled deleted".into()
+            crate::i18n::tf(
+                "{title} deleted",
+                &[("title", crate::i18n::t("Untitled", cx))],
+                cx,
+            )
         } else {
-            format!("{} deleted", self.title)
+            crate::i18n::tf("{title} deleted", &[("title", self.title.as_ref())], cx)
         }
     }
 }
@@ -329,7 +340,10 @@ impl WorkspaceView {
             let _ = this.update(cx, |this, cx| {
                 this.drop_from_deletion(&key, failed.iter().chain(&skipped), cx);
                 if !failed.is_empty() {
-                    toasts::error("Could not delete this note. Please try again.", cx);
+                    toasts::error(
+                        crate::i18n::t("Could not delete this note. Please try again.", cx),
+                        cx,
+                    );
                     if let Some(id) = failed.iter().find(|id| open.contains(id)) {
                         this.open_session(id.clone(), cx);
                     }
@@ -404,12 +418,12 @@ impl WorkspaceView {
         };
         let view = cx.entity().downgrade();
         toasts::show(
-            toasts::Toast::info(pending.label())
+            toasts::Toast::info(pending.label(cx))
                 .id(pending.toast_id())
                 .sticky()
                 .dismissible(false)
                 .gauge(pending.added, UNDO_TIMEOUT)
-                .action("Undo", move |_, cx| {
+                .action(crate::i18n::t("Undo", cx), move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.undo_deletion(&key, cx));
                 }),
             cx,
@@ -469,7 +483,7 @@ impl WorkspaceView {
                     this.open_session(pending.notes[0].0.clone(), cx);
                 }
                 if !remaining.is_empty() {
-                    toasts::error("Could not restore deleted note", cx);
+                    toasts::error(crate::i18n::t("Could not restore deleted note", cx), cx);
                     this.add_deletion(
                         pending.key.clone(),
                         remaining,

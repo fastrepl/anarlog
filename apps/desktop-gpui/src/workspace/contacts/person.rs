@@ -66,15 +66,24 @@ pub(super) struct PersonPage {
     _subscriptions: Vec<Subscription>,
 }
 
+fn field_placeholder(field: Field, fallback: &'static str, cx: &gpui::App) -> &'static str {
+    match field {
+        Field::Name | Field::JobTitle | Field::Memo => crate::i18n::t(fallback, cx),
+        _ => fallback,
+    }
+}
+
 impl PersonPage {
     pub fn new(human: &Human, window: &mut Window, cx: &mut Context<Contacts>) -> Self {
         let mut subscriptions = Vec::new();
-        let fields = FIELDS
+        let fields: Vec<(Field, Entity<TextInput>)> = FIELDS
             .iter()
             .map(|&(field, label, placeholder)| {
                 let value = stored(human, field);
                 let input = cx.new(|cx| {
-                    let mut input = TextInput::new(placeholder, cx).inline().label(label);
+                    let mut input = TextInput::new(field_placeholder(field, placeholder, cx), cx)
+                        .inline()
+                        .label(crate::i18n::t(label, cx));
                     if field == Field::Memo {
                         input = input.multiline().fill();
                     }
@@ -98,8 +107,30 @@ impl PersonPage {
                 (field, input)
             })
             .collect();
-        let notes_search = cx.new(|cx| TextInput::new("Search...", cx).inline());
+        let notes_search =
+            cx.new(|cx| TextInput::new(crate::i18n::t("Search...", cx), cx).inline());
         subscriptions.push(cx.observe(&notes_search, |_, _, cx| cx.notify()));
+        let locale_fields: Vec<(Field, &'static str, Entity<TextInput>)> = fields
+            .iter()
+            .zip(FIELDS.iter())
+            .map(|((field, input), &(_, _, placeholder))| (*field, placeholder, input.clone()))
+            .collect();
+        let locale_notes_search = notes_search.clone();
+        subscriptions.push(cx.observe_global::<crate::i18n::LocaleState>(move |_, cx| {
+            for &(field, placeholder, ref input) in &locale_fields {
+                let localized = field_placeholder(field, placeholder, cx);
+                input.update(cx, |input, cx| {
+                    input.set_placeholder(localized);
+                    cx.notify();
+                });
+            }
+            let search_placeholder = crate::i18n::t("Search...", cx);
+            locale_notes_search.update(cx, |input, cx| {
+                input.set_placeholder(search_placeholder);
+                cx.notify();
+            });
+            cx.notify();
+        }));
         let mut page = Self {
             id: human.id.clone(),
             fields,
@@ -181,7 +212,7 @@ fn email_row(value: SharedString, window: &mut Window, cx: &mut Context<Contacts
     let input = cx.new(|cx| {
         let mut input = TextInput::new("jane@example.com", cx)
             .inline()
-            .label("Email");
+            .label(crate::i18n::t("Email", cx));
         input.set_text(value.to_string(), cx);
         input
     });
@@ -317,9 +348,9 @@ impl Contacts {
 
     fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let search = cx.new(|cx| {
-            TextInput::new("Search or add company", cx)
+            TextInput::new(crate::i18n::t("Search or add company", cx), cx)
                 .inline()
-                .label("Company")
+                .label(crate::i18n::t("Company", cx))
         });
         let subscription = cx.subscribe(&search, |this, _, event, cx| match event {
             InputEvent::Changed => {
@@ -427,7 +458,7 @@ impl Contacts {
         let notes = page.notes.clone().unwrap_or_default();
         let enrich = (!read_only).then(|| self.enrich(&human, colors, cx).into_any_element());
         let header = self.header(
-            human.display_name(),
+            human.localized_display_name(cx),
             compact,
             read_only,
             human.pinned,
@@ -481,13 +512,14 @@ impl Contacts {
                             &human,
                             organization.as_ref().map(|o| o.name.clone()),
                             colors,
+                            cx,
                         )
                         .into_any_element()
                     } else {
                         self.fields(colors, cx).into_any_element()
                     })
                     .when(!notes.is_empty(), |view| {
-                        view.child(summary(&human.summary, colors))
+                        view.child(summary(&human.summary, colors, cx))
                     })
                     .child(self.related_notes(&notes, window, colors, cx))
                     .child(div().h(px(384.))),
@@ -500,6 +532,7 @@ impl Contacts {
         human: &Human,
         company: Option<SharedString>,
         colors: Theme,
+        cx: &gpui::App,
     ) -> impl IntoElement {
         let emails = std::iter::once(&human.email)
             .chain(&human.additional_emails)
@@ -508,13 +541,13 @@ impl Contacts {
             .collect::<Vec<_>>()
             .join("\n");
         let rows: [(&str, SharedString); 7] = [
-            ("Name", human.name.clone()),
-            ("Job Title", human.job_title.clone()),
-            ("Company", company.unwrap_or_default()),
-            ("Email", emails.into()),
-            ("Phone", human.phone.clone()),
-            ("LinkedIn", human.linkedin.clone()),
-            ("Notes", human.memo.clone()),
+            (crate::i18n::t("Name", cx), human.name.clone()),
+            (crate::i18n::t("Job Title", cx), human.job_title.clone()),
+            (crate::i18n::t("Company", cx), company.unwrap_or_default()),
+            (crate::i18n::t("Email", cx), emails.into()),
+            (crate::i18n::t("Phone", cx), human.phone.clone()),
+            (crate::i18n::t("LinkedIn", cx), human.linkedin.clone()),
+            (crate::i18n::t("Notes", cx), human.memo.clone()),
         ];
         div().children(rows.into_iter().map(|(label, value)| {
             field_row(Some(label), colors).child(
@@ -545,14 +578,21 @@ impl Contacts {
                 .map(|(_, input)| input.clone())
                 .unwrap()
         };
+        let locale = crate::i18n::current_locale(cx);
         let single = |field: Field, label: &'static str| {
-            field_row(Some(label), colors).child(input_box(input(field)))
+            field_row(Some(crate::i18n::t_static(locale, label)), colors)
+                .child(input_box(input(field)))
         };
         let human = self.data.human(&page.id).cloned().unwrap_or_default();
+        let remove_email = crate::i18n::t_resolved("Remove email", cx);
+        let add_email = crate::i18n::t_resolved("Add email", cx);
         div()
             .child(single(Field::Name, "Name"))
             .child(single(Field::JobTitle, "Job Title"))
-            .child(field_row(Some("Company"), colors).child(self.company(&human, colors, cx)))
+            .child(
+                field_row(Some(crate::i18n::t("Company", cx)), colors)
+                    .child(self.company(&human, colors, cx)),
+            )
             .child(single(Field::Email, "Email"))
             .children(page.emails.iter().enumerate().map(|(index, row)| {
                 field_row(None, colors).child(
@@ -569,7 +609,8 @@ impl Contacts {
                                 14.,
                                 colors,
                             )
-                            .a11y_button("Remove email")
+                            .a11y_button(remove_email.text)
+                            .a11y_language(remove_email.locale)
                             .size(px(24.))
                             .on_click(
                                 cx.listener(move |this, _, _, cx| this.remove_email(index, cx)),
@@ -583,7 +624,8 @@ impl Contacts {
                     div().flex_1().child(
                         text_xs(div())
                             .id("add-email")
-                            .a11y_button("Add email")
+                            .a11y_button(add_email.text)
+                            .a11y_language(add_email.locale)
                             .ml(px(-8.))
                             .h(px(28.))
                             .px_2()
@@ -597,7 +639,7 @@ impl Contacts {
                             .hover(move |style| {
                                 style.bg(colors.accent).text_color(colors.accent_foreground)
                             })
-                            .child("Add email")
+                            .child(add_email.text)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.add_email(window, cx)),
                             ),
@@ -619,7 +661,7 @@ impl Contacts {
                             .flex_shrink_0()
                             .pt_2()
                             .text_color(colors.muted_foreground)
-                            .child("Notes"),
+                            .child(crate::i18n::t("Notes", cx)),
                     )
                     .child(
                         // `Textarea rows={3} min-h-[80px] py-2`: the text scrolls inside.
@@ -639,10 +681,12 @@ impl Contacts {
             return div();
         };
         let organization = self.data.organization(&human.organization_id);
+        let company_label = crate::i18n::t_resolved("Company", cx);
         let trigger = div()
             .id("company-trigger")
             .role(gpui::Role::ComboBox)
-            .aria_label("Company")
+            .aria_label(company_label.text)
+            .a11y_language(company_label.locale)
             .aria_value(
                 organization
                     .filter(|o| !o.name.is_empty())
@@ -700,7 +744,7 @@ impl Contacts {
                                     .size(px(16.))
                                     .text_color(colors.muted_foreground),
                             )
-                            .child("Add organization"),
+                            .child(crate::i18n::t("Add organization", cx)),
                     ),
                 },
             );
@@ -816,7 +860,7 @@ impl Contacts {
                                 .gap_1()
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .text_color(colors.muted_foreground)
-                                .child("Create")
+                                .child(crate::i18n::t("Create", cx))
                                 .child(
                                     div()
                                         .max_w(px(140.))
@@ -847,7 +891,7 @@ impl Contacts {
                             text_sm(div())
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .text_color(colors.muted_foreground)
-                                .child("Organization"),
+                                .child(crate::i18n::t("Organization", cx)),
                         )
                         .child(
                             div()
@@ -991,7 +1035,7 @@ impl Contacts {
                             .shadow_xs()
                             .cursor_pointer()
                             .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                            .child("Merge")
+                            .child(crate::i18n::t("Merge", cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.write(
                                     Write::Merge {
@@ -1139,7 +1183,7 @@ impl Contacts {
                     })
                     .when_some(record, |view, url| {
                         view.child(
-                            link("crm-open-record", "Open record")
+                            link("crm-open-record", crate::i18n::t("Open record", cx))
                                 .on_click(move |_, _, cx| cx.open_url(&url)),
                         )
                     })
@@ -1177,7 +1221,7 @@ impl Contacts {
             .child(
                 text_xs(div())
                     .id("enrich-contact-button")
-                    .a11y_button("Enrich contact from CRM")
+                    .a11y_button(crate::i18n::t("Enrich contact from CRM", cx))
                     .a11y_disabled(!enabled)
                     .group("enrich-contact-button")
                     .h(px(28.))
@@ -1212,7 +1256,7 @@ impl Contacts {
                             })
                             .into_any_element()
                     })
-                    .child("Enrich"),
+                    .child(crate::i18n::t("Enrich", cx)),
             )
             .when(self.prompt, |view| {
                 view.child(dropdown(
@@ -1251,14 +1295,17 @@ impl Contacts {
                         .child(
                             div()
                                 .font_weight(crate::ui::theme::MEDIUM)
-                                .child("Connect a CRM"),
+                                .child(crate::i18n::t("Connect a CRM", cx)),
                         )
                         .child(
                             div()
                                 .mt(px(2.))
                                 .line_height(px(19.25))
                                 .text_color(colors.muted_foreground)
-                                .child("Connect a CRM in Settings › CRM to enrich contacts."),
+                                .child(crate::i18n::t(
+                                    "Connect a CRM in Settings › CRM to enrich contacts.",
+                                    cx,
+                                )),
                         ),
                 ))
             })
@@ -1290,7 +1337,7 @@ impl Contacts {
                         text_sm(div())
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(colors.muted_foreground)
-                            .child("Related Notes"),
+                            .child(crate::i18n::t("Related Notes", cx)),
                     )
                     .when(notes.len() > 1, |view| {
                         let newest = page.notes_newest;
@@ -1339,7 +1386,7 @@ impl Contacts {
                                                                 SharedString::from(format!(
                                                                     "related-{label}"
                                                                 )),
-                                                                label,
+                                                                crate::i18n::t(label, cx),
                                                                 newest == value,
                                                                 false,
                                                                 colors,
@@ -1372,17 +1419,18 @@ impl Contacts {
                             .py_2()
                             .text_color(colors.muted_foreground)
                             .child(if notes.is_empty() {
-                                "No related notes found"
+                                crate::i18n::t("No related notes found", cx)
                             } else {
-                                "No results found."
+                                crate::i18n::t("No results found.", cx)
                             }),
                     )
                 } else {
                     view.children(visible.into_iter().map(|note| {
                         let id = note.id.clone();
+                        let label = related_note_label(note, cx);
                         div()
                             .id(SharedString::from(format!("related-{}", note.id)))
-                            .a11y_button(related_note_label(note))
+                            .a11y_button(label.clone())
                             .w_full()
                             .px_2()
                             .py_2()
@@ -1402,13 +1450,7 @@ impl Contacts {
                                     .flex_shrink_0()
                                     .bg(colors.muted_foreground),
                             )
-                            .child(
-                                text_sm(div())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(related_note_label(note)),
-                            )
+                            .child(text_sm(div()).flex_1().min_w_0().truncate().child(label))
                             .when_some(note_date(&note.created_at), |view, date| {
                                 view.child(
                                     text_xs(div())
@@ -1467,10 +1509,12 @@ impl Contacts {
             )
             .child(div().flex_1().min_w_0().child(page.notes_search.clone()))
             .when(!search.is_empty(), |view| {
+                let clear = crate::i18n::t_resolved("Clear search", cx);
                 view.child(
                     div()
                         .id("clear-related-search")
-                        .a11y_button("Clear search")
+                        .a11y_button(clear.text)
+                        .a11y_language(clear.locale)
                         .flex_shrink_0()
                         .cursor_pointer()
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1520,7 +1564,7 @@ fn input_box(input: Entity<TextInput>) -> gpui::Div {
 }
 
 /// `ContactSummarySection` with a saved summary or shipping's placeholder.
-fn summary(facts: &[SharedString], colors: Theme) -> impl IntoElement {
+fn summary(facts: &[SharedString], colors: Theme, cx: &gpui::App) -> impl IntoElement {
     div()
         .p_6()
         .border_b_1()
@@ -1530,7 +1574,7 @@ fn summary(facts: &[SharedString], colors: Theme) -> impl IntoElement {
                 text_sm(div())
                     .font_weight(crate::ui::theme::MEDIUM)
                     .text_color(colors.muted_foreground)
-                    .child("Summary"),
+                    .child(crate::i18n::t("Summary", cx)),
             ),
         )
         .child(
@@ -1546,7 +1590,7 @@ fn summary(facts: &[SharedString], colors: Theme) -> impl IntoElement {
                                 .text_size(px(14.))
                                 .line_height(px(22.75))
                                 .text_color(colors.muted_foreground)
-                                .child(SUMMARY_PLACEHOLDER),
+                                .child(crate::i18n::t(SUMMARY_PLACEHOLDER, cx)),
                         )
                     } else {
                         // Shipping's `space-y-2` does not separate these items; they sit 22.75px apart.

@@ -102,8 +102,10 @@ pub struct IconPicker {
 
 impl IconPicker {
     pub fn new(selected: Glyph, cx: &mut Context<Self>) -> Self {
-        let icon_search = cx.new(|cx| TextInput::new("Search icons...", cx).inline());
-        let emoji_search = cx.new(|cx| TextInput::new("Search emoji...", cx).inline());
+        let icon_placeholder = crate::i18n::t("Search icons...", cx);
+        let emoji_placeholder = crate::i18n::t("Search emoji...", cx);
+        let icon_search = cx.new(|cx| TextInput::new(icon_placeholder, cx).inline());
+        let emoji_search = cx.new(|cx| TextInput::new(emoji_placeholder, cx).inline());
         let subscriptions = [&icon_search, &emoji_search]
             .map(|input| cx.subscribe(input, |_, _, _: &InputEvent, cx| cx.notify()))
             .into();
@@ -310,7 +312,7 @@ impl IconPicker {
                             && TEMPLATE_ICONS
                                 .iter()
                                 .all(|(key, _)| !key.replace('-', " ").contains(&query)),
-                        |view| view.child(empty("No icons found", colors)),
+                        |view| view.child(empty(crate::i18n::t("No icons found", cx), colors)),
                     ),
             )
             .into_any_element()
@@ -371,7 +373,7 @@ impl IconPicker {
                                             .line_height(px(20.))
                                             .font_weight(crate::ui::theme::MEDIUM)
                                             .text_color(colors.muted_foreground)
-                                            .child(label),
+                                            .child(crate::i18n::t(label, cx)),
                                     )
                                     .child(div().grid().grid_cols(12).gap_1().children(
                                         items.into_iter().map(|emoji| {
@@ -400,7 +402,9 @@ impl IconPicker {
                                     ))
                             }),
                     )
-                    .when(!found, |view| view.child(empty("No emoji found", colors))),
+                    .when(!found, |view| {
+                        view.child(empty(crate::i18n::t("No emoji found", cx), colors))
+                    }),
             )
             .into_any_element()
     }
@@ -439,7 +443,7 @@ impl Render for IconPicker {
                     this.emojis = emojis;
                     cx.notify();
                 }))
-                .child(label)
+                .child(crate::i18n::t(label, cx))
                 .when(active, |view| {
                     view.child(
                         div()

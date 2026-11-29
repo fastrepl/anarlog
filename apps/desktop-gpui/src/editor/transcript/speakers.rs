@@ -198,7 +198,9 @@ impl TranscriptView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let search = cx.new(|cx| TextInput::new("Select or type to add speaker", cx).inline());
+        let search = cx.new(|cx| {
+            TextInput::new(crate::i18n::t("Select or type to add speaker", cx), cx).inline()
+        });
         let subscription = cx.subscribe(&search, |this, _, _, cx| {
             if let Some(picker) = &mut this.picker {
                 picker.selected = None;
@@ -346,7 +348,7 @@ impl TranscriptView {
             .as_ref()
             .map(|(participants, contacts)| groups(participants, contacts, &query))
             .unwrap_or_default();
-        let header = |title: &'static str| {
+        let header = |title: SharedString| {
             div()
                 .px_3()
                 .pt_2()
@@ -411,8 +413,14 @@ impl TranscriptView {
                 )
                 .into_any_element()
         };
+        let participants_heading: SharedString =
+            crate::i18n::t("Participants", cx).to_uppercase().into();
+        let people_heading: SharedString = crate::i18n::t("People", cx).to_uppercase().into();
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (title, people) in [("PARTICIPANTS", &participants), ("PEOPLE", &others)] {
+        for (title, people) in [
+            (participants_heading, &participants),
+            (people_heading.clone(), &others),
+        ] {
             if people.is_empty() {
                 continue;
             }
@@ -430,7 +438,7 @@ impl TranscriptView {
         }
         if let Some(name) = &create {
             if others.is_empty() {
-                rows.push(header("PEOPLE").into_any_element());
+                rows.push(header(people_heading).into_any_element());
             }
             rows.push(option(
                 "speaker-new".into(),
@@ -451,7 +459,7 @@ impl TranscriptView {
                             .text_color(colors.muted_foreground),
                     )
                     .into_any_element(),
-                format!("Add \"{name}\""),
+                crate::i18n::tf("Add \"{0}\"", &[("0", name.as_str())], cx),
                 String::new(),
                 cx,
             ));
@@ -468,9 +476,9 @@ impl TranscriptView {
                     .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(if query.trim().is_empty() {
-                        "No people"
+                        crate::i18n::t("No people", cx)
                     } else {
-                        "No matching people"
+                        crate::i18n::t("No matching people", cx)
                     })
                     .into_any_element(),
             );
@@ -498,7 +506,7 @@ impl TranscriptView {
                             .size_4()
                             .text_color(colors.foreground),
                     )
-                    .child("Create new speaker")
+                    .child(crate::i18n::t("Create new speaker", cx))
                     .into_any_element(),
             );
         }
@@ -637,7 +645,7 @@ impl TranscriptView {
                                                     .line_height(px(20.))
                                                     .whitespace_nowrap()
                                                     .text_color(colors.muted_foreground)
-                                                    .child("Apply to all"),
+                                                    .child(crate::i18n::t("Apply to all", cx)),
                                             ),
                                     )
                                 })
@@ -666,7 +674,7 @@ impl TranscriptView {
                                             },
                                             |button| button.opacity(0.5),
                                         )
-                                        .child("Confirm"),
+                                        .child(crate::i18n::t("Confirm", cx)),
                                 ),
                         ),
                 )

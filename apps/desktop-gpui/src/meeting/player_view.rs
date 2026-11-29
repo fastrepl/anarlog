@@ -140,45 +140,60 @@ impl PlayerView {
                         this.menu = None;
                         cx.notify();
                     }))
-                    .children(
-                        menu_items(self.snapshot.state())
+                    .children({
+                        let state = self.snapshot.state();
+                        menu_items(state)
                             .into_iter()
                             .enumerate()
-                            .map(|(index, item)| {
+                            .map(move |(index, item)| {
                                 let Some((action, label)) = item else {
                                     return div()
                                         .id(("timeline-menu-separator", index))
                                         .mx(px(-4.))
                                         .my_1()
                                         .h(px(1.))
-                                        .bg(colors.muted);
+                                        .bg(colors.muted)
+                                        .into_any_element();
+                                };
+                                let localized = match action {
+                                    MenuAction::Play if state == State::Paused => {
+                                        crate::i18n::t_resolved("Resume", cx)
+                                    }
+                                    MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
+                                    MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
+                                    _ => crate::i18n::LocalizedText::english(label),
                                 };
                                 let disabled = matches!(action, MenuAction::Delete) && deleting;
-                                div()
-                                    .id(("timeline-menu", index))
-                                    .a11y_menu_item(label)
-                                    .a11y_disabled(disabled)
-                                    .h(px(30.))
-                                    .px_3()
-                                    .flex()
-                                    .items_center()
-                                    .text_sm()
-                                    .text_color(colors.foreground)
-                                    .when_else(
-                                        disabled,
-                                        |item| item.opacity(0.5),
-                                        |item| {
-                                            item.cursor_pointer()
-                                                .hover(move |style| style.bg(colors.accent))
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    this.menu_action(action, cx);
-                                                }))
-                                        },
-                                    )
-                                    .child(label)
-                            }),
-                    ),
+                                crate::i18n::locale_scope(
+                                    ("timeline-menu-locale", index),
+                                    localized.locale,
+                                    div()
+                                        .id(("timeline-menu", index))
+                                        .a11y_menu_item(localized.text)
+                                        .a11y_disabled(disabled)
+                                        .h(px(30.))
+                                        .px_3()
+                                        .flex()
+                                        .items_center()
+                                        .text_sm()
+                                        .text_color(colors.foreground)
+                                        .when_else(
+                                            disabled,
+                                            |item| item.opacity(0.5),
+                                            |item| {
+                                                item.cursor_pointer()
+                                                    .hover(move |style| style.bg(colors.accent))
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        cx.stop_propagation();
+                                                        this.menu_action(action, cx);
+                                                    }))
+                                            },
+                                        )
+                                        .child(localized.text),
+                                )
+                                .into_any_element()
+                            })
+                    }),
             ),
         )
         .with_priority(2)
@@ -324,10 +339,16 @@ impl Render for PlayerView {
         let mono = monospace_font(cx);
         let state = self.snapshot.state();
         let playing = state == State::Playing;
+        let transport = if playing {
+            crate::i18n::t_resolved("Pause", cx)
+        } else {
+            crate::i18n::LocalizedText::english("Play")
+        };
         row.child(
             div()
                 .id("play-pause")
-                .a11y_button(if playing { "Pause" } else { "Play" })
+                .a11y_button(transport.text)
+                .a11y_language(transport.locale)
                 .size_7()
                 .flex()
                 .flex_shrink_0()

@@ -566,11 +566,13 @@ fn confirm_published_summary_id(
 
 impl NoteView {
     pub fn new(runtime: RuntimeHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let title_placeholder = crate::i18n::t("Untitled", cx);
+        let title_label = crate::i18n::t("Session title", cx);
         let title = cx.new(|cx| {
-            TextInput::new("Untitled", cx)
+            TextInput::new(title_placeholder, cx)
                 .inline()
                 .breadcrumb()
-                .label("Session title")
+                .label(title_label)
         });
         let input = cx.subscribe_in(&title, window, |this, _, event, window, cx| {
             match event {
@@ -593,6 +595,14 @@ impl NoteView {
         let mut subscriptions = vec![
             input,
             blur,
+            cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+                let placeholder = crate::i18n::t("Untitled", cx);
+                this.title.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder);
+                    cx.notify();
+                });
+                cx.notify();
+            }),
             cx.observe_global::<MeetingServices>(|this, cx| this.load_audio(cx)),
             cx.observe_global::<NoteHolds>(|this, cx| this.hold_title(cx)),
             cx.observe_global::<account::Account>(|this, cx| this.load_active_share(cx)),
@@ -1879,47 +1889,66 @@ impl NoteView {
     }
 
     /// Shipping's `OverflowButton`, group by group. Other note actions add rows to their group.
-    fn menu_items(&self) -> Vec<MenuItem> {
+    fn menu_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
         use MenuAction::*;
         let live = self.mode != SessionMode::Inactive;
         let (listen_icon, listen_label) = if live {
-            ("editor/MicOff01Icon.svg", "Stop listening")
+            (
+                "editor/MicOff01Icon.svg",
+                crate::i18n::t("Stop listening", cx),
+            )
         } else if self.details.has_transcript || self.audio.is_some() {
             ("editor/Mic01Icon.svg", "Resume listening")
         } else {
             ("editor/Mic01Icon.svg", "Start listening")
         };
-        let mut always_on_top = MenuItem::new(AlwaysOnTop, "editor/PinIcon.svg", "Always on Top")
-            .disabled(self.always_on_top.is_none());
+        let mut always_on_top = MenuItem::new(
+            AlwaysOnTop,
+            "editor/PinIcon.svg",
+            crate::i18n::t("Always on Top", cx),
+        )
+        .disabled(self.always_on_top.is_none());
         always_on_top.checked = self.always_on_top == Some(true);
         menu_rows(vec![
             vec![
-                MenuItem::new(MeetingInfo, "editor/Calendar04Icon.svg", "Meeting info"),
-                MenuItem::new(VersionHistory, "editor/HistoryIcon.svg", "Version history"),
+                MenuItem::new(
+                    MeetingInfo,
+                    "editor/Calendar04Icon.svg",
+                    crate::i18n::t("Meeting info", cx),
+                ),
+                MenuItem::new(
+                    VersionHistory,
+                    "editor/HistoryIcon.svg",
+                    crate::i18n::t("Version history", cx),
+                ),
             ],
             // Shipping's recording rows follow Listen in its group.
             std::iter::once(
                 MenuItem::new(Listen, listen_icon, listen_label)
                     .disabled(self.mode == SessionMode::Finalizing),
             )
-            .chain(self.recording_menu_items())
+            .chain(self.recording_menu_items(cx))
             .collect(),
             vec![MenuItem::new(
                 Export,
                 "editor/FileDownloadIcon.svg",
-                "Export",
+                crate::i18n::t("Export", cx),
             )],
             [
                 // A standalone note window has no "Open in New Window".
                 (!self.standalone).then(|| {
-                    MenuItem::new(OpenWindow, "editor/AppWindowIcon.svg", "Open in New Window")
+                    MenuItem::new(
+                        OpenWindow,
+                        "editor/AppWindowIcon.svg",
+                        crate::i18n::t("Open in New Window", cx),
+                    )
                 }),
                 // Shipping's `canOpenFloatingPanel`.
                 (self.floating_bar_enabled && self.mode == SessionMode::Active).then(|| {
                     MenuItem::new(
                         FloatingPanel,
                         "chat/PictureInPictureIcon.svg",
-                        "Open floating panel",
+                        crate::i18n::t("Open floating panel", cx),
                     )
                 }),
                 Some(always_on_top),
@@ -1932,7 +1961,11 @@ impl NoteView {
                 .lock_row
                 .map(|(icon, label, disabled)| MenuItem::new(Lock, icon, label).disabled(disabled))
                 .into_iter()
-                .chain([MenuItem::new(Delete, "editor/TrashIcon.svg", "Delete")])
+                .chain([MenuItem::new(
+                    Delete,
+                    "editor/TrashIcon.svg",
+                    crate::i18n::t("Delete", cx),
+                )])
                 .collect(),
         ])
     }
@@ -2176,7 +2209,7 @@ impl NoteView {
                         &summary.body,
                         &summary.body_format,
                     )));
-                    let title = self.summary_title(&id);
+                    let title = self.summary_title(&id, cx);
                     toasts::success(format!("{title} copied to clipboard"), cx);
                 }
             }
@@ -2195,14 +2228,19 @@ impl NoteView {
     }
 
     /// Shipping's `useEnhancedViewTitle`: the template's title, else the stored title.
-    fn summary_title(&self, id: &str) -> SharedString {
+    fn summary_title(&self, id: &str, cx: &gpui::App) -> SharedString {
         let (raw, template_id) = self
             .details
             .summary_meta
             .get(id)
             .cloned()
             .unwrap_or_default();
-        summary::tab_title(&raw, self.summary_template(&template_id), &template_id)
+        summary::tab_title_for_locale(
+            &raw,
+            self.summary_template(&template_id),
+            &template_id,
+            crate::i18n::current_locale(cx),
+        )
     }
 
     /// Shipping's `deleteEnhancedNote`; the removed tab hands over to the one before it.
@@ -2243,7 +2281,7 @@ impl NoteView {
 
     /// Shipping's overflow recording rows: Re-transcribe saved audio, upload into an empty
     /// note, and reveal the audio folder.
-    fn recording_menu_items(&self) -> Vec<MenuItem> {
+    fn recording_menu_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
         let row = MenuItem::new;
         let running = matches!(self.batch, Some(Job::Running { .. }));
         let inactive = self.mode == SessionMode::Inactive && !running;
@@ -2252,7 +2290,7 @@ impl NoteView {
             items.push(row(
                 MenuAction::Retranscribe,
                 "editor/RefreshIcon.svg",
-                "Re-transcribe",
+                crate::i18n::t("Re-transcribe", cx),
             ));
         }
         if self.audio.is_none()
@@ -2263,12 +2301,12 @@ impl NoteView {
             items.push(row(
                 MenuAction::UploadAudio,
                 "editor/AudioWaveformIcon.svg",
-                "Upload audio",
+                crate::i18n::t("Upload audio", cx),
             ));
             items.push(row(
                 MenuAction::UploadTranscript,
                 "editor/FileTextIcon.svg",
-                "Upload transcript",
+                crate::i18n::t("Upload transcript", cx),
             ));
         }
         if self.audio.is_some() {
@@ -2276,11 +2314,11 @@ impl NoteView {
                 MenuAction::ShowAudio,
                 "meeting/FolderOpenIcon.svg",
                 if cfg!(target_os = "macos") {
-                    "Show Audio in Finder"
+                    crate::i18n::t("Show Audio in Finder", cx)
                 } else if cfg!(target_os = "windows") {
-                    "Show Audio in Explorer"
+                    crate::i18n::t("Show Audio in Explorer", cx)
                 } else {
-                    "Show Audio in Folder"
+                    crate::i18n::t("Show Audio in Folder", cx)
                 },
             ));
         }
@@ -2298,8 +2336,8 @@ impl NoteView {
         }
     }
 
-    fn step_menu(&mut self, forward: bool) {
-        let items = self.menu_items();
+    fn step_menu(&mut self, forward: bool, cx: &gpui::App) {
+        let items = self.menu_items(cx);
         let enabled: Vec<usize> = (0..items.len())
             .filter(|index| !items[*index].disabled)
             .collect();
@@ -2675,9 +2713,13 @@ impl NoteView {
                     // Shipping's folder trigger is a combobox named by the folder path.
                     .role(gpui::Role::ComboBox)
                     .aria_label(if self.details.folder_path.is_empty() {
-                        "Select folder".to_owned()
+                        crate::i18n::t("Select folder", cx).to_owned()
                     } else {
-                        format!("Folder: {}", self.details.folder_path)
+                        crate::i18n::tf(
+                            "Folder: {currentPath}",
+                            &[("currentPath", self.details.folder_path.as_ref())],
+                            cx,
+                        )
                     })
                     .aria_expanded(open)
                     .h(px(28.))
@@ -2733,25 +2775,30 @@ impl NoteView {
                     }),
             )
             .when(open, |view| {
-                let popover = resource_list::floating_menu(224., colors)
-                    .id("note-folder-picker")
-                    .a11y_dialog("Select folder")
-                    .pb_0()
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "escape" {
-                            cx.stop_propagation();
-                        }
-                    })
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        // The chip's own click toggles it closed.
-                        if !this.folder_chip_hovered {
-                            this.folder_open = false;
-                            cx.notify();
-                        }
-                    }))
-                    .child(self.folder_picker.clone());
+                let select_folder = crate::i18n::t_resolved("Select folder", cx);
+                let popover = crate::i18n::locale_scope(
+                    "note-folder-picker-locale",
+                    select_folder.locale,
+                    resource_list::floating_menu(224., colors)
+                        .id("note-folder-picker")
+                        .a11y_dialog(select_folder.text)
+                        .pb_0()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "escape" {
+                                cx.stop_propagation();
+                            }
+                        })
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            // The chip's own click toggles it closed.
+                            if !this.folder_chip_hovered {
+                                this.folder_open = false;
+                                cx.notify();
+                            }
+                        }))
+                        .child(self.folder_picker.clone()),
+                );
                 view.child(
                     div()
                         .absolute()
@@ -2798,9 +2845,13 @@ impl NoteView {
             })
             .unwrap_or_default();
         let mode = self.mode;
+        let views_label = crate::i18n::t_resolved("Session note views", cx);
+        let memos_label = crate::i18n::t_shared("Memos", cx);
+        let transcript_label = crate::i18n::t_shared("Transcript", cx);
         div()
             .id("note-views")
-            .a11y_group(gpui::Role::TabList, "Session note views")
+            .a11y_group(gpui::Role::TabList, views_label.text)
+            .a11y_language(views_label.locale)
             .flex()
             .flex_shrink_0()
             .h(px(28.))
@@ -2831,7 +2882,7 @@ impl NoteView {
                             })
                             .unwrap_or((false, false));
                         Some((
-                            self.summary_title(id),
+                            self.summary_title(id, cx),
                             template,
                             (!template_id.is_empty()).then_some(template_id),
                             running,
@@ -2849,10 +2900,12 @@ impl NoteView {
                             .map(|summary| summary.0.clone())
                             .unwrap_or_default(),
                     ),
-                    NoteTab::Memos => ("editor/TextAlignLeftIcon.svg", 14., "Memos".into()),
-                    NoteTab::Transcript => {
-                        ("editor/TranscriptAudioIcon.svg", 16., "Transcript".into())
-                    }
+                    NoteTab::Memos => ("editor/TextAlignLeftIcon.svg", 14., memos_label.clone()),
+                    NoteTab::Transcript => (
+                        "editor/TranscriptAudioIcon.svg",
+                        16.,
+                        transcript_label.clone(),
+                    ),
                 };
                 let target = tab.clone();
                 let transcript = matches!(tab, NoteTab::Transcript);
@@ -3128,13 +3181,15 @@ impl NoteView {
             } else {
                 colors.muted_foreground
             };
+            let share = crate::i18n::t_resolved("Share", cx);
             return div()
                 .relative()
                 .flex_shrink_0()
                 .child(
                     div()
                         .id("record-note")
-                        .a11y_button("Share")
+                        .a11y_button(share.text)
+                        .a11y_language(share.locale)
                         .aria_expanded(open)
                         .size(px(28.))
                         .flex()
@@ -3159,6 +3214,7 @@ impl NoteView {
                 .into_any_element();
         }
         let recording = self.mode == SessionMode::Active;
+        let control = crate::i18n::t_resolved(if recording { "Stop" } else { "Record" }, cx);
         div()
             .id("record-note")
             .mx_1()
@@ -3178,14 +3234,15 @@ impl NoteView {
             .font_weight(crate::ui::theme::MEDIUM)
             .text_color(colors.foreground)
             .cursor_pointer()
-            .a11y_button(if recording { "Stop" } else { "Record" })
+            .a11y_button(control.text)
+            .a11y_language(control.locale)
             .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)))
             .map(|view| {
                 if recording {
                     view.child(icon("editor/SquareIcon.svg", 12., rgb(RECORD_RED).into()))
-                        .child("Stop")
+                        .child(control.text)
                 } else {
-                    view.child(record_mark()).child("Record")
+                    view.child(record_mark()).child(control.text)
                 }
             })
             .into_any_element()
@@ -3227,7 +3284,8 @@ impl NoteView {
                     .width
             };
             let title = self.title.read(cx).buffer.text.clone();
-            (measure(&title).max(measure("Untitled")) + px(2.)).min(px(224.))
+            let untitled = crate::i18n::t("Untitled", cx);
+            (measure(&title).max(measure(untitled)) + px(2.)).min(px(224.))
         };
         div()
             .flex()
@@ -3325,10 +3383,12 @@ impl NoteView {
                         )
                     })
                     .children(self.meeting_control(colors, cx))
-                    .child(
+                    .child({
+                        let more = crate::i18n::t_resolved("More", cx);
                         div()
                             .id("note-more")
-                            .a11y_button("More")
+                            .a11y_button(more.text)
+                            .a11y_language(more.locale)
                             .aria_expanded(self.menu)
                             .size(px(28.))
                             .flex()
@@ -3363,18 +3423,20 @@ impl NoteView {
                                 .group_hover("note-more", |style| {
                                     style.text_color(colors.foreground)
                                 }),
-                            ),
-                    ),
+                            )
+                    }),
             )
     }
 
     fn menu(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let items = self.menu_items();
+        let items = self.menu_items(cx);
+        let more = crate::i18n::t_resolved("More", cx);
         let red = neutral(colors, 0xdc2626, 0xf87171);
         let submenu = self.meeting_info.as_ref().map(|(info, _)| info.clone());
         div()
             .id("note-actions")
-            .a11y_group(gpui::Role::Menu, "More")
+            .a11y_group(gpui::Role::Menu, more.text)
+            .a11y_language(more.locale)
             .absolute()
             .top(px(39.))
             .right(px(8.))
@@ -3390,10 +3452,10 @@ impl NoteView {
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_menu(window, cx),
-                    "up" => this.step_menu(false),
-                    "down" => this.step_menu(true),
+                    "up" => this.step_menu(false, cx),
+                    "down" => this.step_menu(true, cx),
                     "right" => {
-                        let items = this.menu_items();
+                        let items = this.menu_items(cx);
                         if this
                             .menu_index
                             .and_then(|index| items.get(index))
@@ -3405,7 +3467,7 @@ impl NoteView {
                     }
                     "left" => this.meeting_info = None,
                     "enter" => {
-                        let items = this.menu_items();
+                        let items = this.menu_items(cx);
                         if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
                             this.choose_menu(item.action, window, cx);
                         }
@@ -3525,10 +3587,12 @@ impl NoteView {
             )
             // Shipping's `w-72` submenu flips to the menu's left, level with its first row.
             .when_some(submenu, |view, info| {
+                let meeting_info = crate::i18n::t_resolved("Meeting info", cx);
                 view.child(
                     div()
                         .id("meeting-info-submenu")
-                        .a11y_group(gpui::Role::Group, "Meeting info")
+                        .a11y_group(gpui::Role::Group, meeting_info.text)
+                        .a11y_language(meeting_info.locale)
                         .absolute()
                         .top(px(9.))
                         .right(px(217.))
@@ -3587,32 +3651,37 @@ impl NoteView {
                         this.tab_menu = None;
                         cx.notify();
                     }))
-                    .children(items.into_iter().flat_map(|(label, disabled, separated)| {
+                    .children(items.into_iter().flat_map(|(msgid, disabled, separated)| {
                         let menu = menu.clone();
+                        let label = crate::i18n::t_resolved(msgid, cx);
                         let separator = separated
                             .then(|| div().my_1().h(px(1.)).bg(colors.border).into_any_element());
-                        let row = div()
-                            .id(SharedString::from(format!("note-tab-menu-{label}")))
-                            .a11y_menu_item(label)
-                            .a11y_disabled(disabled)
-                            .h(px(30.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .text_sm()
-                            .when_else(
-                                disabled,
-                                |row| row.opacity(0.5),
-                                |row| {
-                                    row.cursor_pointer()
-                                        .hover(|style| style.bg(colors.accent))
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.choose_tab_menu(menu.clone(), label, cx)
-                                        }))
-                                },
-                            )
-                            .child(label)
-                            .into_any_element();
+                        let row = crate::i18n::locale_scope(
+                            SharedString::from(format!("note-tab-menu-locale-{msgid}")),
+                            label.locale,
+                            div()
+                                .id(SharedString::from(format!("note-tab-menu-{msgid}")))
+                                .a11y_menu_item(label.text)
+                                .a11y_disabled(disabled)
+                                .h(px(30.))
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .text_sm()
+                                .when_else(
+                                    disabled,
+                                    |row| row.opacity(0.5),
+                                    |row| {
+                                        row.cursor_pointer()
+                                            .hover(|style| style.bg(colors.accent))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.choose_tab_menu(menu.clone(), msgid, cx)
+                                            }))
+                                    },
+                                )
+                                .child(label.text),
+                        )
+                        .into_any_element();
                         separator.into_iter().chain([row])
                     })),
             ),
@@ -3847,6 +3916,8 @@ impl Render for NoteView {
                         .text_color(colors.muted_foreground)
                         .child(self.message.clone())
                         .when(self.rename_error, |view| {
+                            let retry = crate::i18n::t_resolved("Retry", cx);
+                            let restore = crate::i18n::t_resolved("Restore", cx);
                             view.child(
                                 div()
                                     .flex()
@@ -3854,9 +3925,10 @@ impl Render for NoteView {
                                     .child(
                                         div()
                                             .id("retry-title")
-                                            .a11y_button("Retry")
+                                            .a11y_button(retry.text)
+                                            .a11y_language(retry.locale)
                                             .cursor_pointer()
-                                            .child("Retry")
+                                            .child(retry.text)
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| this.rename(cx)),
                                             ),
@@ -3864,9 +3936,10 @@ impl Render for NoteView {
                                     .child(
                                         div()
                                             .id("restore-title")
-                                            .a11y_button("Restore")
+                                            .a11y_button(restore.text)
+                                            .a11y_language(restore.locale)
                                             .cursor_pointer()
-                                            .child("Restore")
+                                            .child(restore.text)
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| {
                                                     this.restore_title(cx)
@@ -3995,7 +4068,7 @@ mod tests {
                 note.choose_menu(MenuAction::AlwaysOnTop, window, cx);
                 assert!(note.menu);
                 let item = note
-                    .menu_items()
+                    .menu_items(cx)
                     .into_iter()
                     .find(|item| item.action == MenuAction::AlwaysOnTop)
                     .unwrap();

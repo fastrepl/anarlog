@@ -68,11 +68,26 @@ pub struct ContactsList {
 impl ContactsList {
     pub fn new(contacts: WeakEntity<Contacts>, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new("Search contacts...", cx)
+            TextInput::new(crate::i18n::t("Search contacts...", cx), cx)
                 .inline()
                 .label("Search contacts")
         });
         let subscription = cx.observe(&search, |_, _, cx| cx.notify());
+        let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            let search_placeholder = crate::i18n::t("Search contacts...", cx);
+            this.search.update(cx, |input, cx| {
+                input.set_placeholder(search_placeholder);
+                cx.notify();
+            });
+            if let Some((input, _)) = &this.new_person {
+                let add_placeholder = crate::i18n::t("Add person", cx);
+                input.update(cx, |input, cx| {
+                    input.set_placeholder(add_placeholder);
+                    cx.notify();
+                });
+            }
+            cx.notify();
+        });
         Self {
             contacts,
             search,
@@ -85,7 +100,7 @@ impl ContactsList {
             hovered: None,
             pressing_pin: None,
             scroll: ScrollHandle::new(),
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, locale_subscription],
         }
     }
 
@@ -125,7 +140,7 @@ impl ContactsList {
         if self.new_person.is_some() {
             return;
         }
-        let input = cx.new(|cx| TextInput::new("Add person", cx).inline());
+        let input = cx.new(|cx| TextInput::new(crate::i18n::t("Add person", cx), cx).inline());
         let subscription = cx.subscribe(&input, |this, input, event, cx| match event {
             InputEvent::Submitted => {
                 let name = input.read(cx).buffer.text.trim().to_owned();
@@ -405,15 +420,7 @@ impl ContactsList {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let title = if human.name.is_empty() {
-            if human.email.is_empty() {
-                "Unnamed".into()
-            } else {
-                human.email.clone()
-            }
-        } else {
-            human.name.clone()
-        };
+        let title = human.localized_display_name(cx);
         let subtitle =
             (!human.name.is_empty() && !human.email.is_empty()).then(|| human.email.clone());
         self.row(
@@ -489,18 +496,20 @@ impl ContactsList {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(
+                    .child({
+                        let go_home = crate::i18n::t_resolved("Go home", cx);
                         icon_button(
                             "contacts-back",
                             "workspace/ArrowLeft02Icon.svg",
                             16.,
                             colors,
                         )
-                        .a11y_button("Go home")
+                        .a11y_button(go_home.text)
+                        .a11y_language(go_home.locale)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.contacts(cx, |_, cx| cx.emit(ContactsEvent::Back))
-                        })),
-                    ),
+                        }))
+                    }),
             )
             .child(
                 div()
@@ -510,6 +519,7 @@ impl ContactsList {
                     .items_center()
                     .when(self.show_sort, |view| {
                         let sort = self.sort;
+                        let sort_options = crate::i18n::t_resolved("Sort options", cx);
                         view.child(
                             div()
                                 .relative()
@@ -521,7 +531,8 @@ impl ContactsList {
                                         self.sort_open,
                                         colors,
                                     )
-                                    .a11y_button("Sort options")
+                                    .a11y_button(sort_options.text)
+                                    .a11y_language(sort_options.locale)
                                     .aria_expanded(self.sort_open)
                                     .on_click(cx.listener(
                                         |this, event, _, cx| {
@@ -538,7 +549,8 @@ impl ContactsList {
                                         32.,
                                         floating_panel(128., colors)
                                             .id("contacts-sort-menu")
-                                            .a11y_group(gpui::Role::Menu, "Sort options")
+                                            .a11y_group(gpui::Role::Menu, sort_options.text)
+                                            .a11y_language(sort_options.locale)
                                             .occlude()
                                             .on_mouse_down_out(cx.listener(|this, event, _, cx| {
                                                 this.sort_open = false;
@@ -552,7 +564,7 @@ impl ContactsList {
                                                             SharedString::from(format!(
                                                                 "sort-{label}"
                                                             )),
-                                                            label,
+                                                            option.localized_label(cx),
                                                             sort == option,
                                                             true,
                                                             colors,
@@ -609,10 +621,12 @@ impl ContactsList {
                 )
                 .child(div().flex_1().min_w_0().child(self.search.clone()))
                 .when(!empty, |view| {
+                    let clear = crate::i18n::t_resolved("Clear search", cx);
                     view.child(
                         div()
                             .id("clear-contacts-search")
-                            .a11y_button("Clear search")
+                            .a11y_button(clear.text)
+                            .a11y_language(clear.locale)
                             .size(px(16.))
                             .flex_shrink_0()
                             .cursor_pointer()
@@ -669,10 +683,12 @@ impl ContactsList {
                     }))
                     .child(div().flex_1().min_w_0().child(input.clone()))
                     .when(ready, |view| {
+                        let add_person = crate::i18n::t_resolved("Add person", cx);
                         view.child(
                             div()
                                 .id("submit-new-person")
-                                .a11y_button("Add person")
+                                .a11y_button(add_person.text)
+                                .a11y_language(add_person.locale)
                                 .flex_shrink_0()
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_new_person(cx)))
@@ -691,12 +707,11 @@ impl ContactsList {
     fn context_menu(&self, menu: Menu, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let noun = match menu.kind {
             Kind::Human => "Contact",
-            Kind::Organization => "Organization",
+            Kind::Organization => crate::i18n::t("Organization", cx),
         };
-        let labels = [
-            format!("{} {noun}", if menu.pinned { "Unpin" } else { "Pin" }),
-            format!("Delete {noun}"),
-        ];
+        let pin = crate::i18n::t(if menu.pinned { "Unpin" } else { "Pin" }, cx);
+        let delete = crate::i18n::t("Delete", cx);
+        let labels = [format!("{pin} {noun}"), format!("{delete} {noun}")];
         deferred(
             anchored().position(menu.position).snap_to_window().child(
                 div()

@@ -255,10 +255,11 @@ impl MeetingInfo {
         clock: Clock,
         cx: &mut Context<Self>,
     ) -> Self {
+        let participants_label = crate::i18n::t("Participants", cx);
         let input = cx.new(|cx| {
             TextInput::new("Add participants", cx)
                 .inline()
-                .label("Participants")
+                .label(participants_label)
         });
         let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
             InputEvent::Changed => {
@@ -544,8 +545,9 @@ impl MeetingInfo {
                     .to_string()
             })
             .unwrap_or_default();
+        let date_label = crate::i18n::t("Date", cx);
         let input = cx.new(|cx| {
-            let mut input = TextInput::new("", cx).inline().label("Date");
+            let mut input = TextInput::new("", cx).inline().label(date_label);
             input.set_text(value, cx);
             input
         });
@@ -609,7 +611,8 @@ impl MeetingInfo {
                 Ok(()) => cx.emit(MeetingInfoEvent::DateChanged),
                 Err(_) => {
                     this.pending_created_at = None;
-                    this.message = Some("Could not update the note date.".into());
+                    this.message =
+                        Some(crate::i18n::t("Could not update the note date.", cx).to_owned());
                     cx.notify();
                 }
             });
@@ -683,9 +686,12 @@ impl MeetingInfo {
                                 .flex_shrink_0()
                                 .items_center()
                                 .justify_end()
-                                .child(
+                                .child({
+                                    let cancel_date =
+                                        crate::i18n::t_resolved("Cancel date edit", cx);
                                     round_button("cancel-date-edit", "editor/XIcon.svg", colors)
-                                        .a11y_button("Cancel date edit")
+                                        .a11y_button(cancel_date.text)
+                                        .a11y_language(cancel_date.locale)
                                         .hover(move |style| {
                                             style
                                                 .bg(rgb(if dark { 0x450a0a } else { 0xfef2f2 }))
@@ -698,11 +704,13 @@ impl MeetingInfo {
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.date = None;
                                             cx.notify();
-                                        })),
-                                )
-                                .child(
+                                        }))
+                                })
+                                .child({
+                                    let save_date = crate::i18n::t_resolved("Save date", cx);
                                     round_button("save-date", "editor/CheckIcon.svg", colors)
-                                        .a11y_button("Save date")
+                                        .a11y_button(save_date.text)
+                                        .a11y_language(save_date.locale)
                                         .when(self.date_error.is_some(), |button| {
                                             button.opacity(0.5)
                                         })
@@ -715,25 +723,29 @@ impl MeetingInfo {
                                                     0x16a34a
                                                 }))
                                         })
-                                        .on_click(cx.listener(|this, _, _, cx| this.save_date(cx))),
-                                ),
+                                        .on_click(cx.listener(|this, _, _, cx| this.save_date(cx)))
+                                }),
                         ),
                 )
                 .when_some(self.date_error, |view, error| {
-                    view.child(
+                    let error = crate::i18n::t_resolved(error, cx);
+                    view.child(crate::i18n::locale_scope(
+                        "date-error-locale",
+                        error.locale,
                         div()
                             .id("date-error")
-                            .a11y_status(error, true)
+                            .a11y_status(error.text, true)
                             .text_xs()
                             .text_color(red)
-                            .child(error),
-                    )
+                            .child(error.text),
+                    ))
                 })
                 .into_any_element();
         }
         let date = parse_time(self.shown_created_at())
             .map(|at| self.clock.format(at, true))
-            .unwrap_or_else(|| "Unknown date".into());
+            .unwrap_or_else(|| crate::i18n::t("Unknown date", cx).to_owned());
+        let edit_date = crate::i18n::t_resolved("Edit date", cx);
         div()
             .h(px(28.))
             .flex()
@@ -753,7 +765,8 @@ impl MeetingInfo {
             )
             .child(
                 round_button("edit-date", "workspace/PencilIcon.svg", colors)
-                    .a11y_button("Edit date")
+                    .a11y_button(edit_date.text)
+                    .a11y_language(edit_date.locale)
                     .on_click(cx.listener(|this, _, window, cx| this.edit_date(window, cx))),
             )
             .into_any_element()
@@ -948,7 +961,11 @@ impl MeetingInfo {
                                                     "remove-participant:{}",
                                                     participant.id
                                                 )))
-                                                .a11y_button(format!("Remove {}", participant.name))
+                                                .a11y_button(crate::i18n::tf(
+                                                    "Remove {0}",
+                                                    &[("0", participant.name.as_ref())],
+                                                    cx,
+                                                ))
                                                 .ml(px(2.))
                                                 .size(px(12.))
                                                 .flex()
@@ -1040,7 +1057,11 @@ impl MeetingInfo {
                 "enhance-participant:{}",
                 participant.id
             )))
-            .a11y_button(format!("Enhance contact {}", participant.name))
+            .a11y_button(crate::i18n::tf(
+                "Enhance contact {label}",
+                &[("label", participant.name.as_ref())],
+                cx,
+            ))
             .a11y_disabled(disabled && !enhancing)
             .group("enhance-contact")
             .ml(px(2.))
@@ -1086,9 +1107,13 @@ impl MeetingInfo {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let contacts_label = crate::i18n::t_resolved("Contacts", cx);
+        let add_template = crate::i18n::t("Add \"{0}\"", cx);
+        let (add_prefix, add_suffix) = add_template.split_once("{0}").unwrap_or(("Add \"", "\""));
         div()
             .id("participant-dropdown")
-            .a11y_group(gpui::Role::ListBox, "Contacts")
+            .a11y_group(gpui::Role::ListBox, contacts_label.text)
+            .a11y_language(contacts_label.locale)
             .mt_1()
             .w(px(CONTENT_WIDTH))
             .occlude()
@@ -1111,7 +1136,11 @@ impl MeetingInfo {
                             .id(("participant-option", index))
                             .a11y_option(
                                 if option.id.is_empty() {
-                                    format!("Add \"{}\"", option.name)
+                                    crate::i18n::tf(
+                                        "Add \"{0}\"",
+                                        &[("0", option.name.as_ref())],
+                                        cx,
+                                    )
                                 } else if option.job_title.is_empty() {
                                     option.name.to_string()
                                 } else {
@@ -1151,13 +1180,13 @@ impl MeetingInfo {
                                     .child(if option.id.is_empty() {
                                         div()
                                             .flex()
-                                            .child("Add \"")
+                                            .child(add_prefix)
                                             .child(
                                                 div()
                                                     .font_weight(MEDIUM)
                                                     .child(SharedString::from(option.name.clone())),
                                             )
-                                            .child("\"")
+                                            .child(add_suffix)
                                     } else {
                                         div()
                                             .flex()

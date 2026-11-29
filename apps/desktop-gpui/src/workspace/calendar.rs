@@ -90,6 +90,10 @@ fn weekend(day: NaiveDate) -> bool {
     matches!(day.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
 }
 
+fn is_weekend_weekday_index(weekday_index: usize) -> bool {
+    matches!(weekday_index % 7, 0 | 6)
+}
+
 /// How many chips fit in a day cell, reserving a row for "+N more" when some are hidden.
 pub fn visible_count(total: usize, chip: f32, available: Option<f32>) -> usize {
     let Some(available) = available else {
@@ -218,9 +222,9 @@ impl CalendarItem {
         }
     }
 
-    fn title(&self) -> SharedString {
+    fn title(&self, cx: &App) -> SharedString {
         if self.title.trim().is_empty() {
-            "Busy".into()
+            crate::i18n::t_shared("Busy", cx)
         } else {
             SharedString::from(self.title.clone())
         }
@@ -478,6 +482,7 @@ pub struct CalendarView {
     pub(super) viewer: Option<Arc<str>>,
     _search: Subscription,
     _sync: Subscription,
+    _locale: Subscription,
 }
 
 impl EventEmitter<CalendarOpen> for CalendarView {}
@@ -510,6 +515,8 @@ impl CalendarView {
         let folder_picker = cx.new(|cx| FolderPicker::new(runtime.clone(), cx));
         let search = cx.subscribe(&folder_picker, |this, _, event, cx| this.picked(event, cx));
         let sync_subscription = cx.observe(&sync, |_, _, cx| cx.notify());
+        let locale_subscription =
+            cx.observe_global::<crate::i18n::LocaleState>(|_, cx| cx.notify());
         Self {
             runtime,
             clock,
@@ -547,6 +554,7 @@ impl CalendarView {
             viewer: None,
             _search: search,
             _sync: sync_subscription,
+            _locale: locale_subscription,
         }
     }
 
@@ -1148,14 +1156,15 @@ impl CalendarView {
         let popover = Popover::Item(day, item.id.clone());
         let selected = self.popover.as_ref() == Some(&popover);
         let start = parse_instant(&item.start).map(|at| self.clock.time(self.clock.local(at)));
+        let title = item.title(cx);
         let chip = div()
             .id(SharedString::from(format!(
                 "calendar-item:{day}:{}",
                 item.id
             )))
             .a11y_button(match &start {
-                Some(start) => format!("{}, {start}", item.title()),
-                None => item.title().to_string(),
+                Some(start) => format!("{title}, {start}"),
+                None => title.to_string(),
             })
             .aria_expanded(selected)
             .relative()
@@ -1200,7 +1209,7 @@ impl CalendarView {
                 .truncate()
                 .bg(color)
                 .text_color(colors.primary_foreground)
-                .child(item.title())
+                .child(title)
         } else {
             let marker = div()
                 .w(px(if item.note { 4. } else { 2.5 }))
@@ -1215,7 +1224,7 @@ impl CalendarView {
                 } else {
                     marker.bg(color)
                 })
-                .child(div().min_w_0().truncate().child(item.title()))
+                .child(div().min_w_0().truncate().child(title))
                 .when_some(start, |chip, start| {
                     chip.child(
                         div()
@@ -1288,7 +1297,7 @@ impl CalendarView {
                         .line_height(px(24.))
                         .font_weight(crate::ui::theme::MEDIUM)
                         .text_color(colors.foreground)
-                        .child(item.title()),
+                        .child(item.title(cx)),
                 )
                 .child(separator(colors))
                 .when_some(created, |view, created| {
@@ -1344,11 +1353,7 @@ impl CalendarView {
                         .line_height(px(24.))
                         .font_weight(crate::ui::theme::MEDIUM)
                         .text_color(colors.foreground)
-                        .child(if item.title.trim().is_empty() {
-                            SharedString::from("Busy")
-                        } else {
-                            SharedString::from(item.title.clone())
-                        }),
+                        .child(item.title(cx)),
                 )
                 .child(separator(colors))
                 .when_some(location, |view, location| {
@@ -1416,7 +1421,7 @@ impl CalendarView {
         };
         div()
             .id("calendar-popover")
-            .a11y_dialog(item.title())
+            .a11y_dialog(item.title(cx))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
             .child(floating(
@@ -1438,14 +1443,21 @@ impl CalendarView {
             14.,
             colors.secondary_foreground,
         );
+        let add_to_folder = crate::i18n::t_resolved("Add to folder", cx);
+        let (folder_a11y_text, folder_a11y_locale) = if item.folder.is_empty() {
+            (add_to_folder.text.to_owned(), add_to_folder.locale)
+        } else {
+            crate::i18n::tf_resolved(
+                "Folder: {currentPath}",
+                &[("currentPath", folder_name(&item.folder))],
+                cx,
+            )
+        };
         let target = item.clone();
         div()
             .id("calendar-add-folder")
-            .a11y_button(if item.folder.is_empty() {
-                SharedString::from("Add to folder")
-            } else {
-                SharedString::from(format!("Folder: {}", folder_name(&item.folder)))
-            })
+            .a11y_button(folder_a11y_text)
+            .a11y_language(folder_a11y_locale)
             .w_full()
             .min_h(px(32.))
             .px_2()
@@ -1469,7 +1481,7 @@ impl CalendarView {
                     .min_w_0()
                     .truncate()
                     .child(if item.folder.is_empty() {
-                        SharedString::from("Add to folder")
+                        SharedString::new_static(add_to_folder.text)
                     } else {
                         SharedString::from(folder_name(&item.folder).to_owned())
                     }),
@@ -1498,9 +1510,11 @@ impl CalendarView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let back = crate::i18n::t_resolved("Back", cx);
         div()
             .id(id)
-            .a11y_button("Back")
+            .a11y_button(back.text)
+            .a11y_language(back.locale)
             .flex()
             .items_center()
             .gap_1()
@@ -1514,7 +1528,7 @@ impl CalendarView {
                 14.,
                 colors.muted_foreground,
             ))
-            .child("Back")
+            .child(back.text)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.panel = Panel::Main;
                 cx.notify();
@@ -1557,10 +1571,10 @@ impl CalendarView {
             .child(row(
                 div()
                     .text_color(colors.muted_foreground)
-                    .child("This note")
+                    .child(crate::i18n::t("This note", cx))
                     .into_any_element(),
                 if item.folder.is_empty() {
-                    "Unfiled".into()
+                    crate::i18n::t_shared("Unfiled", cx)
                 } else {
                     folder_name(&item.folder).to_owned().into()
                 },
@@ -1576,20 +1590,25 @@ impl CalendarView {
                         14.,
                         colors.muted_foreground,
                     ))
-                    .child("Future meetings")
+                    .child(crate::i18n::t("Future meetings", cx))
                     .into_any_element(),
                 folder_name(rule).to_owned().into(),
             ))
             .child(
-                secondary_button("calendar-move-note", "Move this note", self.filing, colors)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_folders(&occurrence, false, window, cx)
-                    })),
+                secondary_button(
+                    "calendar-move-note",
+                    crate::i18n::t("Move this note", cx),
+                    self.filing,
+                    colors,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.open_folders(&occurrence, false, window, cx)
+                })),
             )
             .child(
                 secondary_button(
                     "calendar-change-rule",
-                    "Change auto-add folder",
+                    crate::i18n::t("Change auto-add folder", cx),
                     self.filing,
                     colors,
                 )
@@ -1598,12 +1617,16 @@ impl CalendarView {
                 })),
             )
             .child(
-                secondary_button("calendar-stop-rule", "Stop auto-add", false, colors).on_click(
-                    cx.listener(move |this, _, _, cx| {
-                        this.panel = Panel::Main;
-                        this.change_rule(&stop, RuleChange::Clear, None, cx);
-                    }),
-                ),
+                secondary_button(
+                    "calendar-stop-rule",
+                    crate::i18n::t("Stop auto-add", cx),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.panel = Panel::Main;
+                    this.change_rule(&stop, RuleChange::Clear, None, cx);
+                })),
             )
     }
 
@@ -1630,35 +1653,48 @@ impl CalendarView {
                     .font_weight(crate::ui::theme::MEDIUM)
                     .text_color(colors.foreground)
                     .child(icon("workspace/RepeatIcon.svg", 16., colors.foreground))
-                    .child("Auto-add future meetings?"),
+                    .child(crate::i18n::t("Auto-add future meetings?", cx)),
             )
             .child(
                 div()
                     .text_sm()
                     .line_height(px(20.))
                     .text_color(colors.muted_foreground)
-                    .child("Automatically put all future instances of this recurring meeting into a folder."),
+                    .child(crate::i18n::t(
+                        "Automatically put all future instances of this recurring meeting into a folder.",
+                        cx,
+                    )),
             )
             .child(
                 div()
                     .flex()
                     .gap_2()
                     .child(
-                        primary_button("calendar-auto-add", "Auto-add", false, colors)
-                            .flex_1()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.picker_closed = false;
-                                let folder = accept.folder.clone();
-                                this.change_rule(&accept, RuleChange::Set(folder), None, cx);
-                            })),
+                        primary_button(
+                            "calendar-auto-add",
+                            crate::i18n::t("Auto-add", cx),
+                            false,
+                            colors,
+                        )
+                        .flex_1()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.picker_closed = false;
+                            let folder = accept.folder.clone();
+                            this.change_rule(&accept, RuleChange::Set(folder), None, cx);
+                        })),
                     )
                     .child(
-                        secondary_button("calendar-auto-add-no", "No", false, colors)
-                            .flex_1()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.picker_closed = false;
-                                this.change_rule(&decline, RuleChange::Decline, None, cx);
-                            })),
+                        secondary_button(
+                            "calendar-auto-add-no",
+                            crate::i18n::t("No", cx),
+                            false,
+                            colors,
+                        )
+                        .flex_1()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.picker_closed = false;
+                            this.change_rule(&decline, RuleChange::Decline, None, cx);
+                        })),
                     ),
             )
     }
@@ -1882,9 +1918,11 @@ impl CalendarView {
                                 ))
                                 .into_any_element()
                         } else {
+                            let refresh = crate::i18n::t_resolved("Refresh calendars", cx);
                             div()
                                 .id("calendar-refresh")
-                                .a11y_button("Refresh calendars")
+                                .a11y_button(refresh.text)
+                                .a11y_language(refresh.locale)
                                 .size(px(24.))
                                 .flex()
                                 .items_center()
@@ -1918,16 +1956,18 @@ impl CalendarView {
                             .on_click(cx.listener(|this, _, _, cx| this.step(-1, cx))),
                     )
                     .child(divider())
-                    .child(
+                    .child({
+                        let today = crate::i18n::t_resolved("Today", cx);
                         segment("calendar-today")
-                            .a11y_button("Today")
+                            .a11y_button(today.text)
+                            .a11y_language(today.locale)
                             .px_2()
                             .text_xs()
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(colors.foreground)
-                            .child("Today")
-                            .on_click(cx.listener(|this, _, _, cx| this.go_to_today(cx))),
-                    )
+                            .child(today.text)
+                            .on_click(cx.listener(|this, _, _, cx| this.go_to_today(cx)))
+                    })
                     .child(divider())
                     .child(
                         segment("calendar-next")
@@ -1951,14 +1991,18 @@ impl CalendarView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let reveal = if cfg!(target_os = "macos") {
-            "Show in Finder"
-        } else {
-            "Show in folder"
-        };
+        let reveal = crate::i18n::t(
+            if cfg!(target_os = "macos") {
+                "Show in Finder"
+            } else {
+                "Show in folder"
+            },
+            cx,
+        );
         let items = [
             super::calendar_sidebar::MenuItem::new(reveal),
-            super::calendar_sidebar::MenuItem::new("Delete Note").after_separator(),
+            super::calendar_sidebar::MenuItem::new(crate::i18n::t("Delete Note", cx))
+                .after_separator(),
         ];
         super::calendar_sidebar::context_menu(
             "calendar-note-menu",
@@ -1991,9 +2035,12 @@ impl CalendarView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let items = super::timeline::event_menu_labels(!series.is_empty())
-            .into_iter()
-            .map(super::calendar_sidebar::MenuItem::new);
+        let items = super::timeline::event_menu_labels_for(
+            !series.is_empty(),
+            crate::i18n::current_locale(cx),
+        )
+        .into_iter()
+        .map(super::calendar_sidebar::MenuItem::new);
         super::calendar_sidebar::context_menu(
             "calendar-event-menu",
             position,
@@ -2022,27 +2069,36 @@ impl CalendarView {
         )
     }
 
-    fn weekday_label(&self, label: &'static str, colors: Theme) -> gpui::Div {
+    fn weekday_label(
+        &self,
+        id: gpui::ElementId,
+        weekday_index: usize,
+        colors: Theme,
+    ) -> gpui::Stateful<gpui::Div> {
+        let weekday_index = weekday_index % 7;
         div()
+            .id(id)
+            .a11y_text(WEEKDAYS[weekday_index])
+            .a11y_language(crate::i18n::SOURCE_LOCALE)
             .py_2()
             .flex()
             .justify_center()
             .text_xs()
             .line_height(px(16.))
             .font_weight(crate::ui::theme::MEDIUM)
-            .text_color(if matches!(label, "Sat" | "Sun") {
+            .text_color(if is_weekend_weekday_index(weekday_index) {
                 colors.muted_foreground
             } else {
                 colors.foreground
             })
-            .child(label)
+            .child(WEEKDAYS[weekday_index])
     }
 
     fn month_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
         let days = month_days(self.month, self.week_start);
         let rows = days.len() / 7;
         let row_height = self.body_height.map(|height| height / rows.max(1) as f32);
-        let labels = (0..7).map(|index| WEEKDAYS[(index + usize::from(self.week_start)) % 7]);
+        let weekdays = (0..7).map(|index| (index + usize::from(self.week_start)) % 7);
         div()
             .flex_1()
             .min_h_0()
@@ -2054,8 +2110,8 @@ impl CalendarView {
                     .flex_shrink_0()
                     .border_b_1()
                     .border_color(colors.border)
-                    .children(labels.enumerate().map(|(index, label)| {
-                        self.weekday_label(label, colors)
+                    .children(weekdays.enumerate().map(|(index, weekday)| {
+                        self.weekday_label(("calendar-weekday", index).into(), weekday, colors)
                             .flex_1()
                             .min_w_0()
                             .when(index < 6, |label| {
@@ -2110,7 +2166,8 @@ impl CalendarView {
                             .flex_col()
                             .child(
                                 self.weekday_label(
-                                    WEEKDAYS[day.weekday().num_days_from_sunday() as usize],
+                                    ("calendar-compact-weekday", index).into(),
+                                    day.weekday().num_days_from_sunday() as usize,
                                     colors,
                                 )
                                 .flex_shrink_0()
@@ -2494,5 +2551,91 @@ mod tests {
         assert_eq!(visible_count(4, 15., Some(49.)), 2);
         assert_eq!(visible_count(5, 15., Some(10.)), 1);
         assert_eq!(visible_count(0, 15., Some(10.)), 0);
+    }
+
+    #[test]
+    fn calendar_view_renders_weekday_headers_and_localized_today_button() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("calendar_i18n.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let open_calendar = |width: f32, locale: &'static str| {
+            let view_runtime = runtime.clone();
+            crate::ui::a11y::TestA11yWindow::open(
+                gpui::size(px(width), px(600.)),
+                move |cx| cx.set_global(crate::i18n::LocaleState::new(locale)),
+                move |_, cx| {
+                    let sync = cx.new(|_| super::super::calendar_accounts::CalendarSync::new());
+                    CalendarView::new(view_runtime, sync, cx)
+                },
+            )
+        };
+
+        let month_window = open_calendar(900., "en");
+        let en_tree = month_window.draw_tree();
+        assert_eq!(
+            en_tree.find(Role::Button, "Today").effective_language(),
+            Some("en")
+        );
+        let weekday_labels = |tree: &crate::ui::a11y::test_tree::Tree| {
+            tree.root()
+                .items(Role::Label)
+                .into_iter()
+                .filter_map(|node| node.value().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            weekday_labels(&en_tree),
+            ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        );
+
+        month_window.update_view(|view, _, cx| {
+            view.set_week_start(1, cx);
+            cx.notify();
+        });
+        month_window.set_locale("ko");
+        let ko_tree = month_window.draw_tree();
+        assert_eq!(
+            ko_tree.find(Role::Button, "오늘").effective_language(),
+            Some("ko")
+        );
+        assert!(ko_tree.try_find(Role::Button, "Today").is_none());
+        assert_eq!(
+            weekday_labels(&ko_tree),
+            ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        );
+        for label in ko_tree.root().items(Role::Label) {
+            assert_eq!(label.effective_language(), Some("en"));
+        }
+
+        month_window.set_locale("es");
+        let es_tree = month_window.draw_tree();
+        assert_eq!(
+            es_tree.find(Role::Button, "Hoy").effective_language(),
+            Some("es")
+        );
+
+        // Compact view (< 700 px) renders its scrollable strip weekday headers and localized Today.
+        let compact_window = open_calendar(320., "es");
+        let _ = compact_window.draw_tree();
+        let compact_tree = compact_window.draw_tree();
+        assert_eq!(
+            compact_tree.find(Role::Button, "Hoy").effective_language(),
+            Some("es")
+        );
+        let compact_weekdays = weekday_labels(&compact_tree);
+        assert!(compact_weekdays.len() > 7, "{compact_weekdays:?}");
+        assert!(
+            compact_weekdays
+                .iter()
+                .all(|label| WEEKDAYS.contains(&label.as_str()))
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

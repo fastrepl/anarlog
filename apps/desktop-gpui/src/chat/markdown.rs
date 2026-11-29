@@ -234,6 +234,7 @@ pub struct Style {
     pub texts: Rc<RefCell<Vec<Painted>>>,
     /// Streamdown disables block controls while a reply streams.
     pub streaming: bool,
+    pub locale: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -754,20 +755,21 @@ pub fn table_controls(
         .child(
             div()
                 .relative()
-                .child(
-                    control(
-                        copy_id.clone(),
-                        if copied {
-                            "chat/CheckIcon.svg"
-                        } else {
-                            "chat/CopyIcon.svg"
-                        },
-                        style,
-                    )
-                    .aria_expanded(open(TableMenu::Copy))
-                    .on_a11y_action(gpui::AccessibleAction::Click, press(TableMenu::Copy))
-                    .on_mouse_down(MouseButton::Left, toggle(TableMenu::Copy)),
-                )
+                .child(control(
+                    copy_id.clone(),
+                    if copied {
+                        "chat/CheckIcon.svg"
+                    } else {
+                        "chat/CopyIcon.svg"
+                    },
+                    style,
+                    |button| {
+                        button
+                            .aria_expanded(open(TableMenu::Copy))
+                            .on_a11y_action(gpui::AccessibleAction::Click, press(TableMenu::Copy))
+                            .on_mouse_down(MouseButton::Left, toggle(TableMenu::Copy))
+                    },
+                ))
                 .when(open(TableMenu::Copy), |view| {
                     view.child(menu(copy_items, style))
                 }),
@@ -775,36 +777,44 @@ pub fn table_controls(
         .child(
             div()
                 .relative()
-                .child(
-                    control(format!("{id}-download"), "chat/Download01Icon.svg", style)
-                        .aria_expanded(open(TableMenu::Download))
-                        .on_a11y_action(gpui::AccessibleAction::Click, press(TableMenu::Download))
-                        .on_mouse_down(MouseButton::Left, toggle(TableMenu::Download)),
-                )
+                .child(control(
+                    format!("{id}-download"),
+                    "chat/Download01Icon.svg",
+                    style,
+                    |button| {
+                        button
+                            .aria_expanded(open(TableMenu::Download))
+                            .on_a11y_action(
+                                gpui::AccessibleAction::Click,
+                                press(TableMenu::Download),
+                            )
+                            .on_mouse_down(MouseButton::Left, toggle(TableMenu::Download))
+                    },
+                ))
                 .when(open(TableMenu::Download), |view| {
                     view.child(menu(download_items, style))
                 }),
         )
         .when(!fullscreen, |view| {
-            view.child(
-                control(
-                    format!("{id}-fullscreen-open"),
-                    "chat/ArrowExpandIcon.svg",
-                    style,
-                )
-                .on_click(move |_, _, cx| {
-                    let table = (
-                        format!("{expand_id}-fullscreen"),
-                        header_cells.clone(),
-                        body_rows.clone(),
-                    );
-                    let _ = expand_chat.update(cx, |chat, cx| {
-                        chat.markdown.menu = None;
-                        chat.markdown.fullscreen = Some(table);
-                        cx.notify();
-                    });
-                }),
-            )
+            view.child(control(
+                format!("{id}-fullscreen-open"),
+                "chat/ArrowExpandIcon.svg",
+                style,
+                |button| {
+                    button.on_click(move |_, _, cx| {
+                        let table = (
+                            format!("{expand_id}-fullscreen"),
+                            header_cells.clone(),
+                            body_rows.clone(),
+                        );
+                        let _ = expand_chat.update(cx, |chat, cx| {
+                            chat.markdown.menu = None;
+                            chat.markdown.fullscreen = Some(table);
+                            cx.notify();
+                        });
+                    })
+                },
+            ))
         })
 }
 
@@ -866,30 +876,44 @@ fn frame(colors: &Theme) -> gpui::Div {
 
 /// Streamdown's block control: `p-1 text-muted-foreground hover:text-foreground`, disabled
 /// while the reply streams.
-fn control(id: String, path: &'static str, style: &Style) -> gpui::Stateful<gpui::Div> {
+fn control(
+    id: String,
+    path: &'static str,
+    style: &Style,
+    configure: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>,
+) -> impl IntoElement {
     let colors = &style.colors;
+    let scope_id = SharedString::from(format!("{id}-locale"));
     let group = SharedString::from(id.clone());
-    div()
-        .id(SharedString::from(id))
-        .a11y_button(match path {
-            "chat/CopyIcon.svg" | "chat/CheckIcon.svg" => "Copy",
-            "chat/Download01Icon.svg" => "Download",
-            _ => "Open fullscreen",
-        })
-        .a11y_disabled(style.streaming)
-        .group(group.clone())
-        .p_1()
-        .when(style.streaming, |view| view.opacity(0.5))
-        .when(!style.streaming, |view| view.cursor_pointer())
-        .child(
-            svg()
-                .path(path)
-                .size(px(14.))
-                .text_color(colors.muted_foreground)
-                .when(!style.streaming, |icon| {
-                    icon.group_hover(group, |style| style.text_color(colors.foreground))
-                }),
-        )
+    let label = match path {
+        "chat/CopyIcon.svg" | "chat/CheckIcon.svg" => {
+            crate::i18n::t_resolved_for(style.locale, "Copy")
+        }
+        "chat/Download01Icon.svg" => crate::i18n::t_resolved_for(style.locale, "Download"),
+        _ => crate::i18n::LocalizedText::english("Open fullscreen"),
+    };
+    let button = configure(
+        div()
+            .id(SharedString::from(id))
+            .a11y_button(label.text)
+            .a11y_disabled(style.streaming)
+            .group(group.clone())
+            .p_1()
+            .when(style.streaming, |view| view.opacity(0.5))
+            .when(!style.streaming, |view| view.cursor_pointer())
+            .child(
+                svg()
+                    .path(path)
+                    .size(px(14.))
+                    .text_color(colors.muted_foreground)
+                    .when(!style.streaming, |icon| {
+                        icon.group_hover(group, |style| style.text_color(colors.foreground))
+                    }),
+            ),
+    );
+    // Scope the button's resolved language on a wrapper so `a11y_disabled` keeps GPUI's single
+    // synthetic-children slot on the control itself.
+    crate::i18n::locale_scope(scope_id, label.locale, button)
 }
 
 fn copy_button(id: &str, text: String, style: &Style) -> impl IntoElement {
@@ -904,17 +928,23 @@ fn copy_button(id: &str, text: String, style: &Style) -> impl IntoElement {
             "chat/CopyIcon.svg"
         },
         style,
+        |button| {
+            button.on_click(move |_, _, cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                let copy_id = copy_id.clone();
+                let _ = chat.update(cx, |chat, cx| chat.mark_copied(copy_id, cx));
+            })
+        },
     )
-    .on_click(move |_, _, cx| {
-        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-        let copy_id = copy_id.clone();
-        let _ = chat.update(cx, |chat, cx| chat.mark_copied(copy_id, cx));
-    })
 }
 
 fn download_button(id: &str, name: String, contents: String, style: &Style) -> impl IntoElement {
-    control(format!("{id}-download"), "chat/Download01Icon.svg", style)
-        .on_click(move |_, _, cx| save(name.clone(), contents.clone(), cx))
+    control(
+        format!("{id}-download"),
+        "chat/Download01Icon.svg",
+        style,
+        |button| button.on_click(move |_, _, cx| save(name.clone(), contents.clone(), cx)),
+    )
 }
 
 fn save(name: String, contents: String, cx: &mut gpui::App) {
@@ -1297,5 +1327,68 @@ mod tests {
         ] {
             assert!(!opens_externally(url), "{url}");
         }
+    }
+
+    #[test]
+    fn markdown_controls_tag_resolved_language_and_preserve_disabled_state() {
+        use gpui::{Context, Render, Role};
+
+        struct Probe {
+            blocks: Vec<Block>,
+            locale: &'static str,
+            streaming: bool,
+        }
+
+        impl Render for Probe {
+            fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                let style = Style {
+                    colors: crate::ui::theme::theme(window),
+                    mono: crate::ui::theme::monospace_font(cx),
+                    chat: WeakEntity::new_invalid(),
+                    menu: None,
+                    copied: None,
+                    selection: None,
+                    texts: Rc::default(),
+                    streaming: self.streaming,
+                    locale: self.locale,
+                };
+                crate::i18n::locale_scope(
+                    "app-locale-root",
+                    crate::i18n::SOURCE_LOCALE,
+                    div()
+                        .size_full()
+                        .child(render(&self.blocks, &style, "probe-md")),
+                )
+            }
+        }
+
+        let blocks = parse("```rust\nlet x = 1;\n```\n\n| A |\n|---|\n| B |\n");
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            size(px(640.), px(480.)),
+            |_| {},
+            move |_, _| Probe {
+                blocks,
+                locale: "es",
+                streaming: false,
+            },
+        );
+        let tree = window.draw_tree();
+        let copy = tree.find(Role::Button, "Copiar");
+        assert_eq!(copy.effective_language(), Some("es"));
+        assert!(!copy.disabled());
+        let download = tree.find(Role::Button, "Download");
+        assert_eq!(download.effective_language(), Some("en"));
+        assert!(!download.disabled());
+        let fullscreen = tree.find(Role::Button, "Open fullscreen");
+        assert_eq!(fullscreen.effective_language(), Some("en"));
+
+        window.update_view(|probe, _, cx| {
+            probe.streaming = true;
+            cx.notify();
+        });
+        let streaming_tree = window.draw_tree();
+        let streaming_copy = streaming_tree.find(Role::Button, "Copiar");
+        assert_eq!(streaming_copy.effective_language(), Some("es"));
+        assert!(streaming_copy.disabled());
     }
 }

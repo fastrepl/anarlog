@@ -514,8 +514,11 @@ impl Render for ChangelogView {
                 .into_any_element()
         };
         let body = match &self.content {
-            Content::Loading => notice("Loading..."),
-            Content::Ready(None) => notice("No changelog available for this version."),
+            Content::Loading => notice(crate::i18n::t("Loading...", cx)),
+            Content::Ready(None) => notice(crate::i18n::t(
+                "No changelog available for this version.",
+                cx,
+            )),
             Content::Ready(Some(pieces)) => div()
                 .flex()
                 .flex_col()
@@ -574,7 +577,11 @@ impl Render for ChangelogView {
                                         .line_height(px(28.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(colors.foreground)
-                                        .child(format!("What's new in {}?", self.version)),
+                                        .child(crate::i18n::tf(
+                                            "What's new in {version}?",
+                                            &[("version", self.version.as_ref())],
+                                            cx,
+                                        )),
                                 ),
                         )
                         .child(

@@ -344,3 +344,113 @@ pub fn text_runs(
         builder.push_child(id, run);
     }
 }
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tests/a11y/platform.rs"]
+pub(crate) mod test_platform;
+
+#[cfg(test)]
+#[allow(dead_code)]
+#[path = "../../tests/a11y/tree.rs"]
+pub(crate) mod test_tree;
+
+#[cfg(test)]
+pub(crate) struct TestA11yWindow<V: 'static> {
+    pub platform: std::rc::Rc<test_platform::A11yPlatform>,
+    pub app: gpui::ApplicationHandle,
+    pub window: gpui::WindowHandle<V>,
+}
+
+#[cfg(test)]
+impl<V: gpui::Render + 'static> TestA11yWindow<V> {
+    pub fn open(
+        size: gpui::Size<gpui::Pixels>,
+        setup: impl FnOnce(&mut gpui::App),
+        build: impl FnOnce(&mut gpui::Window, &mut gpui::Context<V>) -> V + 'static,
+    ) -> Self {
+        use gpui::AppContext as _;
+
+        let platform = test_platform::A11yPlatform::new();
+        platform.dispatcher.allow_parking();
+        let app = gpui::Application::with_platform(platform.clone())
+            .with_assets(crate::workspace::assets::Assets)
+            .run_embedded(|_| {});
+        app.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            setup(cx);
+        });
+        let window = app.update(|cx| {
+            cx.open_window(
+                gpui::WindowOptions {
+                    window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                        gpui::point(gpui::px(0.), gpui::px(0.)),
+                        size,
+                    ))),
+                    focus: false,
+                    show: false,
+                    ..Default::default()
+                },
+                |window, cx| cx.new(|cx| build(window, cx)),
+            )
+            .unwrap()
+        });
+        Self {
+            platform,
+            app,
+            window,
+        }
+    }
+
+    pub fn draw_tree(&self) -> test_tree::Tree {
+        use gpui::AppContext as _;
+
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        for _ in 0..2 {
+            self.app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap()
+            });
+            self.platform.dispatcher.run_until_parked();
+        }
+        let state = self.platform.window(handle);
+        let state = state.borrow();
+        test_tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    }
+
+    pub fn update_view<R>(
+        &self,
+        update: impl FnOnce(&mut V, &mut gpui::Window, &mut gpui::Context<V>) -> R,
+    ) -> R {
+        let result = self.app.update(|cx| {
+            self.window
+                .update(cx, |view, window, cx| update(view, window, cx))
+                .unwrap()
+        });
+        self.platform.dispatcher.run_until_parked();
+        result
+    }
+
+    pub fn set_locale(&self, locale: &str) {
+        self.app.update(|cx| {
+            cx.set_global(crate::i18n::LocaleState::new(locale));
+            cx.refresh_windows();
+        });
+        self.platform.dispatcher.run_until_parked();
+    }
+
+    pub fn press(&self, node: accesskit::NodeId) {
+        let handle: gpui::AnyWindowHandle = self.window.into();
+        let state = self.platform.window(handle);
+        let state = state.borrow();
+        let callbacks = state.callbacks.as_ref().unwrap();
+        (callbacks.action)(accesskit::ActionRequest {
+            action: accesskit::Action::Click,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: node,
+            data: None,
+        });
+        drop(state);
+        self.platform.dispatcher.run_until_parked();
+    }
+}

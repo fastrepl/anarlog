@@ -9,7 +9,8 @@ use crate::ui::theme::{monospace_font, system_font, theme};
 
 impl WorkspaceView {
     fn empty_action(
-        label: &'static str,
+        id: &'static str,
+        label: crate::i18n::LocalizedText,
         keys: &'static str,
         action: impl Fn(&mut Self, &mut Context<Self>) + 'static,
         window: &Window,
@@ -36,10 +37,11 @@ impl WorkspaceView {
                 },
             ]
         };
-        let group = SharedString::from(format!("empty-action:{label}"));
+        let group = SharedString::from(format!("empty-action:{id}"));
         div()
-            .id(label)
-            .a11y_button(label)
+            .id(id)
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
             .aria_keyshortcuts(format!("{modifier} {keys}"))
             .group(group.clone())
             .flex()
@@ -54,7 +56,7 @@ impl WorkspaceView {
             .cursor_pointer()
             .hover(|style| style.bg(colors.accent))
             .on_click(cx.listener(move |this, _, _, cx| action(this, cx)))
-            .child(label)
+            .child(label.text)
             .child(
                 div()
                     .id("keys")
@@ -94,54 +96,74 @@ impl WorkspaceView {
     ) -> gpui::AnyElement {
         use super::resource_list::{dialog_button, glass_dialog};
         let colors = theme(window);
-        let title = if count == 1 {
-            "Delete 1 selected note?".to_owned()
+        let (title, title_locale) = if count == 1 {
+            let resolved = crate::i18n::t_resolved("Delete 1 selected note?", cx);
+            (resolved.text.to_owned(), resolved.locale)
         } else {
-            format!("Delete {count} selected notes?")
+            let count = count.to_string();
+            crate::i18n::tf_resolved(
+                "Delete {pendingDeleteCount} selected notes?",
+                &[("pendingDeleteCount", count.as_str())],
+                cx,
+            )
         };
-        glass_dialog(colors)
-            .a11y_dialog(title.clone())
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_delete_confirmation(cx)))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .text_center()
-                    .text_size(px(13.))
-                    .child(
-                        div()
-                            .line_height(px(20.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .id("delete-description")
-                            .a11y_text("You can undo this action for a short time.")
-                            .w_full()
-                            .line_height(px(17.7))
-                            .child("You can undo this action for a short time."),
-                    ),
-            )
-            .child(
-                div()
-                    .grid()
-                    .grid_cols(2)
-                    .gap_2()
-                    .child(
-                        dialog_button("dialog-cancel", "Cancel", false, colors).on_click(
-                            cx.listener(|this, _, _, cx| this.close_delete_confirmation(cx)),
+        let description = crate::i18n::t_resolved("You can undo this action for a short time.", cx);
+        let cancel = crate::i18n::t_resolved("Cancel", cx);
+        let delete = crate::i18n::t_resolved("Delete", cx);
+        crate::i18n::locale_scope(
+            "delete-confirmation-locale",
+            title_locale,
+            glass_dialog(colors)
+                .a11y_dialog(title.clone())
+                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_delete_confirmation(cx)))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .text_center()
+                        .text_size(px(13.))
+                        .child(
+                            div()
+                                .line_height(px(20.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .id("delete-description")
+                                .a11y_text(description.text)
+                                .a11y_language(description.locale)
+                                .w_full()
+                                .line_height(px(17.7))
+                                .child(description.text),
                         ),
-                    )
-                    .child(
-                        dialog_button("dialog-confirm", "Delete", true, colors).on_click(
-                            cx.listener(|this, _, _, cx| this.confirm_delete_selected(cx)),
+                )
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(2)
+                        .gap_2()
+                        .child(
+                            dialog_button("dialog-cancel", cancel.text, false, colors)
+                                .a11y_language(cancel.locale)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| {
+                                        this.close_delete_confirmation(cx)
+                                    }),
+                                ),
+                        )
+                        .child(
+                            dialog_button("dialog-confirm", delete.text, true, colors)
+                                .a11y_language(delete.locale)
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.confirm_delete_selected(cx)),
+                                ),
                         ),
-                    ),
-            )
-            .into_any_element()
+                ),
+        )
+        .into_any_element()
     }
 }
 impl WorkspaceView {
@@ -297,6 +319,7 @@ impl Render for WorkspaceView {
                                         .gap_1()
                                         .child(Self::empty_action(
                                             "New Note",
+                                            crate::i18n::t_resolved("New Note", cx),
                                             "N",
                                             |this, cx| this.create(false, cx),
                                             window,
@@ -304,6 +327,7 @@ impl Render for WorkspaceView {
                                         ))
                                         .child(Self::empty_action(
                                             "Start Recording",
+                                            crate::i18n::t_resolved("Start Recording", cx),
                                             "⇧ N",
                                             |this, cx| this.create(true, cx),
                                             window,
@@ -312,6 +336,7 @@ impl Render for WorkspaceView {
                                         .child(div().my_1().h(px(1.)).bg(colors.accent))
                                         .child(Self::empty_action(
                                             "Settings",
+                                            crate::i18n::t_resolved("Settings", cx),
                                             ",",
                                             |this, cx| {
                                                 this.navigate(
@@ -333,7 +358,7 @@ impl Render for WorkspaceView {
                         ),
                         _ => view.child(div().p_6().text_sm().child(format!(
                             "{} content has not been connected to the workspace.",
-                            route.label()
+                            route.localized_label(cx).text
                         ))),
                     }),
             )

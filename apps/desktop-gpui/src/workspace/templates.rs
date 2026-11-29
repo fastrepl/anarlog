@@ -137,6 +137,13 @@ impl Template {
             title => title,
         }
     }
+
+    pub fn localized_display_title(&self, cx: &gpui::App) -> &str {
+        match self.title.trim() {
+            "" => crate::i18n::t("Untitled", cx),
+            title => title,
+        }
+    }
 }
 
 /// The templates in id order (shipping's live query) plus the two settings the route reads.
@@ -247,9 +254,17 @@ pub fn auto_format(stored: &str, default: &str) -> String {
 
 /// What saving Auto's format stores: the default saves as "" and an empty format is refused.
 pub fn stored_format(source: &str, default: &str) -> std::result::Result<String, String> {
+    stored_format_for_locale(source, default, crate::i18n::SOURCE_LOCALE)
+}
+
+pub fn stored_format_for_locale(
+    source: &str,
+    default: &str,
+    locale: &'static str,
+) -> std::result::Result<String, String> {
     let normalized = normalize_format(source);
     if normalized.is_empty() {
-        return Err("Summary format cannot be empty.".into());
+        return Err(crate::i18n::t_for(locale, "Summary format cannot be empty.").into());
     }
     let stored = if normalized == normalize_format(default) {
         String::new()

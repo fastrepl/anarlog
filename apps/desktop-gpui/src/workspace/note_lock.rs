@@ -27,11 +27,11 @@ pub(super) fn gate(summary: Option<&SessionSummary>, window: &Window, cx: &App) 
             Some(div().size_full().child(lock::screen(
                 "note-lock",
                 if summary.title.is_empty() {
-                    gpui::SharedString::from("Note is Locked")
+                    crate::i18n::t_shared("Note is Locked", cx)
                 } else {
                     gpui::SharedString::from(summary.title.clone())
                 },
-                "View Note",
+                crate::i18n::t("View Note", cx),
                 lock::authenticating(cx),
                 colors,
                 move |_, _, cx| lock::reveal_note(id.clone(), cx).detach(),
@@ -67,9 +67,17 @@ pub(super) fn menu_row(id: &SessionId, cx: &App) -> Option<(&'static str, &'stat
     }
     let disabled = lock::authenticating(cx) || !lock::note_lock_known(cx);
     Some(if lock::note_locked(id, cx).is_some() {
-        ("editor/LockKeyholeOpenIcon.svg", "Unlock Note", disabled)
+        (
+            "editor/LockKeyholeOpenIcon.svg",
+            crate::i18n::t("Unlock Note", cx),
+            disabled,
+        )
     } else {
-        ("editor/LockPasswordIcon.svg", "Lock Note", disabled)
+        (
+            "editor/LockPasswordIcon.svg",
+            crate::i18n::t("Lock Note", cx),
+            disabled,
+        )
     })
 }
 

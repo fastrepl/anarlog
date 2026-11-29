@@ -420,17 +420,19 @@ impl Render for AiPane {
                                             cx.notify();
                                         })),
                                 )
-                                .child(
+                                .child({
+                                    let cancel = crate::i18n::t_resolved("Cancel", cx);
                                     div()
                                         .id("reject-meeting-edit")
-                                        .a11y_button("Cancel")
+                                        .a11y_button(cancel.text)
+                                        .a11y_language(cancel.locale)
                                         .cursor_pointer()
-                                        .child("Cancel")
+                                        .child(cancel.text)
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.services.approvals.decide(&reject, false);
                                             cx.notify();
-                                        })),
-                                ),
+                                        }))
+                                }),
                         ),
                 )
             })
@@ -443,13 +445,16 @@ impl Render for AiPane {
                     .w_full()
                     .gap_3()
                     .when(!self.busy && self.chat.is_some(), |view| {
+                        let send = crate::i18n::t_resolved("Send", cx);
+                        let summarize = crate::i18n::t_resolved("Generate summary", cx);
                         view.child(
                             div()
                                 .id("send-chat")
-                                .a11y_button("Send")
+                                .a11y_button(send.text)
+                                .a11y_language(send.locale)
                                 .flex_shrink_0()
                                 .cursor_pointer()
-                                .child("Send")
+                                .child(send.text)
                                 .on_click(cx.listener(|this, _, _, cx| this.send(false, cx))),
                         )
                         .child(
@@ -464,20 +469,23 @@ impl Render for AiPane {
                         .child(
                             div()
                                 .id("summarize")
-                                .a11y_button("Generate summary")
+                                .a11y_button(summarize.text)
+                                .a11y_language(summarize.locale)
                                 .flex_shrink_0()
                                 .cursor_pointer()
-                                .child("Generate summary")
+                                .child(summarize.text)
                                 .on_click(cx.listener(|this, _, _, cx| this.summarize(cx))),
                         )
                     })
                     .when(self.busy, |view| {
+                        let stop = crate::i18n::t_resolved("Stop", cx);
                         view.child(
                             div()
                                 .id("stop-ai")
-                                .a11y_button("Stop")
+                                .a11y_button(stop.text)
+                                .a11y_language(stop.locale)
                                 .cursor_pointer()
-                                .child("Stop")
+                                .child(stop.text)
                                 .on_click(cx.listener(|this, _, _, _| {
                                     this.cancellation.cancel();
                                     if let Some(chat) = &this.chat {
@@ -491,7 +499,7 @@ impl Render for AiPane {
 }
 
 struct MessageRow {
-    role: &'static str,
+    is_user: bool,
     text: Arc<str>,
 }
 impl From<&Message> for MessageRow {
@@ -507,23 +515,23 @@ impl From<&Message> for MessageRow {
             .join("\n")
             .into();
         Self {
-            role: if message.role == Role::User {
-                "You"
-            } else {
-                "Anarlog"
-            },
+            is_user: message.role == Role::User,
             text,
         }
     }
 }
 impl Render for MessageRow {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
             .gap_2()
             .py_2()
-            .child(self.role)
+            .child(if self.is_user {
+                crate::i18n::t("You", cx)
+            } else {
+                "Anarlog"
+            })
             .child(SharedString::from(self.text.clone()))
     }
 }
