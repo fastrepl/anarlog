@@ -2797,4 +2797,28 @@ mod tests {
         assert_eq!(clear_item(cx), Some((TabAction::ClearTranscript, true)));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
+
+    #[gpui::test]
+    fn rejected_clear_transcript_preserves_unsaved_segment_draft(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, view, cx, id) = editing(cx);
+        sql(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's'");
+        view.update(cx, |view, cx| {
+            let input = view.editors[&id].input.clone();
+            input.update(cx, |input, cx| input.set_text("Unsaved draft.".into(), cx));
+            view.tab_action(TabAction::ClearTranscript, cx);
+        });
+        assert!(view.read_with(cx, |view, _| view.deleting));
+        settle(cx, &|cx| view.read_with(cx, |view, _| !view.deleting));
+        view.read_with(cx, |view, cx| {
+            let editor = view
+                .editors
+                .get(&id)
+                .expect("rejected clear should preserve the segment editor");
+            assert!(editor.unsaved(cx));
+            assert_eq!(editor.input.read(cx).buffer.text, "Unsaved draft.");
+            assert!(!view.segments.is_empty());
+        });
+        assert!(stored_words(&runtime).contains("Hello"));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
 }
