@@ -13,7 +13,7 @@ pub struct CopyPayload {
 
 /// `source` is the copied document's id, which a paste compares with its own.
 pub fn copy(document: &Document, selection: Selection, source: &str) -> EditResult<CopyPayload> {
-    let range = selection.range();
+    let mut range = selection.range();
     if range.start == 0 && range.end == document.units() {
         let mut blocks = Vec::new();
         document
@@ -21,6 +21,20 @@ pub fn copy(document: &Document, selection: Selection, source: &str) -> EditResu
             .children
             .visit(&mut |node| blocks.push(node.clone()));
         return payload(blocks, 0, source);
+    }
+    if !range.is_empty() && (range.start == 0 || range.end == document.units()) {
+        let mut blocks = Vec::new();
+        super::transform::copy_range(document, range)?.visit(&mut |node| blocks.push(node.clone()));
+        return payload(blocks, 1, source);
+    }
+    if range.start == 0 {
+        range.start = document.normalize_caret(range.start, false);
+    }
+    if range.end == document.units() {
+        range.end = document.normalize_caret(range.end, true);
+    }
+    if range.start > range.end {
+        range.end = range.start;
     }
     let from = document.resolve(range.start)?;
     let to = document.resolve(range.end)?;

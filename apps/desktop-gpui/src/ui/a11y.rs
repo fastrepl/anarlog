@@ -147,6 +147,98 @@ pub fn toggled(on: bool) -> Toggled {
     if on { Toggled::True } else { Toggled::False }
 }
 
+pub(crate) trait A11yTreeSink {
+    fn synthetic_node_id(&self, key: impl std::hash::Hash) -> accesskit::NodeId;
+    fn push_child(&mut self, id: accesskit::NodeId, node: accesskit::Node) -> bool;
+    fn parent_node(&mut self) -> &mut accesskit::Node;
+}
+
+impl A11yTreeSink for gpui::A11ySubtreeBuilder<'_> {
+    fn synthetic_node_id(&self, key: impl std::hash::Hash) -> accesskit::NodeId {
+        gpui::A11ySubtreeBuilder::synthetic_node_id(self, key)
+    }
+
+    fn push_child(&mut self, id: accesskit::NodeId, node: accesskit::Node) -> bool {
+        gpui::A11ySubtreeBuilder::push_child(self, id, node)
+    }
+
+    fn parent_node(&mut self) -> &mut accesskit::Node {
+        gpui::A11ySubtreeBuilder::parent_node(self)
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct TestA11ySink {
+    pub parent_id: accesskit::NodeId,
+    pub parent: accesskit::Node,
+    pub nodes: std::collections::HashMap<accesskit::NodeId, accesskit::Node>,
+    pub order: Vec<accesskit::NodeId>,
+}
+
+#[cfg(test)]
+impl TestA11ySink {
+    pub fn new(role: Role) -> Self {
+        Self {
+            parent_id: accesskit::NodeId(1),
+            parent: accesskit::Node::new(role),
+            nodes: std::collections::HashMap::new(),
+            order: Vec::new(),
+        }
+    }
+
+    pub fn assert_valid_tree(&self) {
+        let mut parents: std::collections::HashMap<accesskit::NodeId, accesskit::NodeId> =
+            std::collections::HashMap::new();
+        for &child in self.parent.children() {
+            assert!(
+                self.nodes.contains_key(&child),
+                "missing child {child:?} under parent"
+            );
+            assert!(
+                parents.insert(child, self.parent_id).is_none(),
+                "duplicate parent for {child:?}"
+            );
+        }
+        for (&id, node) in &self.nodes {
+            for &child in node.children() {
+                assert!(
+                    self.nodes.contains_key(&child),
+                    "missing child {child:?} under {id:?}"
+                );
+                assert!(
+                    parents.insert(child, id).is_none(),
+                    "node {child:?} referenced by multiple parents"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+impl A11yTreeSink for TestA11ySink {
+    fn synthetic_node_id(&self, key: impl std::hash::Hash) -> accesskit::NodeId {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::hash::DefaultHasher::default();
+        self.parent_id.0.hash(&mut hasher);
+        key.hash(&mut hasher);
+        accesskit::NodeId(hasher.finish())
+    }
+
+    fn push_child(&mut self, id: accesskit::NodeId, node: accesskit::Node) -> bool {
+        if self.nodes.contains_key(&id) {
+            return false;
+        }
+        self.parent.push_child(id);
+        self.nodes.insert(id, node);
+        self.order.push(id);
+        true
+    }
+
+    fn parent_node(&mut self) -> &mut accesskit::Node {
+        &mut self.parent
+    }
+}
+
 /// Text runs for a custom-painted field, so a screen reader can read it and move by
 /// character, word and line with the caret. One run per source line (AccessKit counts at
 /// most 255 characters per run, so longer lines continue in linked runs). `selection` is a
