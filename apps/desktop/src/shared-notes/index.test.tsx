@@ -93,6 +93,7 @@ vi.mock("@anlg/editor/note", () => ({
 }));
 
 vi.mock("~/editor-bridge/open-editor-link", () => ({
+  openEditorAttachment: vi.fn(),
   openEditorLink: vi.fn(),
 }));
 

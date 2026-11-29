@@ -35,8 +35,10 @@ import { cn } from "@anlg/utils";
 
 import { EditorErrorBoundary } from "../editor-error-boundary";
 import {
+  type AttachmentOpener,
   type AttachmentResolver,
   AttachmentEditingContext,
+  AttachmentOpenerContext,
   AttachmentResolverContext,
   FileAttachmentView,
   getNodeViewFallbackTag,
@@ -190,6 +192,7 @@ export interface NoteEditorProps {
   onDocumentChange?: (content: JSONContent) => void;
   initialContent?: JSONContent;
   resolveAttachment?: AttachmentResolver;
+  onOpenAttachment?: AttachmentOpener;
   mentionConfig?: MentionConfig;
   placeholderComponent?: PlaceholderFunction;
   persistentPlaceholderComponent?: PersistentPlaceholderFunction;
@@ -612,6 +615,7 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
       className,
       initialContent,
       resolveAttachment,
+      onOpenAttachment,
       mentionConfig,
       placeholderComponent,
       persistentPlaceholderComponent,
@@ -986,65 +990,67 @@ export const NoteEditor = forwardRef<NoteEditorRef, NoteEditorProps>(
     return (
       <AttachmentEditingContext.Provider value={!readOnly}>
         <AttachmentResolverContext.Provider value={resolveAttachment ?? null}>
-          <LinkedItemOpenBehaviorContext.Provider
-            value={linkedItemOpenBehavior}
-          >
-            <EditorErrorBoundary
-              resetKey={
-                taskSource ? `${taskSource.type}:${taskSource.id}` : "note"
-              }
+          <AttachmentOpenerContext.Provider value={onOpenAttachment ?? null}>
+            <LinkedItemOpenBehaviorContext.Provider
+              value={linkedItemOpenBehavior}
             >
-              <ProseMirror
-                defaultState={defaultState}
-                nodeViewComponents={nodeViews}
-                editable={() => !readOnly}
-                scrollThreshold={{
-                  top: 0,
-                  right: 0,
-                  bottom: scrollBottomInset,
-                  left: 0,
-                }}
-                scrollMargin={{
-                  top: 5,
-                  right: 5,
-                  bottom: scrollBottomInset + 5,
-                  left: 5,
-                }}
-                attributes={{
-                  spellCheck: "false",
-                  autoComplete: "off",
-                  autoCorrect: "off",
-                  autoCapitalize: "off",
-                  role: readOnly ? "document" : "textbox",
-                  "aria-readonly": readOnly ? "true" : "false",
-                  class: cn([
-                    "prosemirror-editor",
-                    "note-typography",
-                    enforceTitleHeading && "note-title-editor",
-                    className,
-                  ]),
-                }}
+              <EditorErrorBoundary
+                resetKey={
+                  taskSource ? `${taskSource.type}:${taskSource.id}` : "note"
+                }
               >
-                <ProseMirrorDoc />
-                <ViewCapture
-                  viewRef={viewRef}
-                  onViewReady={onViewReady}
-                  onViewDisposed={handleViewDisposed}
-                />
-                <EditorCommandsBridge commandsRef={commandsRef} />
-                {((showFormatToolbar && !readOnly) || onCommentSelection) && (
-                  <FormatToolbar
-                    onComment={onCommentSelection}
-                    showFormatting={showFormatToolbar && !readOnly}
+                <ProseMirror
+                  defaultState={defaultState}
+                  nodeViewComponents={nodeViews}
+                  editable={() => !readOnly}
+                  scrollThreshold={{
+                    top: 0,
+                    right: 0,
+                    bottom: scrollBottomInset,
+                    left: 0,
+                  }}
+                  scrollMargin={{
+                    top: 5,
+                    right: 5,
+                    bottom: scrollBottomInset + 5,
+                    left: 5,
+                  }}
+                  attributes={{
+                    spellCheck: "false",
+                    autoComplete: "off",
+                    autoCorrect: "off",
+                    autoCapitalize: "off",
+                    role: readOnly ? "document" : "textbox",
+                    "aria-readonly": readOnly ? "true" : "false",
+                    class: cn([
+                      "prosemirror-editor",
+                      "note-typography",
+                      enforceTitleHeading && "note-title-editor",
+                      className,
+                    ]),
+                  }}
+                >
+                  <ProseMirrorDoc />
+                  <ViewCapture
+                    viewRef={viewRef}
+                    onViewReady={onViewReady}
+                    onViewDisposed={handleViewDisposed}
                   />
-                )}
-                {showSlashCommand && !readOnly && <SlashCommandMenu />}
-                {mentionConfig && !readOnly && (
-                  <MentionSuggestion config={mentionConfig} />
-                )}
-              </ProseMirror>
-            </EditorErrorBoundary>
-          </LinkedItemOpenBehaviorContext.Provider>
+                  <EditorCommandsBridge commandsRef={commandsRef} />
+                  {((showFormatToolbar && !readOnly) || onCommentSelection) && (
+                    <FormatToolbar
+                      onComment={onCommentSelection}
+                      showFormatting={showFormatToolbar && !readOnly}
+                    />
+                  )}
+                  {showSlashCommand && !readOnly && <SlashCommandMenu />}
+                  {mentionConfig && !readOnly && (
+                    <MentionSuggestion config={mentionConfig} />
+                  )}
+                </ProseMirror>
+              </EditorErrorBoundary>
+            </LinkedItemOpenBehaviorContext.Provider>
+          </AttachmentOpenerContext.Provider>
         </AttachmentResolverContext.Provider>
       </AttachmentEditingContext.Provider>
     );

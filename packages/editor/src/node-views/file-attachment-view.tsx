@@ -5,7 +5,6 @@ import {
 import type { NodeSpec } from "prosemirror-model";
 import { forwardRef } from "react";
 
-import { commands as openerCommands } from "@anlg/plugin-opener2";
 import {
   ArrowSquareOut,
   File,
@@ -18,6 +17,7 @@ import { cn } from "@anlg/utils";
 
 import {
   useAttachmentEditingEnabled,
+  useAttachmentOpener,
   useAttachmentResolver,
 } from "./attachment-resolver";
 import { getSafeNodePos } from "./error-boundary";
@@ -101,6 +101,7 @@ export const FileAttachmentView = forwardRef<
 >(function FileAttachmentView({ nodeProps, ...htmlAttrs }, ref) {
   const { node, getPos } = nodeProps;
   const resolveAttachment = useAttachmentResolver();
+  const openAttachment = useAttachmentOpener();
   const attachmentEditingEnabled = useAttachmentEditingEnabled();
   const attachmentId =
     typeof node.attrs.sharedAttachmentId === "string"
@@ -127,12 +128,13 @@ export const FileAttachmentView = forwardRef<
   });
 
   const handleOpen = () => {
-    if (path) {
-      if (path.startsWith("https://")) {
-        openerCommands.openUrl(path, null);
-      } else {
-        openerCommands.openPath(path, null);
-      }
+    if (!path) return;
+    if (openAttachment) {
+      void openAttachment(path);
+      return;
+    }
+    if (path.startsWith("https://")) {
+      window.open(path, "_blank", "noopener,noreferrer");
     }
   };
 
