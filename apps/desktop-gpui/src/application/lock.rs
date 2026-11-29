@@ -424,11 +424,15 @@ pub fn gate(window: &Window, cx: &App) -> Option<Div> {
         return Some(root);
     }
     app_locked(cx).then(|| {
-        root.child(screen(
+        let locale = crate::i18n::current_locale(cx);
+        let title = crate::i18n::t_resolved_for(locale, "Anarlog is Locked");
+        root.child(screen_for_locale(
             "app-lock",
-            "Anarlog is Locked",
+            title.text,
+            title.locale,
             "View Anarlog",
             lock.authenticating,
+            locale,
             colors,
             |_, _, cx| {
                 update(cx, |lock| lock.prompted = true);
@@ -458,7 +462,47 @@ pub fn screen(
     colors: Theme,
     on_unlock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Div {
+    let locale = crate::i18n::active_locale();
     let title = title.into();
+    let (resolved_title, title_locale) = if title.as_ref() == "Note is Locked" {
+        let resolved = crate::i18n::t_resolved_for(locale, "Note is Locked");
+        (SharedString::new_static(resolved.text), resolved.locale)
+    } else if title.as_ref() == "Anarlog is Locked" {
+        let resolved = crate::i18n::t_resolved_for(locale, "Anarlog is Locked");
+        (SharedString::new_static(resolved.text), resolved.locale)
+    } else {
+        (title, crate::i18n::SOURCE_LOCALE)
+    };
+    screen_for_locale(
+        id,
+        resolved_title,
+        title_locale,
+        action,
+        authenticating,
+        locale,
+        colors,
+        on_unlock,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn screen_for_locale(
+    id: &'static str,
+    title: impl Into<SharedString>,
+    title_locale: &'static str,
+    action: &'static str,
+    authenticating: bool,
+    locale: &'static str,
+    colors: Theme,
+    on_unlock: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Div {
+    let title = title.into();
+    let hint_text = crate::i18n::t_resolved_for(locale, hint());
+    let button_label = if authenticating {
+        crate::i18n::t_resolved_for(locale, "Authenticating…")
+    } else {
+        crate::i18n::t_resolved_for(locale, action)
+    };
     div()
         .size_full()
         .flex()
@@ -492,6 +536,7 @@ pub fn screen(
                     div()
                         .id("lock-title")
                         .a11y_heading(title.clone(), 1)
+                        .a11y_language(title_locale)
                         .mt_5()
                         .text_size(px(18.))
                         .line_height(px(28.))
@@ -501,22 +546,19 @@ pub fn screen(
                 .child(
                     div()
                         .id("lock-hint")
-                        .a11y_text(hint())
+                        .a11y_text(hint_text.text)
+                        .a11y_language(hint_text.locale)
                         .mt_2()
                         .text_sm()
                         .line_height(px(20.))
                         .text_color(colors.muted_foreground)
-                        .child(hint()),
+                        .child(hint_text.text),
                 )
                 .child(
                     div()
                         .id(id)
-                        .a11y_button(if authenticating {
-                            "Authenticating…"
-                        } else {
-                            action
-                        })
-                        .a11y_disabled(authenticating)
+                        .a11y_button(button_label.text)
+                        .a11y_disabled_language(authenticating, button_label.locale)
                         .mt_6()
                         .h(px(36.))
                         .px_4()
@@ -529,11 +571,7 @@ pub fn screen(
                         .text_sm()
                         .font_weight(MEDIUM)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(if authenticating {
-                            "Authenticating…"
-                        } else {
-                            action
-                        })
+                        .child(button_label.text)
                         .when(authenticating, |view| view.opacity(0.5))
                         .when(!authenticating, |view| {
                             view.cursor_pointer()

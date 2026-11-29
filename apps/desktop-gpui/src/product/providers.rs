@@ -421,10 +421,12 @@ impl ProviderView {
     }
 
     pub fn new(services: ProviderServices, cx: &mut Context<Self>) -> Self {
-        let model = cx.new(|cx| TextInput::new("Select a model", cx).inline());
-        let search = cx.new(|cx| TextInput::new("Search providers...", cx).inline());
-        let base = cx.new(|cx| TextInput::new("Base URL", cx));
-        let secret = cx.new(|cx| TextInput::new("Enter your API key", cx).secret());
+        let model = cx.new(|cx| TextInput::new(crate::i18n::t("Select a model", cx), cx).inline());
+        let search =
+            cx.new(|cx| TextInput::new(crate::i18n::t("Search providers...", cx), cx).inline());
+        let base = cx.new(|cx| TextInput::new(crate::i18n::t("Base URL", cx), cx));
+        let secret =
+            cx.new(|cx| TextInput::new(crate::i18n::t("Enter your API key", cx), cx).secret());
         let mut subscriptions: Vec<Subscription> = [&model, &base, &secret]
             .into_iter()
             .map(|input| {
@@ -445,6 +447,21 @@ impl ProviderView {
             })
             .collect();
         subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
+        subscriptions.push(cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+            let model_ph = crate::i18n::t("Select a model", cx);
+            this.model
+                .update(cx, |input, _| input.set_placeholder(model_ph));
+            let search_ph = crate::i18n::t("Search providers...", cx);
+            this.search
+                .update(cx, |input, _| input.set_placeholder(search_ph));
+            let base_ph = crate::i18n::t("Base URL", cx);
+            this.base
+                .update(cx, |input, _| input.set_placeholder(base_ph));
+            let secret_ph = crate::i18n::t("Enter your API key", cx);
+            this.secret
+                .update(cx, |input, _| input.set_placeholder(secret_ph));
+            cx.notify();
+        }));
         let mut view = Self {
             services,
             kind: ProviderKind::Stt,
@@ -750,7 +767,7 @@ impl ProviderView {
                 .iter()
                 .map(|id| {
                     let disabled_reason = if *id == "cloud" && !super::account::is_paid(cx) {
-                        Some(SharedString::from("Upgrade to use"))
+                        Some(SharedString::from(crate::i18n::t("Upgrade to use", cx)))
                     } else if is_local_stt_provider(self.kind, provider)
                         && !self.is_local_model_installed(id)
                     {
@@ -985,7 +1002,10 @@ impl ProviderView {
                             let enabled = !locked && unavailable.is_none() && !needs_download;
                             let id = info.id;
                             let note: Option<String> = if locked {
-                                Some("Upgrade to Pro to use this provider.".into())
+                                Some(
+                                    crate::i18n::t("Upgrade to Pro to use this provider.", cx)
+                                        .into(),
+                                )
                             } else if info.subscription {
                                 None
                             } else if let Some(reason) = unavailable {
@@ -1130,10 +1150,10 @@ impl ProviderView {
                             ))
                         })
                         .when(!info.subscription && (info.needs_base_url || !info.base_url.is_empty()), |view| {
-                            view.child(field("Base URL", self.base.clone()))
+                            view.child(field(crate::i18n::t("Base URL", cx), self.base.clone()))
                         })
                         .when(!info.subscription && info.needs_api_key, |view| {
-                            view.child(field("API Key", self.secret.clone()))
+                            view.child(field(crate::i18n::t("API Key", cx), self.secret.clone()))
                         })
                         .when(!info.subscription, |view| {
                             view.child(controls::description("Press Return to save.", colors))
@@ -1169,6 +1189,7 @@ impl ProviderView {
     ) -> Div {
         let models = self.models(provider, cx);
         let field = div().relative().flex_grow(3.).flex_basis(px(0.)).min_w_0();
+        let select_model = crate::i18n::t("Select a model", cx);
         if provider.is_empty() {
             return field.child(
                 pill(colors)
@@ -1179,7 +1200,7 @@ impl ProviderView {
                             .min_w_0()
                             .truncate()
                             .text_color(colors.muted_foreground)
-                            .child("Select a model"),
+                            .child(select_model),
                     )
                     .child(controls::icon(
                         "ArrowDown01Icon.svg",
@@ -1263,7 +1284,7 @@ impl ProviderView {
                     .id("model-select")
                     .role(gpui::Role::ComboBox)
                     .aria_label("Model")
-                    .aria_value(display.clone().unwrap_or_else(|| "Select a model".into()))
+                    .aria_value(display.clone().unwrap_or_else(|| select_model.into()))
                     .aria_expanded(self.model_menu)
                     .justify_between()
                     .cursor_pointer()
@@ -1281,7 +1302,7 @@ impl ProviderView {
                             .when(display.is_none(), |view| {
                                 view.text_color(colors.muted_foreground)
                             })
-                            .child(display.unwrap_or_else(|| "Select a model".into())),
+                            .child(display.unwrap_or_else(|| select_model.into())),
                     )
                     .child(controls::icon(
                         "ArrowDown01Icon.svg",
@@ -1324,12 +1345,14 @@ impl ProviderView {
             .find(|(value, _)| *value == stored)
             .unwrap_or(&EFFORTS[0]);
         let enabled = self.snapshot.is_some() && !self.busy(cx);
+        let effort_title = crate::i18n::t_resolved("Reasoning effort", cx);
+        let effort_detail = crate::i18n::t(
+            "How much the model thinks before answering. Default leaves it to the provider.",
+            cx,
+        );
         controls::setting_row(
-            "Reasoning effort",
-            Some(
-                "How much the model thinks before answering. Default leaves it to the provider."
-                    .into(),
-            ),
+            effort_title.text,
+            Some(effort_detail.into()),
             true,
             div()
                 .relative()
@@ -1337,12 +1360,12 @@ impl ProviderView {
                 .child(
                     controls::select_trigger(
                         "reasoning-effort",
-                        Some(current.1.into()),
+                        Some(crate::i18n::t(current.1, cx).into()),
                         "",
                         enabled,
                         colors,
                     )
-                    .aria_label("Reasoning effort")
+                    .aria_label(effort_title.text)
                     .aria_expanded(self.effort_menu)
                     .when(enabled, |view| {
                         view.on_click(cx.listener(|this, _, _, cx| {
@@ -1356,13 +1379,15 @@ impl ProviderView {
                     self.effort_menu.then(|| {
                         controls::menu_panel(colors).children(EFFORTS.into_iter().map(
                             |(value, label)| {
+                                let label = crate::i18n::t_resolved(label, cx);
                                 controls::menu_item(
                                     SharedString::from(format!("effort-{value}")),
-                                    label,
+                                    label.text,
                                     None,
                                     value == current.0,
                                     colors,
                                 )
+                                .a11y_language(label.locale)
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         this.effort_menu = false;
@@ -1379,6 +1404,7 @@ impl ProviderView {
                 )),
             colors,
         )
+        .a11y_language(effort_title.locale)
     }
 
     fn save_effort(&mut self, effort: &'static str, cx: &mut Context<Self>) {
@@ -1447,7 +1473,7 @@ impl Render for ProviderView {
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .child(heading("Model being used"))
+                    .child(heading(crate::i18n::t("Model being used", cx)))
                     .child(
                         div()
                             .flex()
@@ -1495,7 +1521,13 @@ impl Render for ProviderView {
                                                                 )
                                                             })
                                                             .child(provider_name.unwrap_or_else(
-                                                                || "Select a provider".into(),
+                                                                || {
+                                                                    crate::i18n::t(
+                                                                        "Select a provider",
+                                                                        cx,
+                                                                    )
+                                                                    .into()
+                                                                },
                                                             )),
                                                     ),
                                             )
@@ -1545,7 +1577,7 @@ impl Render for ProviderView {
                             .items_center()
                             .justify_between()
                             .gap_3()
-                            .child(heading("Configure Providers"))
+                            .child(heading(crate::i18n::t("Configure Providers", cx)))
                             .child(
                                 div()
                                     .w(px(224.))
@@ -1584,7 +1616,7 @@ impl Render for ProviderView {
                                 .text_center()
                                 .text_sm()
                                 .text_color(colors.muted_foreground)
-                                .child("No providers found."),
+                                .child(crate::i18n::t("No providers found.", cx)),
                         )
                     }),
             )

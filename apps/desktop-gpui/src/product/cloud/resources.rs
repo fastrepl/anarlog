@@ -185,10 +185,12 @@ impl CloudServices {
     }
 
     async fn resource_rpc(&self, name: &str, body: Value) -> Result<Vec<Value>> {
-        let account = self
-            .identity()
-            .account_id
-            .ok_or_else(|| failure("Sign in to share"))?;
+        let account = self.identity().account_id.ok_or_else(|| {
+            failure(crate::i18n::t_static(
+                crate::i18n::active_locale(),
+                "Sign in to share",
+            ))
+        })?;
         let lease = self.core.auth.lease(&account, false).await?;
         let transport = &self.core.auth.transport;
         let url = transport

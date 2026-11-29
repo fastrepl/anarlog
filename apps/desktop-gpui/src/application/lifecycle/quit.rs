@@ -4,12 +4,15 @@
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, App, AppContext, Bounds, Context, IntoElement, Render, Window,
+    Animation, AnimationExt, App, AppContext, Bounds, Context, Entity, IntoElement, Render, Window,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, div, hsla,
     point, prelude::*, px, size,
 };
 
-use crate::ui::theme::{MEDIUM, system_font};
+use crate::ui::{
+    a11y::Accessible,
+    theme::{MEDIUM, system_font},
+};
 
 pub const QUIT_OVERLAY_DURATION: Duration = Duration::from_millis(1500);
 const FADE: Duration = Duration::from_millis(70);
@@ -81,7 +84,12 @@ impl QuitKeys {
 
 /// "Press ⌘Q again to Quit" (`QuitOverlayConfig.swift`): 360×84, 15% above screen center.
 #[derive(Default)]
-pub struct QuitOverlay(Option<WindowHandle<QuitOverlayView>>);
+pub struct QuitOverlay(
+    Option<(
+        WindowHandle<crate::i18n::LocalizedRoot<QuitOverlayView>>,
+        Entity<QuitOverlayView>,
+    )>,
+);
 
 pub struct QuitOverlayView {
     closing: bool,
@@ -90,12 +98,14 @@ pub struct QuitOverlayView {
 
 impl QuitOverlay {
     pub fn show(&mut self, cx: &mut App) {
-        if let Some(window) = &self.0
+        if let Some((window, view)) = &self.0
             && window
-                .update(cx, |view, _, cx| {
-                    view.shown += 1;
-                    view.closing = false;
-                    cx.notify();
+                .update(cx, |_, _, cx| {
+                    view.update(cx, |view, cx| {
+                        view.shown += 1;
+                        view.closing = false;
+                        cx.notify();
+                    });
                 })
                 .is_ok()
         {
@@ -123,32 +133,40 @@ impl QuitOverlay {
             app_id: crate::platform::package::window_app_id(),
             ..Default::default()
         };
-        self.0 = cx
+        let mut inner = None;
+        let window = cx
             .open_window(options, |window, cx| {
                 crate::platform::windows::configure_floating_panel(window);
-                cx.new(|_| QuitOverlayView {
+                let view = cx.new(|_| QuitOverlayView {
                     closing: false,
                     shown: 0,
+                });
+                inner = Some(view.clone());
+                cx.new(|cx| {
+                    crate::i18n::LocalizedRoot::with_id("quit-overlay-locale-root", view, cx)
                 })
             })
             .ok();
+        self.0 = window.zip(inner);
     }
 
     pub fn hide(&mut self, cx: &mut App) {
-        let Some(window) = self.0.take() else {
+        let Some((window, view)) = self.0.take() else {
             return;
         };
         let shown = window
-            .update(cx, |view, _, cx| {
-                view.closing = true;
-                cx.notify();
-                view.shown
+            .update(cx, |_, _, cx| {
+                view.update(cx, |view, cx| {
+                    view.closing = true;
+                    cx.notify();
+                    view.shown
+                })
             })
             .ok();
         cx.spawn(async move |cx| {
             cx.background_executor().timer(FADE).await;
-            let _ = window.update(cx, |view, window, _| {
-                if view.closing && Some(view.shown) == shown {
+            let _ = window.update(cx, |_, window, cx| {
+                if view.read(cx).closing && Some(view.read(cx).shown) == shown {
                     window.remove_window();
                 }
             });
@@ -160,7 +178,11 @@ impl QuitOverlay {
 impl Render for QuitOverlayView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let closing = self.closing;
+        let prompt = crate::i18n::t_resolved("Press ⌘Q again to Quit", cx);
         div()
+            .id("quit-overlay-prompt")
+            .a11y_text(prompt.text)
+            .a11y_language(prompt.locale)
             .size_full()
             .bg(hsla(0., 0., 0.12, 0.88))
             .flex()
@@ -170,7 +192,7 @@ impl Render for QuitOverlayView {
             .text_size(px(22.))
             .font_weight(MEDIUM)
             .text_color(gpui::white())
-            .child("Press ⌘Q again to Quit")
+            .child(prompt.text)
             .with_animation(
                 ("quit-overlay", self.shown * 2 + u64::from(closing)),
                 Animation::new(FADE),

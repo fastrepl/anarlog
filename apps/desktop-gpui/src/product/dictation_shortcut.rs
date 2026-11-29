@@ -119,8 +119,10 @@ pub fn labels(shortcut: &str) -> Vec<String> {
                         "Super"
                     }
                 }
-                "Fn" => "Fn / Globe",
-                "RightCommand" => "Right Command",
+                "Fn" => crate::i18n::t_static(crate::i18n::active_locale(), "Fn / Globe"),
+                "RightCommand" => {
+                    crate::i18n::t_static(crate::i18n::active_locale(), "Right Command")
+                }
                 "ArrowLeft" => "←",
                 "ArrowRight" => "→",
                 "ArrowUp" => "↑",

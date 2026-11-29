@@ -26,11 +26,13 @@ impl Core {
             operations: Arc::from([]),
             permissions_ready: false,
         };
+        let locale = crate::i18n::active_locale();
+        let tr = |msgid: &'static str| crate::i18n::t_static(locale, msgid);
         if self.auth.identity().account_id.is_none() {
             if request.scope.account_id.is_some() {
                 return Err(desktop_runtime::ServiceError::Conflict);
             }
-            panel.status = "Sign in to Anarlog".into();
+            panel.status = tr("Sign in to Anarlog").into();
             panel.operations = Arc::from([operation(Action::SignIn, "Continue with browser")]);
             return Ok(panel);
         }
@@ -48,17 +50,17 @@ impl Core {
                 panel.status = "Your account".into();
                 actions.extend([
                     operation(Action::RefreshAccount, "Refresh account"),
-                    operation(Action::SignOut, "Sign out"),
+                    operation(Action::SignOut, tr("Sign out")),
                 ]);
             }
             Surface::Billing => {
                 let claims = self.auth.claims(account(&lease)?).await?;
                 let plan = if claims.is_pro() {
-                    "Pro"
+                    tr("Pro")
                 } else if claims.is_lite() {
                     "Lite"
                 } else {
-                    "Free"
+                    tr("Free")
                 };
                 panel.status = format!("Your plan: {plan}").into();
                 rows.push(row(
@@ -84,12 +86,12 @@ impl Core {
                     .api(&lease, Method::GET, "/subscription/can-start-trial", None)
                     .await?;
                 if eligibility["canStartTrial"] == true {
-                    actions.push(operation(Action::StartTrial, "Start free trial"));
+                    actions.push(operation(Action::StartTrial, tr("Start free trial")));
                 }
-                fields.push(input("interval", "Billing period", "monthly"));
+                fields.push(input("interval", tr("Billing period"), "monthly"));
                 actions.extend([
-                    operation(Action::Checkout, "Get Pro"),
-                    operation(Action::BillingPortal, "Manage billing"),
+                    operation(Action::Checkout, tr("Get Pro")),
+                    operation(Action::BillingPortal, tr("Manage billing")),
                     operation(Action::RefreshAccount, "Refresh subscription"),
                 ]);
             }
@@ -99,7 +101,9 @@ impl Core {
                 for item in bounded_rows(&memberships, 64)? {
                     rows.push(row(
                         &format!("workspace:{}", text(item, "workspace_id")?),
-                        item["workspaces"]["name"].as_str().unwrap_or("Workspace"),
+                        item["workspaces"]["name"]
+                            .as_str()
+                            .unwrap_or(tr("Workspace")),
                         text(item, "role")?,
                     ));
                 }
@@ -114,7 +118,7 @@ impl Core {
                     ));
                 }
                 fields.extend([
-                    input("name", "Workspace name", ""),
+                    input("name", tr("Workspace name"), ""),
                     input("target", "Selected member or invitation", ""),
                     input("email", "Invite by email", ""),
                     input("role", "Member role", "member"),
@@ -167,7 +171,7 @@ impl Core {
                         }
                         actions.extend([
                             operation(Action::InviteMember, "Invite member"),
-                            operation(Action::ResendInvitation, "Resend invitation"),
+                            operation(Action::ResendInvitation, tr("Resend invitation")),
                             operation(Action::RevokeInvitation, "Revoke invitation"),
                             operation(Action::SetMemberRole, "Change member role"),
                             operation(Action::SetSharingSlug, "Save sharing URL"),
@@ -224,7 +228,7 @@ impl Core {
                             ),
                             input(
                                 "require_sso",
-                                "Require SSO",
+                                tr("Require SSO"),
                                 if policy["require_sso"] == true {
                                     "true"
                                 } else {
@@ -236,10 +240,10 @@ impl Core {
                     if role == "owner" {
                         actions.extend([
                             operation(Action::TransferOwnership, "Transfer ownership"),
-                            operation(Action::DeleteWorkspace, "Delete workspace"),
+                            operation(Action::DeleteWorkspace, tr("Delete workspace")),
                         ]);
                     } else {
-                        actions.push(operation(Action::LeaveWorkspace, "Leave workspace"));
+                        actions.push(operation(Action::LeaveWorkspace, tr("Leave workspace")));
                     }
                 }
             }
@@ -250,7 +254,7 @@ impl Core {
                 } else if self.sync.hook.replica_transport_configured() {
                     "Encrypted sync connected"
                 } else {
-                    "Sync paused"
+                    tr("Sync paused")
                 }
                 .into();
                 rows.push(row(
@@ -272,7 +276,7 @@ impl Core {
                 if status.last_error.is_some() {
                     rows.push(row(
                         "sync-error",
-                        "Sync needs attention",
+                        tr("Sync needs attention"),
                         "Changes are retained. Check your connection and retry",
                     ));
                 }
@@ -293,20 +297,20 @@ impl Core {
                 }
                 fields.extend([
                     input("target", "Selected device", ""),
-                    input("device_name", "Device name", ""),
+                    input("device_name", tr("Device name"), ""),
                 ]);
                 actions.extend([
                     operation(Action::SetupEncryption, "Set up encryption"),
                     operation(Action::ImportRecoveryKey, "Import recovery key"),
                     operation(Action::ExportRecoveryKey, "Save recovery key"),
-                    operation(Action::CopyRecoveryKey, "Copy recovery key"),
+                    operation(Action::CopyRecoveryKey, tr("Copy recovery key")),
                     operation(Action::ApproveDevice, "Approve device"),
                     operation(Action::ReplaceDevice, "Enroll / replace device"),
-                    operation(Action::RenameDevice, "Rename device"),
+                    operation(Action::RenameDevice, tr("Rename device")),
                     operation(Action::RemoveDevice, "Remove device"),
                     operation(Action::PauseSync, "Pause sync"),
                     operation(Action::ResumeSync, "Resume sync"),
-                    operation(Action::SyncNow, "Sync now"),
+                    operation(Action::SyncNow, tr("Sync now")),
                     operation(Action::ConnectLocalLibrary, "Connect this library"),
                     operation(Action::RepairKeychain, "Retry secure storage"),
                 ]);
@@ -373,7 +377,7 @@ impl Core {
                     for comment in bounded_rows(&comments, 30)? {
                         rows.push(row(
                             &format!("comment:{}", text(comment, "comment_id")?),
-                            "Comment",
+                            tr("Comment"),
                             text(comment, "body")?,
                         ));
                     }
@@ -382,28 +386,28 @@ impl Core {
                         input("role", "Permission", "viewer"),
                         input(
                             "scope",
-                            "General access",
+                            tr("General access"),
                             text(management, "general_scope")?,
                         ),
-                        input("workspace", "Workspace", &publication.workspace_id),
+                        input("workspace", tr("Workspace"), &publication.workspace_id),
                         input("target", "Selected access entry or comment", ""),
                         input("comment", "Add a comment", ""),
                         input("decision", "Access request decision", "approved"),
                     ]);
                     actions.extend([
                         operation(Action::PublishShare, "Publish changes"),
-                        operation(Action::InviteToShare, "Invite"),
-                        operation(Action::ResendInvitation, "Resend invitation"),
+                        operation(Action::InviteToShare, tr("Invite")),
+                        operation(Action::ResendInvitation, tr("Resend invitation")),
                         operation(Action::RevokeInvitation, "Revoke invitation"),
                         operation(Action::SetShareRole, "Change permission"),
                         operation(Action::SetShareScope, "Save general access"),
                         operation(Action::EnableShareLink, "Enable link"),
-                        operation(Action::CopyShareLink, "Copy link"),
+                        operation(Action::CopyShareLink, tr("Copy link")),
                         operation(Action::RotateShareLink, "Rotate link"),
                         operation(Action::RevokeShareLink, "Turn off link access"),
                         operation(Action::RespondShareRequest, "Respond to access request"),
                         operation(Action::AddComment, "Post comment"),
-                        operation(Action::DeleteComment, "Delete comment"),
+                        operation(Action::DeleteComment, tr("Delete comment")),
                         operation(Action::DeleteShare, "Delete share"),
                     ]);
                 } else {

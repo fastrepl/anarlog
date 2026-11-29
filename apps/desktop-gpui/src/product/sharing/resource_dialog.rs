@@ -16,6 +16,7 @@ use super::{
     model::ShareWorkspace,
     popover::{button, icon, select_item, select_list, spinner},
 };
+use crate::i18n;
 use crate::ui::a11y::Accessible;
 use crate::{
     product::{
@@ -264,7 +265,7 @@ impl ResourceShareDialog {
     }
 }
 
-fn gate(description: &'static str, action: AnyElement, colors: Theme) -> Div {
+fn gate(description: impl Into<SharedString>, action: AnyElement, colors: Theme) -> Div {
     div()
         .p_3()
         .flex()
@@ -278,17 +279,17 @@ fn gate(description: &'static str, action: AnyElement, colors: Theme) -> Div {
                 .text_xs()
                 .line_height(px(20.))
                 .text_color(colors.muted_foreground)
-                .child(description),
+                .child(description.into()),
         )
         .child(div().flex_shrink_0().child(action))
 }
 
-fn label(text: &'static str) -> Div {
+fn label(text: impl Into<SharedString>) -> Div {
     div()
         .text_sm()
         .line_height(px(20.))
         .font_weight(crate::ui::theme::MEDIUM)
-        .child(text)
+        .child(text.into())
 }
 
 impl Render for ResourceShareDialog {
@@ -306,7 +307,11 @@ impl Render for ResourceShareDialog {
                     .text_base()
                     .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(SharedString::from(format!("Share {}", self.title))),
+                    .child(i18n::tf(
+                        "Share {title}",
+                        &[("title", self.title.as_ref())],
+                        cx,
+                    )),
             )
             // Shipping balances these short lines (`text-wrap: pretty`); the width reproduces
             // its break for this copy.
@@ -317,30 +322,40 @@ impl Render for ResourceShareDialog {
                     .text_sm()
                     .line_height(px(20.))
                     .text_color(colors.muted_foreground)
-                    .child("Share one item with a guest, or add it to a Team for everyone."),
+                    .child(i18n::t(
+                        "Share one item with a guest, or add it to a Team for everyone.",
+                        cx,
+                    )),
             );
         let body: AnyElement = if !account.signed_in() {
+            let sign_in = i18n::t_resolved("Sign in", cx);
             gate(
-                "Sign in to share folders, templates, and automations.",
+                i18n::t("Sign in to share folders, templates, and automations.", cx),
                 button("resource-share-sign-in", true, true, colors)
-                    .a11y_button("Sign in")
+                    .a11y_button(sign_in.text)
+                    .a11y_language(sign_in.locale)
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(ResourceDialogEvent::Navigate(Route::settings("account")))
                     }))
-                    .child("Sign in")
+                    .child(sign_in.text)
                     .into_any_element(),
                 colors,
             )
             .into_any_element()
         } else if !paid && self.owned.is_none() {
+            let upgrade = i18n::t_resolved("Upgrade to Pro", cx);
             gate(
-                "Folder access controls and reusable sharing are included with Pro.",
+                i18n::t(
+                    "Folder access controls and reusable sharing are included with Pro.",
+                    cx,
+                ),
                 button("resource-share-upgrade", true, true, colors)
-                    .a11y_button("Upgrade to Pro")
+                    .a11y_button(upgrade.text)
+                    .a11y_language(upgrade.locale)
                     .on_click(cx.listener(|_, _, _, cx| {
                         cx.emit(ResourceDialogEvent::Navigate(Route::settings("billing")))
                     }))
-                    .child("Upgrade to Pro")
+                    .child(upgrade.text)
                     .into_any_element(),
                 colors,
             )
@@ -373,12 +388,12 @@ impl ResourceShareDialog {
         let workspace_label: SharedString = workspace
             .as_ref()
             .and_then(|id| self.workspaces.iter().find(|w| &w.id == id))
-            .map(|w| w.name.to_string())
-            .unwrap_or_else(|| "Not shared with a Team".into())
-            .into();
+            .map(|w| SharedString::from(w.name.to_string()))
+            .unwrap_or_else(|| i18n::t_shared("Not shared with a Team", cx));
         let publishing = self.pending == Some(Pending::Publish);
         let inviting = self.pending == Some(Pending::Invite);
         let typed = !self.email.read(cx).buffer.text.trim().is_empty();
+        let create_team = i18n::t_resolved("Create a Team to share a library", cx);
         let field = |id: &'static str| {
             div()
                 .id(id)
@@ -402,7 +417,7 @@ impl ResourceShareDialog {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(label("Team library"))
+                    .child(label(i18n::t("Team library", cx)))
                     .child(
                         div()
                             .flex()
@@ -456,9 +471,9 @@ impl ResourceShareDialog {
                                     .child(if publishing {
                                         spinner("resource-publish-spin", 16., colors.foreground)
                                     } else if self.owned.is_some() {
-                                        "Update".into_any_element()
+                                        i18n::t("Update", cx).into_any_element()
                                     } else {
-                                        "Add".into_any_element()
+                                        i18n::t("Add", cx).into_any_element()
                                     }),
                             ),
                     )
@@ -467,7 +482,8 @@ impl ResourceShareDialog {
                             div().flex().child(
                                 div()
                                     .id("resource-share-create-team")
-                                    .a11y_button("Create a Team to share a library")
+                                    .a11y_button(create_team.text)
+                                    .a11y_language(create_team.locale)
                                     .text_xs()
                                     .line_height(px(16.))
                                     .text_color(colors.muted_foreground)
@@ -477,7 +493,7 @@ impl ResourceShareDialog {
                                     .on_click(cx.listener(|_, _, _, cx| {
                                         cx.emit(ResourceDialogEvent::Navigate(Route::settings("team")))
                                     }))
-                                    .child("Create a Team to share a library"),
+                                    .child(create_team.text),
                             ),
                         )
                     }),
@@ -487,7 +503,7 @@ impl ResourceShareDialog {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(label("Guest access"))
+                    .child(label(i18n::t("Guest access", cx)))
                     .child(
                         div()
                             .flex()
@@ -514,7 +530,7 @@ impl ResourceShareDialog {
                                         icon("sharing/UserPlusIcon.svg", 16., colors.primary_foreground)
                                             .into_any_element()
                                     })
-                                    .child("Invite"),
+                                    .child(i18n::t("Invite", cx)),
                             ),
                     )
                     .child(
@@ -522,9 +538,10 @@ impl ResourceShareDialog {
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child(
+                            .child(i18n::t(
                                 "A guest can access one shared item for free. Add them to your Team when they need more.",
-                            ),
+                                cx,
+                            )),
                     ),
             )
             .when_some(self.upsell, |view, upsell| view.child(self.upsell_box(upsell, colors, cx)))
@@ -549,13 +566,14 @@ impl ResourceShareDialog {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let mut options: Vec<(Option<Arc<str>>, String)> =
-            vec![(None, "Not shared with a Team".into())];
-        options.extend(
-            self.workspaces
-                .iter()
-                .map(|workspace| (Some(workspace.id.clone()), workspace.name.to_string())),
-        );
+        let mut options: Vec<(Option<Arc<str>>, SharedString)> =
+            vec![(None, i18n::t_shared("Not shared with a Team", cx))];
+        options.extend(self.workspaces.iter().map(|workspace| {
+            (
+                Some(workspace.id.clone()),
+                SharedString::from(workspace.name.to_string()),
+            )
+        }));
         div().absolute().top_full().left_0().right_0().child(
             deferred(
                 anchored().snap_to_window_with_margin(px(8.)).child(
@@ -614,6 +632,7 @@ impl ResourceShareDialog {
                 "Upgrade this workspace to share folders, templates, and automations with everyone on the Team.",
             ),
         };
+        let open_teams = i18n::t_resolved("Open Teams", cx);
         div()
             .p_3()
             .flex()
@@ -622,22 +641,23 @@ impl ResourceShareDialog {
             .border_1()
             .border_color(colors.border)
             .bg(colors.accent.opacity(0.45))
-            .child(label(title))
+            .child(label(i18n::t(title, cx)))
             .child(
                 div()
                     .text_xs()
                     .line_height(px(20.))
                     .text_color(colors.muted_foreground)
-                    .child(detail),
+                    .child(i18n::t(detail, cx)),
             )
             .child(
                 div().flex().child(
                     button("resource-share-open-teams", true, true, colors)
-                        .a11y_button("Open Teams")
+                        .a11y_button(open_teams.text)
+                        .a11y_language(open_teams.locale)
                         .on_click(cx.listener(|_, _, _, cx| {
                             cx.emit(ResourceDialogEvent::Navigate(Route::settings("team")))
                         }))
-                        .child("Open Teams"),
+                        .child(open_teams.text),
                 ),
             )
     }
@@ -667,18 +687,20 @@ impl ResourceShareDialog {
             .border_t_1()
             .border_color(colors.border.opacity(0.6))
             .when(owned.general_workspace_id.is_some(), |view| {
-                let name = owned
+                let name: SharedString = owned
                     .workspace_name
                     .as_ref()
-                    .map(|name| format!("Everyone in {name}"))
-                    .unwrap_or_else(|| "Everyone in the Team".into());
+                    .map(|name| {
+                        i18n::tf("Everyone in {name}", &[("name", name.as_ref())], cx).into()
+                    })
+                    .unwrap_or_else(|| i18n::t_shared("Everyone in the Team", cx));
                 view.child(
-                    row(name.into()).child(
+                    row(name).child(
                         div()
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
-                            .child("Team"),
+                            .child(i18n::t("Team", cx)),
                     ),
                 )
             })
@@ -709,7 +731,7 @@ impl ResourceShareDialog {
                                 )
                             },
                         )
-                        .child("Remove"),
+                        .child(i18n::t("Remove", cx)),
                 )
             }))
     }
@@ -754,14 +776,19 @@ impl ResourceShareDialog {
                             },
                         )
                         .child(icon("sharing/TrashIcon.svg", 16., red.into()))
-                        .child("Stop sharing")
+                        .child(i18n::t("Stop sharing", cx))
                         .into_any_element()
                 }
                 None => div().into_any_element(),
             })
             .child(
-                dialog_button("dialog-cancel", "Done", false, colors)
-                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                dialog_button(
+                    "dialog-cancel",
+                    i18n::t_static(i18n::current_locale(cx), "Done"),
+                    false,
+                    colors,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
             )
     }
 }

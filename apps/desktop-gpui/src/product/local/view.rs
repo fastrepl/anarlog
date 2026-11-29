@@ -2,6 +2,7 @@ use std::{collections::BTreeMap, sync::Arc};
 
 use gpui::{Context, EventEmitter, FontWeight, Render, SharedString, Window, div, prelude::*, px};
 
+use crate::i18n;
 use crate::ui::a11y::Accessible;
 use crate::{
     contracts::ProductEvent,
@@ -264,6 +265,19 @@ impl LocalSettingsView {
                 gpui::rgb(0xef4444).into()
             };
             let green: gpui::Hsla = gpui::rgb(0x16a34a).into();
+            let (title_text, title_locale) = i18n::tf_resolved(&found.title, &[], cx);
+            let open_settings = i18n::t_resolved("Open System Settings", cx);
+            let request_access = i18n::t_resolved("Request access", cx);
+            let action_label = if granted {
+                &open_settings
+            } else {
+                &request_access
+            };
+            let button_locale = if title_locale == action_label.locale {
+                title_locale
+            } else {
+                i18n::SOURCE_LOCALE
+            };
             Some(
                 div()
                     .flex()
@@ -285,23 +299,15 @@ impl LocalSettingsView {
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font_weight(crate::ui::theme::MEDIUM)
-                                    .child(found.title.to_string()),
+                                    .child(title_text.clone()),
                             ),
                     )
                     .child(
                         div()
                             .id(SharedString::from(format!("permission-{id}")))
-                            .a11y_button(format!(
-                                "{}, {}",
-                                found.title,
-                                if granted {
-                                    "Open System Settings"
-                                } else {
-                                    "Request access"
-                                }
-                            ))
+                            .a11y_button(format!("{title_text}, {}", action_label.text))
                             .aria_description(if granted { "Granted" } else { "Not granted" })
-                            .a11y_disabled(busy || operation.is_none())
+                            .a11y_disabled_language(busy || operation.is_none(), button_locale)
                             .size(px(32.))
                             .flex_shrink_0()
                             .flex()
@@ -387,7 +393,7 @@ impl Render for LocalSettingsView {
                 .flex()
                 .flex_col()
                 .gap_8()
-                .child(controls::page_title("Permissions"))
+                .child(controls::page_title(i18n::t("Permissions", cx)))
                 .when(!self.error.is_empty(), |view| {
                     view.child(
                         div()
@@ -567,6 +573,8 @@ impl Render for LocalSettingsView {
             );
         }
         if let Some(operation) = self.confirmation.clone() {
+            let confirm = i18n::t_resolved("Confirm", cx);
+            let cancel = i18n::t_resolved("Cancel", cx);
             view = view.child(
                 div()
                     .p_4()
@@ -593,9 +601,10 @@ impl Render for LocalSettingsView {
                     .child(
                         div()
                             .id("confirm")
-                            .a11y_button("Confirm")
+                            .a11y_button(confirm.text)
+                            .a11y_language(confirm.locale)
                             .cursor_pointer()
-                            .child("Confirm")
+                            .child(confirm.text)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.perform(operation.clone(), cx)
                             })),
@@ -603,9 +612,10 @@ impl Render for LocalSettingsView {
                     .child(
                         div()
                             .id("cancel-confirm")
-                            .a11y_button("Cancel")
+                            .a11y_button(cancel.text)
+                            .a11y_language(cancel.locale)
                             .cursor_pointer()
-                            .child("Cancel")
+                            .child(cancel.text)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.confirmation = None;
                                 cx.notify();
@@ -613,13 +623,15 @@ impl Render for LocalSettingsView {
                     ),
             );
         }
+        let refresh = i18n::t_resolved(if busy { "Working…" } else { "Refresh" }, cx);
         view.child(
             div()
                 .id("refresh")
-                .a11y_button(if busy { "Working…" } else { "Refresh" })
+                .a11y_button(refresh.text)
+                .a11y_language(refresh.locale)
                 .text_sm()
                 .cursor_pointer()
-                .child(if busy { "Working…" } else { "Refresh" })
+                .child(refresh.text)
                 .when(!busy, |view| {
                     view.on_click(cx.listener(|this, _, _, cx| this.reload(cx)))
                 }),

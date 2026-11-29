@@ -117,6 +117,7 @@ struct Notice {
     id: String,
     dismissal: String,
     message: String,
+    locale: &'static str,
     detail: Option<String>,
     action: Option<(&'static str, Act)>,
     lifecycle: Lifecycle,
@@ -126,12 +127,18 @@ struct Notice {
 }
 
 impl Notice {
-    fn new(id: impl Into<String>, message: impl Into<String>, lifecycle: Lifecycle) -> Self {
+    fn new(
+        id: impl Into<String>,
+        message: impl Into<String>,
+        locale: &'static str,
+        lifecycle: Lifecycle,
+    ) -> Self {
         let id = id.into();
         Self {
             dismissal: id.clone(),
             id,
             message: message.into(),
+            locale,
             detail: None,
             action: None,
             lifecycle,
@@ -143,9 +150,10 @@ impl Notice {
 
     fn presentation(&self) -> String {
         format!(
-            "{}:{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}:{}",
             self.id,
             self.message,
+            self.locale,
             self.detail.as_deref().unwrap_or_default(),
             self.error,
             self.loading,
@@ -165,6 +173,7 @@ struct Inputs<'a> {
     update: &'a UpdateMenu,
     /// Restart was chosen; shipping hides the update actions while it installs.
     installing: bool,
+    locale: &'static str,
 }
 
 fn configured_stt(provider: &str, model: &str) -> bool {
@@ -187,56 +196,86 @@ fn configured_stt(provider: &str, model: &str) -> bool {
 }
 
 /// Shipping's `createDesktopUpdateToast` over the lifecycle's update state.
-fn update_notice(update: &UpdateMenu, installing: bool) -> Option<Notice> {
+fn update_notice(update: &UpdateMenu, installing: bool, locale: &str) -> Option<Notice> {
     Some(match update {
         UpdateMenu::CheckForUpdate => return None,
-        UpdateMenu::RestartToApply(version) => Notice {
-            action: (!installing).then_some(("Restart", Act::Install)),
-            ..Notice::new(
-                format!("desktop-update:{version}:ready"),
-                format!("Anarlog {version} is ready to install"),
-                Lifecycle::Session,
-            )
-        },
-        UpdateMenu::Downloading(version, percent) => Notice {
-            loading: true,
-            ..Notice::new(
-                format!("desktop-update:{version}:downloading"),
-                format!(
-                    "Downloading Anarlog {version}{}",
-                    percent
-                        .map(|percent| format!(" ({percent}%)"))
-                        .unwrap_or_default()
-                ),
-                Lifecycle::Session,
-            )
-        },
-        UpdateMenu::Failed(version, message) => Notice {
-            action: (!installing).then_some(("Retry", Act::Download)),
-            error: true,
-            ..Notice::new(
-                format!("desktop-update:{version}:failed"),
-                if message.is_empty() {
-                    "The update download failed".to_owned()
-                } else {
-                    message.to_string()
-                },
-                Lifecycle::Session,
-            )
-        },
-        UpdateMenu::Available(version) => Notice {
-            action: Some(("Download", Act::Download)),
-            ..Notice::new(
-                format!("desktop-update:{version}:available"),
-                format!("Anarlog {version} is available"),
-                Lifecycle::Day,
-            )
-        },
+        UpdateMenu::RestartToApply(version) => {
+            let (message, msg_locale) = crate::i18n::tf_resolved_for(
+                locale,
+                "Anarlog {0} is ready to install",
+                &[("0", version.as_ref())],
+            );
+            Notice {
+                action: (!installing)
+                    .then_some((crate::i18n::t_static(locale, "Restart"), Act::Install)),
+                ..Notice::new(
+                    format!("desktop-update:{version}:ready"),
+                    message,
+                    msg_locale,
+                    Lifecycle::Session,
+                )
+            }
+        }
+        UpdateMenu::Downloading(version, percent) => {
+            let progress = percent
+                .map(|percent| format!(" ({percent}%)"))
+                .unwrap_or_default();
+            let (message, msg_locale) = crate::i18n::tf_resolved_for(
+                locale,
+                "Downloading Anarlog {0}{progress}",
+                &[("0", version.as_ref()), ("progress", &progress)],
+            );
+            Notice {
+                loading: true,
+                ..Notice::new(
+                    format!("desktop-update:{version}:downloading"),
+                    message,
+                    msg_locale,
+                    Lifecycle::Session,
+                )
+            }
+        }
+        UpdateMenu::Failed(version, message) => {
+            let (text, msg_locale) = if message.is_empty() {
+                let resolved = crate::i18n::t_resolved_for(locale, "The update download failed");
+                (resolved.text.to_owned(), resolved.locale)
+            } else {
+                (message.to_string(), crate::i18n::SOURCE_LOCALE)
+            };
+            Notice {
+                action: (!installing)
+                    .then_some((crate::i18n::t_static(locale, "Retry"), Act::Download)),
+                error: true,
+                ..Notice::new(
+                    format!("desktop-update:{version}:failed"),
+                    text,
+                    msg_locale,
+                    Lifecycle::Session,
+                )
+            }
+        }
+        UpdateMenu::Available(version) => {
+            let (message, msg_locale) = crate::i18n::tf_resolved_for(
+                locale,
+                "Anarlog {0} is available",
+                &[("0", version.as_ref())],
+            );
+            Notice {
+                action: Some((crate::i18n::t_static(locale, "Download"), Act::Download)),
+                ..Notice::new(
+                    format!("desktop-update:{version}:available"),
+                    message,
+                    msg_locale,
+                    Lifecycle::Day,
+                )
+            }
+        }
     })
 }
 
 /// `createToastRegistry`'s entries whose condition holds, in priority order.
 fn registry(inputs: &Inputs) -> Vec<Notice> {
+    let locale = inputs.locale;
     let loading = inputs.signed_in.is_none();
     let authed = inputs.signed_in == Some(true);
     let has_stt = configured_stt(inputs.stt.0, inputs.stt.1);
@@ -249,6 +288,16 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
     let mut notices = Vec::new();
     if !inputs.downloads.is_empty() {
         let single = inputs.downloads.len() == 1;
+        let (message, msg_locale) = if single {
+            crate::i18n::tf_resolved_for(
+                locale,
+                "Downloading {downloadingModel}",
+                &[("downloadingModel", &inputs.downloads[0].0)],
+            )
+        } else {
+            let count = inputs.downloads.len().to_string();
+            crate::i18n::tf_resolved_for(locale, "Downloading {0} models", &[("0", &count)])
+        };
         notices.push(Notice {
             detail: Some(
                 inputs
@@ -265,56 +314,62 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
                     .join(", "),
             ),
             loading: true,
-            ..Notice::new(
-                "downloading-model",
-                if single {
-                    format!("Downloading {}", inputs.downloads[0].0)
-                } else {
-                    format!("Downloading {} models", inputs.downloads.len())
-                },
-                Lifecycle::Session,
-            )
+            ..Notice::new("downloading-model", message, msg_locale, Lifecycle::Session)
         });
     }
     // Never show update prompts mid-meeting; they resurface after.
-    if let Some(update) = update_notice(inputs.update, inputs.installing).filter(|_| !inputs.live) {
+    if let Some(update) =
+        update_notice(inputs.update, inputs.installing, locale).filter(|_| !inputs.live)
+    {
         notices.push(update);
     }
     if signed_out {
+        let message = crate::i18n::t_resolved_for(locale, "Sign in to get the most out of Anarlog");
         notices.push(Notice {
             dismissal: "auth-promotion".into(),
-            action: Some(("Sign in", Act::SignIn)),
+            action: Some((crate::i18n::t_static(locale, "Sign in"), Act::SignIn)),
             logo: true,
             ..Notice::new(
                 "sign-in-benefits",
-                "Sign in to get the most out of Anarlog",
+                message.text,
+                message.locale,
                 Lifecycle::Permanent,
             )
         });
     }
     if !usable_stt && inputs.section != Some("transcription") {
+        let message = crate::i18n::t_resolved_for(locale, "Transcription provider needed");
         notices.push(Notice {
-            action: Some(("Add", Act::Transcription)),
+            action: Some((crate::i18n::t_static(locale, "Add"), Act::Transcription)),
             ..Notice::new(
                 "missing-stt",
-                "Transcription provider needed",
+                message.text,
+                message.locale,
                 Lifecycle::Condition,
             )
         });
     }
     if usable_stt && !usable_llm && inputs.section != Some("intelligence") {
+        let message = crate::i18n::t_resolved_for(locale, "Language model needed");
         notices.push(Notice {
-            action: Some(("Add", Act::Intelligence)),
-            ..Notice::new("missing-llm", "Language model needed", Lifecycle::Condition)
+            action: Some((crate::i18n::t_static(locale, "Add"), Act::Intelligence)),
+            ..Notice::new(
+                "missing-llm",
+                message.text,
+                message.locale,
+                Lifecycle::Condition,
+            )
         });
     }
     if signed_out && has_llm && has_stt && !pro_stt && !pro_llm {
+        let message = crate::i18n::t_resolved_for(locale, "Pro features available");
         notices.push(Notice {
             dismissal: "auth-promotion".into(),
-            action: Some(("Upgrade", Act::SignIn)),
+            action: Some((crate::i18n::t_static(locale, "Upgrade"), Act::SignIn)),
             ..Notice::new(
                 "upgrade-to-pro",
-                "Pro features available",
+                message.text,
+                message.locale,
                 Lifecycle::Permanent,
             )
         });
@@ -543,6 +598,7 @@ impl ApplicationView {
             downloads: &downloads,
             update: &update,
             installing: self.update_installing(),
+            locale: crate::i18n::current_locale(cx),
         });
         self.notifications.current(notices, now_ms())
     }
@@ -581,6 +637,7 @@ impl ApplicationView {
             toasts::Toast::info(notice.message.clone()).sticky()
         }
         .id(SharedString::from(notice.id.clone()))
+        .locale(notice.locale)
         .dismissible(notice.lifecycle != Lifecycle::Condition);
         if let Some(detail) = notice.detail.clone() {
             toast = toast.description(detail);
@@ -708,6 +765,7 @@ mod tests {
             downloads: &[],
             update: &UpdateMenu::CheckForUpdate,
             installing: false,
+            locale: crate::i18n::SOURCE_LOCALE,
         }
     }
 
@@ -809,7 +867,9 @@ mod tests {
 
     #[test]
     fn update_toast_follows_the_lifecycle_update_state() {
-        let notice = |update: UpdateMenu, installing| update_notice(&update, installing);
+        let notice = |update: UpdateMenu, installing| {
+            update_notice(&update, installing, crate::i18n::SOURCE_LOCALE)
+        };
         assert_eq!(notice(UpdateMenu::CheckForUpdate, false), None);
         let downloading = notice(UpdateMenu::Downloading("1.2.0".into(), Some(58)), false).unwrap();
         assert_eq!(downloading.message, "Downloading Anarlog 1.2.0 (58%)");

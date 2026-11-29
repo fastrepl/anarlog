@@ -516,8 +516,11 @@ impl ApplicationView {
             crate::platform::package::VERSION,
             env!("ANARLOG_GIT_SHA")
         );
+        let title = crate::i18n::t("About Anarlog", cx);
+        let copy = crate::i18n::t("Copy", cx);
+        let cancel = crate::i18n::t("Cancel", cx);
         cx.spawn(async move |_, cx| {
-            if alert("About Anarlog", &message, Some(("Copy", "Cancel"))).await {
+            if alert(title, &message, Some((copy, cancel))).await {
                 cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(message)));
             }
         })
@@ -529,11 +532,12 @@ impl ApplicationView {
             return;
         }
         self.lifecycle.confirming = true;
+        let cancel = crate::i18n::t("Cancel", cx);
         cx.spawn_in(window, async move |this, cx| {
             let confirmed = alert(
                 "Quit Anarlog Completely?",
                 "Anarlog will stop running in the background.",
-                Some(("Quit Completely", "Cancel")),
+                Some(("Quit Completely", cancel)),
             )
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -793,12 +797,14 @@ impl ApplicationView {
             }
         };
         let check = self.check_feed(updater, cx);
+        let check_title = crate::i18n::t("Check for Updates", cx);
+        let download = crate::i18n::t("Download", cx);
         cx.spawn(async move |this, cx| {
             let version = match check.await {
                 Ok(Some(version)) => version,
                 Ok(None) => {
                     alert(
-                        "Check for Updates",
+                        check_title,
                         "There are currently no updates available.",
                         None,
                     )
@@ -818,7 +824,7 @@ impl ApplicationView {
             let accepted = alert(
                 "Update Available",
                 &format!("Update v{version} is available!"),
-                Some(("Download", "Later")),
+                Some((download, "Later")),
             )
             .await;
             if accepted {

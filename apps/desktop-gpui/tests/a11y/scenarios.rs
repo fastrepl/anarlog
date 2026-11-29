@@ -940,6 +940,21 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let general_heading = tree.find(Role::Heading, "General");
     let updates_switch = tree.find(Role::Switch, "Automatically install updates");
     let go_home = tree.find(Role::Button, "Go home");
+    let nav = tree.find(Role::Navigation, "설정");
+    assert_eq!(nav.effective_language(), Some("ko"));
+    assert_eq!(nav.find(Role::List, "앱").effective_language(), Some("ko"));
+    assert_eq!(
+        nav.find(Role::Button, "알림").effective_language(),
+        Some("ko")
+    );
+    assert_eq!(
+        nav.find(Role::Button, "회의").effective_language(),
+        Some("ko")
+    );
+    assert_eq!(
+        nav.find(Role::Button, "친구 초대").effective_language(),
+        Some("ko")
+    );
     assert_eq!(region_heading.effective_language(), Some("ko"));
     assert_eq!(main_language_group.effective_language(), Some("ko"));
     assert_eq!(
@@ -950,6 +965,15 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     assert_eq!(general_heading.effective_language(), Some("en"));
     assert_eq!(updates_switch.effective_language(), Some("en"));
     assert_eq!(go_home.effective_language(), Some("en"));
+
+    app.open(Route::Settings("referrals".into()));
+    let referrals_tree = app.tree();
+    assert_eq!(
+        referrals_tree
+            .find(Role::Heading, "친구 초대")
+            .effective_language(),
+        Some("ko")
+    );
 
     app.open(Route::Settings("notifications".into()));
     let notifications_tree = app.tree();
@@ -1111,4 +1135,122 @@ fn localized_root_sets_accesskit_language_and_rtl_direction() {
         Some(accesskit::TextDirection::RightToLeft)
     );
     tree.find(Role::Heading, "اللغة الرئيسية");
+}
+
+#[test]
+fn a11y_disabled_language_and_onboarding_localized_root() {
+    use desktop_gpui::{
+        i18n,
+        product::onboarding::{Access, OnboardingPreview, State, Step},
+        ui::a11y::Accessible,
+    };
+    use gpui::{
+        AppContext as _, Bounds, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+        Render, Styled as _, Window, WindowBounds, WindowOptions, accesskit, div, point, px, size,
+    };
+
+    struct DisabledProbe;
+
+    impl Render for DisabledProbe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let label = i18n::t_resolved("Main language", cx);
+            div().size_full().child(
+                div()
+                    .id("disabled-probe")
+                    .a11y_button(label.text)
+                    .a11y_disabled_language(true, label.locale),
+            )
+        }
+    }
+
+    let platform = crate::platform::A11yPlatform::new();
+    platform.dispatcher.allow_parking();
+    let app = gpui::Application::with_platform(platform.clone()).run_embedded(|_| {});
+    app.update(|cx| cx.set_global(i18n::LocaleState::default()));
+    let window = app.update(|cx| {
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                    point(px(0.), px(0.)),
+                    size(px(300.), px(200.)),
+                ))),
+                focus: false,
+                show: false,
+                ..Default::default()
+            },
+            |_, cx| cx.new(|_| DisabledProbe),
+        )
+        .unwrap()
+    });
+    let handle: gpui::AnyWindowHandle = window.into();
+    let draw = || {
+        for _ in 0..2 {
+            app.update(|cx| {
+                cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap()
+            });
+            platform.dispatcher.run_until_parked();
+        }
+        let state = platform.window(handle);
+        let state = state.borrow();
+        crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
+    };
+
+    app.update(|cx| i18n::set_locale("ko", cx));
+    platform.dispatcher.run_until_parked();
+    let tree = draw();
+    let ko_button = tree.find(Role::Button, "기본 언어");
+    assert!(ko_button.raw().is_disabled());
+    assert_eq!(ko_button.effective_language(), Some("ko"));
+    assert_eq!(
+        ko_button.raw().text_direction(),
+        Some(accesskit::TextDirection::LeftToRight)
+    );
+
+    app.update(|cx| i18n::set_locale("ar", cx));
+    platform.dispatcher.run_until_parked();
+    let tree = draw();
+    let ar_button = tree.find(Role::Button, "اللغة الرئيسية");
+    assert!(ar_button.raw().is_disabled());
+    assert_eq!(ar_button.effective_language(), Some("ar"));
+    assert_eq!(
+        ar_button.raw().text_direction(),
+        Some(accesskit::TextDirection::RightToLeft)
+    );
+
+    // Onboarding mounts inside `LocalizedRoot`, translating localized controls while untranslated
+    // fallbacks report "en".
+    let harness = Harness::start();
+    pin_language(&harness, "ko");
+    harness.app.update(|cx| {
+        cx.set_global(OnboardingPreview {
+            step: Some(Step::Final),
+            state: State {
+                microphone: Access::Authorized,
+                system_audio: Access::Authorized,
+                accessibility: Access::Authorized,
+                enabled_calendars: 1,
+                skipped_login: true,
+                ..State::default()
+            },
+        })
+    });
+    harness.open(Route::Onboarding);
+    let tree = harness.tree();
+    assert!(
+        tree.root()
+            .items(Role::GenericContainer)
+            .iter()
+            .any(|node| node.raw().language() == Some("ko")),
+        "{}",
+        tree.outline()
+    );
+    assert_eq!(
+        tree.find(Role::Button, "Anarlog 열기").effective_language(),
+        Some("ko")
+    );
+    assert_eq!(
+        tree.find(Role::Heading, "Ready to go").effective_language(),
+        Some("en")
+    );
 }

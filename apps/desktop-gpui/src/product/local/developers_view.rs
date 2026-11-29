@@ -17,6 +17,7 @@ use super::{
     failure,
     webhooks::{self, WebhookInfo},
 };
+use crate::i18n;
 use crate::ui::a11y::Accessible;
 use crate::{
     application::toasts,
@@ -126,7 +127,8 @@ impl EventEmitter<PlanRequired> for DevelopersView {}
 
 impl DevelopersView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let key_name = cx.new(|cx| TextInput::new("Key name (e.g. Claude Code)", cx).inline());
+        let key_name =
+            cx.new(|cx| TextInput::new(i18n::t("Key name (e.g. Claude Code)", cx), cx).inline());
         let webhook_url =
             cx.new(|cx| TextInput::new("https://example.com/webhooks/anarlog", cx).inline());
         let subscriptions = vec![
@@ -137,6 +139,12 @@ impl DevelopersView {
             cx.subscribe(&webhook_url, |this, _, event, cx| match event {
                 InputEvent::Submitted => this.create_webhook(cx),
                 _ => cx.notify(),
+            }),
+            cx.observe_global::<i18n::LocaleState>(|this, cx| {
+                let placeholder = i18n::t("Key name (e.g. Claude Code)", cx);
+                this.key_name
+                    .update(cx, |input, _| input.set_placeholder(placeholder));
+                cx.notify();
             }),
             cx.observe_global::<Developers>(|this, cx| this.load_local(cx)),
             cx.observe_global::<account::Account>(|this, cx| this.sync_cloud(cx)),
@@ -194,9 +202,24 @@ impl DevelopersView {
         }
     }
 
+    fn toast_resolved(
+        &mut self,
+        tone: Tone,
+        text: impl Into<SharedString>,
+        locale: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        let toast = match tone {
+            Tone::Success => toasts::Toast::success(text),
+            Tone::Error => toasts::Toast::error(text),
+        };
+        toasts::show(toast.locale(locale), cx);
+    }
+
     fn copy(&mut self, text: String, message: &'static str, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        self.toast(Tone::Success, message, cx);
+        let resolved = i18n::t_resolved(message, cx);
+        self.toast_resolved(Tone::Success, resolved.text, resolved.locale, cx);
     }
 
     fn load_local(&mut self, cx: &mut Context<Self>) {
@@ -247,13 +270,21 @@ impl DevelopersView {
                 match result {
                     Ok(status) => {
                         if status.state == CliState::Installed {
-                            let message = format!("{} is ready to use", status.command_name);
-                            this.toast(Tone::Success, message, cx);
+                            let (message, locale) = i18n::tf_resolved(
+                                "{0} is ready to use",
+                                &[("0", status.command_name.as_str())],
+                                cx,
+                            );
+                            this.toast_resolved(Tone::Success, message, locale, cx);
+                        } else if let Some(details) = status.details.clone() {
+                            this.toast(Tone::Error, details, cx);
                         } else {
-                            let message = status.details.clone().unwrap_or_else(|| {
-                                format!("{} could not be installed", status.command_name)
-                            });
-                            this.toast(Tone::Error, message, cx);
+                            let (message, locale) = i18n::tf_resolved(
+                                "{0} could not be installed",
+                                &[("0", status.command_name.as_str())],
+                                cx,
+                            );
+                            this.toast_resolved(Tone::Error, message, locale, cx);
                         }
                         this.cli = Load::Ready(status);
                     }
@@ -277,18 +308,33 @@ impl DevelopersView {
                     Ok(outcome) => {
                         let status = outcome.status;
                         if status.state == CliState::Installed {
-                            let message = match outcome.backup_path {
-                                Some(backup) => format!(
-                                    "{} replaced; previous file kept at {}",
-                                    status.command_name,
-                                    backup.display()
+                            match outcome.backup_path {
+                                Some(backup) => this.toast(
+                                    Tone::Success,
+                                    format!(
+                                        "{} replaced; previous file kept at {}",
+                                        status.command_name,
+                                        backup.display()
+                                    ),
+                                    cx,
                                 ),
-                                None => format!("{} is ready to use", status.command_name),
-                            };
-                            this.toast(Tone::Success, message, cx);
+                                None => {
+                                    let (message, locale) = i18n::tf_resolved(
+                                        "{0} is ready to use",
+                                        &[("0", status.command_name.as_str())],
+                                        cx,
+                                    );
+                                    this.toast_resolved(Tone::Success, message, locale, cx);
+                                }
+                            }
                         } else {
                             let base = status.details.clone().unwrap_or_else(|| {
-                                format!("{} could not be installed", status.command_name)
+                                i18n::tf(
+                                    "{0} could not be installed",
+                                    &[("0", status.command_name.as_str())],
+                                    cx,
+                                )
+                                .to_string()
                             });
                             let message = match outcome.backup_path {
                                 Some(backup) => {
@@ -324,11 +370,19 @@ impl DevelopersView {
                 this.adding_skill = false;
                 match result {
                     Ok(added) => {
-                        let message = match added.as_slice() {
-                            [one] => format!("Anarlog skill added to {}", one.agent.display_name()),
-                            many => format!("Anarlog skill added to {} agents", many.len()),
+                        let (message, locale) = match added.as_slice() {
+                            [one] => i18n::tf_resolved(
+                                "Anarlog skill added to {0}",
+                                &[("0", one.agent.display_name())],
+                                cx,
+                            ),
+                            many => i18n::tf_resolved(
+                                "Anarlog skill added to {0} agents",
+                                &[("0", &many.len().to_string())],
+                                cx,
+                            ),
                         };
-                        this.toast(Tone::Success, message, cx);
+                        this.toast_resolved(Tone::Success, message, locale, cx);
                     }
                     Err(error) => this.toast(Tone::Error, error.to_string(), cx),
                 }
@@ -388,28 +442,33 @@ impl DevelopersView {
                         if toggled.enabled {
                             this.load_keys(cx);
                         }
-                        let (tone, message) = if toggled.backfill_failed {
-                            (Tone::Error, "Cloud API enabled, but existing meetings could not be uploaded. Anarlog will retry.".to_string())
+                        let (tone, message, locale): (Tone, SharedString, &'static str) = if toggled
+                            .backfill_failed
+                        {
+                            let resolved = i18n::t_resolved(
+                                "Cloud API enabled, but existing meetings could not be uploaded. Anarlog will retry.",
+                                cx,
+                            );
+                            (Tone::Error, resolved.text.into(), resolved.locale)
                         } else if toggled.enabled && toggled.uploaded == 1 {
-                            (
-                                Tone::Success,
-                                "Cloud API enabled — 1 meeting uploaded".into(),
-                            )
+                            let resolved =
+                                i18n::t_resolved("Cloud API enabled — 1 meeting uploaded", cx);
+                            (Tone::Success, resolved.text.into(), resolved.locale)
                         } else if toggled.enabled {
-                            (
-                                Tone::Success,
-                                format!(
-                                    "Cloud API enabled — {} meetings uploaded",
-                                    toggled.uploaded
-                                ),
-                            )
+                            let (text, locale) = i18n::tf_resolved(
+                                "Cloud API enabled — {uploaded} meetings uploaded",
+                                &[("uploaded", &toggled.uploaded.to_string())],
+                                cx,
+                            );
+                            (Tone::Success, text.into(), locale)
                         } else {
-                            (
-                                Tone::Success,
-                                "Cloud API disabled and readable copies deleted".into(),
-                            )
+                            let resolved = i18n::t_resolved(
+                                "Cloud API disabled and readable copies deleted",
+                                cx,
+                            );
+                            (Tone::Success, resolved.text.into(), resolved.locale)
                         };
-                        this.toast(tone, message, cx);
+                        this.toast_resolved(tone, message, locale, cx);
                     }
                     Err(error) => this.toast(Tone::Error, error.to_string(), cx),
                 }
@@ -442,7 +501,7 @@ impl DevelopersView {
         }
         let name = self.key_name.read(cx).buffer.text.trim().to_owned();
         let name = if name.is_empty() {
-            "Connector".into()
+            i18n::t("Connector", cx).to_string()
         } else {
             name
         };
@@ -544,19 +603,21 @@ impl DevelopersView {
                 }
                 match result {
                     Ok(Some(delivery)) if delivery.delivered => {
-                        this.toast(
-                            Tone::Success,
-                            format!("Test delivered ({})", delivery.status),
+                        let (message, locale) = i18n::tf_resolved(
+                            "Test delivered ({0})",
+                            &[("0", &delivery.status.to_string())],
                             cx,
                         );
+                        this.toast_resolved(Tone::Success, message, locale, cx);
                         this.load_webhooks(cx);
                     }
                     Ok(Some(delivery)) => {
-                        this.toast(
-                            Tone::Error,
-                            format!("Test failed ({})", delivery.status),
+                        let (message, locale) = i18n::tf_resolved(
+                            "Test failed ({0})",
+                            &[("0", &delivery.status.to_string())],
                             cx,
                         );
+                        this.toast_resolved(Tone::Error, message, locale, cx);
                         this.load_webhooks(cx);
                     }
                     Ok(None) => this.load_webhooks(cx),
@@ -636,12 +697,12 @@ fn small(colors: &Theme) -> Div {
         .text_color(colors.muted_foreground)
 }
 
-fn label(text: &'static str) -> Div {
+fn label(text: impl Into<SharedString>) -> Div {
     div()
         .text_sm()
         .line_height(px(20.))
         .font_weight(MEDIUM)
-        .child(text)
+        .child(text.into())
 }
 
 fn code(text: impl Into<SharedString>, colors: &Theme, cx: &gpui::App) -> Div {
@@ -732,7 +793,7 @@ impl DevelopersView {
                     .line_height(px(16.))
                     .text_color(colors.muted_foreground)
                     .child(spinner("cli-checking", 12., colors.muted_foreground))
-                    .child("Checking…"),
+                    .child(i18n::t("Checking…", cx)),
             ),
             Load::Failed(error) => Some(
                 div()
@@ -740,7 +801,11 @@ impl DevelopersView {
                     .text_xs()
                     .line_height(px(16.))
                     .text_color(colors.destructive)
-                    .child(format!("Could not check the CLI: {error}")),
+                    .child(i18n::tf(
+                        "Could not check the CLI: {0}",
+                        &[("0", error)],
+                        cx,
+                    )),
             ),
             Load::Ready(status) if status.state == CliState::Installed => None,
             Load::Ready(status) => {
@@ -754,9 +819,10 @@ impl DevelopersView {
                     status
                         .details
                         .clone()
-                        .unwrap_or_else(|| "Unavailable".into())
+                        .map(SharedString::from)
+                        .unwrap_or_else(|| i18n::t_shared("Unavailable", cx))
                 } else {
-                    "Not installed".into()
+                    i18n::t_shared("Not installed", cx)
                 };
                 let dot = if matches!(status.state, CliState::Conflict | CliState::Shadowed) {
                     rgb(0xf59e0b).into()
@@ -788,7 +854,7 @@ impl DevelopersView {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(label("Anarlog CLI"))
+                        .child(label(i18n::t("Anarlog CLI", cx)))
                         .when(installed, |view| {
                             view.child(controls::icon(
                                 "product/CheckmarkCircle02Icon.svg",
@@ -808,11 +874,11 @@ impl DevelopersView {
                 if self.installing {
                     button.child(spinner("cli-installing", 14., colors.primary_foreground))
                 } else if replace_with_backup {
-                    button.child("Replace (keep backup)")
+                    button.child(i18n::t("Replace (keep backup)", cx))
                 } else if mcp_ready {
-                    button.child("Reinstall")
+                    button.child(i18n::t("Reinstall", cx))
                 } else {
-                    button.child("Install")
+                    button.child(i18n::t("Install", cx))
                 }
             })
             .when(can_install && !self.installing, |button| {
@@ -837,16 +903,18 @@ impl DevelopersView {
                 })
                 .unwrap_or("anarlog"),
         );
+        let copy_config = i18n::t_resolved("Copy config", cx);
         let mcp = row(
-            label("MCP server"),
+            label(i18n::t("MCP server", cx)),
             button("copy-mcp", Variant::Outline, mcp_ready, colors)
-                .a11y_button("Copy config")
+                .a11y_button(copy_config.text)
+                .a11y_language(copy_config.locale)
                 .child(controls::icon(
                     "product/CopyIcon.svg",
                     14.,
                     colors.foreground,
                 ))
-                .child("Copy config")
+                .child(copy_config.text)
                 .when(mcp_ready, |button| {
                     button.on_click(cx.listener(move |this, _, _, cx| {
                         this.copy(configuration.clone(), "MCP configuration copied", cx)
@@ -857,7 +925,7 @@ impl DevelopersView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title("CLI & MCP"))
+            .child(controls::section_title(i18n::t("CLI & MCP", cx)))
             .child(
                 div()
                     .flex()
@@ -871,13 +939,15 @@ impl DevelopersView {
 
     fn skills_row(&mut self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let enabled = !self.agents.is_empty() && !self.adding_skill;
+        let add_skill_to = i18n::t_resolved("Add skill to…", cx);
         let trigger = button("add-skill", Variant::Outline, enabled, colors)
-            .a11y_button("Add skill to…")
+            .a11y_button(add_skill_to.text)
+            .a11y_language(add_skill_to.locale)
             .map(|button| {
                 if self.adding_skill {
                     button.child(spinner("skill-installing", 14., colors.foreground))
                 } else {
-                    button.child("Add skill to…").child(controls::icon(
+                    button.child(add_skill_to.text).child(controls::icon(
                         "product/ArrowDown01Icon.svg",
                         14.,
                         colors.foreground,
@@ -891,11 +961,12 @@ impl DevelopersView {
                 }))
             });
         row(
-            div().child(label("Agent skills")).child(
-                small(colors)
-                    .mt_1()
-                    .child("Teach coding agents when and how to use the Anarlog CLI and MCP"),
-            ),
+            div()
+                .child(label(i18n::t("Agent skills", cx)))
+                .child(small(colors).mt_1().child(i18n::t(
+                    "Teach coding agents when and how to use the Anarlog CLI and MCP",
+                    cx,
+                ))),
             div().relative().child(trigger).child(controls::dropdown(
                 "add-skill-menu",
                 self.skill_menu.then(|| self.skill_menu(colors, cx)),
@@ -950,7 +1021,7 @@ impl DevelopersView {
                     .flex_col()
                     .child(
                         item("skill-all".into(), all_enabled)
-                            .child("Install to all agents")
+                            .child(i18n::t("Install to all agents", cx))
                             .when(all_enabled, |item| {
                                 item.on_click(cx.listener(move |this, _, _, cx| {
                                     this.add_skill(detected.clone(), cx)
@@ -982,14 +1053,21 @@ impl DevelopersView {
             )
     }
 
-    fn cloud_heading(error: Option<String>, colors: &Theme) -> Div {
+    fn cloud_heading(error: Option<String>, colors: &Theme, cx: &gpui::App) -> Div {
         div()
             .min_w_0()
-            .child(controls::section_title("Cloud API & Connectors"))
-            .child(small(colors).mt_1().child(
+            .child(controls::section_title(i18n::t(
+                "Cloud API & Connectors",
+                cx,
+            )))
+            .child(small(colors).mt_1().child(i18n::t(
                 "Uploads meeting content for remote access while Anarlog is closed.",
-            ))
-            .child(small(colors).mt_1().child("Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies."))
+                cx,
+            )))
+            .child(small(colors).mt_1().child(i18n::t(
+                "Enabling it uploads a separate server-readable copy of your meeting titles, notes, summaries, participants, action items, and transcripts. Your normal cloud sync stays end-to-end encrypted. Turning it off deletes the server-readable copies.",
+                cx,
+            )))
             .when_some(error, |view, error| {
                 view.child(
                     div()
@@ -1009,6 +1087,7 @@ impl DevelopersView {
             .unwrap_or_default();
         let endpoint =
             |id: &'static str, title: &'static str, value: String, copied: &'static str| {
+                let title_text = i18n::t(title, cx);
                 div()
                     .flex_1()
                     .min_w_0()
@@ -1018,7 +1097,7 @@ impl DevelopersView {
                             .line_height(px(16.))
                             .font_weight(MEDIUM)
                             .text_color(colors.muted_foreground)
-                            .child(title),
+                            .child(title_text),
                     )
                     .child(
                         div()
@@ -1067,7 +1146,7 @@ impl DevelopersView {
                 .items_start()
                 .justify_between()
                 .gap_4()
-                .child(Self::cloud_heading(None, colors))
+                .child(Self::cloud_heading(None, colors, cx))
                 .child(div().mt_1().child(spinner(
                     "cloud-api-loading",
                     16.,
@@ -1075,6 +1154,7 @@ impl DevelopersView {
                 )))
                 .into_any_element();
         }
+        let enable_label = i18n::t_resolved("Enable Cloud API & Connectors", cx);
         if !account::is_pro(cx) {
             let section = div()
                 .flex()
@@ -1086,10 +1166,11 @@ impl DevelopersView {
                         .items_start()
                         .justify_between()
                         .gap_4()
-                        .child(Self::cloud_heading(None, colors))
+                        .child(Self::cloud_heading(None, colors, cx))
                         .child(
                             controls::switch("cloud-api-switch", false, true, colors, |_, _, _| {})
-                                .aria_label("Enable Cloud API & Connectors"),
+                                .aria_label(enable_label.text)
+                                .a11y_language(enable_label.locale),
                         ),
                 )
                 .child(self.endpoints(colors, cx));
@@ -1116,7 +1197,7 @@ impl DevelopersView {
                     .items_start()
                     .justify_between()
                     .gap_4()
-                    .child(Self::cloud_heading(error, colors))
+                    .child(Self::cloud_heading(error, colors, cx))
                     .child(
                         controls::switch(
                             "cloud-api-switch",
@@ -1125,7 +1206,8 @@ impl DevelopersView {
                             colors,
                             cx.listener(move |this, _, _, cx| this.toggle_cloud(!enabled, cx)),
                         )
-                        .aria_label("Enable Cloud API & Connectors"),
+                        .aria_label(enable_label.text)
+                        .a11y_language(enable_label.locale),
                     ),
             )
             .when(enabled, |view| {
@@ -1135,22 +1217,25 @@ impl DevelopersView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn created(
         &self,
         id: &'static str,
         notice: &'static str,
         value: String,
         copied: &'static str,
+        clear_key: bool,
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
+        let copy = i18n::t_resolved("Copy", cx);
         div()
             .mt_3()
             .p_3()
             .border_1()
             .border_color(colors.border)
             .bg(colors.muted.opacity(0.3))
-            .child(small(colors).child(notice))
+            .child(small(colors).child(i18n::t(notice, cx)))
             .child(
                 div()
                     .mt_2()
@@ -1160,16 +1245,17 @@ impl DevelopersView {
                     .child(code(value.clone(), colors, cx))
                     .child(
                         button(id, Variant::Ghost, true, colors)
-                            .a11y_button("Copy")
+                            .a11y_button(copy.text)
+                            .a11y_language(copy.locale)
                             .child(controls::icon(
                                 "product/CopyIcon.svg",
                                 14.,
                                 colors.foreground,
                             ))
-                            .child("Copy")
+                            .child(copy.text)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.copy(value.clone(), copied, cx);
-                                if copied == "Cloud API key copied" {
+                                if clear_key {
                                     this.created_key = None;
                                 } else {
                                     this.created_secret = None;
@@ -1180,6 +1266,7 @@ impl DevelopersView {
     }
 
     fn keys_block(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let create_key = i18n::t_resolved("Create key", cx);
         div()
             .child(
                 div()
@@ -1194,7 +1281,7 @@ impl DevelopersView {
                             .flex_shrink_0()
                             .text_color(colors.muted_foreground),
                     )
-                    .child(label("Cloud API keys")),
+                    .child(label(i18n::t("Cloud API keys", cx))),
             )
             .child(
                 div()
@@ -1203,8 +1290,9 @@ impl DevelopersView {
                     .child(input_box(self.key_name.clone(), 256., colors))
                     .child(
                         button("create-key", Variant::Outline, !self.creating_key, colors)
-                            .a11y_button("Create key")
-                            .child("Create key")
+                            .a11y_button(create_key.text)
+                            .a11y_language(create_key.locale)
+                            .child(create_key.text)
                             .when(!self.creating_key, |button| {
                                 button.on_click(cx.listener(|this, _, _, cx| this.create_key(cx)))
                             }),
@@ -1216,6 +1304,7 @@ impl DevelopersView {
                     "Copy this key now — it is only shown once.",
                     key,
                     "Cloud API key copied",
+                    true,
                     colors,
                     cx,
                 ))
@@ -1225,8 +1314,8 @@ impl DevelopersView {
                     self.keys.iter().map(|key| {
                         let id = key.id.clone();
                         let when = match &key.last_used_at {
-                            Some(used) => format!("Last used {}", date(used)),
-                            None => format!("Created {}", date(&key.created_at)),
+                            Some(used) => i18n::tf("Last used {0}", &[("0", date(used))], cx),
+                            None => i18n::tf("Created {0}", &[("0", date(&key.created_at))], cx),
                         };
                         div()
                             .flex()
@@ -1262,7 +1351,7 @@ impl DevelopersView {
                                             colors,
                                         )
                                         .text_color(colors.destructive)
-                                        .child("Revoke")
+                                        .child(i18n::t("Revoke", cx))
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
                                                 this.revoke_key(id.clone(), cx)
@@ -1280,7 +1369,7 @@ impl DevelopersView {
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title("Webhooks"))
+            .child(controls::section_title(i18n::t("Webhooks", cx)))
             .child(
                 div()
                     .child(
@@ -1295,7 +1384,7 @@ impl DevelopersView {
                                     !self.creating_webhook,
                                     colors,
                                 )
-                                .child("Add webhook")
+                                .child(i18n::t("Add webhook", cx))
                                 .when(
                                     !self.creating_webhook,
                                     |button| {
@@ -1312,6 +1401,7 @@ impl DevelopersView {
                             "Copy this signing secret now — it is only shown once.",
                             secret,
                             "Signing secret copied",
+                            false,
                             colors,
                             cx,
                         ))
@@ -1331,18 +1421,30 @@ impl DevelopersView {
     fn webhook_row(&self, webhook: &WebhookInfo, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let mut status = Vec::new();
         if !webhook.active {
-            status.extend(["Paused".to_string(), "not receiving events".into()]);
+            status.extend([
+                i18n::t("Paused", cx).to_string(),
+                i18n::t("not receiving events", cx).to_string(),
+            ]);
         }
         status.push(if webhook.events.is_empty() {
-            "All events".into()
+            i18n::t("All events", cx).to_string()
         } else {
             webhook.events.join(", ")
         });
         if webhook.last_delivery_at.is_some() {
-            status.push(format!("Last delivery {}", webhook.last_delivery_status));
+            status.push(
+                i18n::tf(
+                    "Last delivery {0}",
+                    &[("0", &webhook.last_delivery_status.to_string())],
+                    cx,
+                )
+                .to_string(),
+            );
         }
         let (id, active) = (webhook.id.clone(), webhook.active);
         let key = |name: &str| SharedString::from(format!("webhook-{name}-{}", webhook.id));
+        let toggle_label = i18n::t_resolved(if active { "Pause" } else { "Enable" }, cx);
+        let test_label = i18n::t_resolved("Test", cx);
         div()
             .flex()
             .items_center()
@@ -1373,8 +1475,9 @@ impl DevelopersView {
                     .gap_1()
                     .child(
                         button(key("toggle"), Variant::Ghost, true, colors)
-                            .a11y_button(if active { "Pause" } else { "Enable" })
-                            .child(if active { "Pause" } else { "Enable" })
+                            .a11y_button(toggle_label.text)
+                            .a11y_language(toggle_label.locale)
+                            .child(toggle_label.text)
                             .on_click(cx.listener({
                                 let id = id.clone();
                                 move |this, _, _, cx| {
@@ -1388,8 +1491,9 @@ impl DevelopersView {
                     )
                     .child(
                         button(key("test"), Variant::Ghost, !self.testing, colors)
-                            .a11y_button("Test")
-                            .child("Test")
+                            .a11y_button(test_label.text)
+                            .a11y_language(test_label.locale)
+                            .child(test_label.text)
                             .when(!self.testing, |button| {
                                 let id = id.clone();
                                 button.on_click(cx.listener(move |this, _, _, cx| {
@@ -1420,6 +1524,7 @@ fn date(timestamp: &str) -> &str {
 impl Render for DevelopersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let guide = i18n::t_resolved("Guide", cx);
         div()
             .flex()
             .flex_col()
@@ -1430,11 +1535,12 @@ impl Render for DevelopersView {
                     .items_center()
                     .justify_between()
                     .gap_4()
-                    .child(controls::page_title("Developers"))
+                    .child(controls::page_title(i18n::t("Developers", cx)))
                     .child(
                         button("developers-guide", Variant::Outline, true, &colors)
-                            .a11y_button("Guide")
-                            .child("Guide")
+                            .a11y_button(guide.text)
+                            .a11y_language(guide.locale)
+                            .child(guide.text)
                             .child(controls::icon(
                                 "product/ExternalLinkIcon.svg",
                                 14.,

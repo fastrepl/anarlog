@@ -44,6 +44,7 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct Toast {
     id: SharedString,
     message: SharedString,
+    locale: &'static str,
     description: Option<SharedString>,
     tone: Tone,
     loading: bool,
@@ -61,6 +62,7 @@ impl Toast {
         Self {
             id: format!("notification-{}", NEXT.fetch_add(1, Ordering::Relaxed) + 1).into(),
             message: message.into(),
+            locale: crate::i18n::SOURCE_LOCALE,
             description: None,
             tone,
             loading: false,
@@ -100,6 +102,11 @@ impl Toast {
     /// Posting a toast with a visible toast's id replaces it in place.
     pub fn id(mut self, id: impl Into<SharedString>) -> Self {
         self.id = id.into();
+        self
+    }
+
+    pub fn locale(mut self, locale: &'static str) -> Self {
+        self.locale = crate::i18n::resolve_display_locale(locale);
         self
     }
 
@@ -480,13 +487,15 @@ impl Toasts {
                 );
             }
             if toast.dismissible {
+                let dismiss = crate::i18n::t_resolved("Dismiss", cx);
                 actions.push(
                     button(
                         format!("toast-dismiss-{id}").into(),
-                        "Dismiss".into(),
+                        dismiss.text.into(),
                         false,
                         &colors,
                     )
+                    .a11y_language(dismiss.locale)
                     .on_click(run(id.clone(), toast.on_dismiss.clone())),
                 );
             }
@@ -553,7 +562,7 @@ impl Toasts {
                     div()
                         .text_color(colors.foreground)
                         .font_weight(MEDIUM)
-                        .child(if paused { "Resume" } else { "Pause" }),
+                        .child(crate::i18n::t(if paused { "Resume" } else { "Pause" }, cx)),
                 )
                 .child(bottom_bar(progress, 2., bar))
         });
@@ -562,7 +571,11 @@ impl Toasts {
         let card = div()
             .id(SharedString::from(format!("toast-{id}")))
             // Sonner's toasts are live regions; errors interrupt.
-            .a11y_status(toast.message.clone(), toast.tone == Tone::Error)
+            .a11y_status_language(
+                toast.message.clone(),
+                toast.tone == Tone::Error,
+                toast.locale,
+            )
             .when_some(toast.description.clone(), |card, text| {
                 card.aria_description(text)
             })
