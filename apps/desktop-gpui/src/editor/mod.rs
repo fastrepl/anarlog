@@ -21,7 +21,9 @@ pub mod title;
 pub mod transcript;
 mod transform;
 
-pub use attachments::{AttachmentPreview, AttachmentService};
+pub use attachments::{
+    AttachmentBackupStatus, AttachmentCloudBackup, AttachmentPreview, AttachmentService,
+};
 pub use pane::EditorPane;
 
 #[cfg(test)]

@@ -47,6 +47,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "완전히 종료…"),
             ("Today", "오늘"),
             ("Tomorrow", "내일"),
+            ("Local only", "로컬 전용"),
+            ("Back up attachment to cloud", "첨부 파일을 클라우드에 백업"),
+            (
+                "Remove attachment from cloud backup",
+                "클라우드 백업에서 첨부 파일 제거",
+            ),
         ],
     ),
     (
@@ -91,6 +97,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "完全に終了…"),
             ("Today", "今日"),
             ("Tomorrow", "明日"),
+            ("Local only", "ローカルのみ"),
+            (
+                "Back up attachment to cloud",
+                "添付ファイルをクラウドにバックアップ",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "クラウドバックアップから添付ファイルを削除",
+            ),
         ],
     ),
     (
@@ -141,6 +156,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Salir por completo…"),
             ("Today", "Hoy"),
             ("Tomorrow", "Mañana"),
+            ("Local only", "Solo local"),
+            (
+                "Back up attachment to cloud",
+                "Hacer copia de seguridad del adjunto en la nube",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Quitar adjunto de la copia de seguridad en la nube",
+            ),
         ],
     ),
     (
@@ -191,6 +215,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Quitter complètement…"),
             ("Today", "Aujourd'hui"),
             ("Tomorrow", "Demain"),
+            ("Local only", "Local uniquement"),
+            (
+                "Back up attachment to cloud",
+                "Sauvegarder la pièce jointe dans le cloud",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Retirer la pièce jointe de la sauvegarde cloud",
+            ),
         ],
     ),
     (
@@ -241,6 +274,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Vollständig beenden…"),
             ("Today", "Heute"),
             ("Tomorrow", "Morgen"),
+            ("Local only", "Nur lokal"),
+            ("Back up attachment to cloud", "Anhang in der Cloud sichern"),
+            (
+                "Remove attachment from cloud backup",
+                "Anhang aus Cloud-Backup entfernen",
+            ),
         ],
     ),
     (
@@ -285,6 +324,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "完全退出…"),
             ("Today", "今天"),
             ("Tomorrow", "明天"),
+            ("Local only", "仅本地"),
+            ("Back up attachment to cloud", "将附件备份到云端"),
+            (
+                "Remove attachment from cloud backup",
+                "从云端备份中移除附件",
+            ),
         ],
     ),
     (
@@ -335,6 +380,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Sair completamente…"),
             ("Today", "Hoje"),
             ("Tomorrow", "Amanhã"),
+            ("Local only", "Somente local"),
+            (
+                "Back up attachment to cloud",
+                "Fazer backup do anexo na nuvem",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Remover anexo do backup na nuvem",
+            ),
         ],
     ),
     (
@@ -385,6 +439,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Esci completamente…"),
             ("Today", "Oggi"),
             ("Tomorrow", "Domani"),
+            ("Local only", "Solo locale"),
+            (
+                "Back up attachment to cloud",
+                "Esegui il backup dell'allegato nel cloud",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Rimuovi allegato dal backup cloud",
+            ),
         ],
     ),
     (
@@ -432,6 +495,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Завершить полностью…"),
             ("Today", "Сегодня"),
             ("Tomorrow", "Завтра"),
+            ("Local only", "Только локально"),
+            ("Back up attachment to cloud", "Сохранить вложение в облаке"),
+            (
+                "Remove attachment from cloud backup",
+                "Удалить вложение из облачной копии",
+            ),
         ],
     ),
     (
@@ -476,6 +545,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "إنهاء بالكامل…"),
             ("Today", "اليوم"),
             ("Tomorrow", "غدًا"),
+            ("Local only", "محلي فقط"),
+            (
+                "Back up attachment to cloud",
+                "نسخ المرفق احتياطيًا إلى السحابة",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "إزالة المرفق من النسخ الاحتياطي السحابي",
+            ),
         ],
     ),
     (
@@ -523,6 +601,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Volledig stoppen…"),
             ("Today", "Vandaag"),
             ("Tomorrow", "Morgen"),
+            ("Local only", "Alleen lokaal"),
+            (
+                "Back up attachment to cloud",
+                "Maak cloudback-up van bijlage",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Verwijder bijlage uit cloudback-up",
+            ),
         ],
     ),
     (
@@ -570,6 +657,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Zakończ całkowicie…"),
             ("Today", "Dzisiaj"),
             ("Tomorrow", "Jutro"),
+            ("Local only", "Tylko lokalnie"),
+            (
+                "Back up attachment to cloud",
+                "Utwórz kopię załącznika w chmurze",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Usuń załącznik z kopii w chmurze",
+            ),
         ],
     ),
     (
@@ -620,6 +716,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Tamamen Çık…"),
             ("Today", "Bugün"),
             ("Tomorrow", "Yarın"),
+            ("Local only", "Yalnızca yerel"),
+            ("Back up attachment to cloud", "Eki buluta yedekle"),
+            (
+                "Remove attachment from cloud backup",
+                "Eki bulut yedeklemesinden kaldır",
+            ),
         ],
     ),
     (
@@ -670,6 +772,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Thoát hoàn toàn…"),
             ("Today", "Hôm nay"),
             ("Tomorrow", "Ngày mai"),
+            ("Local only", "Chỉ lưu cục bộ"),
+            (
+                "Back up attachment to cloud",
+                "Sao lưu tệp đính kèm lên đám mây",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Xóa tệp đính kèm khỏi bản sao lưu đám mây",
+            ),
         ],
     ),
     (
@@ -717,6 +828,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Avsluta helt…"),
             ("Today", "Idag"),
             ("Tomorrow", "Imorgon"),
+            ("Local only", "Endast lokalt"),
+            (
+                "Back up attachment to cloud",
+                "Säkerhetskopiera bilaga till molnet",
+            ),
+            (
+                "Remove attachment from cloud backup",
+                "Ta bort bilaga från molnsäkerhetskopia",
+            ),
         ],
     ),
     (
@@ -761,6 +881,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Вийти повністю…"),
             ("Today", "Сьогодні"),
             ("Tomorrow", "Завтра"),
+            ("Local only", "Лише локально"),
+            ("Back up attachment to cloud", "Зберегти вкладення у хмарі"),
+            (
+                "Remove attachment from cloud backup",
+                "Видалити вкладення з хмарної копії",
+            ),
         ],
     ),
     (
@@ -808,6 +934,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "Keluar Sepenuhnya…"),
             ("Today", "Hari Ini"),
             ("Tomorrow", "Besok"),
+            ("Local only", "Hanya lokal"),
+            ("Back up attachment to cloud", "Cadangkan lampiran ke cloud"),
+            (
+                "Remove attachment from cloud backup",
+                "Hapus lampiran dari cadangan cloud",
+            ),
         ],
     ),
     (
@@ -852,6 +984,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "ออกโดยสมบูรณ์…"),
             ("Today", "วันนี้"),
             ("Tomorrow", "พรุ่งนี้"),
+            ("Local only", "ในเครื่องเท่านั้น"),
+            ("Back up attachment to cloud", "สำรองไฟล์แนบไปยังคลาวด์"),
+            (
+                "Remove attachment from cloud backup",
+                "ลบไฟล์แนบออกจากการสำรองบนคลาวด์",
+            ),
         ],
     ),
     (
@@ -896,6 +1034,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ("Quit Completely…", "पूरी तरह बंद करें…"),
             ("Today", "आज"),
             ("Tomorrow", "कल"),
+            ("Local only", "केवल लोकल"),
+            ("Back up attachment to cloud", "अटैचमेंट का क्लाउड बैकअप लें"),
+            (
+                "Remove attachment from cloud backup",
+                "क्लाउड बैकअप से अटैचमेंट हटाएँ",
+            ),
         ],
     ),
 ];

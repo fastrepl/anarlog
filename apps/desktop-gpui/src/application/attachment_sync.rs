@@ -4,6 +4,7 @@
 
 use std::{path::PathBuf, time::Duration};
 
+use futures::{StreamExt, channel::mpsc};
 use gpui::Context;
 
 use super::ApplicationView;
@@ -11,7 +12,9 @@ use crate::product::{
     account,
     cloud::{
         CloudServices,
-        attachments::{AttachmentSyncRunner, AttachmentsSynced, MAX_JOBS_PER_PASS},
+        attachments::{
+            AttachmentSyncRunner, AttachmentSyncTrigger, MAX_JOBS_PER_PASS, bump_attachments_synced,
+        },
         auth::SecureAuthProvider,
     },
 };
@@ -19,6 +22,8 @@ use crate::product::{
 const PASS_INTERVAL: Duration = Duration::from_secs(20);
 
 pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<ApplicationView>) {
+    let (trigger_tx, mut trigger_rx) = mpsc::unbounded();
+    cx.set_global(AttachmentSyncTrigger(trigger_tx));
     let runner = AttachmentSyncRunner::new(cloud.clone(), vault);
     cx.spawn(async move |this, cx| {
         loop {
@@ -38,12 +43,12 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
                     }
                     match runner.run_pass(&cancel).await {
                         Ok(report) => {
-                            if !report.restored.is_empty() {
+                            if !report.restored.is_empty()
+                                || report.uploaded > 0
+                                || report.deleted > 0
+                            {
                                 cx.update(|cx| {
-                                    let next = cx
-                                        .try_global::<AttachmentsSynced>()
-                                        .map_or(1, |global| global.0.saturating_add(1));
-                                    cx.set_global(AttachmentsSynced(next));
+                                    bump_attachments_synced(cx);
                                 });
                             }
                             if report.processed < MAX_JOBS_PER_PASS {
@@ -63,7 +68,16 @@ pub(super) fn watch(cloud: CloudServices, vault: PathBuf, cx: &mut Context<Appli
                     }
                 }
             }
-            cx.background_executor().timer(PASS_INTERVAL).await;
+            let timer = cx.background_executor().timer(PASS_INTERVAL);
+            let wake = async {
+                if trigger_rx.next().await.is_some() {
+                    return;
+                }
+                futures::future::pending::<()>().await;
+            };
+            futures::pin_mut!(timer, wake);
+            futures::future::select(timer, wake).await;
+            while trigger_rx.try_recv().is_ok() {}
             if this.upgrade().is_none() {
                 break;
             }

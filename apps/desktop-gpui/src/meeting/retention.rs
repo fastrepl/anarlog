@@ -164,6 +164,9 @@ pub async fn cleanup(
                 services.executor.execute(
                     "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability) SELECT id, session_id, relative_path, 'absent' FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio' AND source_id = 'primary' ON CONFLICT(attachment_id) DO UPDATE SET availability = 'absent', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE availability != 'absent'".into(),
                     vec![json!(id)]).await.map_err(failure)?;
+                anlg_db_app::mark_session_audio_absent(services.db.pool(), &id.0)
+                    .await
+                    .map_err(failure)?;
                 Ok(())
             })?.receive().await?;
             deleted.push(session);

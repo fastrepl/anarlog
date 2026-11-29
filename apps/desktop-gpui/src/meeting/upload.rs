@@ -243,11 +243,14 @@ pub async fn import_audio(
     .await
     .map_err(failure)??;
     // Shipping keeps imported audio when cataloguing fails.
-    let _ = catalog_audio(runtime, directory, session).await;
+    let _ = catalog_session_audio(runtime, directory, session).await;
     Ok(path)
 }
 
-async fn catalog_audio(
+/// Shipping's `catalogLocalSessionAudio` (`plugins/session/src/attachments.rs::catalog_session_audio`):
+/// hashes the retained recording in `directory` and catalogs `session-audio:{session_id}` as
+/// locally present with `transcript_status = 'processing'` inside one `BEGIN IMMEDIATE` transaction.
+pub(crate) async fn catalog_session_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
     session: SessionId,
@@ -302,13 +305,21 @@ async fn catalog_audio(
             )
             .await
             .map_err(failure)?;
-            anlg_db_app::upsert_attachment_local_state_by_id(
+            if updated + inserted != 1 {
+                let _ = transaction.rollback().await;
+                return Err(failure("audio session is unavailable"));
+            }
+            let local_state = anlg_db_app::upsert_attachment_local_state_by_id(
                 &mut transaction,
                 &attachment,
                 &session,
             )
             .await
             .map_err(failure)?;
+            if local_state != 1 {
+                let _ = transaction.rollback().await;
+                return Err(failure("audio local state row count mismatch"));
+            }
             let upload_job = uuid::Uuid::new_v4().to_string();
             anlg_db_app::enqueue_attachment_upload_by_id(
                 &mut transaction,
@@ -318,10 +329,45 @@ async fn catalog_audio(
             )
             .await
             .map_err(failure)?;
-            if updated + inserted != 1 {
-                return Err(failure("audio session is unavailable"));
-            }
             transaction.commit().await.map_err(failure)
+        })?
+        .receive()
+        .await
+}
+
+/// Shipping's `markSessionAudioTranscriptionComplete`: marks the catalogued `session_audio` row's
+/// `metadata_json.transcript_status` as `'complete'` once live or batch transcription finishes.
+pub(crate) async fn mark_session_audio_transcription_complete(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            let mut transaction = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failure)?;
+            anlg_db_app::mark_session_audio_transcription_complete(&mut transaction, &session.0)
+                .await
+                .map_err(failure)?;
+            transaction.commit().await.map_err(failure)
+        })?
+        .receive()
+        .await
+}
+
+/// Marks this device's local state for `session-audio:{session_id}` as absent.
+pub(crate) async fn mark_session_audio_absent(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            anlg_db_app::mark_session_audio_absent(services.db.pool(), &session.0)
+                .await
+                .map_err(failure)
         })?
         .receive()
         .await
@@ -782,23 +828,26 @@ pub async fn delete_audio(
         })?
         .receive()
         .await?;
+    delete_local_audio(runtime, directory, session).await
+}
+
+/// Removes local audio files on this device and marks `attachment_local_state` absent without
+/// tombstoning `session_attachments` (matching `plugins/transcription/src/audio_retention.rs`).
+async fn delete_local_audio(
+    runtime: &RuntimeHandle,
+    directory: PathBuf,
+    session: SessionId,
+) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         anlg_listener_core::actors::recorder::delete_capture_audio(&directory).map_err(failure)
     })
     .await
     .map_err(failure)??;
-    runtime
-        .submit(move |services| async move {
-            anlg_db_app::mark_session_audio_absent(services.db.pool(), &session.0)
-                .await
-                .map_err(failure)
-        })?
-        .receive()
-        .await
+    mark_session_audio_absent(runtime, session).await
 }
 
 /// Shipping's `deleteProcessedAudioForRetention`: with "Don't save audio", the transcribed
-/// recording is deleted.
+/// recording is deleted locally once processing completes.
 async fn apply_retention(
     runtime: &RuntimeHandle,
     directory: PathBuf,
@@ -811,7 +860,19 @@ async fn apply_retention(
     ) {
         return Ok(false);
     }
-    delete_audio(runtime, directory, session).await?;
+    let session_for_check = session.clone();
+    let processed = runtime
+        .submit(move |services| async move {
+            anlg_db_app::session_audio_is_processed(services.db.pool(), &session_for_check.0)
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    if !processed {
+        return Ok(false);
+    }
+    delete_local_audio(runtime, directory, session).await?;
     Ok(true)
 }
 

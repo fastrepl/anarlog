@@ -387,12 +387,42 @@ pub async fn recover_startup(
             }
             // "Don't save" audio goes only once every chunk is transcribed.
             let unresolved = if retained {
-                unreadable_partial(directory).await?
+                unreadable_partial(directory.clone()).await?
             } else {
-                !delete_transcribed(directory).await?
+                !delete_transcribed(directory.clone()).await?
             };
             if unresolved {
                 return Err(failure("Unreadable audio from the interrupted recording is kept until you discard it."));
+            }
+            if retained {
+                let audio_dir = directory.clone();
+                let has_audio = tokio::task::spawn_blocking(move || {
+                    anlg_fs_sync_core::audio::path(&audio_dir).is_some()
+                })
+                .await
+                .map_err(failure)?;
+                if has_audio {
+                    if let Err(catalog_error) = super::upload::catalog_session_audio(
+                        runtime,
+                        directory,
+                        session.clone(),
+                    )
+                    .await
+                    {
+                        tracing::warn!(
+                            session_id = %session.0,
+                            %catalog_error,
+                            "failed to catalog recovered audio"
+                        );
+                    }
+                    super::upload::mark_session_audio_transcription_complete(
+                        runtime,
+                        session.clone(),
+                    )
+                    .await?;
+                }
+            } else {
+                super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
             }
             let extra_transcripts: Vec<Arc<str>> = prepared
                 .iter()
@@ -468,6 +498,9 @@ pub async fn discard(
     .await
     .map_err(failure)?
     .map_err(failure)?;
+    if !retained {
+        super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
+    }
     finalize_marker(runtime, session, transcript, false).await
 }
 

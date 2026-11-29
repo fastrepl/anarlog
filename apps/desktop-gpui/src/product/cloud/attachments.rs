@@ -43,12 +43,70 @@ const STALE_ACTIVE_MINUTES: i64 = 15;
 const MAX_RETRY_DELAY_MS: u64 = 15 * 60 * 1000;
 const DELETE_GUARD_RECONCILE_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
-/// Generation counter bumped whenever one or more cloud attachments finish downloading locally
-/// so open editors and audio players can re-resolve their attachment paths.
+/// Generation counter bumped whenever one or more cloud attachments finish syncing or change
+/// private backup state so open editors and audio players can re-resolve their attachments.
 #[derive(Default)]
 pub struct AttachmentsSynced(pub u64);
 
 impl Global for AttachmentsSynced {}
+
+/// Wakes the background attachment sync watcher immediately after a user-driven change such as
+/// toggling per-file cloud backup.
+#[derive(Clone)]
+pub struct AttachmentSyncTrigger(pub futures::channel::mpsc::UnboundedSender<()>);
+
+impl Global for AttachmentSyncTrigger {}
+
+/// Bumps `AttachmentsSynced` and updates `AttachmentService`'s process-wide generation so open
+/// editors and audio players refresh their attachment state.
+pub fn bump_attachments_synced(cx: &mut gpui::App) -> u64 {
+    let current = cx
+        .try_global::<AttachmentsSynced>()
+        .map_or(0, |global| global.0);
+    let next = crate::editor::AttachmentService::bump_sync_generation(current);
+    cx.set_global(AttachmentsSynced(next));
+    next
+}
+
+/// Bumps `AttachmentsSynced` and wakes the background attachment sync runner after a user-driven
+/// attachment backup change.
+pub fn notify_attachment_sync_changed(cx: &mut gpui::App) -> u64 {
+    let next = bump_attachments_synced(cx);
+    if let Some(trigger) = cx.try_global::<AttachmentSyncTrigger>() {
+        let _ = trigger.0.unbounded_send(());
+    }
+    next
+}
+
+/// Visual state of a catalogued note attachment's private cloud backup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentBackupStatus {
+    LocalOnly,
+    Syncing,
+    BackedUp,
+}
+
+/// Private cloud backup state for a local owner `session_attachments` record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentCloudBackup {
+    /// Primary key (`session_attachments.id`) used by `set_attachment_cloud_sync_enabled`.
+    pub catalog_id: String,
+    pub enabled: bool,
+    pub backed_up: bool,
+    pub uploading: bool,
+}
+
+impl AttachmentCloudBackup {
+    pub fn status(&self) -> AttachmentBackupStatus {
+        if !self.enabled {
+            AttachmentBackupStatus::LocalOnly
+        } else if self.backed_up && !self.uploading {
+            AttachmentBackupStatus::BackedUp
+        } else {
+            AttachmentBackupStatus::Syncing
+        }
+    }
+}
 
 /// Cloud hydration status of a catalogued session attachment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,12 +127,15 @@ pub struct AttachmentResolution {
     pub size: u64,
     pub state: AttachmentHydrationState,
     pub path: Option<Arc<PathBuf>>,
+    pub backup: Option<AttachmentCloudBackup>,
 }
 
 /// Summary of one `AttachmentSyncRunner::run_pass` execution.
 #[derive(Clone, Debug, Default)]
 pub struct AttachmentSyncPassReport {
     pub processed: usize,
+    pub uploaded: usize,
+    pub deleted: usize,
     pub restored: Vec<RestoredAttachment>,
 }
 
@@ -327,7 +388,11 @@ impl AttachmentSyncRunner {
                     );
                     match runner.run_job(pool, &client, &job, &cancel).await {
                         Ok(Some(restored)) => report.restored.push(restored),
-                        Ok(None) => {}
+                        Ok(None) => match job.direction {
+                            AttachmentTransferDirection::Upload => report.uploaded += 1,
+                            AttachmentTransferDirection::Delete => report.deleted += 1,
+                            AttachmentTransferDirection::Download => {}
+                        },
                         Err(error) => {
                             if let TransferError::Core(CoreError::Gateway { status: 409, .. }) =
                                 &error

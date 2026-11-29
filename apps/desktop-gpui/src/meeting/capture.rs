@@ -1448,6 +1448,194 @@ mod callback_tests {
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn live_capture_finalization_catalogs_retained_audio_marks_transcription_complete_and_deletes_cleanly()
+     {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-lifecycle.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let note = runtime
+            .create_note("Live Audio Lifecycle".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let session = note.summary.id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let audio_file = audio_dir.join("audio.wav");
+        let audio_bytes = b"RIFF-live-recording-payload";
+        std::fs::write(&audio_file, audio_bytes).unwrap();
+
+        let (_meeting_runtime, meeting_router) = test_meeting();
+
+        // 1. An incomplete stop still catalogs the retained recording on disk as `processing` so
+        // retention will not remove it before recovery completes.
+        let incomplete_state = Arc::new(Mutex::new(State {
+            session: Some(session.clone()),
+            phase: Phase::Listening,
+            retention: Retention::Forever,
+            incomplete: true,
+            ..State::default()
+        }));
+        let ended = SessionLifecycleEvent::Inactive {
+            session_id: session_id.clone(),
+            audio_path: Some(audio_file.to_string_lossy().into_owned()),
+            error: None,
+        };
+        assert!(
+            handle_lifecycle(
+                &runtime,
+                &incomplete_state,
+                &meeting_router,
+                &storage,
+                ended,
+            )
+            .await
+            .is_err()
+        );
+
+        let expected_attachment_id = format!("session-audio:{session_id}");
+        let query_id = session_id.clone();
+        let row = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT a.id, a.source_type, a.source_id, a.filename, a.content_type,
+                                a.size_bytes, a.sha256, a.deleted_at,
+                                json_extract(a.metadata_json, '$.transcript_status') AS status,
+                                l.availability
+                         FROM session_attachments a
+                         JOIN attachment_local_state l ON l.attachment_id = a.id
+                         WHERE a.session_id = ?"
+                            .into(),
+                        vec![json!(query_id)],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(row.len(), 1);
+        assert_eq!(row[0]["id"], expected_attachment_id);
+        assert_eq!(row[0]["source_type"], "session_audio");
+        assert_eq!(row[0]["source_id"], "primary");
+        assert_eq!(row[0]["filename"], "audio.wav");
+        assert_eq!(row[0]["content_type"], "audio/wav");
+        assert_eq!(row[0]["size_bytes"], audio_bytes.len() as i64);
+        assert_eq!(row[0]["sha256"].as_str().map(str::len), Some(64));
+        assert!(row[0]["deleted_at"].is_null());
+        assert_eq!(row[0]["status"], "processing");
+        assert_eq!(row[0]["availability"], "present");
+
+        // 2. Clean finalization with completed transcription catalogs and marks transcription
+        // complete, making the recording eligible for Share popover's "Share audio" toggle.
+        let complete_state = Arc::new(Mutex::new(State {
+            session: Some(session.clone()),
+            phase: Phase::Listening,
+            retention: Retention::Forever,
+            incomplete: false,
+            ..State::default()
+        }));
+        let ended = SessionLifecycleEvent::Inactive {
+            session_id: session_id.clone(),
+            audio_path: Some(audio_file.to_string_lossy().into_owned()),
+            error: None,
+        };
+        handle_lifecycle(&runtime, &complete_state, &meeting_router, &storage, ended)
+            .await
+            .unwrap();
+
+        let query_id = session_id.clone();
+        let (status, share_attachments) = runtime
+            .submit(move |services| async move {
+                let status: String = sqlx::query_scalar(
+                    "SELECT json_extract(metadata_json, '$.transcript_status')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)?;
+                let attachments =
+                    crate::product::cloud::shared_attachments::load_session_share_attachments(
+                        services.db.pool(),
+                        &query_id,
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok((status, attachments))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(status, "complete");
+
+        let share_audio = crate::product::sharing::share_audio_item(&share_attachments, &[], None)
+            .expect("cataloged live recording must appear in Share audio toggle");
+        assert_eq!(share_audio.id.as_ref(), expected_attachment_id);
+        assert_eq!(share_audio.source_type.as_ref(), "session_audio");
+        assert!(share_audio.local_present);
+        assert!(share_audio.available);
+        assert!(!share_audio.included);
+
+        // 3. Manual deletion tombstones `session_attachments`, deletes the file, marks local state
+        // absent, and removes the recording from "Share audio" eligibility.
+        super::super::upload::delete_audio(&runtime, audio_dir, session.clone())
+            .await
+            .unwrap();
+        assert!(!audio_file.exists());
+
+        let query_id = session_id.clone();
+        let (deleted_rows, share_attachments_after) = runtime
+            .submit(move |services| async move {
+                let rows = services
+                    .executor
+                    .execute(
+                        "SELECT a.deleted_at IS NOT NULL AS tombstoned, l.availability
+                         FROM session_attachments a
+                         JOIN attachment_local_state l ON l.attachment_id = a.id
+                         WHERE a.session_id = ?"
+                            .into(),
+                        vec![json!(query_id)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                let attachments =
+                    crate::product::cloud::shared_attachments::load_session_share_attachments(
+                        services.db.pool(),
+                        &query_id,
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok((rows, attachments))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(deleted_rows.len(), 1);
+        assert_eq!(deleted_rows[0]["tombstoned"], 1);
+        assert_eq!(deleted_rows[0]["availability"], "absent");
+        assert!(
+            crate::product::sharing::share_audio_item(&share_attachments_after, &[], None)
+                .is_none()
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
 }
 
 enum Command {
@@ -2632,9 +2820,20 @@ async fn handle_lifecycle(
             }
         }
         SessionLifecycleEvent::Inactive {
-            session_id, error, ..
+            session_id,
+            audio_path,
+            error,
         } => {
-            let result = finish(runtime, shared, meeting_router, storage, session_id, error).await;
+            let result = finish(
+                runtime,
+                shared,
+                meeting_router,
+                storage,
+                session_id,
+                audio_path,
+                error,
+            )
+            .await;
             // A capture that fails to finish must not stay busy or expose Phase::Failed without its error.
             if let Err(ref error) = result {
                 let repair = {
@@ -2717,12 +2916,14 @@ async fn finish(
     meeting_router: &Arc<MeetingAudioRouter>,
     storage: &Arc<dyn StorageRuntime>,
     session_id: String,
+    audio_path: Option<String>,
     error: Option<String>,
 ) -> Result<()> {
     let (
         persistence,
         transcript,
         retained,
+        recovery_directory,
         duration_seconds,
         provider,
         batch,
@@ -2742,6 +2943,7 @@ async fn finish(
             state.persistence.clone(),
             state.transcript.clone(),
             state.retention != Retention::Never,
+            state.repair.as_ref().map(|repair| repair.directory.clone()),
             state.capture_start.elapsed().as_secs(),
             state.provider.clone(),
             state.batch,
@@ -2749,9 +2951,28 @@ async fn finish(
             state.requested_live == Some(true),
         )
     };
+    let session = SessionId(session_id.as_str().into());
     let transcription_requested = live_active || requested_live || batch;
     if let Some(persistence) = persistence {
         persistence.retire().await?;
+    }
+    if retained && audio_path.is_some() {
+        let directory = recovery_directory.or_else(|| {
+            storage
+                .vault_base()
+                .ok()
+                .and_then(|vault| session_directory(&vault, &session).ok())
+        });
+        if let Some(directory) = directory
+            && let Err(catalog_error) =
+                super::upload::catalog_session_audio(runtime, directory, session.clone()).await
+        {
+            tracing::warn!(
+                session_id = %session.0,
+                %catalog_error,
+                "failed to catalog recorded audio"
+            );
+        }
     }
     if let Some(error) = error {
         emit_capture_finish_events(
@@ -2800,20 +3021,24 @@ async fn finish(
     }
     release_chunks(shared, true).await?;
     // "Don't save" counts as saved only once its audio is gone.
-    if !retained
-        && let Some(repair) = recovery
-        && !delete_transcribed(repair.directory).await?
-    {
-        let error = "Don’t save audio is still waiting for transcription; it is kept for recovery.";
-        emit_capture_finish_events(
-            duration_seconds,
-            transcription_requested,
-            provider.as_ref(),
-            batch,
-            live_active,
-            Some(("persist", error)),
-        );
-        return Err(failure(error));
+    if !retained && let Some(repair) = recovery {
+        if !delete_transcribed(repair.directory).await? {
+            let error =
+                "Don’t save audio is still waiting for transcription; it is kept for recovery.";
+            emit_capture_finish_events(
+                duration_seconds,
+                transcription_requested,
+                provider.as_ref(),
+                batch,
+                live_active,
+                Some(("persist", error)),
+            );
+            return Err(failure(error));
+        }
+        super::upload::mark_session_audio_absent(runtime, session.clone()).await?;
+    }
+    if retained && audio_path.is_some() {
+        super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
     if let Some(transcript) = transcript {
         let session = session_id.clone();

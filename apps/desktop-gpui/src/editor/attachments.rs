@@ -18,7 +18,8 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 pub use crate::product::cloud::attachments::{
-    AttachmentHydrationState, AttachmentResolution, set_attachment_cloud_sync_enabled,
+    AttachmentBackupStatus, AttachmentCloudBackup, AttachmentHydrationState, AttachmentResolution,
+    set_attachment_cloud_sync_enabled,
 };
 
 pub const MAX_BYTES: u64 = anlg_e2ee::ATTACHMENT_BLOB_MAX_PLAINTEXT_BYTES;
@@ -159,9 +160,22 @@ struct CatalogAttachment {
     relative_path: String,
     local_id: String,
     cloud_object_key: String,
+    cloud_sync_enabled: bool,
+    active_upload: bool,
     updated_at: String,
     local_availability: String,
     other_live_present: bool,
+}
+
+impl CatalogAttachment {
+    fn cloud_backup(&self) -> AttachmentCloudBackup {
+        AttachmentCloudBackup {
+            catalog_id: self.row_id.clone(),
+            enabled: self.cloud_sync_enabled,
+            backed_up: !self.cloud_object_key.is_empty(),
+            uploading: self.active_upload,
+        }
+    }
 }
 
 enum ResolveStep {
@@ -272,6 +286,7 @@ pub struct AttachmentPreview {
     pub mime: String,
     pub size: u64,
     pub path: Arc<PathBuf>,
+    pub backup: Option<AttachmentCloudBackup>,
 }
 
 fn failure(error: impl std::fmt::Display) -> ServiceError {
@@ -402,6 +417,7 @@ fn save_reader_streaming(
             mime,
             size: total_bytes,
             path: Arc::new(dest_path),
+            backup: None,
         },
         checksum,
     ))
@@ -585,6 +601,24 @@ impl AttachmentService {
         GLOBAL_SYNC_GENERATION.fetch_max(generation, Ordering::AcqRel);
     }
 
+    /// Atomically advances the process-wide sync generation strictly past both the current global
+    /// generation and `min_prev` so `AttachmentsSynced` bumps always invalidate cached previews.
+    pub fn bump_sync_generation(min_prev: u64) -> u64 {
+        let mut current = GLOBAL_SYNC_GENERATION.load(Ordering::Acquire);
+        loop {
+            let next = current.max(min_prev).saturating_add(1);
+            match GLOBAL_SYNC_GENERATION.compare_exchange_weak(
+                current,
+                next,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return next,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
     pub fn with_generation(mut self, generation: u64) -> Self {
         self.generation = generation;
         self.ready_cache = Arc::new(Mutex::new(HashMap::new()));
@@ -594,6 +628,10 @@ impl AttachmentService {
     pub fn generation(&self) -> u64 {
         self.generation
             .max(GLOBAL_SYNC_GENERATION.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn vault(&self) -> &Path {
+        self.vault.as_ref()
     }
 
     pub async fn import(
@@ -621,9 +659,24 @@ impl AttachmentService {
         attachment_id: String,
         enabled: bool,
     ) -> Result<bool, String> {
-        set_attachment_cloud_sync_enabled(&self.runtime, session, attachment_id, enabled)
-            .await
-            .map_err(|error| error.to_string())
+        let updated = set_attachment_cloud_sync_enabled(
+            &self.runtime,
+            session.clone(),
+            attachment_id,
+            enabled,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+        if updated {
+            let next = GLOBAL_SYNC_GENERATION.fetch_add(1, Ordering::AcqRel) + 1;
+            self.ready_cache
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .retain(|(cached_session, _, entry_gen), _| {
+                    cached_session != &session && *entry_gen >= next
+                });
+        }
+        Ok(updated)
     }
 
     async fn import_source_with_max_bytes(
@@ -667,7 +720,7 @@ impl AttachmentService {
                 let worker_session = session.clone();
                 let worker_vault = vault.clone();
                 let worker_cancel = cancel.clone();
-                let (preview, checksum) = tokio::task::spawn_blocking(move || match source {
+                let (mut preview, checksum) = tokio::task::spawn_blocking(move || match source {
                     Source::File(source) => save_file_streaming(
                         &worker_vault,
                         &worker_session.0,
@@ -699,6 +752,7 @@ impl AttachmentService {
                                 mime,
                                 size: bytes.len() as u64,
                                 path: Arc::new(saved.path.into()),
+                                backup: None,
                             },
                             checksum,
                         ))
@@ -725,13 +779,14 @@ impl AttachmentService {
                     let _ = release_rx.await;
                 }
 
+                let metadata_id = uuid::Uuid::new_v4().to_string();
                 let db_result = if cancel.is_cancelled() {
                     Err(ServiceError::Cancelled)
                 } else {
                     let db_session = session.clone();
                     let db_preview = preview.clone();
+                    let db_metadata_id = metadata_id.clone();
                     match services.submit(move |services| async move {
-                        let metadata_id = uuid::Uuid::new_v4().to_string();
                         let relative = format!("attachments/{}", db_preview.id);
                         let statement =
                             |sql: &str, params, expected_rows_affected| TransactionStatement {
@@ -750,7 +805,7 @@ impl AttachmentService {
                                       (id,workspace_id,session_id,filename,relative_path,content_type,size_bytes,sha256,source_type,source_id)
                                       SELECT ?,workspace_id,id,?,?,?,?,?,'note_upload',? FROM sessions WHERE id=? AND deleted_at IS NULL",
                                     vec![
-                                        json!(metadata_id),
+                                        json!(db_metadata_id),
                                         json!(db_preview.name),
                                         json!(relative),
                                         json!(db_preview.mime),
@@ -764,7 +819,7 @@ impl AttachmentService {
                                 statement(
                                     "INSERT INTO attachment_local_state (attachment_id,session_id,relative_path,availability)
                                       VALUES (?,?,?,'present')",
-                                    vec![json!(metadata_id), json!(db_session), json!(relative)],
+                                    vec![json!(db_metadata_id), json!(db_session), json!(relative)],
                                     Some(1),
                                 ),
                                 statement(
@@ -772,7 +827,7 @@ impl AttachmentService {
                                       (id,attachment_id,session_id,workspace_id,direction,expected_sha256,expected_size_bytes)
                                       SELECT ?,id,session_id,workspace_id,'upload',sha256,size_bytes FROM session_attachments
                                       WHERE id=? AND cloud_sync_enabled=1 AND cloud_object_key='' AND deleted_at IS NULL",
-                                    vec![json!(uuid::Uuid::new_v4().to_string()), json!(metadata_id)],
+                                    vec![json!(uuid::Uuid::new_v4().to_string()), json!(db_metadata_id)],
                                     None,
                                 ),
                             ])
@@ -801,6 +856,12 @@ impl AttachmentService {
                     }
                     return Err(error);
                 }
+                preview.backup = Some(AttachmentCloudBackup {
+                    catalog_id: metadata_id,
+                    enabled: false,
+                    backed_up: false,
+                    uploading: false,
+                });
                 Ok(preview)
             })
             .map_err(|error| error.to_string())?
@@ -969,6 +1030,7 @@ impl AttachmentService {
                             return Ok(RecheckStep::Retry);
                         }
                         if let Some(path) = local_path {
+                            let backup = current.cloud_backup();
                             return Ok(RecheckStep::Resolved(AttachmentResolution {
                                 id: recheck_id,
                                 name: current.name,
@@ -976,6 +1038,7 @@ impl AttachmentService {
                                 size: current.size,
                                 state: AttachmentHydrationState::Ready,
                                 path: Some(Arc::new(path)),
+                                backup: Some(backup),
                             }));
                         }
                         let resolution = resolve_missing_local_attachment(
@@ -1031,6 +1094,7 @@ impl AttachmentService {
                     mime: resolution.mime,
                     size: resolution.size,
                     path,
+                    backup: resolution.backup,
                 };
                 let mut cache = self
                     .ready_cache
@@ -1091,8 +1155,16 @@ async fn load_catalog_attachment(
         .executor
         .execute(
             "SELECT a.id, a.filename, a.content_type, a.size_bytes, a.sha256,
-                    a.relative_path, a.cloud_object_key, a.updated_at,
+                    a.relative_path, a.cloud_object_key, a.cloud_sync_enabled, a.updated_at,
                     COALESCE(l.availability, '') AS local_availability,
+                    EXISTS(
+                      SELECT 1
+                      FROM attachment_transfer_jobs AS job
+                      WHERE job.attachment_id = a.id
+                        AND job.session_id = a.session_id
+                        AND job.direction = 'upload'
+                        AND job.phase NOT IN ('completed', 'failed')
+                    ) AS active_upload,
                     EXISTS(
                       SELECT 1
                       FROM session_attachments AS other
@@ -1134,6 +1206,10 @@ async fn load_catalog_attachment(
         })
         .ok_or_else(|| failure("Attachment has no valid local reference"))?
         .to_owned();
+    let cloud_sync_enabled = row["cloud_sync_enabled"].as_i64().unwrap_or(0) != 0
+        || row["cloud_sync_enabled"].as_bool().unwrap_or(false);
+    let active_upload = row["active_upload"].as_i64().unwrap_or(0) != 0
+        || row["active_upload"].as_bool().unwrap_or(false);
     let other_live_present = row["other_live_present"].as_i64().unwrap_or(0) != 0
         || row["other_live_present"].as_bool().unwrap_or(false);
     Ok(CatalogAttachment {
@@ -1148,6 +1224,8 @@ async fn load_catalog_attachment(
             .as_str()
             .unwrap_or_default()
             .to_owned(),
+        cloud_sync_enabled,
+        active_upload,
         updated_at: row["updated_at"].as_str().unwrap_or_default().to_owned(),
         local_availability: row["local_availability"]
             .as_str()
@@ -1163,6 +1241,7 @@ async fn resolve_missing_local_attachment(
     id: &str,
     record: &CatalogAttachment,
 ) -> Result<AttachmentResolution, ServiceError> {
+    let backup = Some(record.cloud_backup());
     if record.cloud_object_key.is_empty() {
         return Ok(AttachmentResolution {
             id: id.to_owned(),
@@ -1171,6 +1250,7 @@ async fn resolve_missing_local_attachment(
             size: record.size,
             state: AttachmentHydrationState::Missing,
             path: None,
+            backup,
         });
     }
 
@@ -1211,6 +1291,7 @@ async fn resolve_missing_local_attachment(
         size: record.size,
         state,
         path: None,
+        backup,
     })
 }
 
