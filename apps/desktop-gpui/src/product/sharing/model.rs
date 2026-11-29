@@ -195,12 +195,13 @@ pub struct ShareAttachmentItem {
 }
 
 /// Derives the "Share audio" toggle item (`SessionAttachmentControls`) from local session
-/// attachments and currently published shared attachments. Falls back to published `audio/*`
-/// manifest entries when the local recording row was tombstoned or deleted so the owner can
-/// still unshare it.
+/// attachments, currently published shared attachments, and an optional recording-specific
+/// published ID (`published_audio_id`) when the local `session_audio` row was tombstoned or
+/// deleted. Never matches arbitrary `audio/*` attachments by MIME type.
 pub fn share_audio_item(
     local_attachments: &[SessionShareAttachment],
     shared_attachments: &[SharedNoteAttachment],
+    published_audio_id: Option<&str>,
 ) -> Option<ShareAttachmentItem> {
     let local_to_shared = match_shared_attachments_to_local(local_attachments, shared_attachments);
     if let Some(audio) = local_attachments
@@ -220,16 +221,15 @@ pub fn share_audio_item(
         }
     }
 
+    let published_id = published_audio_id?;
     let mapped_shared_ids: std::collections::HashSet<&str> =
         local_to_shared.values().map(String::as_str).collect();
-    let published_audio = shared_attachments.iter().find(|attachment| {
-        !mapped_shared_ids.contains(attachment.id.as_str())
-            && attachment
-                .content_type
-                .trim()
-                .to_ascii_lowercase()
-                .starts_with("audio/")
-    })?;
+    if mapped_shared_ids.contains(published_id) {
+        return None;
+    }
+    let published_audio = shared_attachments
+        .iter()
+        .find(|attachment| attachment.id == published_id)?;
     Some(ShareAttachmentItem {
         id: published_audio.id.as_str().into(),
         filename: published_audio.filename.as_str().into(),
@@ -557,7 +557,7 @@ mod tests {
             local_present: false,
         };
         assert_eq!(
-            share_audio_item(std::slice::from_ref(&absent_audio), &[]),
+            share_audio_item(std::slice::from_ref(&absent_audio), &[], None),
             None
         );
 
@@ -565,7 +565,7 @@ mod tests {
             local_present: true,
             ..absent_audio.clone()
         };
-        let item = share_audio_item(std::slice::from_ref(&present_audio), &[]).unwrap();
+        let item = share_audio_item(std::slice::from_ref(&present_audio), &[], None).unwrap();
         assert!(!item.included);
         assert!(item.available);
         assert!(item.local_present);
@@ -575,19 +575,24 @@ mod tests {
             filename: "audio.ogg".into(),
             content_type: "audio/ogg".into(),
             size_bytes: 1024,
-            sha256: sha,
+            sha256: sha.clone(),
         }];
-        let included_item = share_audio_item(&[present_audio], &published).unwrap();
+        let included_item = share_audio_item(&[present_audio], &published, None).unwrap();
         assert!(included_item.included);
         assert!(included_item.available);
 
         // Already-shared audio remains visible for unsharing even if evicted locally.
-        let unshare_only = share_audio_item(&[absent_audio], &published).unwrap();
+        let unshare_only = share_audio_item(&[absent_audio], &published, None).unwrap();
         assert!(unshare_only.included);
         assert!(!unshare_only.available);
 
-        // Already-shared audio remains unshareable by its published ID even after local deletion.
-        let deleted_local_unshare = share_audio_item(&[], &published).unwrap();
+        // Already-shared audio remains unshareable by its known recording published ID after local deletion.
+        let deleted_local_unshare = share_audio_item(
+            &[],
+            &published,
+            Some("11111111-1111-4111-8111-111111111111"),
+        )
+        .unwrap();
         assert_eq!(
             deleted_local_unshare.id.as_ref(),
             "11111111-1111-4111-8111-111111111111"
@@ -595,5 +600,16 @@ mod tests {
         assert!(deleted_local_unshare.included);
         assert!(!deleted_local_unshare.available);
         assert!(!deleted_local_unshare.local_present);
+
+        // Unrelated deleted local audio/* attachment (e.g. an MP3 note upload) without a known
+        // recording published ID must NOT appear as "Share audio".
+        let published_mp3 = vec![SharedNoteAttachment {
+            id: "22222222-2222-4222-8222-222222222222".into(),
+            filename: "voice-memo.mp3".into(),
+            content_type: "audio/mpeg".into(),
+            size_bytes: 2048,
+            sha256: sha,
+        }];
+        assert_eq!(share_audio_item(&[], &published_mp3, None), None);
     }
 }

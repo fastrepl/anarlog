@@ -46,8 +46,8 @@ use super::{
 use crate::product::{
     services::Scope,
     sharing::attachments::{
-        SessionShareAttachment, add_shared_attachment_ids, derive_shared_attachment_refs,
-        hydrate_shared_attachment_attrs, is_attachment_shareable,
+        SessionShareAttachment, add_shared_attachment_ids, attachment_metadata_matches,
+        derive_shared_attachment_refs, hydrate_shared_attachment_attrs, is_attachment_shareable,
         match_shared_attachments_to_local, normalize_shared_content_type,
     },
 };
@@ -315,14 +315,6 @@ impl SharedAttachmentCacheRunner {
         &self.paths
     }
 
-    #[cfg(test)]
-    pub(crate) fn job_lock_count(&self) -> usize {
-        self.job_locks
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .len()
-    }
-
     pub async fn run_pass(&self, cancel: &CancellationToken) -> Result<SharedCachePassReport> {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
@@ -399,14 +391,16 @@ impl SharedAttachmentCacheRunner {
                     let updated = updated.clone();
                     workers.push(async move {
                         while !cancel.is_cancelled() {
-                            let current = processed.load(Ordering::Acquire);
-                            if current >= SHARED_CACHE_MAX_JOBS_PER_PASS {
+                            let Some(slot) = PassSlotGuard::try_reserve(
+                                &processed,
+                                SHARED_CACHE_MAX_JOBS_PER_PASS,
+                            ) else {
                                 break;
-                            }
+                            };
                             let Ok(Some(job)) = claim_next_shared_job(&pool, &viewer).await else {
                                 break;
                             };
-                            processed.fetch_add(1, Ordering::AcqRel);
+                            slot.commit();
                             match runner.run_job(&pool, &client, &token, &job, &cancel).await {
                                 Ok(true) => {
                                     updated.fetch_add(1, Ordering::AcqRel);
@@ -553,6 +547,48 @@ impl SharedAttachmentCacheRunner {
             return Ok(false);
         }
         Ok(true)
+    }
+}
+
+struct PassSlotGuard<'a> {
+    counter: &'a AtomicUsize,
+    committed: bool,
+}
+
+impl<'a> PassSlotGuard<'a> {
+    fn try_reserve(counter: &'a AtomicUsize, limit: usize) -> Option<Self> {
+        let mut current = counter.load(Ordering::Acquire);
+        loop {
+            if current >= limit {
+                return None;
+            }
+            match counter.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => {
+                    return Some(Self {
+                        counter,
+                        committed: false,
+                    });
+                }
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    fn commit(mut self) {
+        self.committed = true;
+    }
+}
+
+impl Drop for PassSlotGuard<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.counter.fetch_sub(1, Ordering::AcqRel);
+        }
     }
 }
 
@@ -829,6 +865,132 @@ pub async fn load_session_share_attachments(
         .into_iter()
         .map(LocalSessionAttachmentRow::into_share_attachment)
         .collect())
+}
+
+fn published_audio_setting_key(account_id: &str, session_id: &str) -> String {
+    format!("gpui.share.audio.{account_id}.{session_id}")
+}
+
+/// Resolves the published attachment ID known to belong to this session's `session_audio`
+/// recording, surviving local deletion via either the persisted recording publication marker or a
+/// tombstoned `session_audio` row. Never falls back to matching arbitrary `audio/*` attachments.
+pub async fn load_published_session_audio_id(
+    pool: &SqlitePool,
+    account_id: Option<&str>,
+    session_id: &str,
+    local_attachments: &[SessionShareAttachment],
+    shared_attachments: &[SharedNoteAttachment],
+) -> std::result::Result<Option<String>, sqlx::Error> {
+    let local_to_shared = match_shared_attachments_to_local(local_attachments, shared_attachments);
+    if let Some(audio) = local_attachments
+        .iter()
+        .find(|attachment| attachment.source_type == "session_audio")
+        && let Some(shared_id) = local_to_shared.get(&audio.id)
+    {
+        return Ok(Some(shared_id.clone()));
+    }
+
+    let mapped_shared_ids: std::collections::HashSet<&str> =
+        local_to_shared.values().map(String::as_str).collect();
+
+    if let Some(account_id) = account_id
+        && let Some(raw) =
+            sqlx::query_scalar::<_, String>("SELECT value_json FROM app_settings WHERE id = ?")
+                .bind(published_audio_setting_key(account_id, session_id))
+                .fetch_optional(pool)
+                .await?
+        && let Ok(stored_id) = serde_json::from_str::<String>(&raw)
+        && !mapped_shared_ids.contains(stored_id.as_str())
+        && shared_attachments.iter().any(|att| att.id == stored_id)
+    {
+        return Ok(Some(stored_id));
+    }
+
+    let tombstoned_audio_rows = sqlx::query_as::<_, LocalSessionAttachmentRow>(
+        "SELECT
+           attachment.id,
+           attachment.session_id,
+           attachment.workspace_id,
+           attachment.filename,
+           attachment.relative_path,
+           attachment.content_type,
+           attachment.size_bytes,
+           attachment.sha256,
+           attachment.source_type,
+           attachment.source_id,
+           attachment.cloud_sync_enabled,
+           attachment.cloud_object_key,
+           'absent' AS local_availability
+         FROM session_attachments AS attachment
+         WHERE attachment.session_id = ?
+           AND attachment.source_type = 'session_audio'
+           AND attachment.deleted_at IS NOT NULL
+         ORDER BY attachment.updated_at DESC, attachment.id",
+    )
+    .bind(session_id)
+    .fetch_all(pool)
+    .await?;
+
+    let tombstoned_audio: Vec<SessionShareAttachment> = tombstoned_audio_rows
+        .into_iter()
+        .map(LocalSessionAttachmentRow::into_share_attachment)
+        .collect();
+    for shared in shared_attachments {
+        if !mapped_shared_ids.contains(shared.id.as_str())
+            && tombstoned_audio
+                .iter()
+                .any(|tombstone| attachment_metadata_matches(tombstone, shared))
+        {
+            return Ok(Some(shared.id.clone()));
+        }
+    }
+
+    Ok(None)
+}
+
+async fn sync_published_session_audio_id(
+    pool: &SqlitePool,
+    account_id: &str,
+    session_id: &str,
+    local_attachments: &[SessionShareAttachment],
+    published_attachments: &[SharedNoteAttachment],
+) -> std::result::Result<(), sqlx::Error> {
+    let key = published_audio_setting_key(account_id, session_id);
+    let local_to_shared =
+        match_shared_attachments_to_local(local_attachments, published_attachments);
+    if let Some(audio) = local_attachments
+        .iter()
+        .find(|attachment| attachment.source_type == "session_audio")
+        && let Some(shared_id) = local_to_shared.get(&audio.id)
+    {
+        sqlx::query(
+            "INSERT INTO app_settings (id, value_json) VALUES (?, ?)
+             ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
+        )
+        .bind(&key)
+        .bind(json!(shared_id).to_string())
+        .execute(pool)
+        .await?;
+        return Ok(());
+    }
+
+    if let Some(raw) =
+        sqlx::query_scalar::<_, String>("SELECT value_json FROM app_settings WHERE id = ?")
+            .bind(&key)
+            .fetch_optional(pool)
+            .await?
+    {
+        let still_published = serde_json::from_str::<String>(&raw)
+            .ok()
+            .is_some_and(|stored_id| published_attachments.iter().any(|att| att.id == stored_id));
+        if !still_published {
+            sqlx::query("DELETE FROM app_settings WHERE id = ?")
+                .bind(&key)
+                .execute(pool)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 async fn load_session_attachment_rows(
@@ -1404,18 +1566,10 @@ impl super::Core {
             // Allow unsharing a published attachment by its shared ID even after its local row
             // has been tombstoned or removed.
             current_shared.retain(|existing| existing.id != attachment_id);
+            local_to_shared.retain(|_, shared_id| shared_id != attachment_id);
         }
 
-        let mapped_ids: std::collections::HashSet<&str> =
-            local_to_shared.values().map(String::as_str).collect();
-        let publishable_attachments: Vec<SharedNoteAttachment> = current_shared
-            .into_iter()
-            .filter(|att| mapped_ids.contains(att.id.as_str()))
-            .collect();
-        let attachment_ids: Vec<String> = publishable_attachments
-            .iter()
-            .map(|att| att.id.clone())
-            .collect();
+        let attachment_ids: Vec<String> = current_shared.iter().map(|att| att.id.clone()).collect();
         let rewritten_body =
             add_shared_attachment_ids(&source.body, &local_attachments, &local_to_shared);
 
@@ -1429,7 +1583,19 @@ impl super::Core {
         if publication.revision > 0
             && publication.source.as_deref() == Some(fingerprint(&draft_fields).as_str())
         {
-            return Ok(publishable_attachments);
+            if let Ok(account_id) = account(lease)
+                && let Err(error) = sync_published_session_audio_id(
+                    pool,
+                    account_id,
+                    session.0.as_ref(),
+                    &local_attachments,
+                    &current_shared,
+                )
+                .await
+            {
+                tracing::warn!(%error, "failed to sync published session audio marker");
+            }
+            return Ok(current_shared);
         }
 
         let pending = json!({
@@ -1445,8 +1611,22 @@ impl super::Core {
         self.save_share_state(services, lease, session, &publication)
             .await?;
 
-        self.send_pending_shared_snapshot(services, lease, session, &mut publication)
+        let published = self
+            .send_pending_shared_snapshot(services, lease, session, &mut publication)
+            .await?;
+        if let Ok(account_id) = account(lease)
+            && let Err(error) = sync_published_session_audio_id(
+                pool,
+                account_id,
+                session.0.as_ref(),
+                &local_attachments,
+                &published,
+            )
             .await
+        {
+            tracing::warn!(%error, "failed to sync published session audio marker");
+        }
+        Ok(published)
     }
 }
 

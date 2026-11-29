@@ -339,6 +339,20 @@ async fn publication_conflicts_preserve_drafts_and_require_explicit_review_after
             .await,
         Err(ServiceError::Conflict)
     ));
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 5
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 5,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount(&server)
+        .await;
     restored
         .resolve_conflict(scope.clone(), 5, ConflictDecision::KeepRemote)
         .await

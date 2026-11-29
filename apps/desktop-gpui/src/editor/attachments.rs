@@ -1,15 +1,16 @@
 use std::{
     collections::HashMap,
     fs::OpenOptions,
+    future::Future,
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock, Weak,
         atomic::{AtomicU64, Ordering},
     },
 };
 
-use anlg_attachment_sync_core::enqueue_attachment_hydration;
+use anlg_attachment_sync_core::{enqueue_attachment_hydration, valid_sha256};
 use anlg_db_execute::TransactionStatement;
 use anlg_fs_sync_core::FsSyncCore;
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError, SessionId};
@@ -25,10 +26,187 @@ const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const CACHE_LIMIT: usize = 128;
 
 static GLOBAL_SYNC_GENERATION: AtomicU64 = AtomicU64::new(0);
+static IMPORT_GATES: OnceLock<Mutex<HashMap<PathBuf, GateEntry>>> = OnceLock::new();
+
+enum GateEntry {
+    Paused(Arc<ImportGate>),
+    Unpaused(Weak<ImportGate>),
+}
+
+struct ImportGateState {
+    paused: bool,
+    active: usize,
+    cancel: CancellationToken,
+}
+
+struct ImportGate {
+    state: Mutex<ImportGateState>,
+    drained: tokio::sync::Notify,
+}
+
+impl ImportGate {
+    fn new(paused: bool) -> Self {
+        let cancel = CancellationToken::new();
+        if paused {
+            cancel.cancel();
+        }
+        Self {
+            state: Mutex::new(ImportGateState {
+                paused,
+                active: 0,
+                cancel,
+            }),
+            drained: tokio::sync::Notify::new(),
+        }
+    }
+
+    fn admit(self: &Arc<Self>) -> Option<(ImportGuard, CancellationToken)> {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        if state.paused {
+            return None;
+        }
+        state.active += 1;
+        let cancel = state.cancel.clone();
+        Some((
+            ImportGuard {
+                gate: Arc::clone(self),
+            },
+            cancel,
+        ))
+    }
+
+    fn pause(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.paused = true;
+        state.cancel.cancel();
+    }
+
+    fn resume(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        state.paused = false;
+        state.cancel = CancellationToken::new();
+    }
+
+    async fn wait_drained(&self) {
+        loop {
+            let notified = self.drained.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .active
+                == 0
+            {
+                return;
+            }
+            notified.await;
+        }
+    }
+}
+
+struct ImportGuard {
+    gate: Arc<ImportGate>,
+}
+
+impl Drop for ImportGuard {
+    fn drop(&mut self) {
+        let drained = {
+            let mut state = self
+                .gate
+                .state
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            state.active = state.active.saturating_sub(1);
+            state.active == 0
+        };
+        if drained {
+            self.gate.drained.notify_waiters();
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ImportCancel {
+    shutdown: CancellationToken,
+    pause: CancellationToken,
+}
+
+impl ImportCancel {
+    fn is_cancelled(&self) -> bool {
+        self.shutdown.is_cancelled() || self.pause.is_cancelled()
+    }
+}
+
+fn import_gates() -> &'static Mutex<HashMap<PathBuf, GateEntry>> {
+    IMPORT_GATES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn normalize_vault_key(vault: &Path) -> PathBuf {
+    let mut existing = vault;
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return vault.to_path_buf();
+        };
+        tail.push(name.to_os_string());
+        let Some(parent) = existing.parent() else {
+            return vault.to_path_buf();
+        };
+        existing = if parent.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            parent
+        };
+    }
+    let mut canonical = existing
+        .canonicalize()
+        .unwrap_or_else(|_| existing.to_path_buf());
+    for component in tail.into_iter().rev() {
+        canonical.push(component);
+    }
+    canonical
+}
+
+fn gate_for_vault(vault: &Path) -> Arc<ImportGate> {
+    let key = normalize_vault_key(vault);
+    let mut map = import_gates()
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    map.retain(|_, entry| match entry {
+        GateEntry::Paused(_) => true,
+        GateEntry::Unpaused(weak) => weak.strong_count() > 0,
+    });
+    match map.get(&key) {
+        Some(GateEntry::Paused(gate)) => Arc::clone(gate),
+        Some(GateEntry::Unpaused(weak)) => {
+            if let Some(gate) = weak.upgrade() {
+                return gate;
+            }
+            let gate = Arc::new(ImportGate::new(false));
+            map.insert(key, GateEntry::Unpaused(Arc::downgrade(&gate)));
+            gate
+        }
+        None => {
+            let gate = Arc::new(ImportGate::new(false));
+            map.insert(key, GateEntry::Unpaused(Arc::downgrade(&gate)));
+            gate
+        }
+    }
+}
 
 enum Source {
     File(PathBuf),
-    Bytes { name: String, bytes: Vec<u8> },
+    Bytes {
+        name: String,
+        bytes: Vec<u8>,
+    },
+    #[cfg(test)]
+    Reader {
+        name: String,
+        open: Box<dyn FnOnce() -> std::io::Result<Box<dyn Read + Send>> + Send>,
+    },
 }
 
 type ReadyAttachmentCache = Arc<Mutex<HashMap<(SessionId, String, u64), AttachmentPreview>>>;
@@ -39,6 +217,7 @@ pub struct AttachmentService {
     vault: Arc<PathBuf>,
     generation: u64,
     ready_cache: ReadyAttachmentCache,
+    import_gate: Arc<ImportGate>,
 }
 
 #[derive(Clone)]
@@ -118,30 +297,18 @@ fn create_unique_file(
     }
 }
 
-fn save_file_streaming(
+fn save_reader_streaming(
     vault: &Path,
     session_id: &str,
-    source: &Path,
+    name: String,
+    input: &mut dyn Read,
     max_bytes: u64,
-    cancel: &CancellationToken,
+    cancel: &ImportCancel,
 ) -> Result<(AttachmentPreview, String), ServiceError> {
     if cancel.is_cancelled() {
         return Err(ServiceError::Cancelled);
     }
-    let name = source
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| failure("Invalid filename"))?
-        .to_owned();
     let safe_name = sanitize_filename(&name)?;
-    let mut input = std::fs::File::open(source).map_err(failure)?;
-    let metadata = input.metadata().map_err(failure)?;
-    if !metadata.is_file() {
-        return Err(failure("Attachment source must be a regular file"));
-    }
-    if metadata.len() > max_bytes {
-        return Err(failure("Attachments must be smaller than 512 MB"));
-    }
 
     let core = FsSyncCore::new(vault.to_path_buf());
     let session_dir = core.resolve_session_dir(session_id).map_err(failure)?;
@@ -195,14 +362,152 @@ fn save_file_streaming(
     ))
 }
 
+fn save_file_streaming(
+    vault: &Path,
+    session_id: &str,
+    source: &Path,
+    max_bytes: u64,
+    cancel: &ImportCancel,
+) -> Result<(AttachmentPreview, String), ServiceError> {
+    if cancel.is_cancelled() {
+        return Err(ServiceError::Cancelled);
+    }
+    let name = source
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| failure("Invalid filename"))?
+        .to_owned();
+    let mut input = std::fs::File::open(source).map_err(failure)?;
+    let metadata = input.metadata().map_err(failure)?;
+    if !metadata.is_file() {
+        return Err(failure("Attachment source must be a regular file"));
+    }
+    if metadata.len() > max_bytes {
+        return Err(failure("Attachments must be smaller than 512 MB"));
+    }
+    save_reader_streaming(vault, session_id, name, &mut input, max_bytes, cancel)
+}
+
+fn verify_local_file_matches(
+    path: &Path,
+    expected_size: u64,
+    expected_sha256: &str,
+    cancel: &CancellationToken,
+) -> Result<bool, ServiceError> {
+    if !valid_sha256(expected_sha256) {
+        return Ok(false);
+    }
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(failure(error)),
+    };
+    let metadata = file.metadata().map_err(failure)?;
+    if !metadata.is_file() || metadata.len() != expected_size {
+        return Ok(false);
+    }
+    let mut hasher = Sha256::new();
+    let mut buffer = [0_u8; COPY_BUFFER_BYTES];
+    let mut total = 0_u64;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(ServiceError::Cancelled);
+        }
+        let read = file.read(&mut buffer).map_err(failure)?;
+        if read == 0 {
+            break;
+        }
+        total = total.saturating_add(read as u64);
+        if total > expected_size {
+            return Ok(false);
+        }
+        hasher.update(&buffer[..read]);
+    }
+    if total != expected_size {
+        return Ok(false);
+    }
+    let digest: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(digest == expected_sha256)
+}
+
 impl AttachmentService {
     pub fn new(runtime: RuntimeHandle, vault: PathBuf) -> Self {
+        let import_gate = gate_for_vault(&vault);
         Self {
             runtime,
             vault: Arc::new(vault),
             generation: GLOBAL_SYNC_GENERATION.load(Ordering::Acquire),
             ready_cache: Arc::new(Mutex::new(HashMap::new())),
+            import_gate,
         }
+    }
+
+    /// Blocks new attachment imports for `vault`, cancels already-admitted imports, and returns a
+    /// barrier that resolves only after every in-flight import worker and its DB write/cleanup
+    /// have completely drained.
+    pub fn pause_imports(vault: &Path) -> impl Future<Output = ()> + Send + 'static {
+        let key = normalize_vault_key(vault);
+        let gate = {
+            let mut map = import_gates()
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let gate = match map.get(&key) {
+                Some(GateEntry::Paused(gate)) => Arc::clone(gate),
+                Some(GateEntry::Unpaused(weak)) => weak
+                    .upgrade()
+                    .unwrap_or_else(|| Arc::new(ImportGate::new(true))),
+                None => Arc::new(ImportGate::new(true)),
+            };
+            gate.pause();
+            map.insert(key, GateEntry::Paused(Arc::clone(&gate)));
+            gate
+        };
+        async move {
+            gate.wait_drained().await;
+        }
+    }
+
+    /// Re-enables attachment imports for `vault` after `pause_imports`.
+    pub fn resume_imports(vault: &Path) {
+        let key = normalize_vault_key(vault);
+        let mut map = import_gates()
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let Some(entry) = map.get(&key) else {
+            return;
+        };
+        let gate = match entry {
+            GateEntry::Paused(gate) => Arc::clone(gate),
+            GateEntry::Unpaused(weak) => match weak.upgrade() {
+                Some(gate) => gate,
+                None => {
+                    map.remove(&key);
+                    return;
+                }
+            },
+        };
+        gate.resume();
+        let weak = Arc::downgrade(&gate);
+        map.remove(&key);
+        drop(gate);
+        if weak.strong_count() > 0 {
+            map.insert(key, GateEntry::Unpaused(weak));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn import_reader_for_test(
+        &self,
+        session: SessionId,
+        name: String,
+        open: Box<dyn FnOnce() -> std::io::Result<Box<dyn Read + Send>> + Send>,
+    ) -> Result<AttachmentPreview, String> {
+        self.import_source_with_max_bytes(session, Source::Reader { name, open }, MAX_BYTES)
+            .await
     }
 
     /// Advances the process-wide hydration generation so every live `AttachmentService` instance
@@ -258,24 +563,32 @@ impl AttachmentService {
         source: Source,
         max_bytes: u64,
     ) -> Result<AttachmentPreview, String> {
+        let Some((import_guard, pause_cancel)) = self.import_gate.admit() else {
+            return Err(ServiceError::Busy.to_string());
+        };
         let vault = self.vault.clone();
         // Run file I/O, SHA-256 hashing, and fsync on a service worker outside the sequential
         // database queue so large imports never stall unrelated note reads or saves.
         self.runtime
             .service(move |services| async move {
-                let shutdown = services.shutdown_requested.clone();
+                let _import_guard = import_guard;
+                let cancel = ImportCancel {
+                    shutdown: services.shutdown_requested.clone(),
+                    pause: pause_cancel,
+                };
                 let worker_session = session.clone();
                 let worker_vault = vault.clone();
+                let worker_cancel = cancel.clone();
                 let (preview, checksum) = tokio::task::spawn_blocking(move || match source {
                     Source::File(source) => save_file_streaming(
                         &worker_vault,
                         &worker_session.0,
                         &source,
                         max_bytes,
-                        &shutdown,
+                        &worker_cancel,
                     ),
                     Source::Bytes { name, bytes } => {
-                        if shutdown.is_cancelled() {
+                        if worker_cancel.is_cancelled() {
                             return Err(ServiceError::Cancelled);
                         }
                         if bytes.len() as u64 > max_bytes {
@@ -302,64 +615,80 @@ impl AttachmentService {
                             checksum,
                         ))
                     }
+                    #[cfg(test)]
+                    Source::Reader { name, open } => {
+                        let mut reader = open().map_err(failure)?;
+                        save_reader_streaming(
+                            &worker_vault,
+                            &worker_session.0,
+                            name,
+                            reader.as_mut(),
+                            max_bytes,
+                            &worker_cancel,
+                        )
+                    }
                 })
                 .await
                 .map_err(failure)??;
 
-                let db_session = session.clone();
-                let db_preview = preview.clone();
-                let db_result = match services.submit(move |services| async move {
-                    let metadata_id = uuid::Uuid::new_v4().to_string();
-                    let relative = format!("attachments/{}", db_preview.id);
-                    let statement =
-                        |sql: &str, params, expected_rows_affected| TransactionStatement {
-                            sql: sql.into(),
-                            params,
-                            expected_rows_affected,
-                        };
-                    // Matches shipping Tauri (`plugins/session/src/attachments.rs`): desktop note
-                    // uploads default `cloud_sync_enabled` to 0 so per-file backup consent stays
-                    // separate from the device-wide sync setting.
-                    services
-                        .executor
-                        .execute_transaction(vec![
-                            statement(
-                                "INSERT INTO session_attachments
-                                  (id,workspace_id,session_id,filename,relative_path,content_type,size_bytes,sha256,source_type,source_id)
-                                  SELECT ?,workspace_id,id,?,?,?,?,?,'note_upload',? FROM sessions WHERE id=? AND deleted_at IS NULL",
-                                vec![
-                                    json!(metadata_id),
-                                    json!(db_preview.name),
-                                    json!(relative),
-                                    json!(db_preview.mime),
-                                    json!(db_preview.size),
-                                    json!(checksum),
-                                    json!(db_preview.id),
-                                    json!(db_session),
-                                ],
-                                Some(1),
-                            ),
-                            statement(
-                                "INSERT INTO attachment_local_state (attachment_id,session_id,relative_path,availability)
-                                  VALUES (?,?,?,'present')",
-                                vec![json!(metadata_id), json!(db_session), json!(relative)],
-                                Some(1),
-                            ),
-                            statement(
-                                "INSERT OR IGNORE INTO attachment_transfer_jobs
-                                  (id,attachment_id,session_id,workspace_id,direction,expected_sha256,expected_size_bytes)
-                                  SELECT ?,id,session_id,workspace_id,'upload',sha256,size_bytes FROM session_attachments
-                                  WHERE id=? AND cloud_sync_enabled=1 AND cloud_object_key='' AND deleted_at IS NULL",
-                                vec![json!(uuid::Uuid::new_v4().to_string()), json!(metadata_id)],
-                                None,
-                            ),
-                        ])
-                        .await
-                        .map_err(failure)?;
-                    Ok(())
-                }) {
-                    Ok(reply) => reply.receive().await,
-                    Err(error) => Err(error),
+                let db_result = if cancel.is_cancelled() {
+                    Err(ServiceError::Cancelled)
+                } else {
+                    let db_session = session.clone();
+                    let db_preview = preview.clone();
+                    match services.submit(move |services| async move {
+                        let metadata_id = uuid::Uuid::new_v4().to_string();
+                        let relative = format!("attachments/{}", db_preview.id);
+                        let statement =
+                            |sql: &str, params, expected_rows_affected| TransactionStatement {
+                                sql: sql.into(),
+                                params,
+                                expected_rows_affected,
+                            };
+                        // Matches shipping Tauri (`plugins/session/src/attachments.rs`): desktop note
+                        // uploads default `cloud_sync_enabled` to 0 so per-file backup consent stays
+                        // separate from the device-wide sync setting.
+                        services
+                            .executor
+                            .execute_transaction(vec![
+                                statement(
+                                    "INSERT INTO session_attachments
+                                      (id,workspace_id,session_id,filename,relative_path,content_type,size_bytes,sha256,source_type,source_id)
+                                      SELECT ?,workspace_id,id,?,?,?,?,?,'note_upload',? FROM sessions WHERE id=? AND deleted_at IS NULL",
+                                    vec![
+                                        json!(metadata_id),
+                                        json!(db_preview.name),
+                                        json!(relative),
+                                        json!(db_preview.mime),
+                                        json!(db_preview.size),
+                                        json!(checksum),
+                                        json!(db_preview.id),
+                                        json!(db_session),
+                                    ],
+                                    Some(1),
+                                ),
+                                statement(
+                                    "INSERT INTO attachment_local_state (attachment_id,session_id,relative_path,availability)
+                                      VALUES (?,?,?,'present')",
+                                    vec![json!(metadata_id), json!(db_session), json!(relative)],
+                                    Some(1),
+                                ),
+                                statement(
+                                    "INSERT OR IGNORE INTO attachment_transfer_jobs
+                                      (id,attachment_id,session_id,workspace_id,direction,expected_sha256,expected_size_bytes)
+                                      SELECT ?,id,session_id,workspace_id,'upload',sha256,size_bytes FROM session_attachments
+                                      WHERE id=? AND cloud_sync_enabled=1 AND cloud_object_key='' AND deleted_at IS NULL",
+                                    vec![json!(uuid::Uuid::new_v4().to_string()), json!(metadata_id)],
+                                    None,
+                                ),
+                            ])
+                            .await
+                            .map_err(failure)?;
+                        Ok(())
+                    }) {
+                        Ok(reply) => reply.receive().await,
+                        Err(error) => Err(error),
+                    }
                 };
 
                 if let Err(error) = db_result {
@@ -398,15 +727,20 @@ impl AttachmentService {
             return Err("Invalid attachment identity".into());
         }
         let vault = self.vault.clone();
+        let verify_cancel = cancel.clone();
         self.runtime
             .read(cancel, move |services| async move {
                 let rows = services
                     .executor
                     .execute(
-                        "SELECT id, filename, content_type, size_bytes, relative_path, cloud_object_key
-                         FROM session_attachments
-                         WHERE session_id = ? AND (relative_path = ? OR id = ?) AND deleted_at IS NULL
-                         ORDER BY updated_at DESC, id LIMIT 1"
+                        "SELECT a.id, a.filename, a.content_type, a.size_bytes, a.sha256,
+                                a.relative_path, a.cloud_object_key,
+                                COALESCE(l.availability, '') AS local_availability
+                         FROM session_attachments AS a
+                         LEFT JOIN attachment_local_state AS l
+                           ON l.attachment_id = a.id
+                         WHERE a.session_id = ? AND (a.relative_path = ? OR a.id = ?) AND a.deleted_at IS NULL
+                         ORDER BY a.updated_at DESC, a.id LIMIT 1"
                             .into(),
                         vec![json!(session), json!(format!("attachments/{id}")), json!(id)],
                     )
@@ -419,10 +753,16 @@ impl AttachmentService {
                 let name = row["filename"].as_str().unwrap_or(&id).to_owned();
                 let mime = row["content_type"].as_str().unwrap_or("").to_owned();
                 let size = row["size_bytes"].as_u64().unwrap_or(0);
+                let sha256 = row["sha256"].as_str().unwrap_or_default().to_owned();
                 let cloud_object_key = row["cloud_object_key"]
                     .as_str()
                     .unwrap_or_default()
                     .to_owned();
+                let local_availability = row["local_availability"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let is_cloud_backed = !cloud_object_key.is_empty();
                 let local_id = row["relative_path"]
                     .as_str()
                     .and_then(|path| path.strip_prefix("attachments/"))
@@ -434,33 +774,42 @@ impl AttachmentService {
                     .ok_or_else(|| failure("Attachment has no valid local reference"))?
                     .to_owned();
 
-                let check_session = session.clone();
-                let check_vault = vault.clone();
-                let local_path = tokio::task::spawn_blocking(move || {
-                    let core = FsSyncCore::new((*check_vault).clone());
-                    let Some(info) = core
-                        .attachment_list(&check_session.0)
-                        .map_err(failure)?
-                        .into_iter()
-                        .find(|info| info.attachment_id == local_id)
-                    else {
-                        return Ok(None);
-                    };
-                    let path = PathBuf::from(info.path).canonicalize().map_err(failure)?;
-                    let base = check_vault.canonicalize().map_err(failure)?;
-                    let session_base = core
-                        .resolve_session_dir(&check_session.0)
-                        .map_err(failure)?
-                        .join("attachments")
-                        .canonicalize()
-                        .map_err(failure)?;
-                    if !path.starts_with(base) || !path.starts_with(session_base) {
-                        return Err(failure("Attachment resolves outside this session"));
-                    }
-                    Ok(Some(path))
-                })
-                .await
-                .map_err(failure)??;
+                let local_path = if is_cloud_backed && local_availability == "absent" {
+                    None
+                } else {
+                    let check_session = session.clone();
+                    let check_vault = vault.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let core = FsSyncCore::new((*check_vault).clone());
+                        let Some(info) = core
+                            .attachment_list(&check_session.0)
+                            .map_err(failure)?
+                            .into_iter()
+                            .find(|info| info.attachment_id == local_id)
+                        else {
+                            return Ok(None);
+                        };
+                        let path = PathBuf::from(info.path).canonicalize().map_err(failure)?;
+                        let base = check_vault.canonicalize().map_err(failure)?;
+                        let session_base = core
+                            .resolve_session_dir(&check_session.0)
+                            .map_err(failure)?
+                            .join("attachments")
+                            .canonicalize()
+                            .map_err(failure)?;
+                        if !path.starts_with(base) || !path.starts_with(session_base) {
+                            return Err(failure("Attachment resolves outside this session"));
+                        }
+                        if is_cloud_backed
+                            && !verify_local_file_matches(&path, size, &sha256, &verify_cancel)?
+                        {
+                            return Ok(None);
+                        }
+                        Ok(Some(path))
+                    })
+                    .await
+                    .map_err(failure)??
+                };
 
                 if let Some(path) = local_path {
                     return Ok(AttachmentResolution {
@@ -619,7 +968,11 @@ mod tests {
 
         // Insert a cloud-only attachment without a local file and verify hydration states.
         let cloud_id = uuid::Uuid::new_v4().to_string();
-        let sha = "a".repeat(64);
+        let remote_bytes = vec![1_u8; 128];
+        let sha: String = Sha256::digest(&remote_bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
         let obj_key = format!("{}/{}.anb1", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
         let s_id = session.clone();
         let c_id = cloud_id.clone();
@@ -697,7 +1050,7 @@ mod tests {
             .join("attachments")
             .join("remote.pdf");
         std::fs::create_dir_all(restored_path.parent().unwrap()).unwrap();
-        std::fs::write(&restored_path, vec![1_u8; 128]).unwrap();
+        std::fs::write(&restored_path, &remote_bytes).unwrap();
 
         let bumped = service.clone().with_generation(1);
         let ready_preview = bumped
@@ -764,18 +1117,50 @@ mod tests {
             .expect("file > 512 MiB must be rejected");
         assert!(err.contains("512 MB"), "unexpected error: {err}");
 
-        // Parameterized limit exercises multi-chunk streaming and bytes size enforcement.
-        let chunked_path = dir.path().join("over-custom-limit.bin");
-        std::fs::write(&chunked_path, vec![0xab_u8; 150_000]).unwrap();
+        // Parameterized limit exercises mid-stream chunk-reading enforcement (no pre-known file
+        // metadata length) as well as bytes size enforcement.
+        struct CountingReader {
+            remaining: usize,
+            reads: Arc<std::sync::atomic::AtomicUsize>,
+        }
+        impl Read for CountingReader {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.remaining == 0 {
+                    return Ok(0);
+                }
+                let take = buf.len().min(self.remaining);
+                buf[..take].fill(0xab);
+                self.remaining -= take;
+                self.reads.fetch_add(1, Ordering::AcqRel);
+                Ok(take)
+            }
+        }
+        let chunk_reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let reader_counter = chunk_reads.clone();
+        let stream_err = service
+            .import_source_with_max_bytes(
+                session.clone(),
+                Source::Reader {
+                    name: "over-custom-limit.bin".into(),
+                    open: Box::new(move || {
+                        Ok(Box::new(CountingReader {
+                            remaining: 150_000,
+                            reads: reader_counter,
+                        }))
+                    }),
+                },
+                128 * 1024,
+            )
+            .await
+            .err()
+            .expect("streaming reader > limit must be rejected mid-stream");
         assert!(
-            service
-                .import_source_with_max_bytes(
-                    session.clone(),
-                    Source::File(chunked_path),
-                    128 * 1024,
-                )
-                .await
-                .is_err()
+            stream_err.contains("512 MB"),
+            "unexpected error: {stream_err}"
+        );
+        assert!(
+            chunk_reads.load(Ordering::Acquire) >= 3,
+            "expected multi-chunk streaming read before exceeding 128 KiB limit"
         );
         assert!(
             service

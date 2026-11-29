@@ -792,7 +792,7 @@ async fn cache_snapshot(pool: &SqlitePool, account: &str, row: &Value) -> Result
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(unwritable)?;
-    sqlx::query(
+    let written = sqlx::query(
         "INSERT INTO shared_session_cache
           (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision, title,
            body_json, attachments_json, capability, manage_access, access_version, web_editable,
@@ -808,7 +808,8 @@ async fn cache_snapshot(pool: &SqlitePool, account: &str, row: &Value) -> Result
           web_edit_base_content_revision = excluded.web_edit_base_content_revision,
           web_edit_base_title = excluded.web_edit_base_title,
           web_edit_base_body_json = excluded.web_edit_base_body_json,
-          published_at = excluded.published_at, cached_at = excluded.cached_at",
+          published_at = excluded.published_at, cached_at = excluded.cached_at
+         WHERE shared_session_cache.content_revision <= excluded.content_revision",
     )
     .bind(share_id)
     .bind(account)
@@ -829,6 +830,11 @@ async fn cache_snapshot(pool: &SqlitePool, account: &str, row: &Value) -> Result
     .execute(&mut *tx)
     .await
     .map_err(unwritable)?;
+
+    if written.rows_affected() == 0 {
+        tx.commit().await.map_err(unwritable)?;
+        return Ok(());
+    }
 
     reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, &attachments)
         .await

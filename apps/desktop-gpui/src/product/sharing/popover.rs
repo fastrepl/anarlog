@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::{
     SharingCloud,
-    attachments::SessionShareAttachment,
+    attachments::{SessionShareAttachment, match_shared_attachments_to_local},
     model::{
         AccessEntry, Capability, EntryKind, GeneralAccess, Invite, ManagedShare, Recipient,
         ShareAttachmentItem, ShareCommand as PopoverShareCommand, ShareWorkspace,
@@ -29,7 +29,7 @@ use crate::{
         account,
         cloud::{
             ShareCommand,
-            shared_attachments::load_session_share_attachments,
+            shared_attachments::{load_published_session_audio_id, load_session_share_attachments},
             shared_view::{SharedNoteAttachment, parse_attachments},
         },
         services::Scope,
@@ -106,6 +106,7 @@ pub struct SharePopover {
     workspaces: Arc<[ShareWorkspace]>,
     local_attachments: Arc<[SessionShareAttachment]>,
     shared_attachments: Arc<[SharedNoteAttachment]>,
+    published_audio_id: Option<Arc<str>>,
     default_access: Arc<str>,
     mode: Mode,
     menu: Option<Menu>,
@@ -174,6 +175,7 @@ impl SharePopover {
             workspaces: Arc::from([]),
             local_attachments: Arc::from([]),
             shared_attachments: Arc::from([]),
+            published_audio_id: None,
             default_access: "me".into(),
             mode: Mode::Invite,
             menu: None,
@@ -262,6 +264,16 @@ impl SharePopover {
                     }
                     None => Vec::new(),
                 };
+                let published_audio_id = load_published_session_audio_id(
+                    services.db.pool(),
+                    user.as_deref(),
+                    session.0.as_ref(),
+                    &local_attachments,
+                    &shared_attachments,
+                )
+                .await
+                .ok()
+                .flatten();
                 let access = run(DEFAULT_ACCESS_SQL, Vec::new())
                     .await?
                     .first()
@@ -274,6 +286,7 @@ impl SharePopover {
                     workspaces,
                     local_attachments,
                     shared_attachments,
+                    published_audio_id,
                     access,
                 ))
             });
@@ -297,6 +310,7 @@ impl SharePopover {
                     workspaces,
                     local_attachments,
                     shared_attachments,
+                    published_audio_id,
                     access,
                 )) = reply.receive().await
             {
@@ -315,6 +329,7 @@ impl SharePopover {
                     this.workspaces = workspaces;
                     this.local_attachments = local_attachments.into();
                     this.shared_attachments = shared_attachments.into();
+                    this.published_audio_id = published_audio_id.map(Arc::from);
                     this.default_access = access.into();
                     this.exclude_invited(cx);
                     cx.notify();
@@ -431,6 +446,25 @@ impl SharePopover {
                         this.pending = None;
                         match result {
                             Ok(published) => {
+                                let local_to_shared = match_shared_attachments_to_local(
+                                    &this.local_attachments,
+                                    &published,
+                                );
+                                if let Some(audio) = this
+                                    .local_attachments
+                                    .iter()
+                                    .find(|att| att.source_type == "session_audio")
+                                {
+                                    this.published_audio_id = local_to_shared
+                                        .get(&audio.id)
+                                        .map(|id| Arc::from(id.as_str()));
+                                } else if this
+                                    .published_audio_id
+                                    .as_deref()
+                                    .is_some_and(|id| !published.iter().any(|att| att.id == id))
+                                {
+                                    this.published_audio_id = None;
+                                }
                                 this.shared_attachments = published.into();
                                 if let Some(Ok(share)) = refreshed {
                                     remember(this.session.clone(), share, cx);
@@ -1010,7 +1044,11 @@ impl SharePopover {
             .and_then(|user| user.email.clone())
             .map(SharedString::from);
         let owner_name = owner_email.clone().unwrap_or_else(|| "You".into());
-        let audio_item = share_audio_item(&self.local_attachments, &self.shared_attachments);
+        let audio_item = share_audio_item(
+            &self.local_attachments,
+            &self.shared_attachments,
+            self.published_audio_id.as_deref(),
+        );
         let body = div()
             .id("share-body")
             .flex_1()

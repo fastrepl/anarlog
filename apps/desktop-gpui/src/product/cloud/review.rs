@@ -2,14 +2,15 @@ use std::sync::Arc;
 
 use desktop_runtime::{Result, ServiceError, Services};
 use futures::future::BoxFuture;
-use serde_json::Value;
+use reqwest::StatusCode;
+use serde_json::{Value, json};
 
 use super::{
     CloudServices, Core,
     auth::AuthLease,
     host,
     panels::operation,
-    transport::{failure, text},
+    transport::{Response, Transport, failure, first, text},
 };
 use crate::product::services::{Action, Mutation, Outcome, Request, Scope, Surface};
 
@@ -156,6 +157,27 @@ impl Core {
         if remote["contentRevision"].as_u64() != Some(reviewed_revision) {
             return Err(ServiceError::Conflict);
         }
+        if matches!(decision, ConflictDecision::KeepRemote) {
+            let expected_revision =
+                i64::try_from(reviewed_revision).map_err(|_| failure("Invalid remote revision"))?;
+            let response = self
+                .rpc_with(
+                    lease,
+                    "acknowledge_session_share_web_edits",
+                    json!({
+                        "p_share_id": state.share_id,
+                        "p_expected_content_revision": expected_revision,
+                    }),
+                    check_acknowledge_response,
+                )
+                .await?;
+            let row = first(&response)?;
+            if row["share_id"].as_str() != Some(state.share_id.as_str())
+                || row["acknowledged_content_revision"].as_u64() != Some(reviewed_revision)
+            {
+                return Err(ServiceError::Conflict);
+            }
+        }
         super::shared_view::persist_reviewed_snapshot(
             services.db.pool(),
             super::account(lease)?,
@@ -190,6 +212,16 @@ impl Core {
         }
         Ok(())
     }
+}
+
+fn check_acknowledge_response(response: Response) -> Result<Value> {
+    if !response.status.is_success()
+        && (response.status == StatusCode::CONFLICT
+            || response.body["code"].as_str() == Some("40001"))
+    {
+        return Err(ServiceError::Conflict);
+    }
+    Transport::checked(response)
 }
 
 fn preview(body: &Value) -> Result<Arc<[String]>> {

@@ -846,6 +846,7 @@ impl ApplicationView {
             return;
         }
         self.background_cancel = desktop_runtime::CancellationToken::new();
+        crate::editor::AttachmentService::resume_imports(&self.editor_vault);
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| editor.set_read_only(false, cx));
         }
@@ -1120,10 +1121,12 @@ impl ApplicationView {
         }
         self.writers_paused = true;
         self.background_cancel.cancel();
+        let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
         let flush = self.start_draft_flushes(true, cx);
         let cloud = self.native.as_ref().and_then(|n| n.cloud.service.clone());
         let runtime = self.runtime.clone();
         Box::pin(async move {
+            drain_imports.await;
             flush.await?;
             if let Some(cloud) = cloud {
                 cloud.shutdown().await?;
@@ -2035,4 +2038,219 @@ fn quit_drained(cx: &mut gpui::App) {
         tracing::error!(%error, "the app could not relaunch");
     }
     cx.quit();
+}
+
+#[cfg(test)]
+mod attachment_pause_tests {
+    use std::{io::Cursor, sync::mpsc, time::Duration};
+
+    use desktop_runtime::{CancellationToken, Profile, RuntimeState, ServiceError};
+    use futures::channel::oneshot;
+
+    use super::*;
+
+    #[gpui::test]
+    fn pause_writers_blocks_and_drains_attachment_imports_held_before_first_vault_write(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
+                        .bind(crate::product::onboarding::NEEDED_KEY)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let created = futures::executor::block_on(
+            runtime
+                .create_note("Pause barrier note".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session_id = created.summary.id;
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let root_path = profile.path().to_path_buf();
+        let rt = runtime.clone();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                rt,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root_path.clone(),
+                    database_dir: root_path.clone(),
+                    pointer: Some(root_path.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let app_entity = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !cx.read(|cx| app_entity.read(cx).native_ready()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for ApplicationView native_ready"
+            );
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let vault = cx.read(|cx| app_entity.read(cx).editor_vault.clone());
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault.clone());
+
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (import_done_tx, mut import_done_rx) = oneshot::channel();
+        let held_service = service.clone();
+        let held_session = session_id.clone();
+        cx.spawn(async move |_| {
+            let result = held_service
+                .import_reader_for_test(
+                    held_session,
+                    "held.bin".into(),
+                    Box::new(move || {
+                        let _ = entered_tx.send(());
+                        let _ = release_rx.recv();
+                        Ok(Box::new(Cursor::new(b"should-not-write".to_vec())))
+                    }),
+                )
+                .await;
+            let _ = import_done_tx.send(result);
+        })
+        .detach();
+        cx.run_until_parked();
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("import worker should start before first vault write");
+
+        // File copying runs outside the sequential DB queue, so unrelated reads still proceed.
+        let count: i64 = futures::executor::block_on(
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM sessions")
+                        .fetch_one(services.db.pool())
+                        .await
+                        .unwrap())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(count >= 1);
+
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_done_tx.send(pause.await);
+        })
+        .detach();
+        cx.run_until_parked();
+
+        // New imports are immediately refused while writers are paused.
+        assert!(
+            futures::executor::block_on(service.import_bytes(
+                session_id.clone(),
+                "late.txt".into(),
+                b"blocked".to_vec(),
+            ))
+            .is_err()
+        );
+
+        // `pause_writers` must remain blocked while the admitted import worker is still held.
+        for _ in 0..10 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            pause_done_rx.try_recv().unwrap().is_none(),
+            "pause_writers must not finish while an admitted import worker is still active"
+        );
+
+        // Releasing the worker lets it observe pause cancellation and drain cleanly.
+        release_tx.send(()).unwrap();
+        let drain_deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let pause_result = loop {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if let Some(result) = pause_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            assert!(
+                std::time::Instant::now() < drain_deadline,
+                "timed out waiting for pause_writers to drain"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        pause_result.unwrap();
+        let import_result = loop {
+            cx.run_until_parked();
+            if let Some(result) = import_done_rx.try_recv().unwrap() {
+                break result;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(import_result.is_err());
+
+        let attachments_dir = anlg_fs_sync_core::FsSyncCore::new(vault)
+            .resolve_session_dir(session_id.0.as_ref())
+            .unwrap()
+            .join("attachments");
+        assert!(
+            !attachments_dir.exists()
+                || std::fs::read_dir(&attachments_dir)
+                    .unwrap()
+                    .next()
+                    .is_none(),
+            "cancelled import must not write files into the vault"
+        );
+        let row_count: i64 = futures::executor::block_on(
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    Ok(
+                        sqlx::query_scalar("SELECT COUNT(*) FROM session_attachments")
+                            .fetch_one(services.db.pool())
+                            .await
+                            .unwrap(),
+                    )
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(row_count, 0);
+
+        // Resuming writers re-enables attachment imports.
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+        let imported = futures::executor::block_on(service.import_bytes(
+            session_id,
+            "after-resume.txt".into(),
+            b"resumed".to_vec(),
+        ))
+        .unwrap();
+        assert_eq!(imported.size, 7);
+
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
 }
