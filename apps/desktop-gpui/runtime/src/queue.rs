@@ -14,19 +14,47 @@ use crate::{
 
 pub(crate) async fn run(
     receiver: mpsc::Receiver<Command>,
+    background_receiver: mpsc::Receiver<Work>,
     service_receiver: mpsc::Receiver<Work>,
     services: Services,
     state: &watch::Sender<RuntimeState>,
 ) -> Result<()> {
     let services_ended = CancellationToken::new();
-    let (mut participants, jobs) = tokio::join!(
-        database_queue(receiver, services.clone(), services_ended.clone(), state),
-        async {
-            let jobs = service_queue(service_receiver, services.clone()).await;
-            services_ended.cancel();
-            jobs
-        },
-    );
+    // Keep the service queue and background search indexer on separate Tokio tasks so
+    // synchronous disk commits never stall foreground database reads or writes.
+    let service_task = tokio::spawn(service_queue(service_receiver, services.clone()));
+    let indexer_task = tokio::spawn(crate::search::run_indexer(services.clone()));
+    let ended = services_ended.clone();
+    let jobs_task = tokio::spawn(async move {
+        let (jobs, indexer) = tokio::join!(service_task, indexer_task);
+        ended.cancel();
+        let mut task_errors = Vec::new();
+        match jobs {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => task_errors.push(error.to_string()),
+            Err(error) => task_errors.push(format!("Service queue panicked: {error}")),
+        }
+        if let Err(error) = indexer {
+            task_errors.push(format!("Search indexer panicked: {error}"));
+        }
+        if task_errors.is_empty() {
+            Ok(())
+        } else {
+            Err(failure(task_errors.join("; ")))
+        }
+    });
+    let mut participants = database_queue(
+        receiver,
+        background_receiver,
+        services.clone(),
+        services_ended,
+        state,
+    )
+    .await;
+    let jobs = match jobs_task.await {
+        Ok(result) => result,
+        Err(error) => Err(failure(format!("Runtime services task panicked: {error}"))),
+    };
     state.send_replace(RuntimeState::Flushing);
     let mut errors = Vec::new();
     if let Err(error) = jobs {
@@ -64,6 +92,9 @@ pub(crate) async fn run(
             }
         }
     }
+    // Close Tantivy before releasing the profile lease so a subsequent launch does not hit a
+    // stale writer lock on `<vault>/search_index`.
+    services.search.close().await;
     services.watches.close().await;
     services.db.pool().close().await;
     services.library.lock().await.close().await;
@@ -74,10 +105,16 @@ pub(crate) async fn run(
     }
 }
 
+enum DbItem {
+    Command(Command),
+    Background(Work),
+}
+
 /// Shutdown stops admitting handle work at once, but the queue closes only after the service
 /// jobs ended: they may still record their outcomes through `Services::submit`.
 async fn database_queue(
     mut receiver: mpsc::Receiver<Command>,
+    mut background_receiver: mpsc::Receiver<Work>,
     services: Services,
     services_ended: CancellationToken,
     state: &watch::Sender<RuntimeState>,
@@ -85,8 +122,10 @@ async fn database_queue(
     let mut participants = Vec::new();
     let mut draining = false;
     let mut closed = false;
-    loop {
-        let command = tokio::select! {
+    let mut receiver_done = false;
+    let mut background_done = false;
+    while !receiver_done || !background_done {
+        let item = tokio::select! {
             biased;
             _ = services.shutdown_requested.cancelled(), if !draining => {
                 draining = true;
@@ -96,13 +135,29 @@ async fn database_queue(
             _ = services_ended.cancelled(), if !closed => {
                 closed = true;
                 receiver.close();
+                background_receiver.close();
                 continue;
             }
-            command = receiver.recv() => command,
+            command = receiver.recv(), if !receiver_done => match command {
+                Some(command) => DbItem::Command(command),
+                None => {
+                    receiver_done = true;
+                    continue;
+                }
+            },
+            work = background_receiver.recv(), if !background_done => match work {
+                Some(work) => DbItem::Background(work),
+                None => {
+                    background_done = true;
+                    continue;
+                }
+            },
         };
-        match command {
-            Some(Command::Work(work)) => work(services.clone()).await,
-            Some(Command::Register(participant, reply)) => {
+        match item {
+            DbItem::Command(Command::Work(work)) | DbItem::Background(work) => {
+                work(services.clone()).await
+            }
+            DbItem::Command(Command::Register(participant, reply)) => {
                 participants.retain(Participant::live);
                 if participants.len() == QUEUE_CAPACITY {
                     let _ = reply.send(Err(ServiceError::Busy));
@@ -111,7 +166,6 @@ async fn database_queue(
                     let _ = reply.send(Ok(()));
                 }
             }
-            None => break,
         }
     }
     services.shutdown_requested.cancel();

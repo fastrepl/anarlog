@@ -99,6 +99,8 @@ pub struct ApplicationView {
     instruction: Entity<instruction::Instruction>,
     services: Option<MeetingServices>,
     native: Option<NativeServices>,
+    storage_channel: Option<anlg_desktop_identity::Channel>,
+    storage_root: PathBuf,
     editor_vault: PathBuf,
     writers_paused: bool,
     #[cfg(test)]
@@ -146,6 +148,8 @@ impl ApplicationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let storage_channel = storage.channel;
+        let storage_root = storage.root.clone();
         let profile = storage.root.clone();
         let shipping_store = storage.shipping_store();
         let shipping_webview = storage.shipping_webview();
@@ -585,6 +589,8 @@ impl ApplicationView {
             instruction,
             services: None,
             native: None,
+            storage_channel,
+            storage_root,
             editor_vault,
             writers_paused: false,
             #[cfg(test)]
