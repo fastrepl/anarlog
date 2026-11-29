@@ -6,7 +6,10 @@
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use anlg_audio::meeting::{CaptureIdentity, NoticeOutcome};
-use anlg_transcription_core::{browser_meeting::StartReply, meeting::MeetingRuntime};
+use anlg_transcription_core::{
+    browser_meeting::{ExtensionStarts, StartReply},
+    meeting::MeetingRuntime,
+};
 use desktop_runtime::{
     CancellationToken, Result, RuntimeHandle, ServiceError, SessionId, ShutdownPhase,
 };
@@ -21,8 +24,9 @@ use super::ApplicationView;
 use crate::{
     meeting::{
         browser::{
-            ExtensionStartCommand, MeetingBrowserBridge, NativeClaimOutcome, NativeNoticeClaim,
-            NoticeCoordinator, check_extension_start_capability,
+            ExtensionStartCommand, GpuiStartHost, MeetingBrowserBridge, NativeClaimOutcome,
+            NativeNoticeClaim, NativeYieldOutcome, NoticeCoordinator,
+            check_extension_start_capability,
         },
         camera::{self, CameraService},
         capture::Phase,
@@ -290,11 +294,46 @@ impl ApplicationView {
         notices.set_enabled(self.schedule.flag("consent_auto_send_chat", false));
         self.schedule.notices = Some(notices.clone());
 
-        let (bridge, mut start_rx) =
+        let (bridge, start_rx) =
             MeetingBrowserBridge::new(services.capture.clone(), watermark, notices);
         self.schedule.browser = Some(bridge.clone());
         let starts = bridge.starts().clone();
-        self.schedule.tasks.push(cx.spawn(async move |this, cx| {
+        self.schedule
+            .tasks
+            .push(self.spawn_extension_start_handler(starts, start_rx, cx));
+
+        let enable_bridge = bridge.clone();
+        let _ = self.runtime.service(move |_| async move {
+            if let Err(error) = enable_bridge.enable().await {
+                tracing::info!(%error, "browser_meeting_bridge_off");
+                enable_bridge.disable().await;
+            }
+            Ok(())
+        });
+
+        let disable_bridge = bridge;
+        let _ = self.runtime.register_shutdown(
+            ShutdownPhase::StopServices,
+            Box::new(move || {
+                Box::pin(async move {
+                    disable_bridge.disable().await;
+                    Ok(())
+                })
+            }),
+        );
+    }
+
+    fn extension_start_blocked(&self) -> bool {
+        self.closing || self.writers_paused || self.drained || self.shutdown_begun()
+    }
+
+    fn spawn_extension_start_handler(
+        &self,
+        starts: Arc<ExtensionStarts<GpuiStartHost>>,
+        mut start_rx: futures::channel::mpsc::UnboundedReceiver<ExtensionStartCommand>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
             while let Some(command) = start_rx.next().await {
                 match command {
                     ExtensionStartCommand::Request(request) => {
@@ -302,7 +341,7 @@ impl ApplicationView {
                         let this = this.clone();
                         cx.spawn(async move |cx| {
                             let check = this.update(cx, |this, _| {
-                                if this.closing || this.writers_paused {
+                                if this.extension_start_blocked() {
                                     return Err("Anarlog is busy. Try again shortly.".to_string());
                                 }
                                 if !matches!(this.live_phase().0, Phase::Idle | Phase::Failed) {
@@ -398,52 +437,41 @@ impl ApplicationView {
                         let this = this.clone();
                         cx.spawn(async move |cx| {
                             let start_reply = this.update(cx, |this, _| {
+                                if this.extension_start_blocked() {
+                                    return Err("Anarlog is busy. Try again shortly.".to_string());
+                                }
                                 let Some(services) = this.services.as_ref() else {
-                                    return Err(desktop_runtime::ServiceError::Closed);
+                                    return Err(desktop_runtime::ServiceError::Closed.to_string());
                                 };
                                 let _ = services.playback.send(playback::Command::Pause);
-                                services.capture.start_extension(
-                                    SessionId(go.session_id.as_str().into()),
-                                    go.request_id.clone(),
-                                    account_id,
-                                )
+                                services
+                                    .capture
+                                    .start_extension(
+                                        SessionId(go.session_id.as_str().into()),
+                                        go.request_id.clone(),
+                                        account_id,
+                                    )
+                                    .map_err(|error| error.to_string())
                             });
-                            let outcome = match start_reply {
-                                Ok(Ok(reply)) => host::acknowledged(Ok(reply)).await,
-                                Ok(Err(error)) => Err(error),
-                                Err(_) => Err(desktop_runtime::ServiceError::Closed),
+                            let message = match start_reply {
+                                Ok(Ok(reply)) => host::acknowledged(Ok(reply))
+                                    .await
+                                    .err()
+                                    .map(|error| error.to_string()),
+                                Ok(Err(message)) => Some(message),
+                                Err(_) => Some(desktop_runtime::ServiceError::Closed.to_string()),
                             };
                             starts.reply(StartReply::Done {
                                 request_id: go.request_id,
                                 session_id: go.session_id,
-                                message: outcome.err().map(|error| error.to_string()),
+                                message,
                             });
                         })
                         .detach();
                     }
                 }
             }
-        }));
-
-        let enable_bridge = bridge.clone();
-        let _ = self.runtime.service(move |_| async move {
-            if let Err(error) = enable_bridge.enable().await {
-                tracing::info!(%error, "browser_meeting_bridge_off");
-                enable_bridge.disable().await;
-            }
-            Ok(())
-        });
-
-        let disable_bridge = bridge;
-        let _ = self.runtime.register_shutdown(
-            ShutdownPhase::StopServices,
-            Box::new(move || {
-                Box::pin(async move {
-                    disable_bridge.disable().await;
-                    Ok(())
-                })
-            }),
-        );
+        })
     }
 
     pub(super) fn schedule_preferences(&mut self, snapshot: Arc<Snapshot>, cx: &mut Context<Self>) {
@@ -1053,6 +1081,7 @@ fn spawn_post_disclosure(
     cx.spawn(async move |cx| {
         let cancelled = |cx: &mut gpui::AsyncApp| !is_listening(cx);
         let mut claim: Option<NativeNoticeClaim> = None;
+        let mut reclaiming = false;
         let mut target = ("unknown", "unknown");
         let mut reason = "meeting chat disclosure was not sent".to_owned();
         for attempt in 0..capture::DISCLOSURE_ATTEMPTS {
@@ -1087,8 +1116,14 @@ fn spawn_post_disclosure(
                 && let (Some(notices), Some(capture), Some(authority)) =
                     (&notices, &capture, &authority)
             {
-                match notices.claim_native(capture, authority.as_ref()).await {
+                let outcome = if reclaiming {
+                    notices.reclaim_native(capture, authority.as_ref()).await
+                } else {
+                    notices.claim_native(capture, authority.as_ref()).await
+                };
+                match outcome {
                     NativeClaimOutcome::Claimed(acquired) => {
+                        reclaiming = false;
                         claim = Some(*acquired);
                     }
                     NativeClaimOutcome::Skipped => return,
@@ -1103,12 +1138,12 @@ fn spawn_post_disclosure(
                     }
                 }
             }
-            // Hand off only when the Meet extension is actively waiting to claim; otherwise
-            // complete the native claim so takeover never drops the disclosure.
+            // Hand off only when the Meet extension actively acquires and confirms takeover;
+            // otherwise retain or reclaim ownership so takeover never drops the disclosure.
             if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
                 match active_claim.yield_if_requested(capture, target.0).await {
-                    Some(kept) => claim = Some(kept),
-                    None => {
+                    NativeYieldOutcome::Retained(kept) => claim = Some(*kept),
+                    NativeYieldOutcome::TakenByExtension => {
                         record_disclosure(
                             &runtime,
                             &session,
@@ -1118,6 +1153,17 @@ fn spawn_post_disclosure(
                         )
                         .await;
                         return;
+                    }
+                    NativeYieldOutcome::AlreadyHeld => return,
+                    NativeYieldOutcome::ReclaimBusy => {
+                        reclaiming = true;
+                        reason = "meeting disclosure claim queue busy".into();
+                        continue;
+                    }
+                    NativeYieldOutcome::ReclaimFailed(ServiceError::Closed) => return,
+                    NativeYieldOutcome::ReclaimFailed(error) => {
+                        reason = error.to_string();
+                        break;
                     }
                 }
             }
@@ -2390,6 +2436,398 @@ mod tests {
             anlg_audio::meeting::CaptureEndReason::UserStopped,
         );
 
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn extension_go_refuses_when_writers_paused_or_closing_and_starts_when_ready(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{
+            path::PathBuf,
+            sync::{
+                Mutex,
+                atomic::{AtomicUsize, Ordering},
+            },
+        };
+
+        use anlg_audio::{
+            AudioProvider, CaptureConfig as AudioCaptureConfig, CaptureStream, Error as AudioError,
+            meeting::{
+                CallApp, CaptureEngine, CaptureProvenance, CaptureScope, ConfirmedCall,
+                EngineAvailability, MeetingCapture, MeetingCaptureEngine, MeetingCaptureRequest,
+                MicProcessing,
+            },
+        };
+        use anlg_storage::StorageRuntime;
+        use futures::channel::oneshot;
+
+        struct TempStorage(PathBuf);
+        impl StorageRuntime for TempStorage {
+            fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+            fn vault_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.join("vault"))
+            }
+        }
+
+        struct NativeStubEngine;
+        impl MeetingCaptureEngine for NativeStubEngine {
+            fn availability(&self) -> EngineAvailability {
+                EngineAvailability::Available {
+                    selects_microphone: false,
+                }
+            }
+            fn calls_in_progress(&self) -> std::result::Result<Vec<CallApp>, AudioError> {
+                Ok(Vec::new())
+            }
+            fn open(
+                &self,
+                _request: MeetingCaptureRequest,
+            ) -> std::result::Result<MeetingCapture, AudioError> {
+                Err(AudioError::MeetingCaptureUnavailable("test stub".into()))
+            }
+        }
+
+        struct NativeMockAudio(anlg_audio_mock::MockAudio);
+        impl AudioProvider for NativeMockAudio {
+            fn open_capture(
+                &self,
+                config: AudioCaptureConfig,
+            ) -> std::result::Result<CaptureStream, AudioError> {
+                self.0.open_capture(config)
+            }
+            fn open_speaker_capture(
+                &self,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> std::result::Result<CaptureStream, AudioError> {
+                self.0.open_speaker_capture(sample_rate, chunk_size)
+            }
+            fn open_mic_capture(
+                &self,
+                device: Option<String>,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> std::result::Result<CaptureStream, AudioError> {
+                self.0.open_mic_capture(device, sample_rate, chunk_size)
+            }
+            fn default_device_name(&self) -> String {
+                self.0.default_device_name()
+            }
+            fn list_mic_devices(&self) -> Vec<String> {
+                self.0.list_mic_devices()
+            }
+            fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+                self.0.play_silence()
+            }
+            fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+                self.0.play_bytes(bytes)
+            }
+            fn probe_mic(&self, device: Option<String>) -> std::result::Result<(), AudioError> {
+                self.0.probe_mic(device)
+            }
+            fn probe_speaker(&self) -> std::result::Result<(), AudioError> {
+                self.0.probe_speaker()
+            }
+            fn meeting_engine(&self) -> Option<Arc<dyn MeetingCaptureEngine>> {
+                Some(Arc::new(NativeStubEngine))
+            }
+        }
+
+        fn wait_for(
+            cx: &mut gpui::TestAppContext,
+            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+        ) {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if ready(cx) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("condition did not become true in time");
+        }
+
+        let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(Profile {
+            database: profile.path().join("extension-go.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            block_on(state.changed()).unwrap();
+        }
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
+                        .bind(crate::product::onboarding::NEEDED_KEY)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = runtime.clone();
+        let root_path = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                rt,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root_path.clone(),
+                    database_dir: root_path.clone(),
+                    pointer: Some(root_path.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let app_entity = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        wait_for(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| {
+                let app = app_entity.read(cx);
+                app.services.is_some() && app.schedule.started && app.schedule.browser.is_some()
+            })
+        });
+
+        let resolver_calls = Arc::new(AtomicUsize::new(0));
+        let calls_for_resolver = resolver_calls.clone();
+        let resolver: crate::meeting::capture::StartResolver = Arc::new(move |session| {
+            let calls = calls_for_resolver.clone();
+            Box::pin(async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(crate::meeting::capture::CaptureConfig {
+                    params: anlg_listener_core::actors::SessionParams {
+                        session_id: session.0.to_string(),
+                        retain_audio: Some(true),
+                        languages: Vec::new(),
+                        onboarding: false,
+                        transcription_mode: anlg_listener_core::TranscriptionMode::Batch,
+                        model: "fixture-batch".into(),
+                        base_url: "http://127.0.0.1:1".into(),
+                        api_key: String::new(),
+                        keywords: Vec::new(),
+                        mic_device: None,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: None,
+                        speaker_assignments: Vec::new(),
+                    },
+                    provider: "fixture".into(),
+                    retention: crate::meeting::model::Retention::Forever,
+                    memo: String::new(),
+                    recovery: None,
+                })
+            })
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(NativeMockAudio(anlg_audio_mock::MockAudio::new(1))),
+            Arc::new(TempStorage(profile.path().to_path_buf())),
+            resolver,
+        )
+        .unwrap();
+        capture.set_account(Some("acct-1".into()));
+        let mut ready_rx = capture.devices().unwrap();
+        wait_for(cx, |_| ready_rx.try_recv().is_ok());
+
+        let (playback, playback_rx) = playback::Playback::test_channel();
+        let watermark = anlg_camera_watermark_core::CameraWatermark::new(
+            None,
+            None,
+            profile.path().join("camera-agent"),
+            Arc::new(|_| {}),
+        );
+        let notices = NoticeCoordinator::new(runtime.clone());
+        let (bridge, mut bridge_rx) =
+            MeetingBrowserBridge::new(capture.clone(), watermark, notices);
+        let (handler_tx, handler_rx) = futures::channel::mpsc::unbounded();
+
+        let _handler_task = cx.update(|cx| {
+            app_entity.update(cx, |app, cx| {
+                let services = app.services.as_mut().unwrap();
+                services.capture = capture.clone();
+                services.playback = playback.clone();
+                app.spawn_extension_start_handler(bridge.starts().clone(), handler_rx, cx)
+            })
+        });
+
+        let tokio_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        let drive_to_go =
+            |cx: &mut gpui::TestAppContext,
+             bridge: &Arc<MeetingBrowserBridge>,
+             bridge_rx: &mut futures::channel::mpsc::UnboundedReceiver<ExtensionStartCommand>,
+             handler_tx: &futures::channel::mpsc::UnboundedSender<ExtensionStartCommand>,
+             tokio_rt: &tokio::runtime::Runtime| {
+                let starts = bridge.starts().clone();
+                let result = Arc::new(Mutex::new(None));
+                let result_slot = result.clone();
+                let _start_task = tokio_rt.spawn(async move {
+                    let outcome = starts.start_for_account("acct-1".into()).await;
+                    *result_slot.lock().unwrap() = Some(outcome);
+                });
+                let mut req = None;
+                wait_for(cx, |_| {
+                    tokio_rt.block_on(tokio::task::yield_now());
+                    if let Ok(cmd) = bridge_rx.try_recv() {
+                        req = Some(cmd);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                let req = req.unwrap();
+                assert!(matches!(req, ExtensionStartCommand::Request(_)));
+                handler_tx.unbounded_send(req).unwrap();
+
+                let mut go = None;
+                wait_for(cx, |_| {
+                    tokio_rt.block_on(tokio::task::yield_now());
+                    if let Ok(cmd) = bridge_rx.try_recv() {
+                        go = Some(cmd);
+                        true
+                    } else {
+                        false
+                    }
+                });
+                let go = go.unwrap();
+                assert!(matches!(go, ExtensionStartCommand::Go(ref g) if g.go));
+                (go, result)
+            };
+
+        // 1. Writers paused AFTER Request passed and BEFORE Go is handled: Go must refuse via
+        // StartReply::Done without touching playback or capture.
+        let (go_paused, result_paused) =
+            drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
+        let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
+        let (pause_tx, mut pause_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_tx.send(pause.await);
+        })
+        .detach();
+        wait_for(cx, |_| {
+            pause_rx
+                .try_recv()
+                .ok()
+                .flatten()
+                .transpose()
+                .unwrap()
+                .is_some()
+        });
+
+        handler_tx.unbounded_send(go_paused).unwrap();
+        wait_for(cx, |_| {
+            tokio_rt.block_on(tokio::task::yield_now());
+            result_paused.lock().unwrap().is_some()
+        });
+        let err_paused = result_paused.lock().unwrap().take().unwrap().unwrap_err();
+        assert!(
+            err_paused.contains("busy"),
+            "expected busy refusal, got: {err_paused}"
+        );
+        assert!(
+            playback_rx.try_recv().is_err(),
+            "refused Go while writers paused must not pause playback"
+        );
+        assert_eq!(resolver_calls.load(Ordering::SeqCst), 0);
+        assert!(capture.active_capture().is_none());
+        assert_eq!(capture.take_update(u64::MAX).phase, Phase::Idle);
+
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
+
+        // 2. Closing set AFTER Request passed and BEFORE Go is handled: Go must refuse via
+        // StartReply::Done without touching playback or capture.
+        let (go_closing, result_closing) =
+            drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
+        cx.update(|cx| app_entity.update(cx, |app, _| app.closing = true));
+
+        handler_tx.unbounded_send(go_closing).unwrap();
+        wait_for(cx, |_| {
+            tokio_rt.block_on(tokio::task::yield_now());
+            result_closing.lock().unwrap().is_some()
+        });
+        let err_closing = result_closing.lock().unwrap().take().unwrap().unwrap_err();
+        assert!(
+            err_closing.contains("busy"),
+            "expected busy refusal while closing, got: {err_closing}"
+        );
+        assert!(
+            playback_rx.try_recv().is_err(),
+            "refused Go while closing must not pause playback"
+        );
+        assert_eq!(resolver_calls.load(Ordering::SeqCst), 0);
+        assert!(capture.active_capture().is_none());
+        assert_eq!(capture.take_update(u64::MAX).phase, Phase::Idle);
+
+        cx.update(|cx| app_entity.update(cx, |app, _| app.closing = false));
+
+        // 3. Valid Go when writers are not paused and app is not closing proceeds: pauses playback
+        // and starts extension capture.
+        let (go_ok, result_ok) = drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
+        handler_tx.unbounded_send(go_ok).unwrap();
+        wait_for(cx, |_| {
+            tokio_rt.block_on(tokio::task::yield_now());
+            capture.active_capture().is_some()
+        });
+        assert!(
+            matches!(playback_rx.try_recv(), Ok(playback::Command::Pause)),
+            "valid Go should pause playback"
+        );
+        assert_eq!(resolver_calls.load(Ordering::SeqCst), 1);
+        let active = capture
+            .active_capture()
+            .expect("valid Go should start capture");
+        assert_eq!(active.account_id, "acct-1");
+        capture
+            .meeting_runtime()
+            .confirm(
+                &active,
+                CaptureScope::Call(ConfirmedCall {
+                    pid: 42,
+                    bundle_id: "com.google.Chrome".into(),
+                    platform: anlg_audio::meeting::CallPlatform::GoogleMeet,
+                    call_url: Some("https://meet.google.com/abc-defg-hij".into()),
+                }),
+                CaptureProvenance {
+                    engine: CaptureEngine::NativeMeeting,
+                    source_sample_rate: 48_000,
+                    mic: MicProcessing::Raw,
+                },
+            )
+            .unwrap();
+        wait_for(cx, |_| {
+            tokio_rt.block_on(tokio::task::yield_now());
+            result_ok.lock().unwrap().is_some()
+        });
+        let started = result_ok.lock().unwrap().take().unwrap().unwrap();
+        assert_eq!(started, active);
+
+        let _ = block_on(capture.stop().unwrap());
+        drop(_handler_task);
+        drop(bridge);
+        drop(capture);
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
         block_on(runtime.shutdown()).unwrap();
     }
 }

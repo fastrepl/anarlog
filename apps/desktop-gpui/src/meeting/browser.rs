@@ -55,6 +55,8 @@ const LOCAL_ACCOUNT: &str = "local";
 const NATIVE_HANDOFF_TIMEOUT: Duration = Duration::from_millis(500);
 const RELEASE_RETRY_ATTEMPTS: usize = 12;
 const RELEASE_RETRY_DELAY: Duration = Duration::from_millis(15);
+const CLAIM_BUSY_RETRY_ATTEMPTS: usize = 12;
+const CLAIM_BUSY_RETRY_DELAY: Duration = Duration::from_millis(15);
 pub const NEEDS_CALL_RECORDER: &str = "Only Anarlog's call recorder can confirm a Meet call, and it isn't on. Start the recording in Anarlog instead.";
 
 /// Resolves the same effective microphone device that `CaptureService` and `meeting::config`
@@ -92,16 +94,34 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+#[derive(Clone, Copy, Eq, PartialEq, Debug)]
+enum HandoffPhase {
+    /// Native holds the durable claim.
+    HeldByNative,
+    /// Native is releasing the durable claim in SQLite for waiting extension(s).
+    Releasing,
+    /// Native released the durable claim and is waiting for an extension waiter to acquire and
+    /// confirm takeover, or for all waiters (and any abandoned releases) to clear.
+    AwaitingTakeover,
+    /// All waiters cleared without taking over; native is reclaiming the durable claim.
+    Reclaiming,
+    /// An extension waiter acquired the durable claim and confirmed takeover.
+    TakenByExtension,
+}
+
 struct NativeClaim {
     capture_id: String,
     handoff_waiters: usize,
-    yielding: bool,
+    pending_abandoned_releases: usize,
+    phase: HandoffPhase,
     handoff_waiter: Arc<tokio::sync::Notify>,
     released: Arc<tokio::sync::Notify>,
+    handoff_done: Arc<tokio::sync::Notify>,
 }
 
 /// Keeps `handoff_waiters` balanced across normal returns, timeouts, and cancelled/dropped
-/// extension waiter futures so native never yields after a waiter is gone.
+/// extension futures, and wakes native once the last waiter clears so native can reclaim
+/// ownership without a gap.
 struct HandoffRequestGuard {
     coordinator: NoticeCoordinator,
     capture_id: String,
@@ -109,6 +129,24 @@ struct HandoffRequestGuard {
 }
 
 impl HandoffRequestGuard {
+    fn confirm_takeover(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let mut state = self.coordinator.native_claim();
+        if let Some(claim) = state
+            .as_mut()
+            .filter(|claim| claim.capture_id == self.capture_id)
+        {
+            claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
+            if claim.phase == HandoffPhase::AwaitingTakeover {
+                claim.phase = HandoffPhase::TakenByExtension;
+                claim.handoff_done.notify_waiters();
+            }
+        }
+    }
+
     fn clear(&mut self) {
         if !self.active {
             return;
@@ -120,6 +158,9 @@ impl HandoffRequestGuard {
             .filter(|claim| claim.capture_id == self.capture_id)
         {
             claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
+            if claim.handoff_waiters == 0 && claim.pending_abandoned_releases == 0 {
+                claim.handoff_done.notify_waiters();
+            }
         }
     }
 }
@@ -127,6 +168,47 @@ impl HandoffRequestGuard {
 impl Drop for HandoffRequestGuard {
     fn drop(&mut self) {
         self.clear();
+    }
+}
+
+/// Tracks a background `release_meeting_notice` spawned when an abandoned claim could not be
+/// submitted synchronously onto the FIFO DB queue, so native waits for it before reclaiming the
+/// same `capture_id`.
+struct AbandonedReleaseGuard {
+    coordinator: NoticeCoordinator,
+    capture_id: String,
+}
+
+impl AbandonedReleaseGuard {
+    fn register(coordinator: NoticeCoordinator, capture_id: String) -> Self {
+        {
+            let mut state = coordinator.native_claim();
+            if let Some(claim) = state
+                .as_mut()
+                .filter(|claim| claim.capture_id == capture_id)
+            {
+                claim.pending_abandoned_releases += 1;
+            }
+        }
+        Self {
+            coordinator,
+            capture_id,
+        }
+    }
+}
+
+impl Drop for AbandonedReleaseGuard {
+    fn drop(&mut self) {
+        let mut state = self.coordinator.native_claim();
+        if let Some(claim) = state
+            .as_mut()
+            .filter(|claim| claim.capture_id == self.capture_id)
+        {
+            claim.pending_abandoned_releases = claim.pending_abandoned_releases.saturating_sub(1);
+            if claim.handoff_waiters == 0 && claim.pending_abandoned_releases == 0 {
+                claim.handoff_done.notify_waiters();
+            }
+        }
     }
 }
 
@@ -140,6 +222,21 @@ pub enum NativeClaimOutcome {
     Busy,
     /// Storage failed or closed while attempting to claim.
     Failed(ServiceError),
+}
+
+/// Outcome of a cooperative native-to-extension disclosure handoff.
+pub enum NativeYieldOutcome {
+    /// Native retains (or reclaimed) the durable claim and remains the disclosure owner.
+    Retained(Box<NativeNoticeClaim>),
+    /// An extension waiter acquired the durable claim and confirmed takeover.
+    TakenByExtension,
+    /// Another sender already holds the durable claim, so native must not double-post.
+    AlreadyHeld,
+    /// Extension did not take over, and native reclaim hit a saturated DB queue; caller should
+    /// retry reclaiming while the capture remains current.
+    ReclaimBusy,
+    /// Extension did not take over, and native reclaim failed with a storage error.
+    ReclaimFailed(ServiceError),
 }
 
 enum ClaimAttempt {
@@ -216,34 +313,33 @@ impl NativeNoticeClaim {
         notified.await;
     }
 
-    /// Releases the durable claim for an actively waiting extension handoff. Returns `Some(self)`
-    /// when no live extension waiter holds a request, when dispatch may already have occurred, or
-    /// when the durable claim could not be released, so the native path keeps ownership instead of
-    /// abandoning both senders.
+    /// Releases the durable claim for an actively waiting extension handoff and waits until an
+    /// extension confirms acquisition or every waiter (and any abandoned in-flight claim release)
+    /// clears. If no extension acquires the claim, native reclaims it so ownership remains
+    /// continuous and never ends with zero senders.
     pub async fn yield_if_requested(
         mut self,
         capture: &CaptureIdentity,
         platform: &str,
-    ) -> Option<Self> {
+    ) -> NativeYieldOutcome {
         if self.may_have_dispatched() {
-            return Some(self);
+            return NativeYieldOutcome::Retained(Box::new(self));
         }
-        let should_yield = {
+        let Some((released, handoff_done)) = ({
             let mut state = self.coordinator.native_claim();
             match state
                 .as_mut()
                 .filter(|claim| claim.capture_id == self.capture_id)
             {
                 Some(claim) if claim.handoff_waiters > 0 => {
-                    claim.yielding = true;
-                    true
+                    claim.phase = HandoffPhase::Releasing;
+                    Some((claim.released.clone(), claim.handoff_done.clone()))
                 }
-                _ => false,
+                _ => None,
             }
+        }) else {
+            return NativeYieldOutcome::Retained(Box::new(self));
         };
-        if !should_yield {
-            return Some(self);
-        }
         if let Err(error) = self.coordinator.release(capture).await {
             tracing::warn!(%error, "meeting_notice_handoff_release_failed");
             {
@@ -252,48 +348,88 @@ impl NativeNoticeClaim {
                     .as_mut()
                     .filter(|claim| claim.capture_id == self.capture_id)
                 {
-                    claim.yielding = false;
+                    claim.phase = HandoffPhase::HeldByNative;
                     claim.released.notify_waiters();
                 }
             }
-            return Some(self);
+            return NativeYieldOutcome::Retained(Box::new(self));
         }
         self.disarm_release();
-        let still_waiting = {
-            let state = self.coordinator.native_claim();
-            state
-                .as_ref()
+        {
+            let mut state = self.coordinator.native_claim();
+            if let Some(claim) = state
+                .as_mut()
                 .filter(|claim| claim.capture_id == self.capture_id)
-                .is_some_and(|claim| claim.handoff_waiters > 0)
-        };
-        if !still_waiting {
-            // The extension waiter ended while the durable release was running; reclaim so native
-            // keeps ownership instead of dropping the disclosure with no waiter left.
-            match self.coordinator.try_claim_guard(capture).await {
-                ClaimAttempt::Claimed(attempt) => {
-                    self.attempt = Some(attempt);
-                    {
-                        let mut state = self.coordinator.native_claim();
-                        if let Some(claim) = state
-                            .as_mut()
-                            .filter(|claim| claim.capture_id == self.capture_id)
-                        {
-                            claim.yielding = false;
-                        }
-                    }
-                    return Some(self);
-                }
-                _ => {
-                    self.finish();
-                    return None;
-                }
+            {
+                claim.phase = HandoffPhase::AwaitingTakeover;
             }
         }
-        self.finish();
-        self.coordinator
-            .record_delivery(capture, platform, "cancelled", "extension_takeover")
-            .await;
-        None
+        released.notify_waiters();
+
+        let taken = loop {
+            let notified = handoff_done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let outcome = {
+                let mut state = self.coordinator.native_claim();
+                match state
+                    .as_mut()
+                    .filter(|claim| claim.capture_id == self.capture_id)
+                {
+                    Some(claim) if claim.phase == HandoffPhase::TakenByExtension => Some(true),
+                    Some(claim)
+                        if claim.handoff_waiters == 0 && claim.pending_abandoned_releases == 0 =>
+                    {
+                        claim.phase = HandoffPhase::Reclaiming;
+                        Some(false)
+                    }
+                    Some(_) => None,
+                    None => Some(false),
+                }
+            };
+            match outcome {
+                Some(taken) => break taken,
+                None => notified.await,
+            }
+        };
+
+        if taken {
+            self.finish();
+            self.coordinator
+                .record_delivery(capture, platform, "cancelled", "extension_takeover")
+                .await;
+            return NativeYieldOutcome::TakenByExtension;
+        }
+
+        // Every extension waiter cancelled, became ineligible, or exhausted retries without
+        // acquiring the claim; reclaim so native keeps continuous ownership.
+        match self.coordinator.try_reclaim_native_guard(capture).await {
+            ClaimAttempt::Claimed(attempt) => {
+                self.attempt = Some(attempt);
+                {
+                    let mut state = self.coordinator.native_claim();
+                    if let Some(claim) = state
+                        .as_mut()
+                        .filter(|claim| claim.capture_id == self.capture_id)
+                    {
+                        claim.phase = HandoffPhase::HeldByNative;
+                    }
+                }
+                NativeYieldOutcome::Retained(Box::new(self))
+            }
+            ClaimAttempt::AlreadyHeld => {
+                self.finish();
+                NativeYieldOutcome::AlreadyHeld
+            }
+            ClaimAttempt::Busy => {
+                self.finish();
+                NativeYieldOutcome::ReclaimBusy
+            }
+            ClaimAttempt::Failed(error) => {
+                self.finish();
+                NativeYieldOutcome::ReclaimFailed(error)
+            }
+        }
     }
 
     pub async fn settle(
@@ -341,6 +477,7 @@ impl NativeNoticeClaim {
             && let Some(claim) = state.take()
         {
             claim.released.notify_waiters();
+            claim.handoff_done.notify_waiters();
         }
     }
 }
@@ -425,6 +562,8 @@ pub struct NoticeCoordinator {
     native_claim: Arc<Mutex<Option<NativeClaim>>>,
     #[cfg(test)]
     after_claim_commit_hook: Arc<Mutex<Option<ClaimCommitHook>>>,
+    #[cfg(test)]
+    after_handoff_ready_hook: Arc<Mutex<Option<ClaimCommitHook>>>,
 }
 
 impl NoticeCoordinator {
@@ -435,6 +574,8 @@ impl NoticeCoordinator {
             native_claim: Arc::new(Mutex::new(None)),
             #[cfg(test)]
             after_claim_commit_hook: Arc::new(Mutex::new(None)),
+            #[cfg(test)]
+            after_handoff_ready_hook: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -464,9 +605,30 @@ impl NoticeCoordinator {
         capture: &CaptureIdentity,
         authority: &dyn CaptureAuthority,
     ) -> NativeClaimOutcome {
+        self.claim_native_inner(capture, authority, true).await
+    }
+
+    /// Reclaims a native disclosure claim after an extension handoff failed without taking over
+    /// and immediate reclaim hit `Busy`. Unlike [`Self::claim_native`], does not defer to
+    /// `extension_handles_actions` because the attached extension already failed to acquire the
+    /// notice and browser status polls do not retry notice claims.
+    pub async fn reclaim_native(
+        &self,
+        capture: &CaptureIdentity,
+        authority: &dyn CaptureAuthority,
+    ) -> NativeClaimOutcome {
+        self.claim_native_inner(capture, authority, false).await
+    }
+
+    async fn claim_native_inner(
+        &self,
+        capture: &CaptureIdentity,
+        authority: &dyn CaptureAuthority,
+        respect_extension_actions: bool,
+    ) -> NativeClaimOutcome {
         if capture.account_id.trim().is_empty()
             || !authority.is_current(capture)
-            || authority.extension_handles_actions(capture)
+            || (respect_extension_actions && authority.extension_handles_actions(capture))
         {
             return NativeClaimOutcome::Skipped;
         }
@@ -475,11 +637,14 @@ impl NoticeCoordinator {
             if let Some(previous) = state.replace(NativeClaim {
                 capture_id: capture.capture_id.clone(),
                 handoff_waiters: 0,
-                yielding: false,
+                pending_abandoned_releases: 0,
+                phase: HandoffPhase::HeldByNative,
                 handoff_waiter: Arc::new(tokio::sync::Notify::new()),
                 released: Arc::new(tokio::sync::Notify::new()),
+                handoff_done: Arc::new(tokio::sync::Notify::new()),
             }) {
                 previous.released.notify_waiters();
+                previous.handoff_done.notify_waiters();
             }
         }
         let mut guard = NativeNoticeClaim {
@@ -514,6 +679,37 @@ impl NoticeCoordinator {
         NativeClaimOutcome::Claimed(Box::new(guard))
     }
 
+    async fn try_claim_extension_guard(
+        &self,
+        capture: &CaptureIdentity,
+        authority: &dyn CaptureAuthority,
+    ) -> ClaimAttempt {
+        for attempt in 0..CLAIM_BUSY_RETRY_ATTEMPTS {
+            if !self.is_enabled() || !authority.is_current(capture) {
+                return ClaimAttempt::Failed(ServiceError::Cancelled);
+            }
+            match self.try_claim_guard(capture).await {
+                ClaimAttempt::Busy if attempt + 1 < CLAIM_BUSY_RETRY_ATTEMPTS => {
+                    self.retry_sleep(CLAIM_BUSY_RETRY_DELAY).await;
+                }
+                other => return other,
+            }
+        }
+        ClaimAttempt::Busy
+    }
+
+    async fn try_reclaim_native_guard(&self, capture: &CaptureIdentity) -> ClaimAttempt {
+        for attempt in 0..CLAIM_BUSY_RETRY_ATTEMPTS {
+            match self.try_claim_guard(capture).await {
+                ClaimAttempt::Busy if attempt + 1 < CLAIM_BUSY_RETRY_ATTEMPTS => {
+                    self.retry_sleep(CLAIM_BUSY_RETRY_DELAY).await;
+                }
+                other => return other,
+            }
+        }
+        ClaimAttempt::Busy
+    }
+
     /// Durable claim for the browser extension attached to `capture`. Shares the exact same
     /// `local_meeting_notice_claims` key as `claim_native` so neither side can double-post, and
     /// coordinates handoff if native disclosure currently holds the claim between retries.
@@ -528,18 +724,35 @@ impl NoticeCoordinator {
         {
             return None;
         }
-        let mut attempt = match self.try_claim_guard(capture).await {
+        // Declared before `attempt` so any cancellation/error drops `ClaimAttemptGuard` (queuing
+        // durable release or incrementing `pending_abandoned_releases`) before `HandoffRequestGuard`
+        // wakes native to reclaim.
+        let mut handoff_guard: Option<HandoffRequestGuard> = None;
+        let mut attempt = match self.try_claim_extension_guard(capture, authority).await {
             ClaimAttempt::Claimed(attempt) => attempt,
             ClaimAttempt::AlreadyHeld => {
-                if !self.wait_for_native_handoff(capture).await {
-                    return None;
-                }
+                let guard = self.wait_for_native_handoff(capture).await?;
+                handoff_guard = Some(guard);
                 if !self.is_enabled() || !authority.is_current(capture) {
                     return None;
                 }
-                match self.try_claim_guard(capture).await {
+                #[cfg(test)]
+                {
+                    let hook = self
+                        .after_handoff_ready_hook
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .take();
+                    if let Some((entered, release)) = hook {
+                        let _ = entered.send(());
+                        let _ = release.await;
+                    }
+                }
+                match self.try_claim_extension_guard(capture, authority).await {
                     ClaimAttempt::Claimed(attempt) => attempt,
-                    _ => return None,
+                    ClaimAttempt::AlreadyHeld | ClaimAttempt::Busy | ClaimAttempt::Failed(_) => {
+                        return None;
+                    }
                 }
             }
             ClaimAttempt::Busy | ClaimAttempt::Failed(_) => return None,
@@ -551,24 +764,24 @@ impl NoticeCoordinator {
             return None;
         }
         attempt.disarm();
+        if let Some(mut guard) = handoff_guard {
+            guard.confirm_takeover();
+        }
         Some(MEETING_DISCLOSURE_MESSAGE.to_string())
     }
 
-    fn native_claim_released(&self, capture: &CaptureIdentity) -> bool {
-        self.native_claim()
-            .as_ref()
-            .is_none_or(|claim| claim.capture_id != capture.capture_id)
-    }
-
-    async fn wait_for_native_handoff(&self, capture: &CaptureIdentity) -> bool {
+    async fn wait_for_native_handoff(
+        &self,
+        capture: &CaptureIdentity,
+    ) -> Option<HandoffRequestGuard> {
         let (released, handoff_waiter) = {
             let mut state = self.native_claim();
-            let Some(claim) = state
+            let claim = state
                 .as_mut()
-                .filter(|claim| claim.capture_id == capture.capture_id)
-            else {
-                return false;
-            };
+                .filter(|claim| claim.capture_id == capture.capture_id)?;
+            if claim.phase == HandoffPhase::TakenByExtension {
+                return None;
+            }
             claim.handoff_waiters += 1;
             (claim.released.clone(), claim.handoff_waiter.clone())
         };
@@ -577,48 +790,110 @@ impl NoticeCoordinator {
             capture_id: capture.capture_id.clone(),
             active: true,
         };
-        let notified = released.notified();
-        tokio::pin!(notified);
-        notified.as_mut().enable();
-        if self.native_claim_released(capture) {
-            request.clear();
-            return true;
-        }
-        handoff_waiter.notify_one();
-
-        if tokio::time::timeout(NATIVE_HANDOFF_TIMEOUT, notified.as_mut())
-            .await
-            .is_ok()
-        {
-            request.clear();
-            return self.native_claim_released(capture);
-        }
-
-        let yielding = {
-            let mut state = self.native_claim();
-            match state
-                .as_mut()
-                .filter(|claim| claim.capture_id == capture.capture_id)
-            {
-                Some(claim) if claim.yielding => true,
-                Some(claim) => {
-                    claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
-                    request.active = false;
-                    false
+        let deadline = tokio::time::Instant::now() + NATIVE_HANDOFF_TIMEOUT;
+        loop {
+            let notified = released.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            let immediate = {
+                let state = self.native_claim();
+                match state
+                    .as_ref()
+                    .filter(|claim| claim.capture_id == capture.capture_id)
+                {
+                    None => Some(true),
+                    Some(claim) => match claim.phase {
+                        HandoffPhase::AwaitingTakeover => Some(true),
+                        HandoffPhase::TakenByExtension => Some(false),
+                        HandoffPhase::HeldByNative
+                        | HandoffPhase::Releasing
+                        | HandoffPhase::Reclaiming => None,
+                    },
                 }
-                None => {
-                    request.active = false;
-                    return true;
+            };
+            if let Some(ready) = immediate {
+                return if ready {
+                    Some(request)
+                } else {
+                    request.clear();
+                    None
+                };
+            }
+            handoff_waiter.notify_one();
+
+            if tokio::time::timeout_at(deadline, notified.as_mut())
+                .await
+                .is_ok()
+            {
+                let after_wake = {
+                    let state = self.native_claim();
+                    match state
+                        .as_ref()
+                        .filter(|claim| claim.capture_id == capture.capture_id)
+                    {
+                        None => Some(true),
+                        Some(claim) => match claim.phase {
+                            HandoffPhase::AwaitingTakeover => Some(true),
+                            HandoffPhase::HeldByNative | HandoffPhase::TakenByExtension => {
+                                Some(false)
+                            }
+                            HandoffPhase::Releasing | HandoffPhase::Reclaiming => None,
+                        },
+                    }
+                };
+                match after_wake {
+                    Some(true) => return Some(request),
+                    Some(false) => {
+                        request.clear();
+                        return None;
+                    }
+                    None => continue,
                 }
             }
-        };
-        if yielding {
-            notified.await;
-            request.clear();
-            return self.native_claim_released(capture);
+
+            let wait_for_release = {
+                let mut state = self.native_claim();
+                match state
+                    .as_mut()
+                    .filter(|claim| claim.capture_id == capture.capture_id)
+                {
+                    None => {
+                        request.active = false;
+                        return Some(request);
+                    }
+                    Some(claim) => match claim.phase {
+                        HandoffPhase::AwaitingTakeover => return Some(request),
+                        HandoffPhase::Releasing => true,
+                        HandoffPhase::HeldByNative
+                        | HandoffPhase::Reclaiming
+                        | HandoffPhase::TakenByExtension => {
+                            claim.handoff_waiters = claim.handoff_waiters.saturating_sub(1);
+                            request.active = false;
+                            return None;
+                        }
+                    },
+                }
+            };
+            if wait_for_release {
+                notified.await;
+                let ready = {
+                    let state = self.native_claim();
+                    match state
+                        .as_ref()
+                        .filter(|claim| claim.capture_id == capture.capture_id)
+                    {
+                        None => true,
+                        Some(claim) => claim.phase == HandoffPhase::AwaitingTakeover,
+                    }
+                };
+                return if ready {
+                    Some(request)
+                } else {
+                    request.clear();
+                    None
+                };
+            }
         }
-        request.clear();
-        false
     }
 
     pub async fn settle(
@@ -768,13 +1043,16 @@ impl NoticeCoordinator {
                 tracing::debug!(%error, "meeting_notice_drop_release_retrying");
             }
         }
+        let pending = AbandonedReleaseGuard::register(self.clone(), capture.capture_id.clone());
         let coordinator = self.clone();
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             handle.spawn(async move {
+                let _pending = pending;
                 let _ = coordinator.release(&capture).await;
             });
         } else {
             let _ = self.runtime.service(move |_| async move {
+                let _pending = pending;
                 let _ = coordinator.release(&capture).await;
                 Ok(())
             });
@@ -1558,6 +1836,24 @@ mod tests {
         }
     }
 
+    fn expect_retained(outcome: NativeYieldOutcome, context: &str) -> NativeNoticeClaim {
+        match outcome {
+            NativeYieldOutcome::Retained(claim) => *claim,
+            NativeYieldOutcome::TakenByExtension => {
+                panic!("{context}: expected Retained, got TakenByExtension")
+            }
+            NativeYieldOutcome::AlreadyHeld => {
+                panic!("{context}: expected Retained, got AlreadyHeld")
+            }
+            NativeYieldOutcome::ReclaimBusy => {
+                panic!("{context}: expected Retained, got ReclaimBusy")
+            }
+            NativeYieldOutcome::ReclaimFailed(error) => {
+                panic!("{context}: expected Retained, got ReclaimFailed({error})")
+            }
+        }
+    }
+
     fn confirm_meet_call(meeting: &MeetingRuntime, capture: &CaptureIdentity) {
         meeting
             .confirm(
@@ -1779,10 +2075,12 @@ mod tests {
 
         native_claim.handoff_requested().await;
         assert!(
-            native_claim
-                .yield_if_requested(&capture, "google_meet")
-                .await
-                .is_none(),
+            matches!(
+                native_claim
+                    .yield_if_requested(&capture, "google_meet")
+                    .await,
+                NativeYieldOutcome::TakenByExtension
+            ),
             "native should yield once extension requested handoff"
         );
 
@@ -1810,10 +2108,12 @@ mod tests {
                 .await,
             None
         );
-        let kept = native_claim2
-            .yield_if_requested(&capture2, "google_meet")
-            .await
-            .expect("native must keep claim after extension timed out");
+        let kept = expect_retained(
+            native_claim2
+                .yield_if_requested(&capture2, "google_meet")
+                .await,
+            "native must keep claim after extension timed out",
+        );
         kept.settle(&capture2, NoticeOutcome::Sent, "google_meet", "")
             .await;
 
@@ -2272,10 +2572,10 @@ mod tests {
         ext_task.abort();
         let _ = ext_task.await;
 
-        let kept1 = native1
-            .yield_if_requested(&capture1, "google_meet")
-            .await
-            .expect("native must not yield after dropped extension waiter");
+        let kept1 = expect_retained(
+            native1.yield_if_requested(&capture1, "google_meet").await,
+            "native must not yield after dropped extension waiter",
+        );
         assert!(matches!(
             coordinator.try_claim_guard(&capture1).await,
             ClaimAttempt::AlreadyHeld
@@ -2348,10 +2648,10 @@ mod tests {
         let _ = release_tx.send(());
         blocker.receive().await.unwrap();
 
-        let kept2 = yield_task
-            .await
-            .unwrap()
-            .expect("native must reclaim when the extension waiter drops mid-release");
+        let kept2 = expect_retained(
+            yield_task.await.unwrap(),
+            "native must reclaim when the extension waiter drops mid-release",
+        );
         let takeovers2: i64 = runtime
             .submit(|services| async move {
                 sqlx::query_scalar(
@@ -2455,10 +2755,10 @@ mod tests {
             }
         });
         assert!(
-            native1
-                .yield_if_requested(&capture1, "google_meet")
-                .await
-                .is_none(),
+            matches!(
+                native1.yield_if_requested(&capture1, "google_meet").await,
+                NativeYieldOutcome::TakenByExtension
+            ),
             "transient Busy must retry and complete handoff"
         );
         unblock.await.unwrap();
@@ -2498,10 +2798,10 @@ mod tests {
             fillers.push(reply);
         }
 
-        let kept = native2
-            .yield_if_requested(&capture2, "google_meet")
-            .await
-            .expect("native must keep claim when DB release cannot be admitted");
+        let kept = expect_retained(
+            native2.yield_if_requested(&capture2, "google_meet").await,
+            "native must keep claim when DB release cannot be admitted",
+        );
         assert_eq!(ext_task2.await.unwrap(), None);
 
         let _ = release_tx.send(());
@@ -2925,6 +3225,374 @@ mod tests {
         drop(bridge);
         drop(start_rx);
         drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn extension_cancel_after_native_release_and_commit_reclaims_native_ownership() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("handoff-cancel.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Cancel pre-claim'), ('s2', 'Cancel post-commit')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let coordinator = NoticeCoordinator::new(runtime.clone());
+        coordinator.set_enabled(true);
+
+        let count_takeovers = |runtime: RuntimeHandle, session_id: &'static str| async move {
+            runtime
+                .submit(move |services| async move {
+                    sqlx::query_scalar::<_, i64>(
+                        "SELECT COUNT(*) FROM session_disclosure_deliveries WHERE session_id = ? AND reason = 'extension_takeover'",
+                    )
+                    .bind(session_id)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+        };
+
+        // 1. Extension is cancelled AFTER native durably released and woke waiters, BEFORE
+        // extension attempts its post-handoff `try_claim_guard`. Native must reclaim ownership.
+        let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture1);
+        let native1 =
+            expect_native_claim(coordinator.claim_native(&capture1, meeting.as_ref()).await);
+        meeting
+            .link(&capture1, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+        let (_hold_tx, hold_rx) = tokio::sync::oneshot::channel();
+        *coordinator.after_handoff_ready_hook.lock().unwrap() = Some((ready_tx, hold_rx));
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture1.clone();
+        let ext_task1 = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+        native1.handoff_requested().await;
+
+        let yield_capture1 = capture1.clone();
+        let yield_task1 = tokio::spawn(async move {
+            native1
+                .yield_if_requested(&yield_capture1, "google_meet")
+                .await
+        });
+
+        // Wait until native has released and extension woke up ready to claim, then cancel it.
+        ready_rx.await.unwrap();
+        ext_task1.abort();
+        let _ = ext_task1.await;
+
+        let kept1 = expect_retained(
+            yield_task1.await.unwrap(),
+            "native must reclaim when extension cancels after durable release",
+        );
+        assert_eq!(count_takeovers(runtime.clone(), "s1").await, 0);
+        assert!(matches!(
+            coordinator.try_claim_guard(&capture1).await,
+            ClaimAttempt::AlreadyHeld
+        ));
+        kept1
+            .settle(&capture1, NoticeOutcome::Sent, "google_meet", "")
+            .await;
+        meeting.finish(
+            &capture1,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        // 2. Extension is cancelled mid-`try_claim_guard` AFTER its SQLite claim committed
+        // (simulating bridge endpoint close mid-handoff). Its abandoned claim must be released
+        // and native must reclaim continuous ownership.
+        let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
+        confirm_meet_call(&meeting, &capture2);
+        let native2 =
+            expect_native_claim(coordinator.claim_native(&capture2, meeting.as_ref()).await);
+        meeting
+            .link(&capture2, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let (ready_tx2, ready_rx2) = tokio::sync::oneshot::channel();
+        let (proceed_tx2, proceed_rx2) = tokio::sync::oneshot::channel();
+        *coordinator.after_handoff_ready_hook.lock().unwrap() = Some((ready_tx2, proceed_rx2));
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture2.clone();
+        let ext_task2 = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+        native2.handoff_requested().await;
+
+        let yield_capture2 = capture2.clone();
+        let yield_task2 = tokio::spawn(async move {
+            native2
+                .yield_if_requested(&yield_capture2, "google_meet")
+                .await
+        });
+
+        // Pause after native released, arm `after_claim_commit_hook` for extension's post-handoff
+        // claim, then let extension proceed to commit and cancel it mid-commit.
+        ready_rx2.await.unwrap();
+        let (committed_tx, committed_rx) = tokio::sync::oneshot::channel();
+        let (release_commit_tx, release_commit_rx) = tokio::sync::oneshot::channel();
+        *coordinator.after_claim_commit_hook.lock().unwrap() =
+            Some((committed_tx, release_commit_rx));
+        let _ = proceed_tx2.send(());
+
+        committed_rx.await.unwrap();
+        ext_task2.abort();
+        let _ = ext_task2.await;
+        let _ = release_commit_tx.send(());
+
+        let kept2 = expect_retained(
+            yield_task2.await.unwrap(),
+            "native must reclaim when extension cancels after SQLite commit",
+        );
+        assert_eq!(count_takeovers(runtime.clone(), "s2").await, 0);
+        assert!(matches!(
+            coordinator.try_claim_guard(&capture2).await,
+            ClaimAttempt::AlreadyHeld
+        ));
+        kept2
+            .settle(&capture2, NoticeOutcome::Sent, "google_meet", "")
+            .await;
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn extension_post_handoff_busy_retries_and_returns_ownership_to_native_when_exhausted() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("handoff-post-busy.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES ('s1', 'Post-handoff transient busy'), ('s2', 'Post-handoff exhausted busy')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let meeting = MeetingRuntime::new(dir.path().join("staging"));
+        let coordinator = NoticeCoordinator::new(runtime.clone());
+        coordinator.set_enabled(true);
+
+        let saturate_db_queue = |runtime: &RuntimeHandle| {
+            let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+            let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+            let blocker = runtime
+                .submit(move |_| async move {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.await;
+                    Ok(())
+                })
+                .unwrap();
+            (entered_rx, release_tx, blocker)
+        };
+
+        // 1. Transient `ClaimAttempt::Busy` after native yields: extension retries while eligible,
+        // acquires the claim, confirms takeover, and native yields cleanly.
+        let capture1 = meeting.begin_recording("acct-1", "s1", None).unwrap();
+        confirm_meet_call(&meeting, &capture1);
+        let native1 =
+            expect_native_claim(coordinator.claim_native(&capture1, meeting.as_ref()).await);
+        meeting
+            .link(&capture1, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let (ready_tx1, ready_rx1) = tokio::sync::oneshot::channel();
+        let (proceed_tx1, proceed_rx1) = tokio::sync::oneshot::channel();
+        *coordinator.after_handoff_ready_hook.lock().unwrap() = Some((ready_tx1, proceed_rx1));
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture1.clone();
+        let ext_task1 = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+        native1.handoff_requested().await;
+
+        let yield_capture1 = capture1.clone();
+        let yield_task1 = tokio::spawn(async move {
+            native1
+                .yield_if_requested(&yield_capture1, "google_meet")
+                .await
+        });
+
+        // Wait until native durably released and woke extension, then saturate the DB queue before
+        // releasing extension into its post-handoff claim.
+        ready_rx1.await.unwrap();
+        let (entered_rx, release_tx, blocker) = saturate_db_queue(&runtime);
+        entered_rx.await.unwrap();
+        let mut fillers = Vec::new();
+        while let Ok(reply) = runtime.submit(|_| async { Ok(()) }) {
+            fillers.push(reply);
+        }
+        assert!(matches!(
+            runtime.submit(|_| async { Ok(()) }),
+            Err(ServiceError::Busy)
+        ));
+        let _ = proceed_tx1.send(());
+
+        let unblock = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(35)).await;
+            let _ = release_tx.send(());
+            let _ = blocker.receive().await;
+            for filler in fillers {
+                let _ = filler.receive().await;
+            }
+        });
+
+        assert!(
+            matches!(
+                yield_task1.await.unwrap(),
+                NativeYieldOutcome::TakenByExtension
+            ),
+            "native should yield once extension succeeds after transient Busy retries"
+        );
+        unblock.await.unwrap();
+        assert_eq!(
+            ext_task1.await.unwrap().as_deref(),
+            Some(MEETING_DISCLOSURE_MESSAGE)
+        );
+        // Existing claim remains terminal so a second sender cannot also post.
+        assert_eq!(
+            coordinator
+                .claim_extension(&capture1, meeting.as_ref())
+                .await,
+            None
+        );
+        meeting.finish(
+            &capture1,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+
+        // 2. Persistent `ClaimAttempt::Busy` after native yields: extension exhausts retries and
+        // returns `None`, waking native to reclaim (returning `ReclaimBusy` while the queue stays
+        // full, then succeeding via `reclaim_native` once the queue drains even though the
+        // extension remains linked).
+        let capture2 = meeting.begin_recording("acct-1", "s2", None).unwrap();
+        confirm_meet_call(&meeting, &capture2);
+        let native2 =
+            expect_native_claim(coordinator.claim_native(&capture2, meeting.as_ref()).await);
+        meeting
+            .link(&capture2, "https://meet.google.com/abc-defg-hij")
+            .unwrap();
+
+        let (ready_tx2, ready_rx2) = tokio::sync::oneshot::channel();
+        let (proceed_tx2, proceed_rx2) = tokio::sync::oneshot::channel();
+        *coordinator.after_handoff_ready_hook.lock().unwrap() = Some((ready_tx2, proceed_rx2));
+
+        let ext_coordinator = coordinator.clone();
+        let ext_meeting = meeting.clone();
+        let ext_capture = capture2.clone();
+        let ext_task2 = tokio::spawn(async move {
+            ext_coordinator
+                .claim_extension(&ext_capture, ext_meeting.as_ref())
+                .await
+        });
+        native2.handoff_requested().await;
+
+        let yield_capture2 = capture2.clone();
+        let yield_task2 = tokio::spawn(async move {
+            native2
+                .yield_if_requested(&yield_capture2, "google_meet")
+                .await
+        });
+
+        ready_rx2.await.unwrap();
+        let (entered_rx, release_tx, blocker) = saturate_db_queue(&runtime);
+        entered_rx.await.unwrap();
+        let mut fillers = Vec::new();
+        while let Ok(reply) = runtime.submit(|_| async { Ok(()) }) {
+            fillers.push(reply);
+        }
+        let _ = proceed_tx2.send(());
+
+        assert_eq!(ext_task2.await.unwrap(), None);
+        assert!(
+            matches!(yield_task2.await.unwrap(), NativeYieldOutcome::ReclaimBusy),
+            "native must report ReclaimBusy (not TakenByExtension) when queue stays saturated"
+        );
+
+        let _ = release_tx.send(());
+        blocker.receive().await.unwrap();
+        for filler in fillers {
+            filler.receive().await.unwrap();
+        }
+
+        assert!(
+            meeting.extension_handles_actions(&capture2),
+            "extension is still linked, so reclaim_native must recover ownership regardless"
+        );
+        let reclaimed = expect_native_claim(
+            coordinator
+                .reclaim_native(&capture2, meeting.as_ref())
+                .await,
+        );
+        let takeovers2: i64 = runtime
+            .submit(|services| async move {
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM session_disclosure_deliveries WHERE session_id = 's2' AND reason = 'extension_takeover'",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(takeovers2, 0);
+        reclaimed
+            .settle(&capture2, NoticeOutcome::Sent, "google_meet", "")
+            .await;
+
         runtime.shutdown().await.unwrap();
     }
 }

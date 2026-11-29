@@ -95,6 +95,12 @@ const LOCAL_ACCOUNT: &str = "local";
 #[cfg(test)]
 pub(crate) static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PendingPreparedCleanup {
+    session: SessionId,
+    transcript: Arc<str>,
+}
+
 struct State {
     session: Option<SessionId>,
     capture: Option<CaptureIdentity>,
@@ -125,6 +131,8 @@ struct State {
     live_active: Option<bool>,
     degraded: Option<DegradedError>,
     provider: Arc<str>,
+    pending_prepared_cleanups: Vec<PendingPreparedCleanup>,
+    prepared_cleanup_task_running: bool,
     #[cfg(test)]
     post_prepare_hook: Option<Box<dyn FnOnce() + Send>>,
     #[cfg(test)]
@@ -163,6 +171,8 @@ impl Default for State {
             live_active: None,
             degraded: None,
             provider: "".into(),
+            pending_prepared_cleanups: Vec::new(),
+            prepared_cleanup_task_running: false,
             #[cfg(test)]
             post_prepare_hook: None,
             #[cfg(test)]
@@ -1147,6 +1157,314 @@ mod callback_tests {
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn busy_cleanup_after_capture_ended_stays_pending_preserves_other_markers_and_allows_retry()
+     {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let s1 = format!("s-busy-bg-{}", uuid::Uuid::new_v4());
+        let s2 = format!("s-busy-drain-{}", uuid::Uuid::new_v4());
+        let s3 = format!("s-timeout-marker-{}", uuid::Uuid::new_v4());
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("busy-cleanup.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let (ins1, ins2, ins3) = (s1.clone(), s2.clone(), s3.clone());
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO sessions (id, title) VALUES (?, 'Busy BG'), (?, 'Busy Drain'), (?, 'Timeout Marker')"
+                            .into(),
+                        vec![json!(ins1), json!(ins2), json!(ins3)],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let opens = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(CountingAudio {
+                inner: anlg_audio_mock::MockAudio::new(1),
+                opens: opens.clone(),
+            }),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            batch_fixture_resolver(),
+        )
+        .unwrap();
+
+        // 1. Saturate the runtime queue right before `RootActor` rejects with `CaptureEnded`, so
+        // every inline cleanup attempt returns `ServiceError::Busy`. Cleanup must remain pending
+        // and finish in the background once the DB queue drains, allowing retry on the same note.
+        let session1 = SessionId(s1.as_str().into());
+        capture.set_account(Some("acct-1".into()));
+
+        let hold = Arc::new(Mutex::new(None));
+        let hook_capture = capture.clone();
+        let hook_runtime = runtime.clone();
+        let hook_hold = hold.clone();
+        capture.state.lock().unwrap().before_root_start_hook = Some(Box::new(move || {
+            hook_capture.set_account(Some("acct-2".into()));
+            let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+            let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+            let blocker = hook_runtime
+                .submit(move |_| async move {
+                    let _ = entered_tx.send(());
+                    let _ = release_rx.await;
+                    Ok(())
+                })
+                .unwrap();
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let mut fillers = Vec::new();
+            while let Ok(reply) = hook_runtime.submit(|_| async { Ok(()) }) {
+                fillers.push(reply);
+            }
+            assert!(matches!(
+                hook_runtime.submit(|_| async { Ok(()) }),
+                Err(ServiceError::Busy)
+            ));
+            *hook_hold.lock().unwrap() = Some((release_tx, blocker, fillers));
+        }));
+
+        let err = capture
+            .start(session1.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(
+            err.to_string().contains("another account"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            opens.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "RootActor refusing CaptureEnded must not open audio"
+        );
+        assert!(
+            capture
+                .state
+                .lock()
+                .unwrap()
+                .pending_prepared_cleanups
+                .iter()
+                .any(|item| item.session == session1),
+            "Busy cleanup must remain pending instead of being dropped"
+        );
+
+        // Drain the DB queue and verify the background worker cleans up the marker & transcript.
+        let (release_tx, blocker, fillers) = hold.lock().unwrap().take().unwrap();
+        let _ = release_tx.send(());
+        blocker.receive().await.unwrap();
+        for filler in fillers {
+            filler.receive().await.unwrap();
+        }
+
+        let mut drained = false;
+        for _ in 0..100 {
+            if count_prepared_rows(&runtime, &s1).await == (0, 0)
+                && capture
+                    .state
+                    .lock()
+                    .unwrap()
+                    .pending_prepared_cleanups
+                    .is_empty()
+            {
+                drained = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(
+            drained,
+            "pending prepared cleanup must complete once the DB queue drains"
+        );
+
+        capture
+            .start(session1.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let active = capture
+            .active_capture()
+            .expect("retry after background cleanup should be active");
+        assert_eq!(active.account_id, "acct-2");
+        assert_eq!(active.session_id, s1);
+        let _ = capture.stop().unwrap().await;
+        for _ in 0..100 {
+            if matches!(
+                capture.take_update(u64::MAX).phase,
+                Phase::Idle | Phase::Failed
+            ) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // 2. Starting a recording on a session with a pending prepared cleanup drains that exact
+        // `(session, transcript)` before `prepare` runs, so retrying succeeds immediately even
+        // before a background timer wakes.
+        let session2 = SessionId(s2.as_str().into());
+        let stale_t2: Arc<str> = "stale-prepared-t2".into();
+        let (s2_insert, t2_insert) = (s2.clone(), stale_t2.clone());
+        runtime
+            .submit(move |services| async move {
+                let marker = json!({
+                    "version": 1,
+                    "sessionId": s2_insert,
+                    "transcriptId": t2_insert,
+                    "phase": "capturing"
+                });
+                services
+                    .executor
+                    .execute_transaction(vec![
+                        statement(
+                            "INSERT INTO transcripts (id, session_id, owner_user_id, workspace_id, source, provider, model, started_at_ms, memo)
+                             SELECT ?, id, owner_user_id, workspace_id, 'live_capture', 'fixture', 'fixture-batch', 1, '' FROM sessions WHERE id = ?",
+                            vec![json!(t2_insert), json!(s2_insert)],
+                            Some(1),
+                        ),
+                        statement(
+                            "INSERT INTO app_settings (id, value_json) VALUES (?, ?)",
+                            vec![
+                                json!(format!("capture_lifecycle_pending:{s2_insert}")),
+                                json!(marker.to_string()),
+                            ],
+                            Some(1),
+                        ),
+                    ])
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        capture
+            .state
+            .lock()
+            .unwrap()
+            .pending_prepared_cleanups
+            .push(PendingPreparedCleanup {
+                session: session2.clone(),
+                transcript: stale_t2.clone(),
+            });
+
+        capture
+            .start(session2.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        let active2 = capture
+            .active_capture()
+            .expect("pre-prepare drain should allow immediate retry");
+        assert_eq!(active2.session_id, s2);
+        let remaining_stale_t2: i64 = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar("SELECT COUNT(*) FROM transcripts WHERE id = ?")
+                    .bind(stale_t2.as_ref())
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(
+            remaining_stale_t2, 0,
+            "pre-prepare drain must delete the rejected start's unused transcript"
+        );
+        let _ = capture.stop().unwrap().await;
+        for _ in 0..100 {
+            if matches!(
+                capture.take_update(u64::MAX).phase,
+                Phase::Idle | Phase::Failed
+            ) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        // 3. Preserves the `transcriptId` predicate: a pending cleanup for an earlier rejected
+        // transcript must NOT delete a recovery marker belonging to a different transcript (such
+        // as one retained after a startup timeout where a recorder might have started).
+        let session3 = SessionId(s3.as_str().into());
+        let retained_t3 = "retained-timeout-t3".to_string();
+        let (s3_insert, t3_insert) = (s3.clone(), retained_t3.clone());
+        runtime
+            .submit(move |services| async move {
+                let marker = json!({
+                    "version": 1,
+                    "sessionId": s3_insert,
+                    "transcriptId": t3_insert,
+                    "phase": "capturing"
+                });
+                services
+                    .executor
+                    .execute_transaction(vec![
+                        statement(
+                            "INSERT INTO transcripts (id, session_id, owner_user_id, workspace_id, source, provider, model, started_at_ms, memo)
+                             SELECT ?, id, owner_user_id, workspace_id, 'live_capture', 'fixture', 'fixture-batch', 1, '' FROM sessions WHERE id = ?",
+                            vec![json!(t3_insert), json!(s3_insert)],
+                            Some(1),
+                        ),
+                        statement(
+                            "INSERT INTO app_settings (id, value_json) VALUES (?, ?)",
+                            vec![
+                                json!(format!("capture_lifecycle_pending:{s3_insert}")),
+                                json!(marker.to_string()),
+                            ],
+                            Some(1),
+                        ),
+                    ])
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        capture
+            .state
+            .lock()
+            .unwrap()
+            .pending_prepared_cleanups
+            .push(PendingPreparedCleanup {
+                session: session3.clone(),
+                transcript: "different-rejected-t3".into(),
+            });
+
+        assert!(
+            capture.start(session3).unwrap().await.unwrap().is_err(),
+            "retained recovery marker for a different transcript must remain intact and block overwrite"
+        );
+        let (markers3, transcripts3) = count_prepared_rows(&runtime, &s3).await;
+        assert_eq!(
+            markers3, 1,
+            "different transcript's recovery marker must stay"
+        );
+        assert_eq!(
+            transcripts3, 1,
+            "different transcript's row must remain untouched"
+        );
+
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
 }
 
 enum Command {
@@ -1828,6 +2146,10 @@ async fn start(
             return Err(error);
         }
     };
+    if let Err(error) = drain_pending_prepared_cleanups(runtime, shared, &session).await {
+        report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+        return Err(error);
+    }
     let capture_identity = match begin_capture(
         meeting_runtime,
         meeting_router,
@@ -1866,7 +2188,7 @@ async fn start(
     }
     if !meeting_runtime.is_current(&capture_identity) {
         meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-        cleanup_prepared_start(runtime, &session, &transcript).await;
+        cleanup_prepared_start(runtime, shared, &session, &transcript).await;
         let error = failure(MeetingError::AccountMismatch);
         report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
         return Err(error);
@@ -1879,7 +2201,7 @@ async fn start(
         Ok(group) => group,
         Err(error) => {
             meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-            cleanup_prepared_start(runtime, &session, &transcript).await;
+            cleanup_prepared_start(runtime, shared, &session, &transcript).await;
             report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
@@ -1888,7 +2210,7 @@ async fn start(
         Ok(persistence) => persistence,
         Err(error) => {
             meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-            cleanup_prepared_start(runtime, &session, &transcript).await;
+            cleanup_prepared_start(runtime, shared, &session, &transcript).await;
             report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
@@ -1896,7 +2218,7 @@ async fn start(
     if !meeting_runtime.is_current(&capture_identity) {
         let _ = persistence.retire().await;
         meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-        cleanup_prepared_start(runtime, &session, &transcript).await;
+        cleanup_prepared_start(runtime, shared, &session, &transcript).await;
         let error = failure(MeetingError::AccountMismatch);
         report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
         return Err(error);
@@ -2017,7 +2339,7 @@ async fn start(
             if let Some(persistence) = persistence {
                 let _ = persistence.retire().await;
             }
-            cleanup_prepared_start(runtime, &session, &transcript).await;
+            cleanup_prepared_start(runtime, shared, &session, &transcript).await;
             let current_account = meeting_runtime
                 .account()
                 .filter(|id| !id.is_empty())
@@ -2078,18 +2400,15 @@ async fn prepare(
     })?.receive().await
 }
 
-/// Transactionally removes the pending marker and unused transcript created by `prepare` when a
-/// start is rejected before dispatching `RootMsg::StartCapture` to the recorder.
-async fn cleanup_prepared_start(
+async fn try_cleanup_prepared_start_once(
     runtime: &RuntimeHandle,
     session: &SessionId,
     transcript: &Arc<str>,
-) {
-    const MAX_ATTEMPTS: usize = 20;
-    for attempt in 0..MAX_ATTEMPTS {
-        let session_id = session.clone();
-        let transcript_id = transcript.clone();
-        let submitted = runtime.submit(move |services| async move {
+) -> Result<()> {
+    let session_id = session.clone();
+    let transcript_id = transcript.clone();
+    runtime
+        .submit(move |services| async move {
             services
                 .executor
                 .execute_transaction(vec![
@@ -2110,23 +2429,180 @@ async fn cleanup_prepared_start(
                 .await
                 .map(|_| ())
                 .map_err(failure)
-        });
-        match submitted {
-            Ok(reply) => match reply.receive().await {
-                Ok(()) => return,
-                Err(ServiceError::Busy) if attempt + 1 < MAX_ATTEMPTS => {
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-                Err(error) => {
-                    tracing::warn!(%error, "prepared_capture_cleanup_failed");
+        })?
+        .receive()
+        .await
+}
+
+struct PreparedCleanupWorkerGuard {
+    shared: Arc<Mutex<State>>,
+    armed: bool,
+}
+
+impl PreparedCleanupWorkerGuard {
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for PreparedCleanupWorkerGuard {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut state = self
+            .shared
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state.prepared_cleanup_task_running = false;
+    }
+}
+
+fn enqueue_pending_prepared_cleanup(
+    runtime: &RuntimeHandle,
+    shared: &Arc<Mutex<State>>,
+    session: &SessionId,
+    transcript: &Arc<str>,
+) {
+    let entry = PendingPreparedCleanup {
+        session: session.clone(),
+        transcript: transcript.clone(),
+    };
+    let should_spawn = {
+        let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+        if !state.pending_prepared_cleanups.contains(&entry) {
+            state.pending_prepared_cleanups.push(entry);
+        }
+        if state.prepared_cleanup_task_running {
+            false
+        } else {
+            state.prepared_cleanup_task_running = true;
+            true
+        }
+    };
+    if !should_spawn {
+        return;
+    }
+    let runtime = runtime.clone();
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        let mut guard = PreparedCleanupWorkerGuard {
+            shared: shared.clone(),
+            armed: true,
+        };
+        let mut delay = Duration::from_millis(25);
+        loop {
+            let pending = {
+                let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                if state.pending_prepared_cleanups.is_empty() {
+                    state.prepared_cleanup_task_running = false;
+                    guard.disarm();
                     return;
                 }
-            },
+                state.pending_prepared_cleanups.clone()
+            };
+            let mut any_busy = false;
+            for entry in pending {
+                match try_cleanup_prepared_start_once(&runtime, &entry.session, &entry.transcript)
+                    .await
+                {
+                    Ok(()) => {
+                        let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                        state
+                            .pending_prepared_cleanups
+                            .retain(|item| item != &entry);
+                    }
+                    Err(ServiceError::Busy) => {
+                        any_busy = true;
+                        break;
+                    }
+                    Err(ServiceError::Closed) => return,
+                    Err(error) => {
+                        tracing::warn!(%error, "prepared_capture_cleanup_retry_failed");
+                        let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                        state
+                            .pending_prepared_cleanups
+                            .retain(|item| item != &entry);
+                    }
+                }
+            }
+            if !any_busy {
+                delay = Duration::from_millis(25);
+                continue;
+            }
+            tokio::time::sleep(delay).await;
+            delay = (delay * 2).min(Duration::from_millis(250));
+        }
+    });
+}
+
+/// Drains any deferred prepared-start cleanup for `session` before preparing a new recording on it,
+/// keeping the `transcriptId`-scoped check intact so an unrelated recovery marker is untouched.
+async fn drain_pending_prepared_cleanups(
+    runtime: &RuntimeHandle,
+    shared: &Arc<Mutex<State>>,
+    session: &SessionId,
+) -> Result<()> {
+    let pending: Vec<PendingPreparedCleanup> = {
+        let state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+        state
+            .pending_prepared_cleanups
+            .iter()
+            .filter(|item| item.session == *session)
+            .cloned()
+            .collect()
+    };
+    for entry in pending {
+        match try_cleanup_prepared_start_once(runtime, &entry.session, &entry.transcript).await {
+            Ok(()) => {
+                let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                state
+                    .pending_prepared_cleanups
+                    .retain(|item| item != &entry);
+            }
+            Err(ServiceError::Busy) => {
+                enqueue_pending_prepared_cleanup(
+                    runtime,
+                    shared,
+                    &entry.session,
+                    &entry.transcript,
+                );
+                return Err(ServiceError::Busy);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+/// Transactionally removes the pending marker and unused transcript created by `prepare` when a
+/// start is rejected before spawning a recorder. If the database queue is saturated (`Busy`),
+/// keeps this exact `(session, transcript)` cleanup pending in the background until the database
+/// accepts it (or the runtime closes) and drains it before any new `prepare` on the same session.
+async fn cleanup_prepared_start(
+    runtime: &RuntimeHandle,
+    shared: &Arc<Mutex<State>>,
+    session: &SessionId,
+    transcript: &Arc<str>,
+) {
+    const MAX_ATTEMPTS: usize = 20;
+    for attempt in 0..MAX_ATTEMPTS {
+        match try_cleanup_prepared_start_once(runtime, session, transcript).await {
+            Ok(()) => return,
             Err(ServiceError::Busy) if attempt + 1 < MAX_ATTEMPTS => {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
+            Err(ServiceError::Busy) => {
+                tracing::warn!(
+                    session_id = %session.0,
+                    transcript_id = %transcript,
+                    "prepared_capture_cleanup_deferred_busy"
+                );
+                enqueue_pending_prepared_cleanup(runtime, shared, session, transcript);
+                return;
+            }
             Err(error) => {
-                tracing::warn!(%error, "prepared_capture_cleanup_submit_failed");
+                tracing::warn!(%error, "prepared_capture_cleanup_failed");
                 return;
             }
         }
