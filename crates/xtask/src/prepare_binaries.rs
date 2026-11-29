@@ -1,16 +1,19 @@
 use anyhow::{Context, Result};
-use std::{env, fs, process::Command};
+use std::{env, fs, path::PathBuf, process::Command};
 use xshell::{Shell, cmd};
 
 pub(crate) fn prepare_binaries() -> Result<()> {
     let root_dir = crate::repo_root();
-    let src_tauri = root_dir.join("apps/desktop/src-tauri");
-    let binaries_dir = src_tauri.join("binaries");
-    let embedded_cli_dir = src_tauri.join("resources").join("cli");
+    let packaging_dir = root_dir.join("apps/desktop-gpui/packaging");
+    let binaries_dir = packaging_dir.join("binaries");
+    let embedded_cli_dir = packaging_dir.join("resources").join("cli");
+    let target_dir = env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root_dir.join("target"));
 
-    let triple = match env::var("TAURI_ENV_TARGET_TRIPLE") {
-        Ok(v) => v,
-        Err(_) => rustc_host_triple()?,
+    let triple = match env::var("TARGET_TRIPLE").or_else(|_| env::var("TAURI_ENV_TARGET_TRIPLE")) {
+        Ok(v) if !v.is_empty() => v,
+        _ => rustc_host_triple()?,
     };
     let ext = if triple.contains("windows") {
         ".exe"
@@ -20,17 +23,16 @@ pub(crate) fn prepare_binaries() -> Result<()> {
     let cargo = env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
 
     let sh = Shell::new()?;
-    sh.change_dir(&src_tauri);
+    sh.change_dir(&root_dir);
     cmd!(
         sh,
-        "{cargo} build --release --target {triple} -p chrome-native-host"
+        "{cargo} build --locked --release --target {triple} -p chrome-native-host"
     )
     .run()?;
 
     fs::create_dir_all(&binaries_dir).context("create binaries/")?;
 
-    let src = src_tauri
-        .join("target")
+    let src = target_dir
         .join(&triple)
         .join("release")
         .join(format!("char-chrome-native-host{ext}"));
@@ -41,14 +43,13 @@ pub(crate) fn prepare_binaries() -> Result<()> {
 
     cmd!(
         sh,
-        "{cargo} build --release --target {triple} -p anarlog-cli"
+        "{cargo} build --locked --release --target {triple} -p anarlog-cli"
     )
     .run()?;
 
     fs::create_dir_all(&embedded_cli_dir).context("create resources/cli/")?;
 
-    let src = src_tauri
-        .join("target")
+    let src = target_dir
         .join(&triple)
         .join("release")
         .join(format!("anarlog{ext}"));

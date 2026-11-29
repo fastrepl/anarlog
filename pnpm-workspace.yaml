@@ -1,9 +1,6 @@
 packages:
   - apps/*
   - packages/*
-  - plugins/*
-  - examples/plugins/*
-  - e2e/*
   - browser-meeting-extension
 
 publicHoistPattern:
@@ -104,8 +101,6 @@ allowBuilds:
   workerd: true
 
 patchedDependencies:
-  # Embed React Scan history, prompts, and inspector in the developer bar.
-  react-scan@0.5.7: patches/react-scan@0.5.7.patch
   expo-audio@57.0.4: patches/expo-audio@57.0.4.patch
   braces@3.0.3: patches/braces@3.0.3.patch
   extract-zip@2.0.1: patches/extract-zip@2.0.1.patch

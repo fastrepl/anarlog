@@ -11,7 +11,7 @@ Posting and platform specs live in the `anarlog-film-publish` skill.
 
 ## Workflow
 
-1. **Ground every claim first.** Read the code and docs before writing a line: `docs/enterprise/managed-deployment.mdx`, `crates/db-app/src/managed_settings.rs`, `apps/desktop/src/settings/ai/` (providers and local models), `docs/security.mdx`, `LICENSE`. Record each on-screen claim and its source in the film's `script.md`. If the code does not do it today, the film does not say it (for example, self-hosted Cloud Sync is forthcoming, not shipped).
+1. **Ground every claim first.** Read the code and docs before writing a line: `docs/enterprise/managed-deployment.mdx`, `crates/db-app/src/managed_settings.rs`, `apps/desktop-gpui/src/product/providers.rs` (providers and local models), `docs/security.mdx`, `LICENSE`. Record each on-screen claim and its source in the film's `script.md`. If the code does not do it today, the film does not say it (for example, self-hosted Cloud Sync is forthcoming, not shipped).
 2. **Write the script before any scene.** 5-7 beats, one line each, about 38-45s spoken. Each beat gets one headline that echoes its line. See [references/narration.md](references/narration.md).
 3. **Build the film** in a scratch folder outside the repo, under `~/Documents/anarlog-films/<epNN-slug>/`:
    - Copy `assets/film-template.html` there as `film.html` and replace the example scenes.

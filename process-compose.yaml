@@ -24,12 +24,9 @@ processes:
       restart: exit_on_failure
 
   desktop:
-    description: Run the Tauri desktop app and its Vite dev server
-    command: pnpm -F @anlg/desktop tauri:dev
+    description: Run the GPUI desktop app
+    command: pnpm exec dotenvx run --ignore MISSING_ENV_FILE -f .env.supabase -f apps/desktop-gpui/.env -- bash -c 'cd apps/desktop-gpui && exec cargo run --locked'
     log_location: ${PC_LOG_DIR:-.process-compose/logs}/desktop.log
-    depends_on:
-      ui-build:
-        condition: process_completed_successfully
 
   web:
     description: Run the website on http://localhost:3000

@@ -190,9 +190,7 @@ The dry-run workflow must:
 - use the selected exact stable version
 - build both Apple Silicon and Intel macOS artifacts
 - build the signed Windows and Linux artifacts for the same version and commit
-- upload a draft CrabNebula release without publishing it
-- upload `desktop-release-provenance-<version>-<sha>`, including the exact
-  artifact hashes and pinned CrabNebula CLI version, asset ID, and SHA-256
+- upload `desktop-gpui-provenance-stable-<version>-<sha>` and the platform artifacts on the workflow run without publishing to CrabNebula
 
 Complete the final packaged CLI and stdio MCP checks on every shipped platform
 through [Release CLI](../../release-cli/SKILL.md) and
@@ -205,9 +203,7 @@ behavior is still unavailable.
 
 After the exact dry-run artifacts pass the required platform gates and the
 candidate is still merged into main, publish only through the provenance
-workflow. Do not run `desktop_linux_audio_qa` as a publish gate; Linux is
-covered by the same dry-run provenance as macOS and Windows. That workflow
-remains available for optional debugging.
+workflow.
 
 ```bash
 gh workflow run desktop_publish.yaml \
@@ -220,22 +216,14 @@ gh workflow run desktop_publish.yaml \
 ```
 
 Watch that workflow to completion. It must verify the dry-run run identity,
-artifact hashes, CrabNebula tool identity and hash, main ancestry, and the
-immutable tag before publishing. It must also verify every file mirrored to
-GitHub against the provenance manifest.
+artifact hashes, updater signatures, Windows Authenticode signature, main ancestry,
+and the immutable tag before publishing to CrabNebula (`fastrepl/anarlog`).
 
-As soon as GitHub/CrabNebula publication succeeds, complete the publication
+As soon as CrabNebula publication succeeds, complete the publication
 steps in [Release Docs](../../release-docs/SKILL.md). A successful desktop
 publish job alone does not complete the release.
 
-The publish workflow calls `desktop_store_publish.yaml` with
-`submit_to_stores=true` for Microsoft Store certification. Inspect that job and
-the resulting submission separately from GitHub/CrabNebula publication. For
-Linux, the workflow waits for the generated package metadata PR's checks,
-merges that exact PR head, calls `web_cd.yaml` with the merged commit, and
-verifies the live signed APT metadata for both architectures on `anarlog.so`.
-Require `linux-package-bump`, `linux-apt-deploy`, and `linux-apt-verify` to succeed;
-a metadata PR or successful merge alone is not APT publication. Failed checks
-leave the PR open and fail the release workflow for follow-up. Arch `PKGBUILD`
-and `.SRCINFO` updates ship in this repository; there is no AUR publication
-workflow. Check the AUR registry before claiming an AUR release.
+While the 1.4.36 Vercel bridge gate (`GPUI_BRIDGE_VERSION` in `apps/web/vercel-build-config.ts`)
+controls cutover, `desktop_publish.yaml` intentionally leaves `fastrepl/hyprnote2` untouched
+and does not publish `makeLatest: true` GitHub Releases, APT/AUR bumps, or Microsoft Store
+submissions automatically. Track any separate store or Linux package publication work explicitly.

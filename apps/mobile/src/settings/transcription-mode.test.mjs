@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import ts from "typescript";
 
 import { presetProviderModels } from "./provider-model-catalog.ts";
 import { defaultProviderConfig, providersFor } from "./providers-model.ts";
@@ -10,25 +9,95 @@ import {
   supportsLiveTranscription,
 } from "./transcription-mode.ts";
 
-test("mobile model modes match desktop for every preset remote model", () => {
+const LIVE_ONLY_PROVIDERS = new Set([
+  "anarlog",
+  "deepgram",
+  "dashscope",
+  "cartesia",
+  "cloudflare_workers_ai",
+  "xai",
+  "nari",
+  "wisprflow",
+  "meta",
+  "inworld",
+  "gradium",
+  "modulate",
+  "alebex",
+]);
+
+const BATCH_ONLY_PROVIDERS = new Set([
+  "openrouter",
+  "zai",
+  "siliconflow",
+  "google_cloud",
+  "aws_transcribe",
+  "azure_speech",
+  "speechmatics",
+  "groq",
+  "revai",
+  "together",
+  "pyannote",
+  "cohere",
+  "aquavoice",
+  "amazon_bedrock",
+  "custom",
+]);
+
+const MIXED_LIVE_MODELS = {
+  assemblyai: new Set(["universal-3-5-pro-realtime"]),
+  openai: new Set(["gpt-live-transcribe"]),
+  google_generative_ai: new Set(["gemini-3.5-transcribe-live"]),
+  elevenlabs: new Set(["scribe_v2_realtime"]),
+  soniox: new Set(["stt-rt-v6"]),
+  mistral: new Set(["voxtral-mini-transcribe-realtime-2602"]),
+  gladia: new Set(["solaria-1"]),
+  smallestai: new Set(["pulse"]),
+};
+
+function desktopAfterRecordingProviders() {
   const source = readFileSync(
-    new URL("../../../desktop/src/stt/capabilities.ts", import.meta.url),
+    new URL(
+      "../../../desktop-gpui/src/product/provider_catalog.rs",
+      import.meta.url,
+    ),
     "utf8",
   );
-  const functionText = source.slice(
-    source.indexOf("export function getSttModelTranscriptionMode("),
-    source.indexOf("function baseLanguageCode("),
-  );
-  const js = ts.transpile(functionText.replace("export function", "function"));
-  const desktopMode = new Function(
-    "isLocalFileSttModel",
-    `${js}; return getSttModelTranscriptionMode;`,
-  )(() => false);
+  const start = source.indexOf("pub const STT: &[ProviderInfo] = &[");
+  const end = source.indexOf("\n];", start);
+  const block = source.slice(start, end);
+  return Array.from(block.matchAll(/ProviderInfo\s*\{([\s\S]*?)\},/g))
+    .filter(([, body]) => body.includes('badge: Some("After recording")'))
+    .map(([, body]) => body.match(/id:\s*"([^"]+)"/)[1]);
+}
+
+test("mobile model modes classify every preset remote model consistently with desktop", () => {
+  const afterRecording = new Set(desktopAfterRecordingProviders());
+  assert.ok(afterRecording.size > 0);
+  for (const id of afterRecording) {
+    assert.ok(
+      BATCH_ONLY_PROVIDERS.has(id),
+      `desktop batch-only provider ${id} should be batch-only on mobile`,
+    );
+  }
+
+  assert.equal(supportsLiveTranscription("anarlog", "cloud"), true);
   for (const { id } of providersFor("stt")) {
+    const isLiveOnly = LIVE_ONLY_PROVIDERS.has(id);
+    const isBatchOnly = BATCH_ONLY_PROVIDERS.has(id);
+    const mixedLive = MIXED_LIVE_MODELS[id];
+    assert.ok(
+      isLiveOnly || isBatchOnly || mixedLive,
+      `unclassified STT provider ${id}`,
+    );
     for (const model of presetProviderModels("stt", id) ?? []) {
+      const expectedLive = isLiveOnly
+        ? true
+        : isBatchOnly
+          ? false
+          : mixedLive.has(model);
       assert.equal(
         supportsLiveTranscription(id, model),
-        desktopMode(id, model) !== "batch",
+        expectedLive,
         `${id}/${model}`,
       );
     }

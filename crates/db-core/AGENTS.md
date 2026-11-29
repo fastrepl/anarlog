@@ -19,7 +19,7 @@ Database substrate layer. Owns `Db`/`DbPool`, SQLite open options, pool lifecycl
 - Schema definitions, migrations, migration SQL.
 - Hook logic itself (owned by `db-change`).
 - Dependency analysis, subscription registries, rerun policy, sink delivery.
-- Tauri commands, JS bindings, React hooks.
+- Desktop/mobile runtime adapters, JS bindings, React hooks.
 
 ## Invariants
 

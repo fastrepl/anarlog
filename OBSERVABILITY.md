@@ -17,7 +17,7 @@ If a change introduces new tracing fields, propagation behavior, or Sentry taggi
 This repo has multiple binaries and runtime surfaces, but the same conventions apply everywhere:
 
 - `apps/api` is one OTEL service
-- `apps/desktop` is one Sentry/desktop service
+- `apps/desktop-gpui` is one Sentry/desktop service
 - internal route groups or modules are not separate OTEL services
 - internal logical breakdowns use `anarlog.subsystem`
 
@@ -127,11 +127,11 @@ API ingress extraction and root HTTP span setup live in:
 
 - [`apps/api/src/main.rs`](apps/api/src/main.rs)
 
-Desktop request header creation lives in:
+Desktop telemetry and tracing setup live in:
 
-- [`apps/desktop/src/shared/utils.ts`](apps/desktop/src/shared/utils.ts)
-- [`apps/desktop/src/ai/traced-fetch.ts`](apps/desktop/src/ai/traced-fetch.ts)
-- [`apps/desktop/src/auth/context.tsx`](apps/desktop/src/auth/context.tsx)
+- [`apps/desktop-gpui/src/telemetry/mod.rs`](apps/desktop-gpui/src/telemetry/mod.rs)
+- [`apps/desktop-gpui/src/telemetry/sentry.rs`](apps/desktop-gpui/src/telemetry/sentry.rs)
+- [`apps/desktop-gpui/src/telemetry/analytics.rs`](apps/desktop-gpui/src/telemetry/analytics.rs)
 
 ### Baggage policy
 
@@ -175,10 +175,7 @@ API ingress uses request-id middleware and records the value on the root span:
 
 - [`apps/api/src/main.rs`](apps/api/src/main.rs)
 
-Desktop client requests add `x-request-id` separately from `traceparent`:
-
-- [`apps/desktop/src/ai/traced-fetch.ts`](apps/desktop/src/ai/traced-fetch.ts)
-- [`apps/desktop/src/auth/context.tsx`](apps/desktop/src/auth/context.tsx)
+Desktop client requests add `x-request-id` separately from `traceparent` in the desktop runtime and API client helpers.
 
 ## Naming Rules
 
@@ -390,7 +387,7 @@ It is not the canonical trace schema. OTEL is.
 
 ### Dropped events
 
-Failures caused by the end user's own account state (exhausted provider credits, expired plans, rejected API keys) are dropped before they leave the process. `crates/user-error` owns the marker list and is wired into every Rust `before_send` (desktop, API, CLI); `apps/desktop/src/error-reporting.ts` keeps a matching list for the desktop webview. Add new markers in both places.
+Failures caused by the end user's own account state (exhausted provider credits, expired plans, rejected API keys) are dropped before they leave the process. `crates/user-error` owns the marker list and is wired into every Rust `before_send` (desktop, API, CLI); `packages/user-error` keeps a matching list for JavaScript callers. Add new markers in both places.
 
 ### Tag naming
 
@@ -529,10 +526,10 @@ The current implementation that this spec describes is centered in:
 - [`crates/llm-proxy/src/handler/streaming.rs`](crates/llm-proxy/src/handler/streaming.rs)
 - [`crates/transcribe-proxy/src/routes/streaming/mod.rs`](crates/transcribe-proxy/src/routes/streaming/mod.rs)
 - [`crates/transcribe-proxy/src/routes/streaming/session.rs`](crates/transcribe-proxy/src/routes/streaming/session.rs)
-- [`apps/desktop/src/shared/utils.ts`](apps/desktop/src/shared/utils.ts)
-- [`apps/desktop/src/ai/traced-fetch.ts`](apps/desktop/src/ai/traced-fetch.ts)
-- [`apps/desktop/src/auth/context.tsx`](apps/desktop/src/auth/context.tsx)
-- [`apps/desktop/src-tauri/src/lib.rs`](apps/desktop/src-tauri/src/lib.rs)
+- [`apps/desktop-gpui/src/telemetry/mod.rs`](apps/desktop-gpui/src/telemetry/mod.rs)
+- [`apps/desktop-gpui/src/telemetry/sentry.rs`](apps/desktop-gpui/src/telemetry/sentry.rs)
+- [`apps/desktop-gpui/src/telemetry/analytics.rs`](apps/desktop-gpui/src/telemetry/analytics.rs)
+- [`apps/desktop-gpui/src/main.rs`](apps/desktop-gpui/src/main.rs)
 
 ## Change Policy
 

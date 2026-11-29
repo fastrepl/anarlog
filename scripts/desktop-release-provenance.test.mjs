@@ -279,44 +279,34 @@ test("rejects workflows that drift from the release plan", () => {
 });
 
 test("repository release workflows match the authored release plan", async () => {
-  const [publishWorkflow, cdWorkflow] = await Promise.all([
-    readFile(".github/workflows/desktop_publish.yaml", "utf8"),
-    readFile(".github/workflows/desktop_cd.yaml", "utf8"),
-  ]);
-
-  verifyWorkflowPlatformCoverage({ publishWorkflow, cdWorkflow });
+  const cdWorkflow = await readFile(
+    ".github/workflows/desktop_cd.yaml",
+    "utf8",
+  );
+  const plannedTargets = Object.values(releasePlatformPlan)
+    .filter((group) => typeof group === "object" && group.buildTargets)
+    .flatMap((group) => group.buildTargets);
+  for (const target of plannedTargets) {
+    assert.ok(
+      cdWorkflow.includes(target),
+      `desktop_cd.yaml does not build the planned target ${target}`,
+    );
+  }
+  assert.doesNotMatch(cdWorkflow, /apps\/desktop\/src-tauri/);
+  assert.doesNotMatch(cdWorkflow, /check-permissions\.swift/);
+  assert.match(
+    cdWorkflow,
+    /apps\/desktop-gpui\/packaging\/config\/desktop\.conf\.json/,
+  );
 });
 
-test("stable desktop releases submit only the Microsoft Store package", async () => {
-  const [publishWorkflow, storeWorkflow] = await Promise.all([
-    readFile(".github/workflows/desktop_publish.yaml", "utf8"),
-    readFile(".github/workflows/desktop_store_publish.yaml", "utf8"),
-  ]);
+test("desktop_store_publish.yaml targets only the Microsoft Store", async () => {
+  const storeWorkflow = await readFile(
+    ".github/workflows/desktop_store_publish.yaml",
+    "utf8",
+  );
 
   assert.match(storeWorkflow, /\n  workflow_call:\n/);
-  assert.match(
-    publishWorkflow,
-    /Stable releases must include Windows for automatic Microsoft Store submission/,
-  );
-
-  const jobStart = publishWorkflow.indexOf("\n  store-publish:\n");
-  assert.notEqual(jobStart, -1, "missing store-publish job");
-  const remainingWorkflow = publishWorkflow.slice(jobStart + 1);
-  const nextJob = remainingWorkflow.slice(1).search(/\n  [a-z][a-z0-9-]*:\n/);
-  const storePublishJob =
-    nextJob === -1
-      ? remainingWorkflow
-      : remainingWorkflow.slice(0, nextJob + 1);
-
-  assert.match(storePublishJob, /needs: \[parse, gh-release\]/);
-  assert.match(
-    storePublishJob,
-    /uses: \.\/\.github\/workflows\/desktop_store_publish\.yaml/,
-  );
-  assert.doesNotMatch(storePublishJob, /include_macos/);
-  assert.match(storePublishJob, /include_windows: true/);
-  assert.match(storePublishJob, /submit_to_stores: true/);
-  assert.doesNotMatch(storePublishJob, /secrets: inherit/);
   assert.doesNotMatch(storeWorkflow, /\n  mac-app-store:\n/);
   assert.doesNotMatch(storeWorkflow, /app-store-connect-submit/);
   assert.doesNotMatch(storeWorkflow, /Submitted to App Review/);
@@ -325,21 +315,12 @@ test("stable desktop releases submit only the Microsoft Store package", async ()
       /^      ([A-Z0-9_]+):\n        required: false$/gm,
     ),
   ].map((match) => match[1]);
-  const forwardedSecrets = [
-    ...storePublishJob.matchAll(
-      /^      ([A-Z0-9_]+): \$\{\{ secrets\.([A-Z0-9_]+) \}\}$/gm,
-    ),
-  ].map((match) => {
-    assert.equal(match[1], match[2]);
-    return match[1];
-  });
 
   assert.deepEqual(declaredSecrets, [
     "AZURE_AD_APPLICATION_SECRET",
     "CN_API_KEY",
     "SELLER_ID",
   ]);
-  assert.deepEqual(forwardedSecrets, declaredSecrets);
 });
 
 test("desktop release workflows do not submit to the Mac App Store", async () => {
@@ -607,10 +588,10 @@ async function createGpuiFixture(t, { version = "1.4.0" } = {}) {
   const root = await mkdtemp(path.join(os.tmpdir(), "anarlog-gpui-prov-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const signer = createMinisignSigner();
-  const tauriConfigPath = path.join(root, "tauri.conf.json");
+  const desktopConfigPath = path.join(root, "desktop.conf.json");
   await writeFile(
-    tauriConfigPath,
-    JSON.stringify({ plugins: { updater: { pubkey: signer.pubkeyBase64 } } }),
+    desktopConfigPath,
+    JSON.stringify({ updater: { pubkey: signer.pubkeyBase64 } }),
   );
 
   const artifactDir = path.join(root, "artifacts");
@@ -731,11 +712,11 @@ async function createGpuiFixture(t, { version = "1.4.0" } = {}) {
     assets,
   };
 
-  return { root, artifactDir, tauriConfigPath, manifest, signer };
+  return { root, artifactDir, desktopConfigPath, manifest, signer };
 }
 
 test("verifyGpuiArtifacts binds GPUI candidate files, updater signatures, and platform selections to provenance", async (t) => {
-  const { root, artifactDir, tauriConfigPath, manifest } =
+  const { root, artifactDir, desktopConfigPath, manifest } =
     await createGpuiFixture(t);
 
   // Verify both legacy ("Ed") and prehashed ("ED") minisign-verify test vectors.
@@ -778,7 +759,7 @@ test("verifyGpuiArtifacts binds GPUI candidate files, updater signatures, and pl
       version: "1.4.0",
       candidateSha,
       workflowRunId: "987654",
-      tauriConfigPath,
+      desktopConfigPath,
       ...overrides,
     });
 
@@ -907,7 +888,7 @@ test("verifyGpuiArtifacts binds GPUI candidate files, updater signatures, and pl
 });
 
 test("verifyGpuiRelease rejects CrabNebula releases whose uploaded assets drift from verified GPUI provenance", async (t) => {
-  const { root, artifactDir, tauriConfigPath, manifest } =
+  const { root, artifactDir, desktopConfigPath, manifest } =
     await createGpuiFixture(t);
   const plan = await verifyGpuiArtifacts({
     manifest,
@@ -915,7 +896,7 @@ test("verifyGpuiRelease rejects CrabNebula releases whose uploaded assets drift 
     version: "1.4.0",
     candidateSha,
     workflowRunId: "987654",
-    tauriConfigPath,
+    desktopConfigPath,
   });
 
   const remoteAssetDir = path.join(root, "cdn-assets");
@@ -995,7 +976,7 @@ test("verifyGpuiRelease rejects CrabNebula releases whose uploaded assets drift 
 
 test("GPUI stable publish workflow enforces bridge-gate cutover safety and release platform coverage", async (t) => {
   const workflow = await readFile(
-    ".github/workflows/desktop_publish_gpui.yaml",
+    ".github/workflows/desktop_publish.yaml",
     "utf8",
   );
 
@@ -1137,7 +1118,7 @@ test("GPUI stable publish workflow enforces bridge-gate cutover safety and relea
 
 test("GPUI stable publish upload step resumes partial drafts and rejects mismatched draft assets", async (t) => {
   const workflow = await readFile(
-    ".github/workflows/desktop_publish_gpui.yaml",
+    ".github/workflows/desktop_publish.yaml",
     "utf8",
   );
   const uploadBlock = workflow.slice(

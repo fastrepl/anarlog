@@ -5,7 +5,7 @@ Anarlog's native meeting engine (`crates/audio-actual/src/native_meeting`). Wher
 installed, the desktop app records every two-track capture of the Mac's current default input with
 it. A named microphone, onboarding's system-audio capture, other platforms, and builds without the
 helper keep the existing engine. Release builds don't bundle the helper yet. Qualification builds
-use `apps/desktop/src-tauri/scripts/prepare-meeting-helpers.mjs`; local trials can select a freshly
+use `apps/desktop-gpui/packaging/prepare-meeting-helpers.mjs`; local trials can select a freshly
 built executable with `ANARLOG_MEETING_CAPTURE_HELPER`. Debug builds do not discover `.build`
 artifacts automatically, because an old helper there could silently change the recording engine.
 

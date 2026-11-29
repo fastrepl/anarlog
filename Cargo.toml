@@ -13,9 +13,7 @@ exclude = ["apps/desktop-gpui", "crates/tiptap/vendor/mdast_util_to_markdown"]
 members = [
   "apps/api",
   "apps/cli",
-  "apps/desktop/src-tauri",
   "crates/*",
-  "plugins/*",
 ]
 
 [workspace.dependencies]
@@ -171,74 +169,6 @@ owhisper-interface = { path = "crates/owhisper-interface", package = "owhisper-i
 soniox = { path = "crates/soniox", package = "soniox" }
 
 ashpd = { version = "0.13.13", default-features = false }
-tauri = "2.11.5"
-tauri-build = "2.6.3"
-tauri-plugin = "2.5"
-tauri-plugin-autostart = "2.5"
-tauri-plugin-clipboard-manager = "2.3"
-tauri-plugin-deep-link = "2.4"
-tauri-plugin-dialog = "2.7"
-tauri-plugin-global-shortcut = "2.3.2"
-tauri-plugin-http = { version = "2.5", features = ["unsafe-headers"] }
-tauri-plugin-opener = "2.5"
-tauri-plugin-os = "2.3"
-tauri-plugin-prevent-default = "4"
-tauri-plugin-process = "2.3"
-tauri-plugin-sentry = "0.5"
-tauri-plugin-shell = "2.3"
-tauri-plugin-single-instance = "2.4"
-tauri-plugin-store = "2.4.3"
-tauri-plugin-updater = "2.10"
-tauri-plugin-window-state = "2.4"
-
-tauri-plugin-agent = { path = "plugins/agent" }
-tauri-plugin-analytics = { path = "plugins/analytics" }
-tauri-plugin-attachment-sync = { path = "plugins/attachment-sync" }
-tauri-plugin-audio-priority = { path = "plugins/audio-priority" }
-tauri-plugin-auth = { path = "plugins/auth" }
-tauri-plugin-bedrock = { path = "plugins/bedrock" }
-tauri-plugin-calendar = { path = "plugins/calendar" }
-tauri-plugin-camera-watermark = { path = "plugins/camera-watermark" }
-tauri-plugin-db = { path = "plugins/db" }
-tauri-plugin-deeplink2 = { path = "plugins/deeplink2" }
-tauri-plugin-detect = { path = "plugins/detect" }
-tauri-plugin-dictation = { path = "plugins/dictation" }
-tauri-plugin-dock = { path = "plugins/dock" }
-tauri-plugin-export = { path = "plugins/export" }
-tauri-plugin-fs-sync = { path = "plugins/fs-sync" }
-tauri-plugin-fs2 = { path = "plugins/fs2" }
-tauri-plugin-hooks = { path = "plugins/hooks" }
-tauri-plugin-icon = { path = "plugins/icon" }
-tauri-plugin-importer = { path = "plugins/importer" }
-tauri-plugin-js = { path = "plugins/js" }
-tauri-plugin-local-api = { path = "plugins/local-api" }
-tauri-plugin-local-auth = { path = "plugins/local-auth" }
-tauri-plugin-local-llm = { path = "plugins/local-llm" }
-tauri-plugin-local-stt = { path = "plugins/local-stt" }
-tauri-plugin-mcp = { path = "plugins/mcp" }
-tauri-plugin-messenger = { path = "plugins/messenger" }
-tauri-plugin-misc = { path = "plugins/misc" }
-tauri-plugin-notification = { path = "plugins/notification" }
-tauri-plugin-notify = { path = "plugins/notify" }
-tauri-plugin-opener2 = { path = "plugins/opener2" }
-tauri-plugin-overlay = { path = "plugins/overlay" }
-tauri-plugin-path2 = { path = "plugins/path2" }
-tauri-plugin-permissions = { path = "plugins/permissions" }
-tauri-plugin-relay = { path = "plugins/relay" }
-tauri-plugin-session = { path = "plugins/session" }
-tauri-plugin-settings = { path = "plugins/settings" }
-tauri-plugin-sfx = { path = "plugins/sfx" }
-tauri-plugin-shortcut = { path = "plugins/shortcut" }
-tauri-plugin-sidecar2 = { path = "plugins/sidecar2" }
-tauri-plugin-store2 = { path = "plugins/store2" }
-tauri-plugin-tantivy = { path = "plugins/tantivy" }
-tauri-plugin-template = { path = "plugins/template" }
-tauri-plugin-todo = { path = "plugins/todo" }
-tauri-plugin-tracing = { path = "plugins/tracing" }
-tauri-plugin-transcription = { path = "plugins/transcription" }
-tauri-plugin-tray = { path = "plugins/tray", package = "tauri-plugin-anlg-tray" }
-tauri-plugin-updater2 = { path = "plugins/updater2" }
-tauri-plugin-windows = { path = "plugins/windows" }
 
 anlg-supervisor = { path = "crates/supervisor", package = "supervisor" }
 async-stream = "0.3.6"
@@ -352,7 +282,6 @@ apalis-cron = "1.0.0-rc.7"
 
 specta = "2.0.0-rc.22"
 specta-typescript = "0.0.9"
-tauri-specta = "2.0.0-rc.21"
 
 cidre = { version = "0.15", default-features = false, features = ["app", "async", "av", "ax", "blocks", "cm", "core_audio", "dispatch", "io_kit", "io_pm", "macos_15_0"] }
 cpal = "0.17"

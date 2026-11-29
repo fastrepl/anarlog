@@ -8,9 +8,6 @@ apps/**
 !apps/*/
 apps/*/**
 !apps/*/Cargo.toml
-!apps/desktop/src-tauri/
-apps/desktop/src-tauri/**
-!apps/desktop/src-tauri/Cargo.toml
 
 !crates/
 crates/**
@@ -30,12 +27,6 @@ legacy/**
 !legacy/*/
 legacy/*/**
 !legacy/*/Cargo.toml
-
-!plugins/
-plugins/**
-!plugins/*/
-plugins/*/**
-!plugins/*/Cargo.toml
 
 !enterprise/
 enterprise/**

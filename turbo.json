@@ -20,13 +20,6 @@
     "//#dev:web": {
       "persistent": true,
       "cache": false
-    },
-    "tauri:dev": {
-      "persistent": true,
-      "cache": false
-    },
-    "tauri:build": {
-      "cache": false
     }
   }
 }

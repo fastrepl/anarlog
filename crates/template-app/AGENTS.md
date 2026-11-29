@@ -1,6 +1,6 @@
 # General
 
-- When input variables change, structs in `crates/template2/src` should be updated, and TS binding should be updated with `cargo test -p tauri-plugin-template`.
+- When input variables change, update structs in `crates/template-app/src` and verify with `cargo test --locked -p template-app`.
 - `.md.jinja` files should be written in structured-markdown format.
 - Any instructions should be written as very concise, minimal descriptions. No weird prompting tricks or ALL CAPITALS. Human-readability is important.
 

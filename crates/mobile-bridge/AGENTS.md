@@ -9,11 +9,11 @@
 - Schema, migrations, and CloudSync table policy belong in `db-app`.
 - One-shot SQL semantics belong in `db-execute`.
 - Live-query invalidation rules belong in `db-reactive`.
-- Desktop transport concerns belong in `plugins/db`.
+- Desktop runtime concerns belong in `apps/desktop-gpui/runtime`.
 
 ## Hard Rules
 
-- Keep semantic parity with `plugins/db`: same schema bootstrap, same execution behavior, same live-query contract, different transport only.
+- Keep semantic parity with `apps/desktop-gpui/runtime`: same schema bootstrap, same execution behavior, same live-query contract, different transport only.
 - The public ABI is string/JSON based. `params_json` must decode to an array, execute methods return JSON strings, and listener callbacks receive serialized rows or error strings. Treat shape changes as breaking API changes.
 - Never invoke host callbacks while holding `self.state`. Reentrant listener calls back into the bridge are supported and tested.
 - `open()` owns runtime creation and DB bootstrap. `close()` must unsubscribe active listeners, stop CloudSync, close the pool, and make future calls return `Closed`.

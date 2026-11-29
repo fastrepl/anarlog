@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -100,84 +99,4 @@ test("rejects unsuccessful responses and network failures", async (t) => {
     }),
     /network unavailable/,
   );
-});
-
-test("the merge step waits for checks and refuses failed checks or a changed PR head", async (t) => {
-  const publish = await readFile(
-    ".github/workflows/desktop_publish.yaml",
-    "utf8",
-  );
-  const step = publish
-    .split("      - id: merge\n")[1]
-    .split("\n  linux-apt-deploy:\n")[0];
-  const script = step.split("        run: |\n")[1].replace(/^          /gm, "");
-  const directory = await mkdtemp(
-    path.join(os.tmpdir(), "anarlog-package-merge-"),
-  );
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  const head = "a".repeat(40);
-  const merged = "b".repeat(40);
-  for (const scenario of [
-    "success",
-    "failed-checks",
-    "changed-head",
-    "unmerged",
-  ]) {
-    const output = path.join(directory, `${scenario}.output`);
-    await writeFile(output, "");
-    const mocks = `
-      waited=false
-      checked=false
-      sleep() { waited=true; }
-      gh() {
-        if [[ "$*" == *statusCheckRollup* ]]; then
-          if [[ "$waited" == true ]]; then
-            echo '["ci", "fmt", "lint", "zizmor"]'
-          else
-            echo '[]'
-          fi
-        elif [[ "$1 $2" == 'pr checks' ]]; then
-          [[ "$waited" == true ]] || return 90
-          [[ "$*" == *'--watch --fail-fast'* ]] || return 91
-          [[ "$SCENARIO" != failed-checks ]] || return 1
-          checked=true
-        elif [[ "$1 $2" == 'pr merge' ]]; then
-          [[ "$checked" == true ]] || return 92
-          [[ "$*" == "pr merge 123 --squash --match-head-commit $PR_HEAD_SHA" ]] || return 93
-          [[ "$SCENARIO" != changed-head ]] || return 1
-          echo merge-requested >> "$GITHUB_OUTPUT"
-        elif [[ "$*" == *mergeCommit* ]]; then
-          if [[ "$SCENARIO" != unmerged ]]; then echo '${merged}'; fi
-        else
-          return 94
-        fi
-      }
-    `;
-    const result = spawnSync(
-      "bash",
-      ["--noprofile", "--norc", "-eo", "pipefail", "-c", `${mocks}\n${script}`],
-      {
-        env: {
-          ...process.env,
-          PR_NUMBER: "123",
-          PR_HEAD_SHA: head,
-          GITHUB_OUTPUT: output,
-          SCENARIO: scenario,
-        },
-        encoding: "utf8",
-        timeout: 5000,
-      },
-    );
-    assert.ifError(result.error);
-    const written = await readFile(output, "utf8");
-    if (scenario === "success") {
-      assert.equal(result.status, 0, result.stderr);
-      assert.match(written, new RegExp(`sha=${merged}`));
-    } else {
-      assert.notEqual(result.status, 0);
-      assert.doesNotMatch(written, /sha=/);
-      if (scenario !== "unmerged")
-        assert.doesNotMatch(written, /merge-requested/);
-    }
-  }
 });

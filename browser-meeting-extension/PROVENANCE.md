@@ -10,4 +10,4 @@ Upstream: Char, Fastrepl, Inc. Frozen export of commit `d4608723d8ac328ab9109180
 | `extension/manifest.json`, `config.js`, `background.js` | `extension/manifest.json`, `src/next.ts` | Re-authored. The permissions follow Char's Meet build (`activeTab`, `scripting`, `contextMenus`, `nativeMessaging`, no host permissions). There are no content scripts, and no Char key, ID, name or icons. |
 | `test/*.test.ts` | `src/meeting-*.test.ts`, `src/toolbar.test.ts` | Page-script tests copied with renamed identifiers. The background and toolbar tests were adapted to the changes above. |
 
-Icons are Anarlog's stable desktop icons (`apps/desktop/src-tauri/icons/stable/32x32.png`, `128x128.png`).
+Icons are Anarlog's stable desktop icons (`apps/desktop-gpui/packaging/icons/stable/32x32.png`, `128x128.png`).

@@ -177,10 +177,10 @@ commands to the package types it names.
 
 ## Updates
 
-A channel build updates itself as shipping does (`src/platform/updater.rs`). Its feed URL and
-signing key are shipping's `plugins.updater` for the channel, compiled in from the same
-`tauri.conf` files CD merges, with `{{target}}`, `{{arch}}` and `{{bundle_type}}` filled in as
-Tauri fills them (`darwin-aarch64`, `linux-x86_64-appimage`, `linux-x86_64-deb`,
+A channel build updates itself (`src/platform/updater.rs`). Its feed URL and
+signing key are compiled in from the channel `desktop.conf*.json` configs in
+`apps/desktop-gpui/packaging/config/`, with `{{target}}`, `{{arch}}` and `{{bundle_type}}`
+filled in (`darwin-aarch64`, `linux-x86_64-appimage`, `linux-x86_64-deb`,
 `windows-x86_64-nsis`). Stable and nightly have a feed; dev and staging have none, as in
 shipping. A `--profile` run of a channel build doesn't update the package it shares.
 `ANARLOG_NATIVE_UPDATE_URL` replaces the feed for rehearsals (also in a `--profile` run); the
@@ -200,7 +200,7 @@ Installing pauses writers and quits through the drain into the new version:
   as in shipping, and no previous copy is kept. The executable path started at launch
   relaunches as the old process quits.
 - AppImage: replaces `$APPIMAGE` the same way and relaunches it.
-- deb: shipping's deb update (`plugins/updater2/src/deb.rs`). An unprivileged
+- deb: deb package update (`src/platform/updater/deb.rs`). An unprivileged
   `apt-get --simulate` refuses an update whose dependencies apt can't install before any
   password prompt; then `apt-get install --no-remove --no-install-recommends` of the
   downloaded deb runs through `pkexec`, else `sudo -S` with a zenity or kdialog password, else
@@ -484,7 +484,7 @@ an unrelated icon family or replace the repository font policy.
 
 ## Verification and remaining gates
 
-From `apps/desktop-gpui` (matches `.github/workflows/gpui_ci.yaml`):
+From `apps/desktop-gpui` (matches `.github/workflows/desktop_ci.yaml`):
 
 ```sh
 cargo fmt --check
