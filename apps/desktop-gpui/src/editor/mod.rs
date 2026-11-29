@@ -23,7 +23,8 @@ pub mod transcript;
 mod transform;
 
 pub use attachments::{
-    AttachmentBackupStatus, AttachmentCloudBackup, AttachmentPreview, AttachmentService,
+    AttachmentBackupStatus, AttachmentCloudBackup, AttachmentPreview, AttachmentPreviewError,
+    AttachmentService,
 };
 pub use pane::EditorPane;
 

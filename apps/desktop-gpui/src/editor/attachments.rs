@@ -295,6 +295,12 @@ pub struct AttachmentPreview {
     pub backup: Option<AttachmentCloudBackup>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentPreviewError {
+    pub message: String,
+    pub backup: Option<AttachmentCloudBackup>,
+}
+
 fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
@@ -1073,14 +1079,15 @@ impl AttachmentService {
             .map_err(|error| error.to_string())
     }
 
-    /// Resolves a local file preview for an attachment. Only `Ready` results are cached; cloud
-    /// hydration states remain uncached so re-resolution succeeds once `AttachmentsSynced` bumps.
-    pub async fn resolve(
+    /// Resolves a local file preview for an attachment while preserving catalogued cloud backup
+    /// state on pathless results so the editor can keep backup status and removal-retry controls
+    /// visible when a local file is missing. Only `Ready` results are cached.
+    pub async fn resolve_preview(
         &self,
         session: SessionId,
         id: String,
         cancel: CancellationToken,
-    ) -> Result<AttachmentPreview, String> {
+    ) -> Result<AttachmentPreview, AttachmentPreviewError> {
         let generation = self.generation();
         let cache_key = (session.clone(), id.clone(), generation);
         if let Some(cached) = self
@@ -1094,7 +1101,13 @@ impl AttachmentService {
             return Ok(cached);
         }
 
-        let resolution = self.resolve_state(session, id, cancel).await?;
+        let resolution = self
+            .resolve_state(session, id, cancel)
+            .await
+            .map_err(|message| AttachmentPreviewError {
+                message,
+                backup: None,
+            })?;
         match (resolution.state, resolution.path) {
             (AttachmentHydrationState::Ready, Some(path)) => {
                 let preview = AttachmentPreview {
@@ -1116,14 +1129,32 @@ impl AttachmentService {
                 cache.insert(cache_key, preview.clone());
                 Ok(preview)
             }
-            (AttachmentHydrationState::Downloading, _) => {
-                Err("Downloading attachment from cloud…".into())
-            }
-            (AttachmentHydrationState::CloudOnly, _) => {
-                Err("Attachment is stored in the cloud and queued for download".into())
-            }
-            _ => Err("Attachment is not available locally".into()),
+            (AttachmentHydrationState::Downloading, _) => Err(AttachmentPreviewError {
+                message: "Downloading attachment from cloud…".into(),
+                backup: resolution.backup,
+            }),
+            (AttachmentHydrationState::CloudOnly, _) => Err(AttachmentPreviewError {
+                message: "Attachment is stored in the cloud and queued for download".into(),
+                backup: resolution.backup,
+            }),
+            _ => Err(AttachmentPreviewError {
+                message: "Attachment is not available locally".into(),
+                backup: resolution.backup,
+            }),
         }
+    }
+
+    /// Resolves a local file preview for an attachment. Only `Ready` results are cached; cloud
+    /// hydration states remain uncached so re-resolution succeeds once `AttachmentsSynced` bumps.
+    pub async fn resolve(
+        &self,
+        session: SessionId,
+        id: String,
+        cancel: CancellationToken,
+    ) -> Result<AttachmentPreview, String> {
+        self.resolve_preview(session, id, cancel)
+            .await
+            .map_err(|error| error.message)
     }
 }
 
@@ -1332,6 +1363,11 @@ async fn resolve_missing_local_attachment(
             AttachmentHydrationState::Downloading
         }
         _ if record.local_availability == "present" && !record.other_live_present => {
+            AttachmentHydrationState::Missing
+        }
+        // Keep terminally failed opt-out preservation downloads or deletes in `failed` instead of
+        // silently re-queueing hydration during editor reads; the owner retries explicitly.
+        _ if !record.cloud_sync_enabled && record.failed_removal => {
             AttachmentHydrationState::Missing
         }
         _ => {

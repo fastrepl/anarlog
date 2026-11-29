@@ -148,7 +148,17 @@ pub struct EditorPane {
 #[derive(Clone)]
 struct CachedAttachmentPreview {
     generation: u64,
-    result: Result<super::AttachmentPreview, String>,
+    result: Result<super::AttachmentPreview, super::AttachmentPreviewError>,
+}
+
+impl CachedAttachmentPreview {
+    #[cfg(test)]
+    fn backup(&self) -> Option<&super::AttachmentCloudBackup> {
+        match &self.result {
+            Ok(preview) => preview.backup.as_ref(),
+            Err(error) => error.backup.as_ref(),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -2174,7 +2184,10 @@ impl EditorPane {
                         .as_ref()
                         .is_some_and(|backup| self.can_toggle_cloud_backup_for(backup, cx)),
                 ),
-                Err(_) => Some(false),
+                Err(error) => Some(error.backup.as_ref().is_some_and(|backup| {
+                    (backup.enabled || backup.backed_up)
+                        && self.can_toggle_cloud_backup_for(backup, cx)
+                })),
             },
             None => None,
         }
@@ -2425,7 +2438,7 @@ impl EditorPane {
         let resolve_generation = service.generation();
         let job = cx
             .background_executor()
-            .spawn(async move { service.resolve(session, request_id, cancel).await });
+            .spawn(async move { service.resolve_preview(session, request_id, cancel).await });
         cx.spawn(async move |entity, cx| {
             let preview = job.await;
             let _ = entity.update(cx, |this, cx| {
@@ -2444,8 +2457,7 @@ impl EditorPane {
     ) -> Option<&super::AttachmentCloudBackup> {
         self.attachment_previews
             .get(id)
-            .and_then(|cached| cached.result.as_ref().ok())
-            .and_then(|preview| preview.backup.as_ref())
+            .and_then(CachedAttachmentPreview::backup)
     }
 
     #[cfg(test)]
@@ -2709,7 +2721,7 @@ impl EditorPane {
         &mut self,
         id: String,
         generation: u64,
-        result: Result<super::AttachmentPreview, String>,
+        result: Result<super::AttachmentPreview, super::AttachmentPreviewError>,
     ) {
         if self
             .attachment_previews
@@ -3376,12 +3388,38 @@ impl EditorPane {
                 )
             }
             Some(Err(error)) => {
-                let error = error.clone();
+                let colors = theme(window);
+                let message = error.message.clone();
+                let backup = is_local_owner
+                    .then(|| error.backup.clone())
+                    .flatten()
+                    .filter(|backup| backup.enabled || backup.backed_up);
+                let backup_control = backup
+                    .filter(|backup| self.show_cloud_backup_status(backup, cx))
+                    .map(|backup| {
+                        let interactive = self.can_toggle_cloud_backup_for(&backup, cx);
+                        self.attachment_cloud_backup_control(
+                            id.clone(),
+                            node.id,
+                            &backup,
+                            colors,
+                            false,
+                            interactive,
+                            window,
+                            cx,
+                        )
+                    });
                 Some(
                     div()
-                        .p_3()
+                        .my_1()
                         .border_1()
-                        .child(error)
+                        .px_3()
+                        .py(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .child(div().min_w_0().flex_1().text_sm().child(message))
+                        .when_some(backup_control, |view, control| view.child(control))
                         .child(self.attachment_remove_control(start, node.id, cx))
                         .into_any_element(),
                 )

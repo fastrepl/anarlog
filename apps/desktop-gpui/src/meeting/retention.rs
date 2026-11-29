@@ -523,16 +523,33 @@ where
                     built
                 }
             };
-            let existing_directory = match index.resolve_existing(&session)? {
-                Some(directory) => Some(directory),
-                None => {
+            let existing_directory = match index.resolve_existing(&session) {
+                Ok(Some(directory)) => Some(directory),
+                Ok(None) => {
                     let candidate_dir = index.sessions_root.join(session.0.as_ref());
-                    reject_symlink(&candidate_dir)?;
-                    candidate_dir.exists().then_some(candidate_dir)
+                    match reject_symlink(&candidate_dir) {
+                        Ok(()) => candidate_dir.exists().then_some(candidate_dir),
+                        Err(error) => {
+                            tracing::warn!(
+                                session_id = %session.0,
+                                %error,
+                                "skipping session audio retention after directory check failure"
+                            );
+                            continue;
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(
+                        session_id = %session.0,
+                        %error,
+                        "skipping session audio retention after directory lookup failure"
+                    );
+                    continue;
                 }
             };
             let (had_audio, primary_files) = if let Some(directory) = existing_directory.clone() {
-                tokio::task::spawn_blocking(move || {
+                match tokio::task::spawn_blocking(move || {
                     if std::fs::symlink_metadata(&directory)
                         .is_ok_and(|metadata| metadata.file_type().is_symlink())
                     {
@@ -545,7 +562,18 @@ where
                     Ok((had_audio, primary_files))
                 })
                 .await
-                .map_err(failure)??
+                .map_err(failure)?
+                {
+                    Ok(inspected) => inspected,
+                    Err(error) => {
+                        tracing::warn!(
+                            session_id = %session.0,
+                            %error,
+                            "skipping session audio retention after audio inspection failure"
+                        );
+                        continue;
+                    }
+                }
             } else {
                 (false, Vec::new())
             };

@@ -443,27 +443,26 @@ pub async fn recover_startup(
                         None
                     }
                 };
-                if let Some(validated_path) = validated_audio {
-                    if let Err(catalog_error) = super::upload::catalog_session_audio_file(
+                if let Some(validated_path) = validated_audio
+                    && let Err(catalog_error) = super::upload::catalog_session_audio_file(
                         runtime,
                         validated_path,
                         session.clone(),
                     )
                     .await
-                    {
-                        tracing::warn!(
-                            session_id = %session.0,
-                            %catalog_error,
-                            "failed to catalog recovered audio"
-                        );
-                    }
-                    super::upload::mark_session_audio_transcription_complete(
-                        runtime,
-                        session.clone(),
-                    )
-                    .await?;
+                {
+                    tracing::warn!(
+                        session_id = %session.0,
+                        %catalog_error,
+                        "failed to catalog recovered audio"
+                    );
                 }
             }
+            // Settle any existing `processing` primary audio catalog row even when the local
+            // recording is absent or ignored, so completed transcript recovery never leaves a
+            // previously cataloged row stuck in `processing`.
+            super::upload::mark_session_audio_transcription_complete(runtime, session.clone())
+                .await?;
             let extra_transcripts: Vec<Arc<str>> = prepared
                 .iter()
                 .cloned()
