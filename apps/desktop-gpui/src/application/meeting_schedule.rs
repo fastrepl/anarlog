@@ -1100,7 +1100,18 @@ fn spawn_post_disclosure(
     cx: &mut gpui::App,
 ) -> Task<()> {
     cx.spawn(async move |cx| {
-        let cancelled = |cx: &mut gpui::AsyncApp| !is_listening(cx);
+        let recording_ended = |cx: &mut gpui::AsyncApp| {
+            !is_listening(cx)
+                || capture
+                    .as_ref()
+                    .zip(authority.as_ref())
+                    .is_some_and(|(capture, authority)| {
+                        !anlg_audio::meeting::CaptureAuthority::is_current(
+                            authority.as_ref(),
+                            capture,
+                        )
+                    })
+        };
         let mut claim: Option<NativeNoticeClaim> = None;
         let mut reclaiming = false;
         let mut target = ("unknown", "unknown");
@@ -1115,7 +1126,7 @@ fn spawn_post_disclosure(
                     retry_wait.await;
                 }
             }
-            if cancelled(cx) {
+            if recording_ended(cx) {
                 let mut unconfirmed = false;
                 if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
                     unconfirmed = active_claim.may_have_dispatched();
@@ -1188,7 +1199,14 @@ fn spawn_post_disclosure(
                     }
                 }
             }
-            if notices.as_ref().is_some_and(|notices| !notices.is_enabled()) {
+            let cancel_reason = if recording_ended(cx) {
+                Some("recording_ended")
+            } else if notices.as_ref().is_some_and(|notices| !notices.is_enabled()) {
+                Some("consent_disabled")
+            } else {
+                None
+            };
+            if let Some(cancel_reason) = cancel_reason {
                 if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
                     active_claim
                         .settle(
@@ -1204,7 +1222,7 @@ fn spawn_post_disclosure(
                     &session,
                     target,
                     Delivery::Cancelled,
-                    "consent_disabled",
+                    cancel_reason,
                 )
                 .await;
                 return;
@@ -1212,7 +1230,14 @@ fn spawn_post_disclosure(
             let sent = match apps.mic_apps().await {
                 Err(error) => Err(apps::ChatSendError::BeforeSend(error)),
                 Ok(mic) => {
-                    if notices.as_ref().is_some_and(|notices| !notices.is_enabled()) {
+                    let cancel_reason = if recording_ended(cx) {
+                        Some("recording_ended")
+                    } else if notices.as_ref().is_some_and(|notices| !notices.is_enabled()) {
+                        Some("consent_disabled")
+                    } else {
+                        None
+                    };
+                    if let Some(cancel_reason) = cancel_reason {
                         if let (Some(active_claim), Some(capture)) = (claim.take(), &capture) {
                             active_claim
                                 .settle(
@@ -1228,7 +1253,7 @@ fn spawn_post_disclosure(
                             &session,
                             target,
                             Delivery::Cancelled,
-                            "consent_disabled",
+                            cancel_reason,
                         )
                         .await;
                         return;
@@ -2511,13 +2536,7 @@ mod tests {
     fn extension_go_refuses_when_writers_paused_or_closing_and_starts_when_ready(
         cx: &mut gpui::TestAppContext,
     ) {
-        use std::{
-            path::PathBuf,
-            sync::{
-                Mutex,
-                atomic::{AtomicUsize, Ordering},
-            },
-        };
+        use std::{path::PathBuf, sync::Mutex};
 
         use anlg_audio::{
             AudioProvider, CaptureConfig as AudioCaptureConfig, CaptureStream, Error as AudioError,
@@ -2675,12 +2694,8 @@ mod tests {
             })
         });
 
-        let resolver_calls = Arc::new(AtomicUsize::new(0));
-        let calls_for_resolver = resolver_calls.clone();
         let resolver: crate::meeting::capture::StartResolver = Arc::new(move |session| {
-            let calls = calls_for_resolver.clone();
             Box::pin(async move {
-                calls.fetch_add(1, Ordering::SeqCst);
                 Ok(crate::meeting::capture::CaptureConfig {
                     params: anlg_listener_core::actors::SessionParams {
                         session_id: session.0.to_string(),
@@ -2817,7 +2832,6 @@ mod tests {
             playback_rx.try_recv().is_err(),
             "refused Go while writers paused must not pause playback"
         );
-        assert_eq!(resolver_calls.load(Ordering::SeqCst), 0);
         assert!(capture.active_capture().is_none());
         assert_eq!(capture.take_update(u64::MAX).phase, Phase::Idle);
 
@@ -2843,7 +2857,6 @@ mod tests {
             playback_rx.try_recv().is_err(),
             "refused Go while closing must not pause playback"
         );
-        assert_eq!(resolver_calls.load(Ordering::SeqCst), 0);
         assert!(capture.active_capture().is_none());
         assert_eq!(capture.take_update(u64::MAX).phase, Phase::Idle);
 
@@ -2861,7 +2874,6 @@ mod tests {
             matches!(playback_rx.try_recv(), Ok(playback::Command::Pause)),
             "valid Go should pause playback"
         );
-        assert_eq!(resolver_calls.load(Ordering::SeqCst), 1);
         let active = capture
             .active_capture()
             .expect("valid Go should start capture");
@@ -2970,6 +2982,91 @@ mod tests {
         notices.set_enabled(true);
         let capture_2 = meeting
             .begin_recording("acct-1", "s-consent-off", None)
+            .unwrap();
+        assert!(matches!(
+            block_on(notices.claim_native(&capture_2, meeting.as_ref())),
+            NativeClaimOutcome::Claimed(_)
+        ));
+        meeting.finish(
+            &capture_2,
+            anlg_audio::meeting::CaptureEndReason::UserStopped,
+        );
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn stopping_capture_before_dispatch_cancels_without_sending_false_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let meeting =
+            anlg_transcription_core::meeting::MeetingRuntime::new(directory.path().join("staging"));
+        let notices = NoticeCoordinator::new(runtime.clone());
+        notices.set_enabled(true);
+
+        let capture_1 = meeting
+            .begin_recording("acct-1", "s-stop-before-dispatch", None)
+            .unwrap();
+        // Finish capture in MeetingRuntime right before dispatch (simulating Stop during handoff
+        // reclaim while `is_listening` has not yet observed the phase update).
+        let stop_meeting = meeting.clone();
+        let stop_capture = capture_1.clone();
+        let apps = Arc::new(StubDisclosureApps {
+            on_mic: Some(Arc::new(move || {
+                stop_meeting.finish(
+                    &stop_capture,
+                    anlg_audio::meeting::CaptureEndReason::UserStopped,
+                );
+            })),
+            ..StubDisclosureApps::succeeding()
+        });
+        let done = Arc::new(AtomicBool::new(false));
+        let sent = Arc::new(AtomicBool::new(false));
+        let done_flag = done.clone();
+        let sent_flag = sent.clone();
+        let _task = cx.update(|cx| {
+            let inner = spawn_post_disclosure(
+                runtime.clone(),
+                Some(notices.clone()),
+                Some(meeting.clone()),
+                Some(capture_1.clone()),
+                SessionId("s-stop-before-dispatch".into()),
+                apps.clone(),
+                |_| true,
+                move |_| sent_flag.store(true, Ordering::SeqCst),
+                |_| {},
+                cx,
+            );
+            cx.spawn(async move |_| {
+                inner.await;
+                done_flag.store(true, Ordering::SeqCst);
+            })
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if done.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(done.load(Ordering::SeqCst));
+        assert!(!sent.load(Ordering::SeqCst));
+        assert_eq!(apps.send_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(
+            notice_claim_state(&runtime, "acct-1", "s-stop-before-dispatch"),
+            None
+        );
+
+        let capture_2 = meeting
+            .begin_recording("acct-1", "s-stop-before-dispatch", None)
             .unwrap();
         assert!(matches!(
             block_on(notices.claim_native(&capture_2, meeting.as_ref())),

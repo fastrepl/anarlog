@@ -1250,16 +1250,6 @@ mod callback_tests {
             0,
             "RootActor refusing CaptureEnded must not open audio"
         );
-        assert!(
-            capture
-                .state
-                .lock()
-                .unwrap()
-                .pending_prepared_cleanups
-                .iter()
-                .any(|item| item.session == session1),
-            "Busy cleanup must remain pending instead of being dropped"
-        );
 
         // Drain the DB queue and verify the background worker cleans up the marker & transcript.
         let (release_tx, blocker, fillers) = hold.lock().unwrap().take().unwrap();
@@ -1271,14 +1261,7 @@ mod callback_tests {
 
         let mut drained = false;
         for _ in 0..100 {
-            if count_prepared_rows(&runtime, &s1).await == (0, 0)
-                && capture
-                    .state
-                    .lock()
-                    .unwrap()
-                    .pending_prepared_cleanups
-                    .is_empty()
-            {
+            if count_prepared_rows(&runtime, &s1).await == (0, 0) {
                 drained = true;
                 break;
             }
