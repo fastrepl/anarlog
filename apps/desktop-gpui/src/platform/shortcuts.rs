@@ -1504,7 +1504,9 @@ mod portal {
             Ok(AshpdClient(portal))
         }
 
-        pub(super) fn parse_portal_signal(msg: ashpd::zbus::Message) -> Option<PortalSignal> {
+        pub(in super::super) fn parse_portal_signal(
+            msg: ashpd::zbus::Message,
+        ) -> Option<PortalSignal> {
             let header = msg.header();
             match header.member().map(|member| member.as_str()) {
                 Some("Activated") => {
