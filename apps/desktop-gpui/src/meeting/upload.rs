@@ -945,6 +945,13 @@ impl Uploads {
         }
     }
 
+    pub fn clear_failed(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        if matches!(self.jobs.get(session), Some(Job::Failed(_))) {
+            self.jobs.remove(session);
+            cx.notify();
+        }
+    }
+
     pub fn upload_audio(
         &mut self,
         runtime: &RuntimeHandle,
@@ -1821,6 +1828,32 @@ mod tests {
                 .contains("synthetic_text")
         );
         assert!(is_audio(Path::new("call.M4A")) && !is_audio(Path::new("notes.txt")));
+    }
+
+    #[gpui::test]
+    fn clear_failed_removes_only_failed_jobs(cx: &mut gpui::TestAppContext) {
+        let failed = SessionId("failed".into());
+        let running = SessionId("running".into());
+        let running_job = Job::Running {
+            phase: Phase::Transcribing,
+            percentage: 0.5,
+        };
+        let uploads = cx.new(|_| {
+            let mut uploads = Uploads::default();
+            uploads
+                .jobs
+                .insert(failed.clone(), Job::Failed("provider error".into()));
+            uploads.jobs.insert(running.clone(), running_job.clone());
+            uploads
+        });
+        uploads.update(cx, |uploads, cx| {
+            uploads.clear_failed(&failed, cx);
+            uploads.clear_failed(&running, cx);
+        });
+        uploads.read_with(cx, |uploads, _| {
+            assert_eq!(uploads.job(&failed), None);
+            assert_eq!(uploads.job(&running), Some(&running_job));
+        });
     }
 
     #[gpui::test]

@@ -159,6 +159,85 @@ impl TranscriptStore {
         })
     }
 
+    pub fn clear(&self, session: SessionId) -> Result<Reply<()>> {
+        self.0.submit(move |services| async move {
+            let pending_id = format!("capture_lifecycle_pending:{}", session.0);
+            let open_notes = super::access::param();
+            let open_notes = open_notes.as_str().unwrap_or("[]");
+            let session_id: &str = &session.0;
+            let mut transaction = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failure)?;
+            let result = async {
+                let accessible: Option<i64> = sqlx::query_scalar(
+                    "SELECT CASE WHEN locked = 0 OR id IN (SELECT value FROM json_each(?)) THEN 1 ELSE 0 END
+                     FROM sessions
+                     WHERE id = ? AND deleted_at IS NULL
+                     LIMIT 1",
+                )
+                .bind(open_notes)
+                .bind(session_id)
+                .fetch_optional(&mut *transaction)
+                .await
+                .map_err(failure)?;
+                match accessible {
+                    Some(1) => {}
+                    Some(_) => {
+                        return Err(failure(
+                            "Unlock this note before clearing its transcript.",
+                        ));
+                    }
+                    None => {
+                        return Err(failure("This note is unavailable."));
+                    }
+                }
+                let has_pending: Option<i64> =
+                    sqlx::query_scalar("SELECT 1 FROM app_settings WHERE id = ? LIMIT 1")
+                        .bind(&pending_id)
+                        .fetch_optional(&mut *transaction)
+                        .await
+                        .map_err(failure)?;
+                if has_pending.is_some() {
+                    return Err(failure(
+                        "Finish or discard the pending recording before clearing its transcript.",
+                    ));
+                }
+                sqlx::query(
+                    "DELETE FROM transcript_live_state
+                     WHERE transcript_id IN (
+                         SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL
+                     )",
+                )
+                .bind(session_id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(failure)?;
+                sqlx::query(
+                    "UPDATE transcripts
+                     SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
+                         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                     WHERE session_id = ? AND deleted_at IS NULL",
+                )
+                .bind(session_id)
+                .execute(&mut *transaction)
+                .await
+                .map_err(failure)?;
+                Ok(())
+            }
+            .await;
+            match result {
+                Ok(()) => transaction.commit().await.map_err(failure),
+                Err(error) => {
+                    let _ = transaction.rollback().await;
+                    Err(error)
+                }
+            }
+        })
+    }
+
     pub fn assign_participant(
         &self,
         session: SessionId,
@@ -603,5 +682,148 @@ mod tests {
         assert_eq!(speakers(&transcript).len(), 3);
         unify_speaker_index(&mut transcript, &["a".into(), "b".into(), "c".into()], 0);
         assert_eq!(speakers(&transcript), [(Some(0), None)]);
+    }
+
+    #[tokio::test]
+    async fn clear_soft_deletes_session_transcripts_and_requires_unlock() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |sql: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql("INSERT INTO sessions (id, title, locked) VALUES ('s1', 'Open', 0), ('s2', 'Locked', 1), ('s3', 'Other', 0), ('s4', 'Pending', 0)").await;
+        sql("INSERT INTO transcripts (id, session_id, words_json) VALUES ('t1', 's1', '[]'), ('t2', 's2', '[]'), ('t3', 's3', '[]'), ('t4', 's4', '[]')").await;
+        sql("INSERT INTO session_attachments (id, session_id, source_type, source_id) VALUES ('a1', 's1', 'session_audio', 'primary')").await;
+        sql("INSERT INTO transcript_live_state (transcript_id, next_sequence) VALUES ('t1', 1), ('t4', 1)")
+            .await;
+        sql("INSERT INTO transcript_live_deltas (id, transcript_id, sequence, delta_json) VALUES ('d1', 't1', 0, '{}'), ('d4', 't4', 0, '{}')").await;
+        sql("INSERT INTO app_settings (id, value_json) VALUES ('capture_lifecycle_pending:s4', '{\"transcriptId\":\"t4\"}')").await;
+
+        let store = TranscriptStore(runtime.clone());
+        let error = store.clear(SessionId("s2".into())).unwrap().receive().await;
+        assert!(error.is_err());
+
+        let pending_error = store
+            .clear(SessionId("s4".into()))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap_err();
+        assert!(
+            pending_error.to_string().contains("pending recording"),
+            "{pending_error}"
+        );
+        assert_eq!(
+            sql("SELECT id FROM transcripts WHERE id = 't4' AND deleted_at IS NULL")
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(
+            sql("SELECT id FROM transcript_live_deltas WHERE id = 'd4'")
+                .await
+                .len(),
+            1
+        );
+
+        store
+            .clear(SessionId("s1".into()))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(
+            sql("SELECT id FROM transcripts WHERE session_id = 's1' AND deleted_at IS NULL")
+                .await
+                .is_empty()
+        );
+        assert!(
+            sql("SELECT id FROM transcript_live_deltas WHERE transcript_id = 't1'")
+                .await
+                .is_empty()
+        );
+        assert_eq!(
+            sql("SELECT id FROM session_attachments WHERE id = 'a1' AND deleted_at IS NULL")
+                .await
+                .len(),
+            1
+        );
+        assert_eq!(
+            sql(
+                "SELECT id FROM transcripts WHERE session_id IN ('s2', 's3', 's4') AND deleted_at IS NULL"
+            )
+            .await
+            .len(),
+            3
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn clear_preserves_queued_session_dirty_write_timestamp() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |sql: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql("INSERT INTO sessions (id, title, locked) VALUES ('s1', 'Initial', 0)").await;
+        sql("INSERT INTO transcripts (id, session_id, words_json) VALUES ('t1', 's1', '[]')").await;
+        sql("UPDATE sessions SET title = 'Renamed offline' WHERE id = 's1'").await;
+        sql("UPDATE e2ee_dirty_rows SET dirtied_at_ms = 1700000000000 WHERE table_name = 'sessions' AND row_id = 's1'").await;
+        let before = sql("SELECT generation, dirtied_at_ms FROM e2ee_dirty_rows WHERE table_name = 'sessions' AND row_id = 's1'").await;
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0]["dirtied_at_ms"].as_i64(), Some(1_700_000_000_000));
+
+        TranscriptStore(runtime.clone())
+            .clear(SessionId("s1".into()))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let after = sql("SELECT generation, dirtied_at_ms FROM e2ee_dirty_rows WHERE table_name = 'sessions' AND row_id = 's1'").await;
+        assert_eq!(after, before);
+        assert!(
+            sql("SELECT id FROM transcripts WHERE session_id = 's1' AND deleted_at IS NULL")
+                .await
+                .is_empty()
+        );
+        runtime.shutdown().await.unwrap();
     }
 }
