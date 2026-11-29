@@ -589,6 +589,7 @@ async fn reconcile_managed_share_snapshot_imports_clean_web_edits_and_acknowledg
 
     let outcome = cloud
         .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+            account_id: ACCOUNT.into(),
             share_id: SHARE.into(),
             session_id: session_id.0.to_string(),
             workspace_id: ACCOUNT.into(),
@@ -725,6 +726,7 @@ async fn reconcile_managed_share_snapshot_flags_conflict_without_clobbering_loca
 
     let outcome = cloud
         .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+            account_id: ACCOUNT.into(),
             share_id: SHARE.into(),
             session_id: session_id.0.to_string(),
             workspace_id: ACCOUNT.into(),
@@ -1164,6 +1166,7 @@ async fn reconcile_defers_without_import_or_ack_when_editor_flush_fails() {
 
     let outcome = cloud
         .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+            account_id: ACCOUNT.into(),
             share_id: SHARE.into(),
             session_id: session_id.0.to_string(),
             workspace_id: ACCOUNT.into(),
@@ -1786,6 +1789,1453 @@ async fn debounced_auto_publish_coalesces_repeated_saves_and_publishes_once() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     drop(publish_mock);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_reload() {
+    use std::time::Duration;
+
+    use crate::product::sharing::comments::SharedNoteDraft;
+
+    const ATT_SHARED_2: &str = "77777777-7777-4777-8777-777777777777";
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("stale_attachments.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let initial_str = doc("Initial").to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at)
+                 VALUES (?, ?, ?, 'remote-session', 1, 4, 'Initial', ?, '[]', 'editor', 0, 1, 1, '2026-07-21T10:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(initial_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // 1. Save revision 4 -> 5 with NO attachments (populates receipt cache for rev 5).
+    let save_rev5 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 4,
+            "attachmentIds": []
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                5,
+                "Rev 5",
+                doc("Rev 5"),
+                json!([]),
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    cloud.enqueue_shared_note_save(
+        ACCOUNT.into(),
+        SHARE.into(),
+        4,
+        SharedNoteDraft {
+            title: "Rev 5".into(),
+            body: doc("Rev 5"),
+            attachment_ids: vec![],
+            editor_revision: Some(1),
+            generation: 1,
+        },
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
+        if !snap.saving && snap.latest_revision == Some(5) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    drop(save_rev5);
+
+    // 2. Owner publishes revision 6 with a PDF attachment (`ATT_SHARED`) and sync loads it.
+    //    Next edit against rev 6 MUST send `[ATT_SHARED]` instead of reusing rev 5's `[]`.
+    let att6 = json!([{
+        "id": ATT_SHARED,
+        "filename": "deck.pdf",
+        "contentType": "application/pdf",
+        "sizeBytes": 128,
+        "sha256": "a".repeat(64)
+    }]);
+    let save_rev7 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 6,
+            "attachmentIds": [ATT_SHARED]
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                7,
+                "Rev 7",
+                doc("Rev 7"),
+                att6,
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    cloud.enqueue_shared_note_save(
+        ACCOUNT.into(),
+        SHARE.into(),
+        6,
+        SharedNoteDraft {
+            title: "Rev 7".into(),
+            body: doc("Rev 7"),
+            attachment_ids: vec![ATT_SHARED.into()],
+            editor_revision: Some(2),
+            generation: 2,
+        },
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
+        if !snap.saving && snap.latest_revision == Some(7) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    drop(save_rev7);
+
+    // 3. Conflict returns revision 8 with a new attachment (`ATT_SHARED_2`); after conflict
+    //    reload (`clear_shared_note_conflict`), next edit against rev 8 preserves `[ATT_SHARED_2]`.
+    let att8 = json!([{
+        "id": ATT_SHARED_2,
+        "filename": "diagram.png",
+        "contentType": "image/png",
+        "sizeBytes": 256,
+        "sha256": "c".repeat(64)
+    }]);
+    let conflict_rev8 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "code": "snapshot_conflict",
+            "snapshot": published_snapshot_json(8, "Remote 8", doc("Remote 8"), att8.clone())
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    cloud.enqueue_shared_note_save(
+        ACCOUNT.into(),
+        SHARE.into(),
+        7,
+        SharedNoteDraft {
+            title: "Stale".into(),
+            body: doc("Stale"),
+            attachment_ids: vec![ATT_SHARED.into()],
+            editor_revision: Some(3),
+            generation: 3,
+        },
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while cloud
+        .shared_note_save_snapshot(ACCOUNT, SHARE)
+        .conflict
+        .is_none()
+    {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    drop(conflict_rev8);
+
+    cloud.clear_shared_note_conflict(ACCOUNT, SHARE);
+    let save_rev9 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 8,
+            "attachmentIds": [ATT_SHARED_2]
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                9,
+                "Rev 9",
+                doc("Rev 9"),
+                att8,
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    cloud.enqueue_shared_note_save(
+        ACCOUNT.into(),
+        SHARE.into(),
+        8,
+        SharedNoteDraft {
+            title: "Rev 9".into(),
+            body: doc("Rev 9"),
+            attachment_ids: vec![ATT_SHARED_2.into()],
+            editor_revision: Some(4),
+            generation: 4,
+        },
+    );
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
+        if !snap.saving && snap.latest_revision == Some(9) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(15)).await;
+    }
+    drop(save_rev9);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn keep_web_copy_fails_closed_when_desktop_baseline_capture_fails() {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use crate::product::{cloud::ConflictDecision, services::Scope};
+
+    struct ToggleFlushHost {
+        fail: Arc<AtomicBool>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl CloudHost for ToggleFlushHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let fail = self.fail.load(Ordering::SeqCst);
+            Box::pin(async move {
+                if fail {
+                    Err(desktop_runtime::ServiceError::Failed(
+                        "Finish composition before flushing".into(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            })
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("keep_web_fail_closed.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session_json(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let fail_flush = Arc::new(AtomicBool::new(true));
+    let flush_calls = Arc::new(AtomicUsize::new(0));
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store,
+        Arc::new(ToggleFlushHost {
+            fail: fail_flush.clone(),
+            calls: flush_calls.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+
+    let local_body = doc("Desktop local diverged body");
+    let remote_body = doc("Collaborator web copy to keep");
+    let session_id = seed_owner_summary(&runtime, "Owner Title", &local_body, "sum-kwc").await;
+    let sid = session_id.0.to_string();
+    let remote_rev4 = published_snapshot_json(4, "Web Title", remote_body.clone(), json!([]));
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 3,
+        "pending": null,
+        "conflict": remote_rev4,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    let remote_str = remote_body.to_string();
+    let base_str = doc("Base rev 3").to_string();
+    let base_hash = hash_share_projection("Owner Title", &doc("Base rev 3"));
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json, published_at)
+                 VALUES (?, ?, ?, ?, 1, 4, 'Web Title', ?, '[]', 'editor', 1, 1, 1,
+                         3, 'Owner Title', ?, '2026-07-21T12:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(remote_str)
+            .bind(base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO session_share_sync_state
+                   (viewer_user_id, share_id, session_id, acknowledged_content_revision, baseline_source_hash, status, updated_at)
+                 VALUES (?, ?, ?, 3, ?, 'conflict', '2026-07-21T12:00:00Z')",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .bind(&sid)
+            .bind(base_hash)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // No snapshot PUT may happen when KeepRemote fails or when unchanged desktop runs auto-publish.
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session_id.clone()),
+        ..Scope::default()
+    };
+
+    // KeepRemote while flush fails MUST fail closed and preserve conflict across journal, cache,
+    // and sync state so auto-publish cannot overwrite the web copy.
+    assert!(
+        cloud
+            .resolve_conflict(scope.clone(), 4, ConflictDecision::KeepRemote)
+            .await
+            .is_err()
+    );
+    let sid = session_id.0.to_string();
+    let (sync_status, base_rev, has_conflict): (String, Option<i64>, bool) = runtime
+        .service(move |services| async move {
+            let status: String = sqlx::query_scalar(
+                "SELECT status FROM session_share_sync_state WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let base_rev: Option<i64> = sqlx::query_scalar(
+                "SELECT web_edit_base_content_revision FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let raw_journal: String =
+                sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                    .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let parsed: Value = serde_json::from_str(&raw_journal).unwrap();
+            Ok((status, base_rev, !parsed["conflict"].is_null()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(sync_status, "conflict");
+    assert_eq!(base_rev, Some(3));
+    assert!(has_conflict);
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Conflict
+    );
+
+    // Once flush recovers, retrying KeepRemote captures `share_source` ONCE (for BOTH sync-state
+    // baseline and publication fingerprint) and marks desktop copy clean without a spurious publish.
+    fail_flush.store(false, Ordering::SeqCst);
+    flush_calls.store(0, Ordering::SeqCst);
+    cloud
+        .resolve_conflict(scope, 4, ConflictDecision::KeepRemote)
+        .await
+        .unwrap();
+    assert_eq!(
+        flush_calls.load(Ordering::SeqCst),
+        1,
+        "KeepRemote must read share_source exactly once for both baseline hash and fingerprint"
+    );
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id)
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Unchanged
+    );
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn keep_desktop_remains_retryable_until_put_succeeds_and_updates_on_newer_conflict() {
+    use desktop_runtime::ServiceError;
+
+    use crate::product::{cloud::ConflictDecision, services::Scope};
+
+    struct RecordingResponder {
+        mutations: Arc<std::sync::Mutex<Vec<String>>>,
+        template: ResponseTemplate,
+    }
+
+    impl wiremock::Respond for RecordingResponder {
+        fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+            let body: Value = request.body_json().unwrap();
+            if let Some(id) = body["mutationId"].as_str() {
+                self.mutations.lock().unwrap().push(id.to_owned());
+            }
+            self.template.clone()
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("keep_desktop_retry.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let local_body = doc("Owner desktop copy");
+    let session_id = seed_owner_summary(&runtime, "Owner Title", &local_body, "sum-kd").await;
+    let sid = session_id.0.to_string();
+    let remote_rev4 = published_snapshot_json(4, "Web Rev 4", doc("Web 4"), json!([]));
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 3,
+        "pending": null,
+        "conflict": remote_rev4,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    let rev3_hash = hash_share_projection("Owner Title", &doc("Base 3"));
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO session_share_sync_state
+                   (viewer_user_id, share_id, session_id, acknowledged_content_revision, baseline_source_hash, status, updated_at)
+                 VALUES (?, ?, ?, 3, ?, 'conflict', '2026-07-21T12:00:00Z')",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .bind(&sid)
+            .bind(rev3_hash)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let scope = Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session_id.clone()),
+        ..Scope::default()
+    };
+
+    // 1. First KeepDesktop PUT fails with 500 -> conflict review MUST remain retryable at rev 4
+    //    and auto-publish MUST stay blocked.
+    let fail_rev4 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 4
+        })))
+        .respond_with(ResponseTemplate::new(500).set_body_json(json!({"error": "transient"})))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(
+        cloud
+            .resolve_conflict(scope.clone(), 4, ConflictDecision::PublishLocal)
+            .await
+            .is_err()
+    );
+    drop(fail_rev4);
+
+    let review_after_500 = cloud.conflict_review(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(review_after_500.remote_revision, 4);
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Conflict
+    );
+
+    // 2. Retry hits 409 with a NEWER remote conflict (rev 5) -> reviewed snapshot updates to rev 5.
+    let remote_rev5 = published_snapshot_json(5, "Web Rev 5", doc("Web 5"), json!([]));
+    let conflict_rev5 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 4
+        })))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "code": "snapshot_conflict",
+            "snapshot": remote_rev5
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(matches!(
+        cloud
+            .resolve_conflict(scope.clone(), 4, ConflictDecision::PublishLocal)
+            .await,
+        Err(ServiceError::Conflict)
+    ));
+    drop(conflict_rev5);
+
+    let review_rev5 = cloud.conflict_review(scope.clone()).await.unwrap().unwrap();
+    assert_eq!(review_rev5.remote_revision, 5);
+    assert!(matches!(
+        cloud
+            .resolve_conflict(scope.clone(), 4, ConflictDecision::PublishLocal)
+            .await,
+        Err(ServiceError::Conflict)
+    ));
+
+    // 3. KeepDesktop for rev 5 fails once with 500, then succeeds on retry reusing the EXACT
+    //    same idempotent `mutationId`, clearing conflict review and restoring clean sync state.
+    let mutations = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let fail_rev5 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 5
+        })))
+        .respond_with(RecordingResponder {
+            mutations: mutations.clone(),
+            template: ResponseTemplate::new(500).set_body_json(json!({"error": "retry me"})),
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(
+        cloud
+            .resolve_conflict(scope.clone(), 5, ConflictDecision::PublishLocal)
+            .await
+            .is_err()
+    );
+    drop(fail_rev5);
+
+    let ok_rev6 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 5
+        })))
+        .respond_with(RecordingResponder {
+            mutations: mutations.clone(),
+            template: ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                6,
+                "Owner Title",
+                local_body,
+                json!([]),
+            )),
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .resolve_conflict(scope.clone(), 5, ConflictDecision::PublishLocal)
+        .await
+        .unwrap();
+    drop(ok_rev6);
+
+    let seen = mutations.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        seen[0], seen[1],
+        "retrying KeepDesktop after a failed PUT must reuse the saved retryable mutationId"
+    );
+    assert!(cloud.conflict_review(scope).await.unwrap().is_none());
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id)
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Unchanged
+    );
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn publication_receipt_commits_cache_journal_and_sync_state_atomically() {
+    struct RecordingResponder {
+        mutations: Arc<std::sync::Mutex<Vec<String>>>,
+        template: ResponseTemplate,
+    }
+
+    impl wiremock::Respond for RecordingResponder {
+        fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+            let body: Value = request.body_json().unwrap();
+            if let Some(id) = body["mutationId"].as_str() {
+                self.mutations.lock().unwrap().push(id.to_owned());
+            }
+            self.template.clone()
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("atomic_receipt.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let updated_body = doc("Owner edited body");
+    let old_body = doc("Old body");
+    let session_id = seed_owner_summary(&runtime, "Owner Note", &updated_body, "sum-atomic").await;
+    let sid = session_id.0.to_string();
+    let old_str = old_body.to_string();
+    let old_hash = hash_share_projection("Owner Note", &old_body);
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 4,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at)
+                 VALUES (?, ?, ?, ?, 1, 4, 'Owner Note', ?, '[]', 'editor', 1, 1, 1, '2026-07-21T10:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(old_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO session_share_sync_state
+                   (viewer_user_id, share_id, session_id, acknowledged_content_revision, baseline_source_hash, status, updated_at)
+                 VALUES (?, ?, ?, 4, ?, 'clean', '2026-07-21T10:00:00Z')",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .bind(&sid)
+            .bind(old_hash)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            // Inject a simulated failure on the sync-state write to verify full rollback.
+            sqlx::query(
+                "CREATE TRIGGER fail_sync_state_write
+                 BEFORE UPDATE ON session_share_sync_state
+                 BEGIN SELECT RAISE(ABORT, 'simulated sync_state failure'); END",
+            )
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let mutations = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let put_mock = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(RecordingResponder {
+            mutations: mutations.clone(),
+            template: ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                5,
+                "Owner Note",
+                updated_body,
+                json!([]),
+            )),
+        })
+        .expect(2)
+        .mount_as_scoped(&server)
+        .await;
+
+    // 1. Sync-state write fails -> entire transaction rolls back so cache, journal, and sync state
+    //    all remain at rev 4 with `pending` intact.
+    assert!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .is_err()
+    );
+    let sid = session_id.0.to_string();
+    let (cache_rev, journal_rev, has_pending, ack_rev): (i64, u64, bool, i64) = runtime
+        .service(move |services| async move {
+            let cache_rev: i64 = sqlx::query_scalar(
+                "SELECT content_revision FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let raw_journal: String =
+                sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                    .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let parsed: Value = serde_json::from_str(&raw_journal).unwrap();
+            let ack_rev: i64 = sqlx::query_scalar(
+                "SELECT acknowledged_content_revision FROM session_share_sync_state
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            Ok((
+                cache_rev,
+                parsed["revision"].as_u64().unwrap(),
+                !parsed["pending"].is_null(),
+                ack_rev,
+            ))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(cache_rev, 4);
+    assert_eq!(journal_rev, 4);
+    assert!(has_pending);
+    assert_eq!(ack_rev, 4);
+
+    // 2. Remove simulated failure; retry replays the SAME mutationId and commits all three at rev 5.
+    runtime
+        .service(|services| async move {
+            sqlx::query("DROP TRIGGER fail_sync_state_write")
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Published
+    );
+    drop(put_mock);
+
+    let seen = mutations.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(
+        seen[0], seen[1],
+        "retry after rolled-back receipt commit must replay the exact same mutationId"
+    );
+    let sid = session_id.0.to_string();
+    let (cache_rev, journal_rev, ack_rev): (i64, u64, i64) = runtime
+        .service(move |services| async move {
+            let cache_rev: i64 = sqlx::query_scalar(
+                "SELECT content_revision FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let raw_journal: String =
+                sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                    .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let parsed: Value = serde_json::from_str(&raw_journal).unwrap();
+            let ack_rev: i64 = sqlx::query_scalar(
+                "SELECT acknowledged_content_revision FROM session_share_sync_state
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            Ok((cache_rev, parsed["revision"].as_u64().unwrap(), ack_rev))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!((cache_rev, journal_rev, ack_rev), (5, 5, 5));
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn outbound_desktop_publish_translates_local_attachment_ids_to_shared_ids() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("outbound_att_map.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let sha = "d".repeat(64);
+    let local_base_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Base text"}]},
+            {"type": "image", "attrs": {"attachmentId": ATT_LOCAL}}
+        ]
+    });
+    let shared_base_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Base text"}]},
+            {"type": "image", "attrs": {"sharedAttachmentId": ATT_SHARED}}
+        ]
+    });
+    let web_edited_doc = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Web edited text"}]},
+            {"type": "image", "attrs": {"sharedAttachmentId": ATT_SHARED}}
+        ]
+    });
+    let shared_attachments = vec![json!({
+        "id": ATT_SHARED,
+        "filename": "whiteboard.png",
+        "contentType": "image/png",
+        "sizeBytes": 2048,
+        "sha256": sha
+    })];
+
+    let session_id = seed_owner_summary(&runtime, "Design", &local_base_doc, "sum-img").await;
+    let sid = session_id.0.to_string();
+    let web_str = web_edited_doc.to_string();
+    let base_str = shared_base_doc.to_string();
+    let att_str = Value::Array(shared_attachments.clone()).to_string();
+    let sha_clone = sha.clone();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO session_attachments (id, workspace_id, session_id, filename, content_type, size_bytes, sha256)
+                 VALUES (?, ?, ?, 'whiteboard.png', 'image/png', 2048, ?)",
+            )
+            .bind(ATT_LOCAL)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(sha_clone)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json, published_at)
+                 VALUES (?, ?, ?, ?, 1, 2, 'Design', ?, ?, 'editor', 1, 1, 1,
+                         1, 'Design', ?, '2026-07-21T12:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(web_str)
+            .bind(att_str)
+            .bind(base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let ack_mock = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 2,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    // 1. Import web edit -> local SQLite stores `attachmentId = ATT_LOCAL`.
+    assert_eq!(
+        cloud
+            .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+                account_id: ACCOUNT.into(),
+                share_id: SHARE.into(),
+                session_id: session_id.0.to_string(),
+                workspace_id: ACCOUNT.into(),
+                content_revision: 2,
+                title: "Design".into(),
+                body: web_edited_doc,
+                attachments: shared_attachments.clone(),
+                web_edit_base: Some(WebEditBase {
+                    content_revision: 1,
+                    title: "Design".into(),
+                    body: shared_base_doc,
+                }),
+            })
+            .await
+            .unwrap(),
+        ReconciliationOutcome::Imported
+    );
+    drop(ack_mock);
+
+    // 2. Owner makes a text edit locally while keeping the imported image as `attachmentId`.
+    let owner_local_edited = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Owner follow-up edit"}]},
+            {"type": "image", "attrs": {"attachmentId": ATT_LOCAL}}
+        ]
+    });
+    let expected_outbound_body = json!({
+        "type": "doc",
+        "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Owner follow-up edit"}]},
+            {"type": "image", "attrs": {"sharedAttachmentId": ATT_SHARED}}
+        ]
+    });
+    let owner_local_str = owner_local_edited.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("UPDATE session_documents SET body = ? WHERE id = 'sum-img'")
+                .bind(owner_local_str)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // 3. Outbound desktop-publish PUT MUST carry `sharedAttachmentId: ATT_SHARED` (NOT local ID).
+    let put_mock = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 2,
+            "body": expected_outbound_body,
+            "attachmentIds": [ATT_SHARED]
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                3,
+                "Design",
+                expected_outbound_body.clone(),
+                Value::Array(shared_attachments),
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id)
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Published
+    );
+    drop(put_mock);
+
+    // Local SQLite storage keeps the local `attachmentId` intact.
+    let stored_local: String = runtime
+        .service(|services| async move {
+            Ok(
+                sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'sum-img'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap(),
+            )
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(stored_local.contains(ATT_LOCAL));
+    assert!(!stored_local.contains(ATT_SHARED));
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn stale_reconciliation_snapshot_older_than_acknowledged_revision_does_not_record_conflict() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("stale_reconcile.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let base_doc = doc("Rev 1 base");
+    let rev2_doc = doc("Stale Rev 2 body");
+    let rev3_doc = doc("Fresh Rev 3 body");
+    let session_id = seed_owner_summary(&runtime, "Base Title", &base_doc, "sum-stale").await;
+    let sid = session_id.0.to_string();
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let ack_rev3 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 3
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 3,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    // 1. Newer rev 3 imports cleanly -> sync_state becomes clean at ack rev 3.
+    assert_eq!(
+        cloud
+            .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+                account_id: ACCOUNT.into(),
+                share_id: SHARE.into(),
+                session_id: session_id.0.to_string(),
+                workspace_id: ACCOUNT.into(),
+                content_revision: 3,
+                title: "Rev 3 Title".into(),
+                body: rev3_doc,
+                attachments: vec![],
+                web_edit_base: Some(WebEditBase {
+                    content_revision: 1,
+                    title: "Base Title".into(),
+                    body: base_doc.clone(),
+                }),
+            })
+            .await
+            .unwrap(),
+        ReconciliationOutcome::Imported
+    );
+    drop(ack_rev3);
+
+    // 2. Out-of-order older snapshot rev 2 (also based on rev 1) arrives afterward -> MUST return
+    //    UpToDate without writing status='conflict' or a stale conflict payload.
+    assert_eq!(
+        cloud
+            .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+                account_id: ACCOUNT.into(),
+                share_id: SHARE.into(),
+                session_id: session_id.0.to_string(),
+                workspace_id: ACCOUNT.into(),
+                content_revision: 2,
+                title: "Rev 2 Title".into(),
+                body: rev2_doc,
+                attachments: vec![],
+                web_edit_base: Some(WebEditBase {
+                    content_revision: 1,
+                    title: "Base Title".into(),
+                    body: base_doc,
+                }),
+            })
+            .await
+            .unwrap(),
+        ReconciliationOutcome::UpToDate
+    );
+
+    let sid = session_id.0.to_string();
+    let (status, ack_rev, local_body, has_conflict): (String, i64, String, bool) = runtime
+        .service(move |services| async move {
+            let (status, ack_rev): (String, i64) = sqlx::query_as(
+                "SELECT status, acknowledged_content_revision FROM session_share_sync_state
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let body: String =
+                sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'sum-stale'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let raw_journal: String =
+                sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                    .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let parsed: Value = serde_json::from_str(&raw_journal).unwrap();
+            Ok((status, ack_rev, body, !parsed["conflict"].is_null()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(status, "clean");
+    assert_eq!(ack_rev, 3);
+    assert!(local_body.contains("Fresh Rev 3 body"));
+    assert!(!has_conflict);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn reconcile_aborts_when_active_account_differs_from_snapshot_account() {
+    const ACCOUNT_B: &str = "99999999-9999-4999-8999-999999999999";
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("reconcile_account_mismatch.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    // Sign CloudServices into ACCOUNT_B while passing a snapshot captured under ACCOUNT (A).
+    let store = Arc::new(MemoryStore::default());
+    let mut session_b = session_json(now() + 3600, "token-b");
+    session_b["user"]["id"] = json!(ACCOUNT_B);
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session_b.to_string()),
+        )
+        .await
+        .unwrap();
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store,
+        Arc::new(FixtureHost),
+    )
+    .await
+    .unwrap();
+
+    let base_doc = doc("Account A local base");
+    let web_doc = doc("Account A web edit");
+    let session_id = seed_owner_summary(&runtime, "Base Title", &base_doc, "sum-acct").await;
+
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+
+    let outcome = cloud
+        .reconcile_managed_share_snapshot(ManagedShareSnapshotInput {
+            account_id: ACCOUNT.into(),
+            share_id: SHARE.into(),
+            session_id: session_id.0.to_string(),
+            workspace_id: ACCOUNT.into(),
+            content_revision: 2,
+            title: "Account A Web Title".into(),
+            body: web_doc,
+            attachments: vec![],
+            web_edit_base: Some(WebEditBase {
+                content_revision: 1,
+                title: "Base Title".into(),
+                body: base_doc,
+            }),
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome, ReconciliationOutcome::Skipped);
+
+    // Local document untouched and NO sync state written under ACCOUNT_B or ACCOUNT.
+    let (local_body, sync_rows): (String, i64) = runtime
+        .service(|services| async move {
+            let body: String =
+                sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'sum-acct'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM session_share_sync_state")
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+            Ok((body, count))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(local_body.contains("Account A local base"));
+    assert_eq!(sync_rows, 0);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn auto_publish_retries_deferred_reconciliation_once_editor_flush_recovers() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct ToggleFlushHost(Arc<AtomicBool>);
+
+    impl CloudHost for ToggleFlushHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let fail = self.0.load(Ordering::SeqCst);
+            Box::pin(async move {
+                if fail {
+                    Err(desktop_runtime::ServiceError::Failed(
+                        "Finish composition before flushing".into(),
+                    ))
+                } else {
+                    Ok(())
+                }
+            })
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("autopub_deferred_retry.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session_json(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let fail_flush = Arc::new(AtomicBool::new(true));
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store,
+        Arc::new(ToggleFlushHost(fail_flush.clone())),
+    )
+    .await
+    .unwrap();
+
+    let base_body = doc("Base content");
+    let web_body = doc("Collaborator web edit");
+    let session_id = seed_owner_summary(&runtime, "Base Title", &base_body, "sum-def-ap").await;
+    let sid = session_id.0.to_string();
+    let web_str = web_body.to_string();
+    let base_str = base_body.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json, published_at)
+                 VALUES (?, ?, ?, ?, 1, 2, 'Web Title', ?, '[]', 'editor', 1, 1, 1,
+                         1, 'Base Title', ?, '2026-07-21T12:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(web_str)
+            .bind(base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // While flush fails, auto-publish defers without acknowledging.
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Skipped
+    );
+
+    // Once flush recovers, auto-publish retries reconciliation against the pending web_edit_base,
+    // importing and acknowledging the web revision instead of staying stuck at Conflict.
+    fail_flush.store(false, Ordering::SeqCst);
+    let ack_mock = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 2
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 2,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id)
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Unchanged
+    );
+    drop(ack_mock);
+
+    let imported_body: String = runtime
+        .service(|services| async move {
+            Ok(
+                sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'sum-def-ap'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap(),
+            )
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(imported_body.contains("Collaborator web edit"));
 
     runtime.shutdown().await.unwrap();
 }

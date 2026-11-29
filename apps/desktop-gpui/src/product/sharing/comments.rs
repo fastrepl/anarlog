@@ -74,6 +74,110 @@ pub fn hash_share_projection(title: &str, body: &Value) -> String {
         .collect()
 }
 
+pub(crate) struct LocalAttachmentMeta {
+    pub id: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+}
+
+pub(crate) struct SharedAttachmentMeta {
+    pub id: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+    pub sha256: String,
+}
+
+pub(crate) fn parse_shared_attachment_meta(attachments: &[Value]) -> Vec<SharedAttachmentMeta> {
+    attachments
+        .iter()
+        .filter_map(|item| {
+            let id = item["id"].as_str()?.to_owned();
+            let sha256 = item["sha256"].as_str().unwrap_or_default().to_owned();
+            let size_bytes = item["sizeBytes"]
+                .as_i64()
+                .or_else(|| item["size_bytes"].as_i64())
+                .unwrap_or(0);
+            let content_type = item["contentType"]
+                .as_str()
+                .or_else(|| item["content_type"].as_str())
+                .unwrap_or_default()
+                .to_owned();
+            Some(SharedAttachmentMeta {
+                id,
+                content_type,
+                size_bytes,
+                sha256,
+            })
+        })
+        .collect()
+}
+
+pub(crate) fn translate_local_attachments_to_shared(
+    body: &Value,
+    local: &[LocalAttachmentMeta],
+    shared: &[SharedAttachmentMeta],
+) -> Value {
+    fn walk(
+        value: &Value,
+        local: &[LocalAttachmentMeta],
+        shared: &[SharedAttachmentMeta],
+    ) -> Value {
+        match value {
+            Value::Array(items) => {
+                Value::Array(items.iter().map(|item| walk(item, local, shared)).collect())
+            }
+            Value::Object(map) => {
+                let mut out = serde_json::Map::with_capacity(map.len());
+                let is_attachment_node = matches!(
+                    map.get("type").and_then(Value::as_str),
+                    Some("image" | "fileAttachment" | "clip")
+                );
+                for (key, val) in map {
+                    if is_attachment_node
+                        && key == "attrs"
+                        && let Some(attrs) = val.as_object()
+                    {
+                        let mut next_attrs = attrs.clone();
+                        if next_attrs
+                            .get("sharedAttachmentId")
+                            .and_then(Value::as_str)
+                            .is_none()
+                            && let Some(local_id) =
+                                next_attrs.get("attachmentId").and_then(Value::as_str)
+                            && let Some(local_row) = local.iter().find(|row| row.id == local_id)
+                            && let Some(shared_row) = shared.iter().find(|row| {
+                                !local_row.sha256.is_empty()
+                                    && row.sha256 == local_row.sha256
+                                    && row.size_bytes == local_row.size_bytes
+                                    && (row.content_type.is_empty()
+                                        || local_row.content_type.is_empty()
+                                        || row.content_type == local_row.content_type)
+                            })
+                        {
+                            next_attrs.insert(
+                                "sharedAttachmentId".into(),
+                                Value::String(shared_row.id.clone()),
+                            );
+                            next_attrs.remove("attachmentId");
+                        }
+                        out.insert(key.clone(), Value::Object(next_attrs));
+                    } else {
+                        out.insert(key.clone(), walk(val, local, shared));
+                    }
+                }
+                Value::Object(out)
+            }
+            other => other.clone(),
+        }
+    }
+
+    if shared.is_empty() || local.is_empty() {
+        return body.clone();
+    }
+    walk(body, local, shared)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShareComment {
     pub comment_id: Arc<str>,
@@ -112,6 +216,7 @@ pub struct WebEditBase {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ManagedShareSnapshotInput {
+    pub account_id: String,
     pub share_id: String,
     pub session_id: String,
     pub workspace_id: String,
@@ -144,6 +249,7 @@ pub struct SharedNoteSaveSnapshot {
     pub conflict: Option<SharedNoteConflictRecovery>,
     pub error: Option<(String, SharedNoteDraft)>,
     pub latest_revision: Option<u64>,
+    pub latest_generation: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
