@@ -15,15 +15,25 @@ use serde_json::{Value, json};
 
 use super::{
     SharingCloud,
+    attachments::SessionShareAttachment,
     model::{
         AccessEntry, Capability, EntryKind, GeneralAccess, Invite, ManagedShare, Recipient,
-        ShareWorkspace, default_general_access, is_invite_email, managed, remember,
+        ShareAttachmentItem, ShareCommand as PopoverShareCommand, ShareWorkspace,
+        default_general_access, is_invite_email, managed, remember, share_audio_item,
     },
 };
 use crate::ui::a11y::Accessible;
 use crate::{
     contracts::ProductRoute,
-    product::{account, cloud::ShareCommand, services::Scope},
+    product::{
+        account,
+        cloud::{
+            ShareCommand,
+            shared_attachments::load_session_share_attachments,
+            shared_view::{SharedNoteAttachment, parse_attachments},
+        },
+        services::Scope,
+    },
     ui::{
         input::{InputEvent, TextInput},
         theme::{Theme, theme},
@@ -67,6 +77,7 @@ enum Pending {
     CopyLink,
     Access,
     Entry(Arc<str>),
+    Attachment(Arc<str>),
     SignIn,
     OpenWeb,
     KeepDesktop,
@@ -93,6 +104,8 @@ pub struct SharePopover {
     email: Invite,
     humans: Arc<[Recipient]>,
     workspaces: Arc<[ShareWorkspace]>,
+    local_attachments: Arc<[SessionShareAttachment]>,
+    shared_attachments: Arc<[SharedNoteAttachment]>,
     default_access: Arc<str>,
     mode: Mode,
     menu: Option<Menu>,
@@ -159,6 +172,8 @@ impl SharePopover {
             email: Invite::default(),
             humans: Arc::from([]),
             workspaces: Arc::from([]),
+            local_attachments: Arc::from([]),
+            shared_attachments: Arc::from([]),
             default_access: "me".into(),
             mode: Mode::Invite,
             menu: None,
@@ -213,7 +228,7 @@ impl SharePopover {
                 };
                 let participants = people(run(PARTICIPANTS_SQL, vec![json!(session.0)]).await?);
                 let humans = people(run(HUMANS_SQL, Vec::new()).await?);
-                let workspaces = match user {
+                let workspaces = match user.as_ref() {
                     Some(user) => run(WORKSPACES_SQL, vec![json!(user)])
                         .await?
                         .iter()
@@ -224,13 +239,43 @@ impl SharePopover {
                         .collect(),
                     None => Vec::new(),
                 };
+                let local_attachments =
+                    load_session_share_attachments(services.db.pool(), session.0.as_ref())
+                        .await
+                        .unwrap_or_default();
+                let shared_attachments = match user.as_ref() {
+                    Some(user) => {
+                        let cached_json: Option<String> = sqlx::query_scalar(
+                            "SELECT attachments_json FROM shared_session_cache
+                             WHERE viewer_user_id = ? AND session_id = ? AND manage_access = 1
+                             LIMIT 1",
+                        )
+                        .bind(user.as_ref())
+                        .bind(session.0.as_ref())
+                        .fetch_optional(services.db.pool())
+                        .await
+                        .ok()
+                        .flatten();
+                        cached_json
+                            .and_then(|raw| parse_attachments(&Value::String(raw)).ok())
+                            .unwrap_or_default()
+                    }
+                    None => Vec::new(),
+                };
                 let access = run(DEFAULT_ACCESS_SQL, Vec::new())
                     .await?
                     .first()
                     .and_then(|row| row["value_json"].as_str())
                     .and_then(|value| serde_json::from_str::<String>(value).ok())
                     .unwrap_or_else(|| "me".into());
-                Ok((participants, humans, workspaces, access))
+                Ok((
+                    participants,
+                    humans,
+                    workspaces,
+                    local_attachments,
+                    shared_attachments,
+                    access,
+                ))
             });
         let cloud = cx
             .try_global::<SharingCloud>()
@@ -246,7 +291,14 @@ impl SharePopover {
         let cancel = self.cancel.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(reply) = local
-                && let Ok((participants, humans, workspaces, access)) = reply.receive().await
+                && let Ok((
+                    participants,
+                    humans,
+                    workspaces,
+                    local_attachments,
+                    shared_attachments,
+                    access,
+                )) = reply.receive().await
             {
                 let _ = this.update(cx, |this, cx| {
                     let signed_in = !owner.is_empty() || account.signed_in();
@@ -261,6 +313,8 @@ impl SharePopover {
                     }
                     this.humans = humans.into();
                     this.workspaces = workspaces;
+                    this.local_attachments = local_attachments.into();
+                    this.shared_attachments = shared_attachments.into();
                     this.default_access = access.into();
                     this.exclude_invited(cx);
                     cx.notify();
@@ -326,7 +380,13 @@ impl SharePopover {
         cx.emit(SharePopoverEvent::Dismiss);
     }
 
-    fn run(&mut self, pending: Pending, command: ShareCommand, cx: &mut Context<Self>) {
+    fn run(
+        &mut self,
+        pending: Pending,
+        command: impl Into<PopoverShareCommand>,
+        cx: &mut Context<Self>,
+    ) {
+        let command = command.into();
         let account = account::current(cx);
         let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
             self.error = Some(failure_message(&command).into());
@@ -343,51 +403,93 @@ impl SharePopover {
         self.menu = None;
         let cancel = self.cancel.clone();
         cx.spawn(async move |this, cx| {
-            let result = cloud.share_command(scope, command.clone()).await;
-            if cancel.is_cancelled() {
-                return;
-            }
-            let _ = this.update(cx, |this, cx| {
-                this.pending = None;
-                this.optimistic = None;
-                match result {
-                    Ok(refreshed) => {
-                        if let ShareCommand::Invite(emails) = &command {
-                            for email in emails {
-                                this.invite.remove(email);
-                            }
-                            this.query.update(cx, |q, cx| q.set_text(String::new(), cx));
-                        }
-                        if let ShareCommand::EmailRecap(emails) = &command {
-                            for email in emails {
-                                this.email.remove(email);
-                            }
-                            this.email_query
-                                .update(cx, |q, cx| q.set_text(String::new(), cx));
-                            crate::application::toasts::success(
-                                if emails.len() > 1 {
-                                    "Meeting notes sent."
-                                } else {
-                                    "Meeting note sent."
-                                },
-                                cx,
-                            );
-                        }
-                        if let ShareCommand::Remove(entry) = &command
-                            && let Some(email) = &entry.email
-                        {
-                            this.invite.restore(email);
-                        }
-                        // The command took effect; a failed read-back keeps the last known share.
-                        if let Ok(share) = refreshed {
-                            remember(this.session.clone(), share, cx);
-                        }
-                        this.exclude_invited(cx);
+            match command.clone() {
+                PopoverShareCommand::ToggleAttachment {
+                    attachment_id,
+                    included,
+                } => {
+                    let result = cloud
+                        .toggle_shared_attachment(
+                            scope.clone(),
+                            attachment_id.to_string(),
+                            included,
+                            cancel.clone(),
+                        )
+                        .await;
+                    if cancel.is_cancelled() {
+                        return;
                     }
-                    Err(_) => this.error = Some(failure_message(&command).into()),
+                    let refreshed = if result.is_ok() {
+                        Some(cloud.share_overview(scope).await)
+                    } else {
+                        None
+                    };
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    let _ = this.update(cx, |this, cx| {
+                        this.pending = None;
+                        match result {
+                            Ok(published) => {
+                                this.shared_attachments = published.into();
+                                if let Some(Ok(share)) = refreshed {
+                                    remember(this.session.clone(), share, cx);
+                                }
+                                this.exclude_invited(cx);
+                            }
+                            Err(_) => this.error = Some(failure_message(&command).into()),
+                        }
+                        cx.notify();
+                    });
                 }
-                cx.notify();
-            });
+                PopoverShareCommand::Cloud(cloud_command) => {
+                    let result = cloud.share_command(scope, cloud_command.clone()).await;
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    let _ = this.update(cx, |this, cx| {
+                        this.pending = None;
+                        this.optimistic = None;
+                        match result {
+                            Ok(refreshed) => {
+                                if let ShareCommand::Invite(emails) = &cloud_command {
+                                    for email in emails {
+                                        this.invite.remove(email);
+                                    }
+                                    this.query.update(cx, |q, cx| q.set_text(String::new(), cx));
+                                }
+                                if let ShareCommand::EmailRecap(emails) = &cloud_command {
+                                    for email in emails {
+                                        this.email.remove(email);
+                                    }
+                                    this.email_query
+                                        .update(cx, |q, cx| q.set_text(String::new(), cx));
+                                    crate::application::toasts::success(
+                                        if emails.len() > 1 {
+                                            "Meeting notes sent."
+                                        } else {
+                                            "Meeting note sent."
+                                        },
+                                        cx,
+                                    );
+                                }
+                                if let ShareCommand::Remove(entry) = &cloud_command
+                                    && let Some(email) = &entry.email
+                                {
+                                    this.invite.restore(email);
+                                }
+                                // The command took effect; a failed read-back keeps the last known share.
+                                if let Ok(share) = refreshed {
+                                    remember(this.session.clone(), share, cx);
+                                }
+                                this.exclude_invited(cx);
+                            }
+                            Err(_) => this.error = Some(failure_message(&command).into()),
+                        }
+                        cx.notify();
+                    });
+                }
+            }
         })
         .detach();
         cx.notify();
@@ -434,18 +536,23 @@ impl SharePopover {
     }
 }
 
-fn failure_message(command: &ShareCommand) -> &'static str {
+fn failure_message(command: &PopoverShareCommand) -> &'static str {
     match command {
-        ShareCommand::Invite(emails) if emails.len() > 1 => "Could not create these invitations.",
-        ShareCommand::Invite(_) => "Could not create this invitation.",
-        ShareCommand::EmailRecap(_) => "Could not email the meeting notes.",
-        ShareCommand::CopyLink => "Could not copy the share link.",
-        ShareCommand::Access(_) => "Could not update general access.",
-        ShareCommand::OpenWebCopy => "Could not open the web copy.",
-        ShareCommand::KeepDesktop => {
+        PopoverShareCommand::ToggleAttachment { .. } => "Could not update shared audio.",
+        PopoverShareCommand::Cloud(ShareCommand::Invite(emails)) if emails.len() > 1 => {
+            "Could not create these invitations."
+        }
+        PopoverShareCommand::Cloud(ShareCommand::Invite(_)) => "Could not create this invitation.",
+        PopoverShareCommand::Cloud(ShareCommand::EmailRecap(_)) => {
+            "Could not email the meeting notes."
+        }
+        PopoverShareCommand::Cloud(ShareCommand::CopyLink) => "Could not copy the share link.",
+        PopoverShareCommand::Cloud(ShareCommand::Access(_)) => "Could not update general access.",
+        PopoverShareCommand::Cloud(ShareCommand::OpenWebCopy) => "Could not open the web copy.",
+        PopoverShareCommand::Cloud(ShareCommand::KeepDesktop) => {
             "Could not publish the desktop edits. Check the latest web copy and try again."
         }
-        _ => "Could not update this person's access.",
+        PopoverShareCommand::Cloud(_) => "Could not update this person's access.",
     }
 }
 
@@ -903,6 +1010,7 @@ impl SharePopover {
             .and_then(|user| user.email.clone())
             .map(SharedString::from);
         let owner_name = owner_email.clone().unwrap_or_else(|| "You".into());
+        let audio_item = share_audio_item(&self.local_attachments, &self.shared_attachments);
         let body = div()
             .id("share-body")
             .flex_1()
@@ -919,15 +1027,19 @@ impl SharePopover {
                 view.child(self.conflict_banner(paid, colors, window, cx))
             })
             .map(|view| match self.mode {
-                Mode::Invite => view.child(self.invite_section(
-                    share.as_ref(),
-                    !can_publish || busy,
-                    owner_name.clone(),
-                    owner_email.clone(),
-                    paid,
-                    colors,
-                    cx,
-                )),
+                Mode::Invite => view
+                    .child(self.invite_section(
+                        share.as_ref(),
+                        !can_publish || busy,
+                        owner_name.clone(),
+                        owner_email.clone(),
+                        paid,
+                        colors,
+                        cx,
+                    ))
+                    .when_some(audio_item, |view, audio| {
+                        view.child(self.audio_section(audio, can_publish && !busy, colors, cx))
+                    }),
                 Mode::Email => view.child(self.email_section(!can_publish || busy, colors, cx)),
             })
             .when_some(self.error.clone(), |view, error| {
@@ -1117,6 +1229,90 @@ impl SharePopover {
                             .collect::<Vec<_>>()
                     })),
             )
+    }
+
+    fn audio_section(
+        &self,
+        audio: ShareAttachmentItem,
+        can_share: bool,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let pending = self.pending == Some(Pending::Attachment(audio.id.clone()));
+        let enabled = can_share && (audio.included || audio.available);
+        let detail = if audio.available || audio.included {
+            "Let people with access play the recording."
+        } else {
+            "Audio is not available on this device."
+        };
+        let attachment_id = audio.id.clone();
+        let next_included = !audio.included;
+        div()
+            .mt_2()
+            .pt_3()
+            .border_t_1()
+            .border_color(colors.border.opacity(0.6))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .child(
+                        div()
+                            .size_7()
+                            .flex_shrink_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(colors.muted)
+                            .child(icon("sharing/PaperclipIcon.svg", 16., colors.foreground)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .child("Share audio"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .line_height(px(16.))
+                                    .text_color(colors.muted_foreground)
+                                    .child(detail),
+                            ),
+                    ),
+            )
+            .child(if pending {
+                spinner("share-audio-spin", 16., colors.muted_foreground)
+            } else {
+                crate::product::controls::switch(
+                    SharedString::from(format!("share-audio-{}", audio.id)),
+                    audio.included,
+                    enabled,
+                    &colors,
+                    cx.listener(move |this, _, _, cx| {
+                        this.run(
+                            Pending::Attachment(attachment_id.clone()),
+                            PopoverShareCommand::ToggleAttachment {
+                                attachment_id: attachment_id.clone(),
+                                included: next_included,
+                            },
+                            cx,
+                        );
+                    }),
+                )
+                .into_any_element()
+            })
     }
 
     #[allow(clippy::too_many_arguments)]

@@ -1,3 +1,4 @@
+mod attachment_sync;
 mod automation;
 mod chrome;
 mod cloud_api;
@@ -213,6 +214,23 @@ impl ApplicationView {
             }),
             // Plan-gated surfaces read the account while rendering.
             cx.observe_global::<crate::product::account::Account>(|_, cx| cx.notify()),
+            // Re-resolve open editor attachments when cloud hydration downloads finish.
+            cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(
+                |this, cx| {
+                    let generation = cx
+                        .try_global::<crate::product::cloud::attachments::AttachmentsSynced>()
+                        .map_or(0, |synced| synced.0);
+                    if let Some(editor) = &this.editor {
+                        let service = crate::editor::AttachmentService::new(
+                            this.runtime.clone(),
+                            this.editor_vault.clone(),
+                        )
+                        .with_generation(generation);
+                        editor.update(cx, |editor, cx| editor.set_attachment_service(service, cx));
+                    }
+                    cx.notify();
+                },
+            ),
             cx.subscribe_in(
                 &automation,
                 window,
@@ -1107,7 +1125,8 @@ impl ApplicationView {
             cloud.clone(),
         )));
         team_invitations::watch(cx);
-        shared_notes::watch(cloud.clone(), cx);
+        attachment_sync::watch(cloud.clone(), self.editor_vault.clone(), cx);
+        shared_notes::watch(cloud.clone(), self.editor_vault.clone(), cx);
         device_approval::watch(cloud.clone(), cx);
         let mut identities = cloud.identities();
         let identity_cloud = cloud.clone();

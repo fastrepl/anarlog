@@ -80,7 +80,7 @@ async fn shared_note_links_refresh_the_cache_or_claim_an_anonymous_preview() {
     assert_eq!(cached().receive().await.unwrap(), None);
     Mock::given(method("POST"))
         .and(path("/shared-notes/handoffs/claim"))
-        .and(body_partial_json(json!({"request_id":SHARE})))
+        .and(body_partial_json(json!({"requestId":SHARE})))
         .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(1, body.clone())))
         .expect(1)
         .mount(&server)
