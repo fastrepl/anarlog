@@ -908,14 +908,25 @@ mod portal {
         });
     }
 
+    fn shortcut_role(id: &str) -> &str {
+        if id.starts_with("dictation-trigger-") {
+            "dictation-trigger"
+        } else {
+            id
+        }
+    }
+
     fn request_removes_active(
         active_bindings: &[PortalBinding],
         desired: &[PortalBinding],
     ) -> bool {
-        let desired_ids: HashSet<&str> = desired.iter().map(|b| b.id.as_ref()).collect();
+        let desired_roles: HashSet<&str> = desired
+            .iter()
+            .map(|b| shortcut_role(b.id.as_ref()))
+            .collect();
         active_bindings
             .iter()
-            .any(|binding| !desired_ids.contains(binding.id.as_ref()))
+            .any(|binding| !desired_roles.contains(shortcut_role(binding.id.as_ref())))
     }
 
     async fn run_worker<C, F>(
@@ -2426,6 +2437,106 @@ mod tests {
         assert!(
             closed.contains(&"/org/freedesktop/portal/desktop/session/test/3".to_owned()),
             "previous session owning disabled dictation must close on bind failure: {closed:?}"
+        );
+    }
+
+    #[test]
+    fn wayland_portal_preserves_record_session_when_dictation_trigger_edit_is_declined() {
+        let delivered = Arc::new(Mutex::new(Vec::<(Arc<str>, bool)>::new()));
+        let sink = delivered.clone();
+        let (mut backend, mut outcomes, harness) =
+            test_portal(fast_timeouts(), move |id, pressed| {
+                sink.lock().unwrap().push((id, pressed));
+            });
+
+        let record = Shortcut {
+            id: "record".into(),
+            accelerator: "CommandOrControl+Shift+KeyR".into(),
+            active_during_capture_only: false,
+        };
+        let cancel = Shortcut {
+            id: "dictation-cancel".into(),
+            accelerator: "Control+Alt+Escape".into(),
+            active_during_capture_only: false,
+        };
+        let initial = vec![
+            record.clone(),
+            Shortcut {
+                id: "dictation-trigger-CTRL-ALT-space".into(),
+                accelerator: "Control+Alt+Space".into(),
+                active_during_capture_only: false,
+            },
+            cancel.clone(),
+        ];
+        let edited = vec![
+            record,
+            Shortcut {
+                id: "dictation-trigger-CTRL-ALT-keyd".into(),
+                accelerator: "Control+Alt+KeyD".into(),
+                active_during_capture_only: false,
+            },
+            cancel,
+        ];
+
+        let ReplaceOutcome::Pending { request_id: r1 } = backend.replace(&initial, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Bound { request_id, .. } if request_id == r1
+        ));
+
+        // Declining a dictation key change must NOT close session 1 (which still owns `record`).
+        harness
+            .bind_actions
+            .lock()
+            .unwrap()
+            .push_back(Box::new(|_, _| {
+                Box::pin(async { Err(BindError::Declined("user declined".into())) })
+            }));
+        let ReplaceOutcome::Pending { request_id: r2 } = backend.replace(&edited, false).unwrap()
+        else {
+            panic!("expected pending");
+        };
+        assert!(matches!(
+            recv_outcome(&mut outcomes),
+            PortalBindingOutcome::Declined { request_id, .. } if request_id == r2
+        ));
+        {
+            let closed = harness.closed_sessions.lock().unwrap();
+            assert!(
+                !closed.contains(&"/org/freedesktop/portal/desktop/session/test/1".to_owned()),
+                "editing dictation trigger must preserve working session on decline: {closed:?}"
+            );
+            assert!(
+                closed.contains(&"/org/freedesktop/portal/desktop/session/test/2".to_owned()),
+                "declined replacement session must be closed: {closed:?}"
+            );
+        }
+
+        harness
+            .signal_tx
+            .unbounded_send(PortalSignal::Activated {
+                session_path: "/org/freedesktop/portal/desktop/session/test/1".into(),
+                shortcut_id: "record".into(),
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while std::time::Instant::now() < deadline {
+            if delivered
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(id, pressed)| id.as_ref() == "record" && *pressed)
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!(
+            "record shortcut stopped delivering events after declined dictation edit: {:?}",
+            delivered.lock().unwrap()
         );
     }
 

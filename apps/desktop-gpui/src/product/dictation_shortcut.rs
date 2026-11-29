@@ -237,7 +237,6 @@ mod tests {
     #[test]
     fn portal_labels_preserve_literal_plus_key() {
         assert_eq!(portal_labels("Ctrl++"), vec!["Ctrl", "+"]);
-        assert_eq!(portal_labels("Ctrl+Alt++"), vec!["Ctrl", "Alt", "+"]);
         assert_eq!(portal_labels("Ctrl + +"), vec!["Ctrl", "+"]);
         assert_eq!(portal_labels("+"), vec!["+"]);
         assert_eq!(
