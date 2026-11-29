@@ -387,10 +387,10 @@ impl Dictation {
             self.set_suspended(true, cx);
             return;
         }
-        if self.configured.as_ref() == Some(&desired)
-            && (self.shortcuts.uses_portal()
-                || matches!(self.binding, BindingState::Confirmed { .. }))
-        {
+        let retry_failed_native_on_resume = self.suspended
+            && !self.shortcuts.uses_portal()
+            && !matches!(self.binding, BindingState::Confirmed { .. });
+        if self.configured.as_ref() == Some(&desired) && !retry_failed_native_on_resume {
             if self.suspended {
                 self.set_suspended(false, cx);
             }
@@ -1647,6 +1647,172 @@ mod tests {
             calls_before,
             "temporary disarm must keep approved Wayland portal bindings"
         );
+
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn failed_native_registration_settles_without_looping_and_retries_once_on_resume(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        use crate::product::account::{self, Account, Claims, User};
+
+        #[derive(Clone)]
+        struct FailingNativeSpy {
+            should_fail: Arc<AtomicBool>,
+            configure_calls: Arc<AtomicUsize>,
+        }
+
+        impl Shortcuts for FailingNativeSpy {
+            fn configure(
+                &mut self,
+                shortcut: Option<&str>,
+                _force: bool,
+            ) -> Result<ConfigureOutcome> {
+                if shortcut.is_some() {
+                    self.configure_calls.fetch_add(1, Ordering::SeqCst);
+                    if self.should_fail.load(Ordering::SeqCst) {
+                        return Err(failed("Shortcut is already registered by another app."));
+                    }
+                }
+                Ok(ConfigureOutcome::Ready {
+                    assigned: None,
+                    cancel_assigned: None,
+                })
+            }
+
+            fn set_active(&mut self, _active: bool) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion: Arc::new(NoInsertion),
+        });
+
+        let spy = FailingNativeSpy {
+            should_fail: Arc::new(AtomicBool::new(true)),
+            configure_calls: Arc::new(AtomicUsize::new(0)),
+        };
+        let status = cx.update(|cx| {
+            account::set(
+                Account {
+                    user: Some(User {
+                        id: "user-1".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        subscription_status: Some("active".into()),
+                        ..Claims::default()
+                    }),
+                    ..Account::default()
+                },
+                cx,
+            );
+            DictationStatus::install(cx)
+        });
+        let initial = futures::executor::block_on(async {
+            let watch = settings::watch(&runtime).unwrap().receive().await.unwrap();
+            let snapshot = settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let _ = watch.unsubscribe().await;
+            snapshot
+        });
+        futures::executor::block_on(
+            settings::save(
+                &runtime,
+                "dictation_enabled".into(),
+                initial["dictation_enabled"].clone(),
+                serde_json::json!(true),
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+        futures::executor::block_on(
+            settings::save(
+                &runtime,
+                "dictation_shortcut".into(),
+                initial["dictation_shortcut"].clone(),
+                serde_json::json!("Control+Alt+Space"),
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+
+        let dictation = cx.new(|cx| {
+            Dictation::new(
+                runtime.clone(),
+                services,
+                Box::new(spy.clone()),
+                None,
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while spy.configure_calls.load(Ordering::SeqCst) == 0 {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "dictation did not attempt initial native shortcut registration"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        cx.run_until_parked();
+        assert_eq!(
+            spy.configure_calls.load(Ordering::SeqCst),
+            1,
+            "failed native registration must settle without retrying on status notifications"
+        );
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert!(status.error.is_some());
+        });
+
+        // Suspending and resuming retries registration once and still settles if it fails again.
+        status.update(cx, |status, cx| status.set_capturing_shortcut(true, cx));
+        cx.run_until_parked();
+        status.update(cx, |status, cx| status.set_capturing_shortcut(false, cx));
+        cx.run_until_parked();
+        assert_eq!(spy.configure_calls.load(Ordering::SeqCst), 2);
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert!(status.error.is_some());
+        });
+
+        // Once the other app releases the key, resuming succeeds on the next attempt.
+        spy.should_fail.store(false, Ordering::SeqCst);
+        status.update(cx, |status, cx| status.set_capturing_shortcut(true, cx));
+        cx.run_until_parked();
+        status.update(cx, |status, cx| status.set_capturing_shortcut(false, cx));
+        cx.run_until_parked();
+        assert_eq!(spy.configure_calls.load(Ordering::SeqCst), 3);
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.error, None);
+        });
 
         drop(dictation);
         futures::executor::block_on(runtime.shutdown()).unwrap();

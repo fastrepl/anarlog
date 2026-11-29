@@ -553,20 +553,20 @@ fn rename_no_replace(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(any(target_os = "windows", test))]
-fn move_aside_to_unique_backup(install_path: &Path) -> Result<PathBuf, String> {
-    let file_name = install_path
-        .file_name()
-        .ok_or_else(|| "The CLI install path is invalid.".to_string())?
-        .to_string_lossy();
+fn allocate_unique_sibling_path(
+    install_path: &Path,
+    prefix: &str,
+    move_source: &Path,
+) -> Result<PathBuf, String> {
     let timestamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
     for attempt in 0u32..1000 {
         let candidate_name = if attempt == 0 {
-            format!("{file_name}.bak-{timestamp}")
+            format!("{prefix}-{timestamp}")
         } else {
-            format!("{file_name}.bak-{timestamp}-{attempt}")
+            format!("{prefix}-{timestamp}-{attempt}")
         };
         let candidate = install_path.with_file_name(candidate_name);
-        match rename_no_replace(install_path, &candidate) {
+        match rename_no_replace(move_source, &candidate) {
             Ok(()) => return Ok(candidate),
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(error) => {
@@ -581,6 +581,32 @@ fn move_aside_to_unique_backup(install_path: &Path) -> Result<PathBuf, String> {
         "Could not allocate a unique backup path next to {}.",
         install_path.display()
     ))
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn move_aside_to_unique_backup(install_path: &Path) -> Result<PathBuf, String> {
+    let file_name = install_path
+        .file_name()
+        .ok_or_else(|| "The CLI install path is invalid.".to_string())?
+        .to_string_lossy();
+    allocate_unique_sibling_path(install_path, &format!("{file_name}.bak"), install_path)
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn cleanup_stale_managed_backups(install_path: &Path) {
+    let (Some(dir), Some(file_name)) = (install_path.parent(), install_path.file_name()) else {
+        return;
+    };
+    let prefix = format!(".{}.old-", file_name.to_string_lossy());
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with(&prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -685,15 +711,17 @@ fn windows_copy_replace_impl(
         Existing::Absent => (None, false),
         Existing::Managed => {
             // Windows refuses to delete a running executable but still allows renaming it, so the
-            // old binary is moved aside to a unique path rather than removed.
-            let backup_path = match move_aside_to_unique_backup(install_path) {
-                Ok(path) => path,
-                Err(error) => {
-                    let _ = std::fs::remove_file(&temp_path);
-                    let _ = std::fs::remove_file(&temp_manifest);
-                    return Err(error);
-                }
-            };
+            // old binary is moved aside before publishing the replacement.
+            let pending_prefix = format!(".{}.pending", file_name.to_string_lossy());
+            let backup_path =
+                match allocate_unique_sibling_path(install_path, &pending_prefix, install_path) {
+                    Ok(path) => path,
+                    Err(error) => {
+                        let _ = std::fs::remove_file(&temp_path);
+                        let _ = std::fs::remove_file(&temp_manifest);
+                        return Err(error);
+                    }
+                };
             // Re-verify ownership on the moved-aside file so a concurrent replacement during
             // staging can never be deleted as a managed binary.
             let moved_is_managed =
@@ -708,10 +736,16 @@ fn windows_copy_replace_impl(
                         install_path.display()
                     ));
                 }
+                let preserved = allocate_unique_sibling_path(
+                    install_path,
+                    &format!("{}.bak", file_name.to_string_lossy()),
+                    &backup_path,
+                )
+                .unwrap_or(backup_path);
                 return Err(format!(
                     "Another file replaced {} during installation; it was preserved at {}.",
                     install_path.display(),
-                    backup_path.display()
+                    preserved.display()
                 ));
             }
             (Some(backup_path), false)
@@ -759,11 +793,18 @@ fn windows_copy_replace_impl(
     }
 
     if keep_backup {
+        cleanup_stale_managed_backups(install_path);
         Ok(moved_aside)
     } else {
-        if let Some(backup_path) = moved_aside {
-            let _ = std::fs::remove_file(&backup_path);
+        if let Some(backup_path) = moved_aside
+            && std::fs::remove_file(&backup_path).is_err()
+        {
+            // Only verified-managed files that could not be removed (e.g. locked by a running MCP
+            // process on Windows) are tagged `.old-*` so later reinstalls can sweep them.
+            let old_prefix = format!(".{}.old", file_name.to_string_lossy());
+            let _ = allocate_unique_sibling_path(install_path, &old_prefix, &backup_path);
         }
+        cleanup_stale_managed_backups(install_path);
         Ok(None)
     }
 }
@@ -852,6 +893,7 @@ fn windows_uninstall_with(
             ));
         }
     }
+    cleanup_stale_managed_backups(install_path);
     if has_other_cli_in_dir(install_path)? {
         return Ok(());
     }
