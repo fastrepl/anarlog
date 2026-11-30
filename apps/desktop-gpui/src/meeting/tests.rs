@@ -5639,6 +5639,140 @@ async fn retired_capture_workers_do_not_exhaust_runtime_flush_slots() {
 }
 
 #[tokio::test]
+async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
+    use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
+
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+
+    // Block transcript journaling in SQLite so Stop's retirement flush times out while the
+    // persistence actor is still retrying the accepted delta.
+    fixture
+        .runtime
+        .submit(|services| async move {
+            sqlx::query(
+                "CREATE TRIGGER test_block_journal \
+                 BEFORE INSERT ON transcript_live_deltas \
+                 BEGIN SELECT RAISE(ABORT, 'journal_blocked'); END",
+            )
+            .execute(services.db.pool())
+            .await
+            .map(|_| ())
+            .map_err(super::model::failure)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    lease
+        .push(delta("pending-1", "preserved", 1_000))
+        .await
+        .unwrap();
+    let retirer = lease.retirer();
+    let handle = lease.handle();
+    let retire_err = retirer
+        .retire_with_timeout(std::time::Duration::from_millis(150))
+        .await
+        .unwrap_err();
+    assert!(
+        retire_err.to_string().contains("timed out"),
+        "expected retirement timeout, got: {retire_err}"
+    );
+    // Drop the lease just like CaptureService::finish does after fail_finish.
+    drop(lease);
+
+    assert!(matches!(
+        handle.push(delta("late", "rejected", 2_000)).await,
+        Err(ServiceError::Closed)
+    ));
+    assert_eq!(group.draining_len(), 1);
+
+    // (a) The failed retirement freed its active-capture slot so all 16 active slots remain
+    // available; only a 17th concurrent active capture hits the cap.
+    let mut active_leases = Vec::new();
+    for _ in 0..16 {
+        active_leases.push(
+            group
+                .transcript(&fixture.runtime, fixture.transcript.clone())
+                .await
+                .unwrap(),
+        );
+    }
+    assert!(matches!(
+        group
+            .transcript(&fixture.runtime, fixture.transcript.clone())
+            .await,
+        Err(ServiceError::Busy)
+    ));
+    for active in active_leases {
+        active.retire().await.unwrap();
+    }
+    assert_eq!(group.draining_len(), 1);
+
+    // (b) Shutdown flush must still wait for the draining worker's accepted batch before closing
+    // SQLite. Unblock journaling only after the runtime has entered its Flushing shutdown phase.
+    let db_path = fixture.directory.join("db.sqlite");
+    let unblock_db = db_path.clone();
+    let mut runtime_state = fixture.runtime.state();
+    let unblock = tokio::spawn(async move {
+        loop {
+            if matches!(
+                *runtime_state.borrow_and_update(),
+                desktop_runtime::RuntimeState::Flushing
+            ) {
+                break;
+            }
+            runtime_state.changed().await.unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            matches!(
+                *runtime_state.borrow(),
+                desktop_runtime::RuntimeState::Flushing
+            ),
+            "shutdown must remain in Flushing until the draining persistence worker succeeds"
+        );
+        let mut conn = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&unblock_db)
+                .busy_timeout(std::time::Duration::from_secs(5)),
+        )
+        .await
+        .unwrap();
+        sqlx::query("DROP TRIGGER test_block_journal")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+    });
+
+    let _tempdir = fixture.tempdir;
+    fixture.runtime.shutdown().await.unwrap();
+    unblock.await.unwrap();
+    assert_eq!(group.draining_len(), 0);
+
+    let (runtime, ready) = RuntimeHandle::start(Profile { database: db_path }).unwrap();
+    ready.receive().await.unwrap();
+    let snapshot = TranscriptStore(runtime.clone())
+        .snapshot(fixture.transcript)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(snapshot.words.len(), 1);
+    assert_eq!(snapshot.words[0].id, "pending-1");
+    assert_eq!(snapshot.words[0].text, "preserved");
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn summaries_reject_notes_active_capture_and_stale_targets() {
     let fixture = Fixture::new().await;
     let base = fixture

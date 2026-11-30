@@ -130,7 +130,8 @@ enum RepairProgress {
     Pending {
         through_ms: u64,
         recovered_through_ms: u64,
-        repaired_any: bool,
+        incident_observed: bool,
+        repaired_since_incident: bool,
         storage_failed: bool,
     },
 }
@@ -145,7 +146,8 @@ impl RepairProgress {
             *self = Self::Pending {
                 through_ms: 0,
                 recovered_through_ms: 0,
-                repaired_any: false,
+                incident_observed: false,
+                repaired_since_incident: false,
                 storage_failed: false,
             };
         }
@@ -157,16 +159,21 @@ impl RepairProgress {
                 *self = Self::Pending {
                     through_ms: elapsed_ms,
                     recovered_through_ms: 0,
-                    repaired_any: false,
+                    incident_observed: true,
+                    repaired_since_incident: false,
                     storage_failed,
                 };
             }
             Self::Pending {
                 through_ms,
+                incident_observed,
+                repaired_since_incident,
                 storage_failed: existing_storage_failed,
                 ..
             } => {
                 *through_ms = (*through_ms).max(elapsed_ms);
+                *incident_observed = true;
+                *repaired_since_incident = false;
                 *existing_storage_failed |= storage_failed;
             }
         }
@@ -183,7 +190,8 @@ impl RepairProgress {
         let Self::Pending {
             through_ms,
             recovered_through_ms,
-            repaired_any,
+            incident_observed,
+            repaired_since_incident,
             storage_failed,
         } = self
         else {
@@ -191,17 +199,19 @@ impl RepairProgress {
         };
         if pass_repaired_any {
             *recovered_through_ms = (*recovered_through_ms).max(pass_recovered_through_ms);
-            *repaired_any = true;
+            *repaired_since_incident = true;
         }
         let resolved = match pass {
             RepairPass::DuringCapture => {
-                !batch_active && *repaired_any && *recovered_through_ms >= *through_ms
+                !batch_active && *repaired_since_incident && *recovered_through_ms >= *through_ms
             }
             RepairPass::Finalizing => {
                 if unfinalized_parts_remain {
                     false
                 } else if *storage_failed {
-                    *repaired_any && *recovered_through_ms >= *through_ms
+                    *repaired_since_incident && *recovered_through_ms >= *through_ms
+                } else if *incident_observed {
+                    *repaired_since_incident
                 } else {
                     true
                 }
@@ -301,8 +311,11 @@ impl ActiveCapture {
         requested_transcription_mode: TranscriptionMode,
         current_transcription_mode: TranscriptionMode,
         error: Option<DegradedError>,
+        update_status: bool,
     ) {
-        self.status = "Listening…".into();
+        if update_status {
+            self.status = "Listening…".into();
+        }
         self.requested_live = Some(requested_transcription_mode == TranscriptionMode::Live);
         self.live_active = Some(current_transcription_mode == TranscriptionMode::Live);
         self.degraded = error.clone();
@@ -461,6 +474,7 @@ impl Lifecycle {
                     requested_transcription_mode,
                     current_transcription_mode,
                     error,
+                    true,
                 );
                 *self = Self::Listening(active);
                 true
@@ -470,6 +484,16 @@ impl Lifecycle {
                     requested_transcription_mode,
                     current_transcription_mode,
                     error,
+                    true,
+                );
+                true
+            }
+            Self::Finalizing(active) if active.matches(session_id, capture_id) => {
+                active.apply_active_event(
+                    requested_transcription_mode,
+                    current_transcription_mode,
+                    error,
+                    false,
                 );
                 true
             }
@@ -3109,6 +3133,394 @@ mod callback_tests {
         assert_eq!(repair_markers, 0);
 
         server_task.abort();
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn batch_fallback_during_finalizing_repairs_or_preserves_untranscribed_audio() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("finalizing-fallback.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_url = format!("http://{}", listener.local_addr().unwrap());
+        let server_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut data = Vec::new();
+                    let headers = loop {
+                        let mut buffer = [0; 4096];
+                        let count = stream.read(&mut buffer).await.unwrap();
+                        if count == 0 {
+                            return;
+                        }
+                        data.extend_from_slice(&buffer[..count]);
+                        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break end + 4;
+                        }
+                    };
+                    let header = String::from_utf8_lossy(&data[..headers]);
+                    let length = header
+                        .lines()
+                        .find_map(|line| {
+                            let (key, value) = line.split_once(':')?;
+                            key.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    while data.len() < headers + length {
+                        let mut buffer = [0; 4096];
+                        let count = stream.read(&mut buffer).await.unwrap();
+                        if count == 0 {
+                            return;
+                        }
+                        data.extend_from_slice(&buffer[..count]);
+                    }
+                    let body = json!({
+                        "metadata": {},
+                        "results": {
+                            "channels": [{
+                                "alternatives": [{
+                                    "transcript": "repaired",
+                                    "confidence": 1.0,
+                                    "words": [{
+                                        "word": "repaired",
+                                        "start": 0.0,
+                                        "end": 0.3,
+                                        "confidence": 1.0,
+                                        "speaker": 0
+                                    }]
+                                }]
+                            }]
+                        }
+                    })
+                    .to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                });
+            }
+        });
+
+        let write_wav = |path: &std::path::Path| {
+            let spec = hound::WavSpec {
+                channels: 2,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut writer = hound::WavWriter::create(path, spec).unwrap();
+            for _ in 0..3_200 {
+                writer.write_sample(0_i16).unwrap();
+            }
+            writer.finalize().unwrap();
+        };
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+
+        // 1. With a batch recovery adapter, Finalizing -> matching batch-fallback Active -> Inactive
+        // stays in Finalizing without overwriting its status and repairs the untranscribed chunk.
+        let repaired_session = SessionId(format!("s-fin-repair-{}", uuid::Uuid::new_v4()).into());
+        let repaired_dir =
+            session_directory(&storage.vault_base().unwrap(), &repaired_session).unwrap();
+        let repaired_chunks = repaired_dir.join("audio-recovery");
+        std::fs::create_dir_all(&repaired_chunks).unwrap();
+        let state = prepare_listening_state(
+            &runtime,
+            &repaired_session,
+            repaired_dir,
+            "cap-fin-repair",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let resolver_url = server_url.clone();
+        let resolver: RecoveryResolver = Arc::new(move |session, path| {
+            let base_url = resolver_url.clone();
+            Box::pin(async move {
+                Ok(anlg_listener2_core::BatchParams {
+                    session_id: session.0.to_string(),
+                    provider: anlg_listener2_core::BatchProvider::Deepgram,
+                    file_path: path.to_string_lossy().into_owned(),
+                    model: Some("nova-3".into()),
+                    base_url,
+                    api_key: "fixture-key".into(),
+                    languages: Vec::new(),
+                    keywords: Vec::new(),
+                    num_speakers: None,
+                    min_speakers: None,
+                    max_speakers: None,
+                    known_speakers: Vec::new(),
+                })
+            })
+        });
+        let (started, transcript_id) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(resolver);
+            (active.repair.started, active.transcript.clone())
+        };
+        let chunk_path = repaired_chunks.join(format!("{started}-0-1000-0.mp3"));
+        write_wav(&chunk_path);
+
+        handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Finalizing {
+                session_id: repaired_session.0.to_string(),
+            },
+            Some("cap-fin-repair".into()),
+        )
+        .await
+        .unwrap();
+        handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Active {
+                session_id: repaired_session.0.to_string(),
+                requested_transcription_mode: TranscriptionMode::Live,
+                current_transcription_mode: TranscriptionMode::Batch,
+                error: Some(DegradedError::ConnectionTimeout),
+            },
+            Some("cap-fin-repair".into()),
+        )
+        .await
+        .unwrap();
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.lifecycle.phase(), Phase::Finalizing);
+            let active = guard.lifecycle.active().unwrap();
+            assert_eq!(active.status.as_ref(), "Finalizing transcript…");
+            assert!(active.batch);
+            assert_eq!(active.live_active, Some(false));
+            assert!(matches!(
+                active.degraded,
+                Some(DegradedError::ConnectionTimeout)
+            ));
+            assert!(active.repair_progress.is_incomplete());
+        }
+        handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: repaired_session.0.to_string(),
+                audio_path: None,
+                error: None,
+            },
+            Some("cap-fin-repair".into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Idle);
+        let snapshot = TranscriptStore(runtime.clone())
+            .snapshot(transcript_id)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(snapshot.words.len(), 1);
+        assert_eq!(snapshot.words[0].text.trim(), "repaired");
+
+        // 2. Without a batch recovery adapter, the same ordering fails finalization and preserves
+        // both the untranscribed audio chunk and the recovery marker rather than releasing them.
+        let preserved_session =
+            SessionId(format!("s-fin-preserve-{}", uuid::Uuid::new_v4()).into());
+        let preserved_dir =
+            session_directory(&storage.vault_base().unwrap(), &preserved_session).unwrap();
+        let preserved_chunks = preserved_dir.join("audio-recovery");
+        std::fs::create_dir_all(&preserved_chunks).unwrap();
+        let preserved_state = prepare_listening_state(
+            &runtime,
+            &preserved_session,
+            preserved_dir,
+            "cap-fin-preserve",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let preserved_started = preserved_state
+            .lock()
+            .unwrap()
+            .lifecycle
+            .active()
+            .unwrap()
+            .repair
+            .started;
+        let preserved_chunk = preserved_chunks.join(format!("{preserved_started}-0-1000-0.mp3"));
+        write_wav(&preserved_chunk);
+
+        handle_lifecycle(
+            &runtime,
+            &preserved_state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Finalizing {
+                session_id: preserved_session.0.to_string(),
+            },
+            Some("cap-fin-preserve".into()),
+        )
+        .await
+        .unwrap();
+        handle_lifecycle(
+            &runtime,
+            &preserved_state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Active {
+                session_id: preserved_session.0.to_string(),
+                requested_transcription_mode: TranscriptionMode::Live,
+                current_transcription_mode: TranscriptionMode::Batch,
+                error: Some(DegradedError::ConnectionTimeout),
+            },
+            Some("cap-fin-preserve".into()),
+        )
+        .await
+        .unwrap();
+        assert!(
+            handle_lifecycle(
+                &runtime,
+                &preserved_state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: preserved_session.0.to_string(),
+                    audio_path: None,
+                    error: None,
+                },
+                Some("cap-fin-preserve".into()),
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            preserved_state.lock().unwrap().lifecycle.phase(),
+            Phase::Failed
+        );
+        assert!(
+            preserved_chunk.exists(),
+            "untranscribed chunk must not be released when batch fallback happens during Finalizing"
+        );
+        let (preserved_markers, _) =
+            count_prepared_rows(&runtime, preserved_session.0.as_ref()).await;
+        assert_eq!(preserved_markers, 1);
+
+        server_task.abort();
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn zero_chunk_stop_after_capture_outage_preserves_failure_and_recovery_marker() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("zero-chunk-outage.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let session = SessionId(format!("s-outage-zero-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(session_dir.join("audio-recovery")).unwrap();
+
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-outage-zero",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let unused_recovery: RecoveryResolver = Arc::new(|_, _| {
+            Box::pin(async { Err(failure("zero-chunk outage has no audio chunk to repair")) })
+        });
+        state
+            .lock()
+            .unwrap()
+            .lifecycle
+            .active_mut()
+            .unwrap()
+            .repair
+            .resolver = Some(unused_recovery);
+
+        let (events, _receiver) = mpsc::channel(4);
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let adapter = Adapter {
+            runtime: None,
+            storage: storage.clone(),
+            state: state.clone(),
+            meeting_runtime,
+            meeting_router: meeting_router.clone(),
+            events,
+            overload: tokio::sync::Notify::new(),
+        };
+        adapter.emit_error(SessionErrorEvent::AudioError {
+            session_id: session.0.to_string(),
+            error: "audio_capture_unavailable".into(),
+            device: None,
+            is_fatal: false,
+        });
+        {
+            let guard = state.lock().unwrap();
+            let active = guard.lifecycle.active().unwrap();
+            assert!(active.health.unavailable);
+            assert!(active.repair_progress.is_incomplete());
+        }
+
+        let err = handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session.0.to_string(),
+                audio_path: None,
+                error: None,
+            },
+            Some("cap-outage-zero".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("incomplete"),
+            "unexpected error: {err}"
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.lifecycle.phase(), Phase::Failed);
+            assert!(matches!(
+                &guard.lifecycle,
+                Lifecycle::Idle(IdleState::Failed { status, .. })
+                    if status.as_ref() != "Recording saved"
+            ));
+        }
+        let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
+        assert_eq!(
+            markers, 1,
+            "zero-chunk stop after capture outage must retain its recovery marker"
+        );
+
         runtime.shutdown().await.unwrap();
     }
 }

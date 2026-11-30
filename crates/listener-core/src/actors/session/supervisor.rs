@@ -449,6 +449,16 @@ pub async fn spawn_session_supervisor(
     Ok((actor_ref.get_cell(), handle))
 }
 
+pub(crate) async fn spawn_linked_session_supervisor(
+    ctx: SessionContext,
+    supervisor: ActorCell,
+) -> Result<(ActorCell, tokio::task::JoinHandle<()>), ActorProcessingErr> {
+    let supervisor_name = session_supervisor_name(&ctx.params.session_id);
+    let (actor_ref, handle) =
+        Actor::spawn_linked(Some(supervisor_name), SessionActor, ctx, supervisor).await?;
+    Ok((actor_ref.get_cell(), handle))
+}
+
 async fn emit_active_lifecycle_event(state: &SessionState, error: Option<DegradedError>) {
     state.ctx.runtime.emit_capture_lifecycle(
         state
