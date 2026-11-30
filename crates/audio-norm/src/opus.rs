@@ -147,7 +147,18 @@ impl OpusSource {
                         let mut stream = format.into_inner();
                         let validation = match self.container {
                             OpusContainer::Ogg => inspect_ogg_pages(&mut stream).map(|_| ()),
-                            OpusContainer::Matroska => inspect_matroska_elements(&mut stream),
+                            OpusContainer::Matroska => {
+                                if stream
+                                    .byte_len()
+                                    .is_some_and(|file_len| stream.pos() < file_len)
+                                {
+                                    Err(Error::Opus(format!(
+                                        "Matroska Opus stream ended unexpectedly before EOF: {err}"
+                                    )))
+                                } else {
+                                    inspect_matroska_elements(&mut stream)
+                                }
+                            }
                             OpusContainer::Other => Ok(()),
                         };
                         if let Err(err) = validation {
@@ -350,6 +361,9 @@ const EBML_ID_SEGMENT: u32 = 0x1853_8067;
 const EBML_ID_SEEK_HEAD: u32 = 0x114D_9B74;
 const EBML_ID_INFO: u32 = 0x1549_A966;
 const EBML_ID_CLUSTER: u32 = 0x1F43_B675;
+const EBML_ID_BLOCK_GROUP: u32 = 0xA0;
+const EBML_ID_BLOCK: u32 = 0xA1;
+const EBML_ID_SIMPLE_BLOCK: u32 = 0xA3;
 const EBML_ID_TRACKS: u32 = 0x1654_AE6B;
 const EBML_ID_CUES: u32 = 0x1C53_BB6B;
 const EBML_ID_ATTACHMENTS: u32 = 0x1941_A469;
@@ -357,6 +371,7 @@ const EBML_ID_CHAPTERS: u32 = 0x1043_A770;
 const EBML_ID_TAGS: u32 = 0x1254_C367;
 const EBML_ID_VOID: u32 = 0xEC;
 const EBML_ID_CRC32: u32 = 0xBF;
+const MIN_MATROSKA_BLOCK_LEN: u64 = 4;
 
 fn is_matroska_level1_leaf_id(id: u32) -> bool {
     matches!(
@@ -460,6 +475,35 @@ fn skip_matroska_payload(
     Ok(next_offset)
 }
 
+fn inspect_matroska_block_group(
+    stream: &mut MediaSourceStream,
+    mut offset: u64,
+    group_end: u64,
+    file_len: u64,
+) -> Result<u64, Error> {
+    if offset == group_end {
+        return Err(Error::Opus("empty Matroska BlockGroup".to_string()));
+    }
+
+    while offset < group_end {
+        let (child_id, id_len) = read_ebml_id(stream, group_end - offset)?;
+        offset += id_len;
+        let (child_size, size_len) = read_ebml_size(stream, group_end - offset)?;
+        offset += size_len;
+        let Some(child_len) = child_size else {
+            return Err(Error::Opus(
+                "Matroska BlockGroup child cannot have unknown size".to_string(),
+            ));
+        };
+        if child_id == EBML_ID_BLOCK && child_len < MIN_MATROSKA_BLOCK_LEN {
+            return Err(Error::Opus("truncated Matroska Block header".to_string()));
+        }
+        offset = skip_matroska_payload(stream, offset, child_len, group_end, file_len)?;
+    }
+
+    Ok(offset)
+}
+
 fn inspect_matroska_elements(stream: &mut MediaSourceStream) -> Result<(), Error> {
     let Some(file_len) = stream.byte_len() else {
         return Err(Error::Opus(
@@ -472,6 +516,7 @@ fn inspect_matroska_elements(stream: &mut MediaSourceStream) -> Result<(), Error
 
     let mut offset = 0u64;
     let mut in_segment = false;
+    let mut in_cluster = false;
     let mut segment_end: Option<u64> = None;
     let mut cluster_end: Option<u64> = None;
     let mut saw_ebml = false;
@@ -480,9 +525,11 @@ fn inspect_matroska_elements(stream: &mut MediaSourceStream) -> Result<(), Error
     while offset < file_len {
         if cluster_end == Some(offset) {
             cluster_end = None;
+            in_cluster = false;
         }
         if segment_end == Some(offset) {
             cluster_end = None;
+            in_cluster = false;
             in_segment = false;
             segment_end = None;
         }
@@ -500,6 +547,7 @@ fn inspect_matroska_elements(stream: &mut MediaSourceStream) -> Result<(), Error
                         "truncated Matroska container before EBML header".to_string(),
                     ));
                 }
+                in_cluster = false;
                 in_segment = false;
                 let Some(len) = size else {
                     return Err(Error::Opus(
@@ -515,6 +563,7 @@ fn inspect_matroska_elements(stream: &mut MediaSourceStream) -> Result<(), Error
                         "truncated Matroska container before Segment".to_string(),
                     ));
                 }
+                in_cluster = false;
                 in_segment = true;
                 saw_segment = true;
                 segment_end = match size {
@@ -533,6 +582,7 @@ fn inspect_matroska_elements(stream: &mut MediaSourceStream) -> Result<(), Error
                         "unexpected Matroska Cluster boundary".to_string(),
                     ));
                 }
+                in_cluster = true;
                 let seg_limit = segment_end.unwrap_or(file_len);
                 cluster_end = match size {
                     Some(len) => {
@@ -544,12 +594,37 @@ fn inspect_matroska_elements(stream: &mut MediaSourceStream) -> Result<(), Error
                     None => None,
                 };
             }
+            EBML_ID_BLOCK_GROUP if in_cluster => {
+                let Some(len) = size else {
+                    return Err(Error::Opus(
+                        "Matroska BlockGroup cannot have unknown size".to_string(),
+                    ));
+                };
+                if len > limit - offset {
+                    return Err(Error::Opus("truncated Matroska BlockGroup".to_string()));
+                }
+                offset = inspect_matroska_block_group(stream, offset, offset + len, file_len)?;
+            }
+            EBML_ID_SIMPLE_BLOCK if in_cluster => {
+                let Some(len) = size else {
+                    return Err(Error::Opus(
+                        "Matroska non-container element cannot have unknown size".to_string(),
+                    ));
+                };
+                if len < MIN_MATROSKA_BLOCK_LEN {
+                    return Err(Error::Opus(
+                        "truncated Matroska SimpleBlock header".to_string(),
+                    ));
+                }
+                offset = skip_matroska_payload(stream, offset, len, limit, file_len)?;
+            }
             id if is_matroska_level1_leaf_id(id) => {
                 if !in_segment || cluster_end.is_some() {
                     return Err(Error::Opus(
                         "unexpected Matroska top-level element boundary".to_string(),
                     ));
                 }
+                in_cluster = false;
                 let Some(len) = size else {
                     return Err(Error::Opus(
                         "Matroska non-container element cannot have unknown size".to_string(),
@@ -1262,6 +1337,44 @@ mod tests {
         )
     }
 
+    fn encode_ebml_vint_size(len: usize) -> Vec<u8> {
+        if len < 0x7F {
+            vec![0x80 | len as u8]
+        } else if len < 0x3FFF {
+            vec![0x40 | (len >> 8) as u8, len as u8]
+        } else if len < 0x1F_FFFF {
+            vec![0x20 | (len >> 16) as u8, (len >> 8) as u8, len as u8]
+        } else {
+            vec![
+                0x10 | (len >> 24) as u8,
+                (len >> 16) as u8,
+                (len >> 8) as u8,
+                len as u8,
+            ]
+        }
+    }
+
+    fn assert_opus_normalization_fails_cleanly(temp: &TempDir, label: &str, bytes: &[u8]) {
+        let path = temp.path().join(format!("{label}.webm"));
+        std::fs::write(&path, bytes).unwrap();
+        let tmp_path = temp.path().join(format!("{label}.tmp.mp3"));
+        let target_path = temp.path().join(format!("{label}.mp3"));
+        let error =
+            normalize_file(&path, &tmp_path, &target_path, None, None::<fn(f64)>).unwrap_err();
+        assert!(
+            matches!(error, Error::Opus(_)),
+            "{label}: expected explicit Opus truncation error, got {error:?}"
+        );
+        assert!(
+            !target_path.exists(),
+            "{label}: partial MP3 must not be committed"
+        );
+        assert!(
+            !tmp_path.exists(),
+            "{label}: temporary MP3 must be cleaned up"
+        );
+    }
+
     #[test]
     fn truncated_webm_element_header_fails_while_unknown_length_streaming_webm_normalizes() {
         let fixture = std::fs::read(concat!(
@@ -1271,18 +1384,16 @@ mod tests {
         .unwrap();
         let (streaming_bytes, last_simple_block_offset) =
             build_unknown_length_streaming_webm(&fixture);
-        assert_eq!(streaming_bytes[last_simple_block_offset], 0xA3);
+        assert_eq!(
+            streaming_bytes[last_simple_block_offset],
+            EBML_ID_SIMPLE_BLOCK as u8
+        );
 
         let temp = TempDir::new().unwrap();
 
         // Valid unknown-length Segment/Cluster ending cleanly on an element boundary normalizes.
         let streaming_path = temp.path().join("streaming.webm");
         std::fs::write(&streaming_path, &streaming_bytes).unwrap();
-        let streaming_source = open_opus(&streaming_path);
-        let streaming_error = streaming_source.error_slot();
-        assert!(streaming_source.count() > 0);
-        assert!(streaming_error.lock().unwrap().is_none());
-
         let tmp_ok = temp.path().join("streaming.tmp.mp3");
         let target_ok = temp.path().join("streaming.mp3");
         normalize_file(&streaming_path, &tmp_ok, &target_ok, None, None::<fn(f64)>).unwrap();
@@ -1294,36 +1405,99 @@ mod tests {
         // and truncated mid-VINT size must both fail without committing a partial MP3.
         let truncated_after_tag = streaming_bytes[..last_simple_block_offset + 1].to_vec();
         let mut truncated_mid_size = streaming_bytes[..last_simple_block_offset].to_vec();
-        truncated_mid_size.extend_from_slice(&[0xA3, 0x40]);
+        truncated_mid_size.extend_from_slice(&[EBML_ID_SIMPLE_BLOCK as u8, 0x40]);
 
         for (label, bytes) in [
-            ("after-tag", truncated_after_tag),
-            ("mid-size", truncated_mid_size),
+            ("truncated-after-tag", truncated_after_tag),
+            ("truncated-mid-size", truncated_mid_size),
         ] {
-            let truncated_path = temp.path().join(format!("truncated-{label}.webm"));
-            std::fs::write(&truncated_path, bytes).unwrap();
-            let tmp_path = temp.path().join(format!("truncated-{label}.tmp.mp3"));
-            let target_path = temp.path().join(format!("truncated-{label}.mp3"));
-            let error = normalize_file(
-                &truncated_path,
-                &tmp_path,
-                &target_path,
-                None,
-                None::<fn(f64)>,
-            )
-            .unwrap_err();
-            assert!(
-                matches!(error, Error::Opus(_)),
-                "{label}: expected explicit Opus truncation error, got {error:?}"
-            );
-            assert!(
-                !target_path.exists(),
-                "{label}: partial MP3 must not be committed on truncated WebM element header"
-            );
-            assert!(
-                !tmp_path.exists(),
-                "{label}: temporary MP3 must be cleaned up"
-            );
+            assert_opus_normalization_fails_cleanly(&temp, label, &bytes);
         }
+    }
+
+    #[test]
+    fn short_webm_simple_block_before_trailing_blocks_fails_without_committing_partial_mp3() {
+        let fixture = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/opus-5.1.webm"
+        ))
+        .unwrap();
+        let (streaming_bytes, last_simple_block_offset) =
+            build_unknown_length_streaming_webm(&fixture);
+        assert_eq!(
+            streaming_bytes[last_simple_block_offset],
+            EBML_ID_SIMPLE_BLOCK as u8
+        );
+
+        // Insert a 1-byte SimpleBlock (track number only, missing timestamp and flags) before
+        // the trailing valid SimpleBlock so Symphonia returns UnexpectedEof with unread bytes left.
+        let mut mid_file_short_block = Vec::with_capacity(streaming_bytes.len() + 3);
+        mid_file_short_block.extend_from_slice(&streaming_bytes[..last_simple_block_offset]);
+        mid_file_short_block.extend_from_slice(&[EBML_ID_SIMPLE_BLOCK as u8, 0x81, 0x81]);
+        mid_file_short_block.extend_from_slice(&streaming_bytes[last_simple_block_offset..]);
+
+        let temp = TempDir::new().unwrap();
+        assert_opus_normalization_fails_cleanly(
+            &temp,
+            "short-simple-block-mid-stream",
+            &mid_file_short_block,
+        );
+    }
+
+    #[test]
+    fn truncated_webm_block_group_child_fails_while_complete_block_group_normalizes() {
+        let fixture = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/opus-5.1.webm"
+        ))
+        .unwrap();
+        let (streaming_bytes, last_simple_block_offset) =
+            build_unknown_length_streaming_webm(&fixture);
+        let (block_id, id_len) = read_slice_ebml_id(&streaming_bytes, last_simple_block_offset);
+        assert_eq!(block_id, EBML_ID_SIMPLE_BLOCK);
+        let (block_len, size_len) =
+            read_slice_ebml_size(&streaming_bytes, last_simple_block_offset + id_len);
+        let payload_start = last_simple_block_offset + id_len + size_len;
+        let mut block_payload =
+            streaming_bytes[payload_start..payload_start + block_len as usize].to_vec();
+        let track_vint_len = block_payload[0].leading_zeros() as usize + 1;
+        // Clear SimpleBlock-only flags (keyframe/discardable) to form a Matroska Block payload.
+        block_payload[track_vint_len + 2] &= 0x06;
+
+        let mut group_children = Vec::new();
+        group_children.push(EBML_ID_BLOCK as u8);
+        group_children.extend_from_slice(&encode_ebml_vint_size(block_payload.len()));
+        group_children.extend_from_slice(&block_payload);
+        // Include a DiscardPadding (0x75A2) sibling child so multi-child BlockGroups stay valid.
+        group_children.extend_from_slice(&[0x75, 0xA2, 0x81, 0x00]);
+
+        let mut valid_block_group_bytes = streaming_bytes[..last_simple_block_offset].to_vec();
+        valid_block_group_bytes.push(EBML_ID_BLOCK_GROUP as u8);
+        valid_block_group_bytes.extend_from_slice(&encode_ebml_vint_size(group_children.len()));
+        valid_block_group_bytes.extend_from_slice(&group_children);
+
+        let temp = TempDir::new().unwrap();
+        let valid_path = temp.path().join("valid-block-group.webm");
+        std::fs::write(&valid_path, &valid_block_group_bytes).unwrap();
+        let tmp_ok = temp.path().join("valid-block-group.tmp.mp3");
+        let target_ok = temp.path().join("valid-block-group.mp3");
+        normalize_file(&valid_path, &tmp_ok, &target_ok, None, None::<fn(f64)>).unwrap();
+        let decoded = rodio::Decoder::try_from(File::open(&target_ok).unwrap()).unwrap();
+        assert_eq!(u32::from(decoded.sample_rate()), TARGET_SAMPLE_RATE_HZ);
+        assert!(decoded.count() > 0);
+
+        // Ending in a BlockGroup whose payload stops after the Block ID (0xA1) with no size VINT
+        // must fail normalization even though the outer BlockGroup length fits the file.
+        let mut truncated_block_group = streaming_bytes[..last_simple_block_offset].to_vec();
+        truncated_block_group.extend_from_slice(&[
+            EBML_ID_BLOCK_GROUP as u8,
+            0x81,
+            EBML_ID_BLOCK as u8,
+        ]);
+        assert_opus_normalization_fails_cleanly(
+            &temp,
+            "truncated-block-group-child",
+            &truncated_block_group,
+        );
     }
 }
