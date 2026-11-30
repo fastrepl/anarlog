@@ -1,7 +1,7 @@
 import Cocoa
 import XCTest
 
-@testable import swift_lib
+@testable import DictationUiBridge
 
 final class ClipboardSnapshotTests: XCTestCase {
   func testRestoringAgainPreservesEveryItemAndRepresentation() throws {
