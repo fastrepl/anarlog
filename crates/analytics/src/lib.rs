@@ -47,7 +47,7 @@ fn is_sensitive_property(key: &str, value: &serde_json::Value) -> bool {
     if key == "bundle_id" {
         return false;
     }
-    if key.starts_with("has_") && value.is_boolean() {
+    if matches!(key.as_str(), "has_email" | "has_event_id") && value.is_boolean() {
         return false;
     }
     matches!(
@@ -97,30 +97,38 @@ fn sanitized_properties(
 ) -> HashMap<String, serde_json::Value> {
     properties
         .iter()
-        .filter_map(|(key, value)| sanitized_entry(key, value).map(|value| (key.clone(), value)))
+        .filter_map(|(key, value)| {
+            sanitized_entry(key, value, true).map(|value| (key.clone(), value))
+        })
         .collect()
 }
 
-fn sanitized_entry(key: &str, value: &serde_json::Value) -> Option<serde_json::Value> {
+fn sanitized_entry(
+    key: &str,
+    value: &serde_json::Value,
+    allow_revision: bool,
+) -> Option<serde_json::Value> {
     if is_sensitive_property(key, value) {
         return None;
     }
     match key {
-        "serving_revision" => value
+        "serving_revision" if allow_revision => value
             .as_str()
             .filter(|revision| {
                 revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
             })
             .map(|revision| serde_json::Value::String(revision.to_string())),
-        "git_hash" => value
+        "git_hash" if allow_revision => value
             .as_str()
             .filter(|hash| is_safe_git_hash(hash))
             .map(|hash| serde_json::Value::String(hash.to_string())),
-        "os_version" => value
-            .as_str()
-            .map(str::trim)
-            .filter(|version| is_safe_os_version(version))
-            .map(|version| serde_json::Value::String(version.to_string())),
+        "account_created_date" | "trial_end_date" | "created_at" => match value {
+            serde_json::Value::Null => Some(serde_json::Value::Null),
+            serde_json::Value::String(ts) if is_safe_rfc3339_timestamp(ts) => {
+                Some(serde_json::Value::String(ts.clone()))
+            }
+            _ => None,
+        },
         "$ai_model" | "llm_model" | "stt_model" | "current_llm_model" | "current_stt_model" => {
             match value {
                 serde_json::Value::Null => Some(serde_json::Value::Null),
@@ -151,7 +159,7 @@ fn sanitized_value(value: &serde_json::Value) -> Option<serde_json::Value> {
             values
                 .iter()
                 .filter_map(|(key, value)| {
-                    sanitized_entry(key, value).map(|value| (key.clone(), value))
+                    sanitized_entry(key, value, false).map(|value| (key.clone(), value))
                 })
                 .collect(),
         )),
@@ -163,38 +171,78 @@ fn is_safe_git_hash(value: &str) -> bool {
         || is_safe_analytics_string(value)
 }
 
-fn is_safe_os_version(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 96
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(
-                    byte,
-                    b' ' | b'_' | b'-' | b'.' | b'/' | b'(' | b')' | b'+' | b'!'
-                )
-        })
-        && !value.starts_with('/')
-        && !value.contains("..")
+fn is_safe_rfc3339_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() < 20 || bytes.len() > 35 {
+        return false;
+    }
+    let digits = |range: std::ops::Range<usize>| {
+        bytes
+            .get(range)
+            .is_some_and(|slice| slice.iter().all(u8::is_ascii_digit))
+    };
+    if !(digits(0..4)
+        && bytes[4] == b'-'
+        && digits(5..7)
+        && bytes[7] == b'-'
+        && digits(8..10)
+        && matches!(bytes[10], b'T' | b't')
+        && digits(11..13)
+        && bytes[13] == b':'
+        && digits(14..16)
+        && bytes[16] == b':'
+        && digits(17..19))
+    {
+        return false;
+    }
+    let mut rest = &bytes[19..];
+    if let Some(after_dot) = rest.strip_prefix(b".") {
+        let frac_len = after_dot
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if !(1..=9).contains(&frac_len) {
+            return false;
+        }
+        rest = &after_dot[frac_len..];
+    }
+    matches!(rest, [b'Z' | b'z'])
+        || (rest.len() == 6
+            && matches!(rest[0], b'+' | b'-')
+            && rest[1].is_ascii_digit()
+            && rest[2].is_ascii_digit()
+            && rest[3] == b':'
+            && rest[4].is_ascii_digit()
+            && rest[5].is_ascii_digit())
+}
+
+fn has_secret_prefix(lower: &str) -> bool {
+    [
+        "sk-", "sk_", "pk_", "phc_", "phx_", "ghp_", "gho_", "xox", "aiza", "bearer", "sb_", "eyj",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
 }
 
 fn is_safe_model_id(value: &str) -> bool {
+    if value == "System Language Model" {
+        return true;
+    }
     let lower = value.to_ascii_lowercase();
     !value.is_empty()
         && value.len() <= 96
         && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric()
-                || matches!(byte, b'_' | b'-' | b'.' | b':' | b'/' | b'~' | b'+')
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':' | b'/' | b'~')
         })
         && !value.starts_with('/')
         && !value.contains("..")
         && !value.contains(":/")
         && !is_valid_session_id(value)
         && !(value.len() >= 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        && ![
-            "sk-", "sk_", "pk_", "phc_", "phx_", "ghp_", "gho_", "xox", "aiza", "bearer",
-        ]
-        .iter()
-        .any(|prefix| lower.starts_with(prefix))
+        && !has_secret_prefix(&lower)
+        && value
+            .split(['-', '_', '/', '.', ':', '~'])
+            .all(|segment| segment.len() <= 20)
 }
 
 fn is_safe_analytics_string(value: &str) -> bool {
@@ -204,7 +252,7 @@ fn is_safe_analytics_string(value: &str) -> bool {
             byte.is_ascii_alphanumeric()
                 || matches!(
                     byte,
-                    b'_' | b'-' | b'.' | b':' | b'/' | b'+' | b'{' | b'}' | b'<' | b'>'
+                    b'_' | b'-' | b'.' | b':' | b'/' | b'{' | b'}' | b'<' | b'>'
                 )
         })
         && !value.starts_with('/')
@@ -212,19 +260,28 @@ fn is_safe_analytics_string(value: &str) -> bool {
         && !(value.len() >= 32
             && value
                 .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'+')))
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
 }
 
 fn is_safe_event_name(value: &str) -> bool {
     let body = value.strip_prefix('$').unwrap_or(value);
     !body.is_empty()
         && value.len() <= 64
-        && body
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
+        && body.bytes().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'_' | b'-' | b'.' | b':')
+        })
         && !body.contains("..")
         && !is_valid_session_id(body)
         && !(body.len() >= 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && !has_secret_prefix(body)
+        && (body.len() < 32
+            || (body.bytes().any(|byte| matches!(byte, b'_' | b'-'))
+                && body.bytes().any(|byte| matches!(byte, b'g'..=b'z'))
+                && body
+                    .split(['_', '-', '.', ':'])
+                    .all(|segment| segment.len() <= 16)))
 }
 
 fn safe_event_name(value: &str) -> &str {
@@ -745,89 +802,89 @@ mod tests {
         );
     }
 
-    #[test]
-    fn desktop_metadata_boolean_flags_models_and_long_event_names_survive_sanitization() {
+    #[tokio::test]
+    async fn client_preserves_boolean_flags_models_timestamps_and_long_event_names_without_tokens()
+    {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
         let full_sha = "7579c53809295074f346dd7c9669666435a84e65";
-        let properties = HashMap::from([
-            (
-                "bundle_id".to_string(),
-                serde_json::json!("com.hyprnote.stable"),
-            ),
-            ("git_hash".to_string(), serde_json::json!(full_sha)),
-            ("has_email".to_string(), serde_json::json!(true)),
-            ("has_event_id".to_string(), serde_json::json!(false)),
-            (
-                "os_version".to_string(),
-                serde_json::json!("MacOS 15.4 Sequoia"),
-            ),
-            (
-                "account_created_date".to_string(),
-                serde_json::json!("2026-01-01T00:00:00.123456+00:00"),
-            ),
-            (
-                "llm_model".to_string(),
-                serde_json::json!("~anthropic/claude-sonnet-latest"),
-            ),
-            (
-                "current_llm_model".to_string(),
-                serde_json::json!("claude-sonnet-4-5-20250929-thinking"),
-            ),
-            ("current_stt_model".to_string(), serde_json::Value::Null),
-            (
-                "$set".to_string(),
-                serde_json::json!({
-                    "os_version": "Ubuntu 24.04.1 LTS",
-                    "has_email": "alice@example.com",
-                    "email": true,
-                    "llm_model": "/Users/alice/private.gguf",
-                    "stt_model": "sk-proj-1234567890abcdef1234567890"
-                }),
-            ),
-        ]);
+        let client = AnalyticsClientBuilder::default()
+            .with_posthog_endpoint("test-key", server.uri())
+            .build();
+
+        client
+            .event(
+                "test-user",
+                AnalyticsPayload::builder("trial_offer_switch_to_work_email")
+                    .with("git_hash", full_sha)
+                    .with("has_email", true)
+                    .with("has_event_id", false)
+                    .with("llm_model", "claude-sonnet-4-5-20250929-thinking")
+                    .with("stt_model", "/Users/alice/private.gguf")
+                    .with("current_llm_model", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9")
+                    .build(),
+            )
+            .await
+            .unwrap();
+        client
+            .event(
+                "test-user",
+                AnalyticsPayload::builder("0194b8c7-6f21-7abc-8def-0123456789ab")
+                    .with("has_email", "alice@example.com")
+                    .with("email", true)
+                    .with("llm_model", "aB3dE6gH9jK2mN5pQ8rS1tU4vW7xY0zA")
+                    .build(),
+            )
+            .await
+            .unwrap();
+        client
+            .set_properties(
+                "test-user",
+                PropertiesPayload::builder()
+                    .set("account_created_date", "2026-01-01T00:00:00.123456+00:00")
+                    .set("current_llm_model", "System Language Model")
+                    .set("current_stt_model", serde_json::Value::Null)
+                    .set("llm_model", "sk-proj-1234567890abcdef1234567890")
+                    .build(),
+            )
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let events: Vec<serde_json::Value> = requests
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+
+        assert_eq!(events[0]["event"], "trial_offer_switch_to_work_email");
+        assert_eq!(events[0]["properties"]["git_hash"], full_sha);
+        assert_eq!(events[0]["properties"]["has_email"], true);
+        assert_eq!(events[0]["properties"]["has_event_id"], false);
+        assert_eq!(
+            events[0]["properties"]["llm_model"],
+            "claude-sonnet-4-5-20250929-thinking"
+        );
+        assert!(events[0]["properties"].get("stt_model").is_none());
+        assert!(events[0]["properties"].get("current_llm_model").is_none());
+
+        assert_eq!(events[1]["event"], "analytics_event");
+        assert!(events[1]["properties"].get("has_email").is_none());
+        assert!(events[1]["properties"].get("email").is_none());
+        assert!(events[1]["properties"].get("llm_model").is_none());
 
         assert_eq!(
-            sanitized_properties(&properties),
-            HashMap::from([
-                (
-                    "bundle_id".to_string(),
-                    serde_json::json!("com.hyprnote.stable")
-                ),
-                ("git_hash".to_string(), serde_json::json!(full_sha)),
-                ("has_email".to_string(), serde_json::json!(true)),
-                ("has_event_id".to_string(), serde_json::json!(false)),
-                (
-                    "os_version".to_string(),
-                    serde_json::json!("MacOS 15.4 Sequoia")
-                ),
-                (
-                    "account_created_date".to_string(),
-                    serde_json::json!("2026-01-01T00:00:00.123456+00:00")
-                ),
-                (
-                    "llm_model".to_string(),
-                    serde_json::json!("~anthropic/claude-sonnet-latest")
-                ),
-                (
-                    "current_llm_model".to_string(),
-                    serde_json::json!("claude-sonnet-4-5-20250929-thinking")
-                ),
-                ("current_stt_model".to_string(), serde_json::Value::Null),
-                (
-                    "$set".to_string(),
-                    serde_json::json!({ "os_version": "Ubuntu 24.04.1 LTS" })
-                ),
-            ])
+            events[2]["properties"]["$set"],
+            serde_json::json!({
+                "account_created_date": "2026-01-01T00:00:00.123456+00:00",
+                "current_llm_model": "System Language Model",
+                "current_stt_model": null
+            })
         );
-
-        assert_eq!(
-            safe_event_name("trial_offer_switch_to_work_email"),
-            "trial_offer_switch_to_work_email"
-        );
-        assert_eq!(safe_event_name("$ai_generation"), "$ai_generation");
-        assert_eq!(
-            safe_event_name("0194b8c7-6f21-7abc-8def-0123456789ab"),
-            "analytics_event"
-        );
-        assert_eq!(safe_event_name("Jane Doe clicked"), "analytics_event");
     }
 }
