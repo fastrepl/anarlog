@@ -1858,3 +1858,209 @@ async fn streaming_unmapped_non_retryable_upstream_error_closes_without_hanging(
     assert_eq!(messages[0]["provider"], "deepgram");
     assert_eq!(close_info, Some((4401, "provider error".to_string())));
 }
+
+#[tokio::test]
+async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstream_close() {
+    use std::sync::atomic::AtomicBool;
+
+    const MAX_CHUNKS: usize = 32_000;
+
+    let first_audio = split_test_audio_frame();
+    let chunk_audio = vec![0xAAu8; 256];
+
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    let _ = socket.set_recv_buffer_size(4096);
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(16).unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    let (ready_tx, mut ready_rx) = tokio::sync::mpsc::channel::<()>(2);
+    let (spk_close_tx, spk_close_rx) = tokio::sync::oneshot::channel::<u16>();
+    let spk_close_tx = Arc::new(std::sync::Mutex::new(Some(spk_close_tx)));
+    let error_triggered = Arc::new(AtomicBool::new(false));
+    let error_triggered_for_server = error_triggered.clone();
+    let stalled_during_write = Arc::new(AtomicBool::new(false));
+    let stalled_during_write_for_server = stalled_during_write.clone();
+
+    tokio::spawn(async move {
+        let mut conn_idx = 0usize;
+        while let Ok((stream, _)) = listener.accept().await {
+            let is_stalled_channel = conn_idx == 0;
+            conn_idx += 1;
+            let ready_tx = ready_tx.clone();
+            let spk_close_tx = spk_close_tx.clone();
+            let error_triggered = error_triggered_for_server.clone();
+            let stalled_during_write = stalled_during_write_for_server.clone();
+
+            tokio::spawn(async move {
+                let Ok(mut ws) = accept_async(stream).await else {
+                    return;
+                };
+                let _ = ready_tx.send(()).await;
+
+                if is_stalled_channel {
+                    // Never drain frames so the TCP send window fills and blocks audio + close writes.
+                    futures_util::future::pending::<()>().await;
+                } else {
+                    let mut count = 0usize;
+                    let mut stalled = false;
+                    while count < MAX_CHUNKS + 2 {
+                        let next = if count == 0 {
+                            tokio::time::timeout(TIMEOUT, ws.next()).await
+                        } else {
+                            tokio::time::timeout(Duration::from_millis(150), ws.next()).await
+                        };
+                        match next {
+                            Ok(Some(Ok(Message::Text(_) | Message::Binary(_)))) => {
+                                count += 1;
+                            }
+                            Ok(Some(Ok(_))) => {}
+                            Err(_) => {
+                                stalled = true;
+                                break;
+                            }
+                            Ok(None) | Ok(Some(Err(_))) => break,
+                        }
+                    }
+
+                    stalled_during_write.store(stalled, Ordering::Release);
+                    error_triggered.store(true, Ordering::Release);
+                    let _ = ws
+                        .send(Message::Text(
+                            r#"{"message_type":"auth_error","error":"Unauthorized: invalid API key."}"#
+                                .into(),
+                        ))
+                        .await;
+
+                    let close_code = tokio::time::timeout(TIMEOUT, async {
+                        while let Some(Ok(msg)) = ws.next().await {
+                            if let Message::Close(Some(frame)) = msg {
+                                return Some(u16::from(frame.code));
+                            }
+                        }
+                        None
+                    })
+                    .await
+                    .ok()
+                    .flatten();
+
+                    if let Some(code) = close_code
+                        && let Some(tx) = spk_close_tx.lock().unwrap().take()
+                    {
+                        let _ = tx.send(code);
+                    }
+                }
+            });
+        }
+    });
+
+    let analytics = Arc::new(common::MockAnalytics::default());
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.elevenlabs_api_key = Some("test-key".to_string());
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_analytics(analytics.clone())
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::ElevenLabs],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::ElevenLabs, format!("ws://{addr}"));
+    let proxy = start_server(config).await;
+
+    let ws = connect_to_url(&stereo_listen_url(proxy, "model=cloud&language=en")).await;
+    for _ in 0..2 {
+        tokio::time::timeout(TIMEOUT, ready_rx.recv())
+            .await
+            .expect("timed out waiting for split upstream channels to connect")
+            .expect("ready channel closed");
+    }
+
+    let (mut client_tx, mut client_rx) = ws.split();
+    let error_triggered_for_sender = error_triggered.clone();
+
+    let send_task = tokio::spawn(async move {
+        let _ = client_tx.send(Message::Binary(first_audio.into())).await;
+
+        for i in 0..MAX_CHUNKS {
+            if error_triggered_for_sender.load(Ordering::Acquire) {
+                break;
+            }
+            if client_tx
+                .send(Message::Binary(chunk_audio.clone().into()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+            if i % 256 == 255 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }
+    });
+
+    let mut messages = Vec::new();
+    let mut close_info = None;
+    let collect_result = tokio::time::timeout(TIMEOUT, async {
+        while let Some(msg) = client_rx.next().await {
+            match msg {
+                Ok(Message::Text(text)) => {
+                    messages.push(serde_json::from_str::<serde_json::Value>(&text).unwrap());
+                }
+                Ok(Message::Close(frame)) => {
+                    close_info = frame.map(|f| (u16::from(f.code), f.reason.to_string()));
+                    break;
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    })
+    .await;
+    assert!(
+        collect_result.is_ok(),
+        "client should receive structured error and close promptly"
+    );
+    let _ = send_task.await;
+
+    assert!(
+        stalled_during_write.load(Ordering::Acquire),
+        "test should exercise an actually backpressured upstream write before shutdown"
+    );
+    assert_eq!(
+        messages.len(),
+        1,
+        "expected error payload, got {messages:?}"
+    );
+    assert_eq!(messages[0]["type"], "Error");
+    assert_eq!(messages[0]["error_code"], 401);
+    assert_eq!(messages[0]["provider"], "elevenlabs");
+    assert_eq!(
+        close_info,
+        Some((4401, "Unauthorized: invalid API key.".to_string()))
+    );
+
+    let spk_close_code = tokio::time::timeout(TIMEOUT, spk_close_rx)
+        .await
+        .expect(
+            "healthy sibling upstream should receive Close without being blocked by stalled mic",
+        )
+        .expect("speaker close channel dropped");
+    assert_eq!(spk_close_code, 4401);
+
+    let recorded = common::wait_for(TIMEOUT, || {
+        let events = analytics.events.lock().unwrap();
+        (!events.is_empty()).then(|| events.clone())
+    })
+    .await;
+    assert_eq!(
+        recorded.len(),
+        1,
+        "split relay join should finish promptly and run on_close despite backpressured upstream"
+    );
+    assert_eq!(recorded[0].provider, "elevenlabs");
+}

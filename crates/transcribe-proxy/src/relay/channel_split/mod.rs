@@ -357,7 +357,6 @@ impl ChannelSplitProxy {
                     }
 
                     let actions = match event {
-                        SplitEvent::FinalizeRequested => coordinator.handle_finalize_requested(),
                         SplitEvent::Text { channel, raw } => {
                             let raw_log = proxy_debug_enabled().then(|| raw.clone());
                             let detected_error = Provider::detect_any_error(raw.as_bytes());
@@ -446,7 +445,6 @@ impl ChannelSplitProxy {
                             }
 
                             let actions = coordinator.handle_text(
-                                channel,
                                 rewritten,
                                 passthrough_text,
                                 upstream_error,

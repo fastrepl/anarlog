@@ -5,12 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{Message as AxumMessage, WebSocket};
+use futures_util::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream};
 use owhisper_interface::stream::StreamResponse;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub const DEFAULT_CLOSE_CODE: u16 = 1011;
 pub const MAX_STARTUP_REPLAY_BYTES: usize = 512 * 1024;
+pub(crate) const UPSTREAM_CLOSE_TIMEOUT: Duration = Duration::from_millis(250);
 
 pub type OnCloseCallback =
     Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
@@ -85,6 +87,23 @@ pub(crate) async fn recv_shutdown(
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
         }
+    }
+}
+
+pub(crate) async fn send_upstream_close_best_effort(
+    sender: &mut UpstreamSender,
+    code: u16,
+    reason: String,
+) {
+    let close = convert::to_tungstenite_close(code, reason);
+    if tokio::time::timeout(UPSTREAM_CLOSE_TIMEOUT, sender.send(close))
+        .await
+        .is_err()
+    {
+        tracing::debug!(
+            anarlog.timeout_ms = UPSTREAM_CLOSE_TIMEOUT.as_millis() as u64,
+            "upstream_close_timed_out"
+        );
     }
 }
 

@@ -24,8 +24,8 @@ use super::types::{
     ResponseTransformer, ShutdownSignal, StartupFailoverMode, StartupFailoverState,
     StartupReplayBuffer, StreamingRunOutcome, TerminalProviderError, UpstreamEvent,
     UpstreamReceiver, UpstreamSender, convert, is_control_message, is_retryable_startup_close_code,
-    is_retryable_startup_error, ready_channel, recv_shutdown, text_commits_upstream,
-    wait_until_ready,
+    is_retryable_startup_error, ready_channel, recv_shutdown, send_upstream_close_best_effort,
+    text_commits_upstream, wait_until_ready,
 };
 
 pub(crate) const UPSTREAM_READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -313,9 +313,7 @@ impl WebSocketProxy {
         signal: Option<ShutdownSignal>,
     ) {
         if let Some(ShutdownSignal::Close { code, reason }) = signal {
-            let _ = upstream_sender
-                .send(convert::to_tungstenite_close(code, reason))
-                .await;
+            send_upstream_close_best_effort(upstream_sender, code, reason).await;
         }
     }
 
@@ -345,12 +343,12 @@ impl WebSocketProxy {
                 anarlog.ws.is_control_message = %is_control,
                 "pending_queue_enqueue_failed"
             );
-            let _ = upstream_sender
-                .send(convert::to_tungstenite_close(
-                    DEFAULT_CLOSE_CODE,
-                    reason.to_string(),
-                ))
-                .await;
+            send_upstream_close_best_effort(
+                upstream_sender,
+                DEFAULT_CLOSE_CODE,
+                reason.to_string(),
+            )
+            .await;
             let _ = shutdown_tx.send(ShutdownSignal::Close {
                 code: DEFAULT_CLOSE_CODE,
                 reason: reason.to_string(),
@@ -585,12 +583,12 @@ impl WebSocketProxy {
                         anarlog.timeout_ms = UPSTREAM_READY_TIMEOUT.as_millis() as u64,
                         "upstream_ready_timeout"
                     );
-                    let _ = upstream_sender
-                        .send(convert::to_tungstenite_close(
-                            DEFAULT_CLOSE_CODE,
-                            "upstream_ready_timeout".to_string(),
-                        ))
-                        .await;
+                    send_upstream_close_best_effort(
+                        &mut upstream_sender,
+                        DEFAULT_CLOSE_CODE,
+                        "upstream_ready_timeout".to_string(),
+                    )
+                    .await;
                     let _ = shutdown_tx.send(ShutdownSignal::Close {
                         code: DEFAULT_CLOSE_CODE,
                         reason: "upstream_ready_timeout".to_string(),
@@ -603,12 +601,12 @@ impl WebSocketProxy {
                         if startup_failover.disarm().is_failed_over() {
                             break;
                         }
-                        let _ = upstream_sender
-                            .send(convert::to_tungstenite_close(
-                                DEFAULT_CLOSE_CODE,
-                                "client_disconnected".to_string(),
-                            ))
-                            .await;
+                        send_upstream_close_best_effort(
+                            &mut upstream_sender,
+                            DEFAULT_CLOSE_CODE,
+                            "client_disconnected".to_string(),
+                        )
+                        .await;
                         let _ = shutdown_tx.send(ShutdownSignal::Close {
                             code: DEFAULT_CLOSE_CODE,
                             reason: "client_disconnected".to_string(),
@@ -626,12 +624,12 @@ impl WebSocketProxy {
                                 error.type = "ws_client_receive_error",
                                 "client_receive_error"
                             );
-                            let _ = upstream_sender
-                                .send(convert::to_tungstenite_close(
-                                    DEFAULT_CLOSE_CODE,
-                                    "client_error".to_string(),
-                                ))
-                                .await;
+                            send_upstream_close_best_effort(
+                                &mut upstream_sender,
+                                DEFAULT_CLOSE_CODE,
+                                "client_error".to_string(),
+                            )
+                            .await;
                             let _ = shutdown_tx.send(ShutdownSignal::Close {
                                 code: DEFAULT_CLOSE_CODE,
                                 reason: "client_error".to_string(),
@@ -707,9 +705,12 @@ impl WebSocketProxy {
                                 anarlog.ws.close.reason = %reason,
                                 "ws_client_close_received"
                             );
-                            let _ = upstream_sender
-                                .send(convert::to_tungstenite_close(code, reason.clone()))
-                                .await;
+                            send_upstream_close_best_effort(
+                                &mut upstream_sender,
+                                code,
+                                reason.clone(),
+                            )
+                            .await;
                             let _ = shutdown_tx.send(ShutdownSignal::Close { code, reason });
                             break;
                         }

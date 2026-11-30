@@ -10,7 +10,8 @@ use super::super::types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, ClientReceiver,
     ClientSender, DEFAULT_CLOSE_CODE, ReadyNotifier, ReadyWaiter, ReplayObservation,
     ShutdownSignal, StartupFailoverState, StartupReplayBuffer, UpstreamEvent, UpstreamReceiver,
-    UpstreamSender, convert, is_retryable_startup_close_code, recv_shutdown, wait_until_ready,
+    UpstreamSender, convert, is_retryable_startup_close_code, recv_shutdown,
+    send_upstream_close_best_effort, wait_until_ready,
 };
 use super::coordinator::SplitEvent;
 
@@ -104,8 +105,8 @@ impl GatedUpstream {
         }
     }
 
-    pub(super) async fn send_now(&mut self, message: TungsteniteMessage) -> Result<(), ()> {
-        self.inner.send(message).await.map_err(|_| ())
+    pub(super) async fn send_close_best_effort(&mut self, code: u16, reason: String) {
+        send_upstream_close_best_effort(&mut self.inner, code, reason).await;
     }
 }
 
@@ -158,15 +159,25 @@ pub(super) async fn send_text(client_tx: &mut ClientSender, text: String) -> boo
     client_tx.send(Message::Text(text.into())).await.is_ok()
 }
 
+async fn close_split_upstreams_best_effort(
+    mic_tx: &mut GatedUpstream,
+    spk_tx: &mut GatedUpstream,
+    code: u16,
+    reason: String,
+) {
+    tokio::join!(
+        mic_tx.send_close_best_effort(code, reason.clone()),
+        spk_tx.send_close_best_effort(code, reason),
+    );
+}
+
 async fn forward_shutdown_close(
     mic_tx: &mut GatedUpstream,
     spk_tx: &mut GatedUpstream,
     signal: Option<ShutdownSignal>,
 ) {
     if let Some(ShutdownSignal::Close { code, reason }) = signal {
-        let close = convert::to_tungstenite_close(code, reason);
-        let _ = mic_tx.send_now(close.clone()).await;
-        let _ = spk_tx.send_now(close).await;
+        close_split_upstreams_best_effort(mic_tx, spk_tx, code, reason).await;
     }
 }
 
@@ -269,10 +280,6 @@ async fn forward_split_data_message(
         }
         Message::Text(text) => {
             let text_str = text.to_string();
-            let is_finalize = matches!(
-                serde_json::from_str::<owhisper_interface::ControlMessage>(&text_str),
-                Ok(owhisper_interface::ControlMessage::Finalize)
-            );
             let apply = |filter: &Option<ClientMessageFilter>| match filter {
                 Some(filter) => filter(text_str.clone()),
                 None => Some(text_str.clone()),
@@ -281,10 +288,6 @@ async fn forward_split_data_message(
             let spk_forwarded = apply(&client_message_filters[1]);
             if mic_forwarded.is_none() && spk_forwarded.is_none() {
                 return false;
-            }
-
-            if is_finalize && event_tx.send(SplitEvent::FinalizeRequested).await.is_err() {
-                return true;
             }
 
             if let Some(text) = mic_forwarded {
@@ -511,9 +514,13 @@ pub(super) async fn relay_client_to_upstreams(
                             break;
                         }
                         let (code, reason) = convert::extract_axum_close(frame, "client_closed");
-                        let close = convert::to_tungstenite_close(code, reason.clone());
-                        let _ = mic_tx.send_now(close.clone()).await;
-                        let _ = spk_tx.send_now(close).await;
+                        close_split_upstreams_best_effort(
+                            &mut mic_tx,
+                            &mut spk_tx,
+                            code,
+                            reason.clone(),
+                        )
+                        .await;
                         let _ = event_tx
                             .send(SplitEvent::ClientClosed { code, reason })
                             .await;
