@@ -544,7 +544,8 @@ pub async fn complete_attachment_delete_jobs(
         SET phase = 'completed', completed_at = ?, updated_at = ?, last_error = ''
         WHERE attachment_id = ?
           AND direction IN ('delete')
-          AND phase IN ('queued', 'retry_wait', 'failed')",
+          AND phase IN ('queued', 'retry_wait', 'failed')
+          AND (attempt_count = 0 OR phase = 'failed')",
     )
     .bind(now)
     .bind(now)

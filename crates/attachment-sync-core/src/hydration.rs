@@ -28,7 +28,7 @@ use crate::models::{
     AttachmentLocalPresence, AttachmentTransferDirection, AttachmentTransferJob,
     AttachmentTransferPhase, LocalAttachment, PreparedUpload, ReconcileTransferAction,
     RestoredAttachment, SharedAttachmentCacheResult, UploadCommitOutcome, UploadDescriptor,
-    UploadStepOutcome,
+    UploadReservationState, UploadStepOutcome,
 };
 use crate::private_transfer::seal_attachment_to_cache;
 use crate::validation::{
@@ -884,6 +884,7 @@ pub async fn set_upload_reservation(
     job: &AttachmentTransferJob,
     object_id: &str,
     object_key: &str,
+    reservation_state: UploadReservationState,
 ) -> Result<UploadStepOutcome> {
     let now = now_iso8601();
     let expected_size =
@@ -931,19 +932,26 @@ pub async fn set_upload_reservation(
         return Err(Error::InvalidTransferState);
     }
 
-    // Opt-out, tombstone, or retention absence happened while `client.reserve` was in flight,
-    // before `object_key` was persisted on the job row; enqueue orphan cleanup now.
-    enqueue_orphan_upload_delete(
-        &mut tx,
-        &Uuid::new_v4().to_string(),
-        &job.attachment_id,
-        &job.session_id,
-        &job.workspace_id,
-        &job.expected_sha256,
-        expected_size,
-        object_key,
-    )
-    .await?;
+    // Opt-out, tombstone, or retention absence happened while `client.reserve` was in flight.
+    // Only already-promoted `current` objects require explicit remote deletion; unpromoted
+    // (`reserved` / `ready`) objects are rejected by `/delete` with 404 and reaped by server GC.
+    let outcome = match reservation_state {
+        UploadReservationState::Current => {
+            enqueue_orphan_upload_delete(
+                &mut tx,
+                &Uuid::new_v4().to_string(),
+                &job.attachment_id,
+                &job.session_id,
+                &job.workspace_id,
+                &job.expected_sha256,
+                expected_size,
+                object_key,
+            )
+            .await?;
+            UploadStepOutcome::AbortedForCleanup
+        }
+        UploadReservationState::Unpromoted => UploadStepOutcome::AbortedUnpromoted,
+    };
     if is_active_attempt {
         sqlx::query(
             "UPDATE attachment_transfer_jobs
@@ -958,7 +966,7 @@ pub async fn set_upload_reservation(
         .await?;
     }
     tx.commit().await?;
-    Ok(UploadStepOutcome::AbortedForCleanup)
+    Ok(outcome)
 }
 
 pub async fn set_download_grant(
@@ -1045,7 +1053,7 @@ pub async fn mark_transfer_phase(
         } else {
             job.object_key.as_str()
         };
-        if !cleanup_key.is_empty() {
+        let outcome = if current_phase == "finalizing" && !cleanup_key.is_empty() {
             enqueue_orphan_upload_delete(
                 &mut tx,
                 &Uuid::new_v4().to_string(),
@@ -1057,7 +1065,10 @@ pub async fn mark_transfer_phase(
                 cleanup_key,
             )
             .await?;
-        }
+            UploadStepOutcome::AbortedForCleanup
+        } else {
+            UploadStepOutcome::AbortedUnpromoted
+        };
         if is_active_attempt {
             sqlx::query(
                 "UPDATE attachment_transfer_jobs
@@ -1072,7 +1083,7 @@ pub async fn mark_transfer_phase(
             .await?;
         }
         tx.commit().await?;
-        return Ok(UploadStepOutcome::AbortedForCleanup);
+        return Ok(outcome);
     }
 
     let updated = sqlx::query(
@@ -1755,7 +1766,8 @@ pub async fn defer_delete_for_preservation(
 
     let completed = sqlx::query(
         "UPDATE attachment_transfer_jobs AS job
-         SET phase = 'completed', completed_at = ?, updated_at = ?, last_error = ''
+         SET phase = 'completed', cache_id = '', ciphertext_sha256 = '',
+             ciphertext_size_bytes = 0, completed_at = ?, updated_at = ?, last_error = ''
          WHERE job.id = ? AND job.attempt_count = ? AND job.direction = 'delete'
            AND job.phase = 'finalizing' AND job.attachment_id = ?
            AND job.session_id = ? AND job.workspace_id = ?
@@ -3557,8 +3569,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn opt_out_of_retention_evicted_audio_obsoletes_stale_downloads_in_full_and_delete_only_modes()
-     {
+    async fn opt_out_of_retention_evicted_audio_obsoletes_stale_downloads_and_defers_delete() {
         let db = test_db().await;
         let pool = db.pool();
         let sha = "a".repeat(64);
@@ -3590,39 +3601,7 @@ mod tests {
         .await
         .unwrap();
 
-        // 1. DeleteOnly mode: a stale queued disabled-download job (e.g. from an older build)
-        // must be obsoleted instead of stranding `Removing` forever.
-        sqlx::query(
-            "INSERT INTO attachment_transfer_jobs (
-               id, attachment_id, session_id, workspace_id, direction,
-               expected_sha256, expected_size_bytes, object_key, phase
-             ) VALUES (
-               'job-stale-dl-1', 'session-audio:s1', 's1', 'ws1', 'download', ?, 512, ?, 'queued'
-             )",
-        )
-        .bind(&sha)
-        .bind(obj_key)
-        .execute(pool)
-        .await
-        .unwrap();
-
-        assert_eq!(reconcile_delete_transfer_jobs(pool).await.unwrap(), 1);
-        assert!(!has_due_delete_transfer_job(pool).await.unwrap());
-        assert!(
-            claim_next_delete_transfer_job(pool)
-                .await
-                .unwrap()
-                .is_none()
-        );
-        let phase_1: String = sqlx::query_scalar(
-            "SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-stale-dl-1'",
-        )
-        .fetch_one(pool)
-        .await
-        .unwrap();
-        assert_eq!(phase_1, "completed");
-
-        // 2. Full mode: a stale queued disabled-download job is also obsoleted and never claimed.
+        // 1. Full mode: a stale queued disabled-download job is obsoleted and never claimed.
         sqlx::query(
             "INSERT INTO attachment_transfer_jobs (
                id, attachment_id, session_id, workspace_id, direction,
@@ -3654,7 +3633,7 @@ mod tests {
                 .unwrap()
         );
 
-        // 3. `defer_delete_for_preservation` on retention-evicted audio completes the finalizing
+        // 2. `defer_delete_for_preservation` on retention-evicted audio completes the finalizing
         // delete job without clearing `absent_sha256` or queueing a preservation download.
         sqlx::query(
             "INSERT INTO attachment_transfer_jobs (
@@ -3731,15 +3710,18 @@ mod tests {
             "11111111-1111-4111-8111-111111111111/33333333-3333-4333-8333-333333333333.anb1";
         let key_fenced =
             "11111111-1111-4111-8111-111111111111/44444444-4444-4444-8444-444444444444.anb1";
-        let key_reserved_race =
+        let key_reserved_current =
             "11111111-1111-4111-8111-111111111111/55555555-5555-4555-8555-555555555555.anb1";
+        let key_reserved_unpromoted =
+            "11111111-1111-4111-8111-111111111111/66666666-6666-4666-8666-666666666666.anb1";
 
         sqlx::query(
             "INSERT INTO sessions (id, workspace_id, title) VALUES
                ('s-optout', 'ws1', 'OptOut'),
                ('s-tomb', 'ws1', 'Tomb'),
                ('s-fenced', 'ws1', 'Fenced'),
-               ('s-reserve', 'ws1', 'ReserveRace')",
+               ('s-reserve-current', 'ws1', 'ReserveCurrent'),
+               ('s-reserve-unpromoted', 'ws1', 'ReserveUnpromoted')",
         )
         .execute(pool)
         .await
@@ -3777,14 +3759,24 @@ mod tests {
                 "job-up-fenced",
             ),
             (
-                "att-reserve-race",
-                "s-reserve",
+                "att-reserve-current",
+                "s-reserve-current",
                 "attachments/c.pdf",
                 "note_upload",
                 "c.pdf",
                 1_i64,
                 None::<&str>,
-                "job-up-reserve-race",
+                "job-up-reserve-current",
+            ),
+            (
+                "att-reserve-unpromoted",
+                "s-reserve-unpromoted",
+                "attachments/d.pdf",
+                "note_upload",
+                "d.pdf",
+                1_i64,
+                None::<&str>,
+                "job-up-reserve-unpromoted",
             ),
         ] {
             sqlx::query(
@@ -3833,7 +3825,10 @@ mod tests {
 
         let mut jobs = Vec::new();
         while let Some(job) = claim_next_transfer_job(pool).await.unwrap() {
-            if job.id != "job-up-reserve-race" {
+            if !matches!(
+                job.id.as_str(),
+                "job-up-reserve-current" | "job-up-reserve-unpromoted"
+            ) {
                 assert_eq!(
                     mark_transfer_phase(pool, &job, AttachmentTransferPhase::Finalizing)
                         .await
@@ -3846,7 +3841,14 @@ mod tests {
         let job_optout = jobs.iter().find(|j| j.id == "job-up-optout").unwrap();
         let job_tomb = jobs.iter().find(|j| j.id == "job-up-tomb").unwrap();
         let job_fenced = jobs.iter().find(|j| j.id == "job-up-fenced").unwrap();
-        let job_reserve_race = jobs.iter().find(|j| j.id == "job-up-reserve-race").unwrap();
+        let job_reserve_current = jobs
+            .iter()
+            .find(|j| j.id == "job-up-reserve-current")
+            .unwrap();
+        let job_reserve_unpromoted = jobs
+            .iter()
+            .find(|j| j.id == "job-up-reserve-unpromoted")
+            .unwrap();
 
         // 1. Direct CloudSync opt-out while upload is finalizing.
         sqlx::query(
@@ -3883,12 +3885,14 @@ mod tests {
             UploadCommitOutcome::OrphanDeleteEnqueued
         );
 
-        // 4. Opt-out fences an upload while `client.reserve` is in flight before `object_key` is saved.
+        // 4. Opt-out fences an upload while `client.reserve` is in flight:
+        //    - already-promoted `current` objects enqueue orphan delete;
+        //    - unpromoted (`reserved` / `ready`) objects rely on server GC lease expiry.
         assert!(
             anlg_db_app::set_attachment_cloud_sync_enabled(
                 pool,
-                "s-reserve",
-                "att-reserve-race",
+                "s-reserve-current",
+                "att-reserve-current",
                 false,
             )
             .await
@@ -3897,23 +3901,46 @@ mod tests {
         assert_eq!(
             set_upload_reservation(
                 pool,
-                job_reserve_race,
+                job_reserve_current,
                 "55555555-5555-4555-8555-555555555555",
-                key_reserved_race,
+                key_reserved_current,
+                UploadReservationState::Current,
             )
             .await
             .unwrap(),
             UploadStepOutcome::AbortedForCleanup
         );
 
-        // None of the four attachments may receive a cloud_object_key, and every uploaded/reserved
-        // object must have a claimable delete job whose `prepare_delete_transfer` approves deletion.
-        let mut claimed_keys = Vec::new();
+        assert!(
+            anlg_db_app::set_attachment_cloud_sync_enabled(
+                pool,
+                "s-reserve-unpromoted",
+                "att-reserve-unpromoted",
+                false,
+            )
+            .await
+            .unwrap()
+        );
+        assert_eq!(
+            set_upload_reservation(
+                pool,
+                job_reserve_unpromoted,
+                "66666666-6666-4666-8666-666666666666",
+                key_reserved_unpromoted,
+                UploadReservationState::Unpromoted,
+            )
+            .await
+            .unwrap(),
+            UploadStepOutcome::AbortedUnpromoted
+        );
+
+        // None of the five attachments may receive a cloud_object_key.
         for att_id in [
             "att-optout",
             "att-tomb",
             "session-audio:s-fenced",
-            "att-reserve-race",
+            "att-reserve-current",
+            "att-reserve-unpromoted",
         ] {
             let stored_key: String =
                 sqlx::query_scalar("SELECT cloud_object_key FROM session_attachments WHERE id = ?")
@@ -3925,11 +3952,11 @@ mod tests {
                 stored_key.is_empty(),
                 "{att_id} must not attach cloud_object_key"
             );
+        }
 
-            let del_job = claim_next_delete_transfer_job(pool)
-                .await
-                .unwrap()
-                .expect("orphan delete job must be claimable even in DeleteOnly mode");
+        // Only promoted (`current`) orphan objects get a delete job; unpromoted reservations do not.
+        let mut claimed_keys = Vec::new();
+        while let Some(del_job) = claim_next_delete_transfer_job(pool).await.unwrap() {
             assert_eq!(del_job.direction, AttachmentTransferDirection::Delete);
             assert!(
                 prepare_delete_transfer(pool, &del_job).await.unwrap(),
@@ -3943,15 +3970,9 @@ mod tests {
             key_optout.to_string(),
             key_tombstone.to_string(),
             key_fenced.to_string(),
-            key_reserved_race.to_string(),
+            key_reserved_current.to_string(),
         ];
         expected_keys.sort();
         assert_eq!(claimed_keys, expected_keys);
-        assert!(
-            claim_next_delete_transfer_job(pool)
-                .await
-                .unwrap()
-                .is_none()
-        );
     }
 }

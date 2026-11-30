@@ -5908,7 +5908,7 @@ async fn opt_out_of_retention_evicted_audio_preserves_cloud_backup_in_full_and_d
 }
 
 #[tokio::test]
-async fn delete_guard_commit_waits_for_session_audio_lock_and_does_not_resurrect_retention_evicted_audio()
+async fn delete_guard_cancels_server_delete_and_preserves_backup_when_retention_evicts_audio_in_flight()
  {
     let server = MockServer::start().await;
     let recovery_key = RecoveryKey::generate().unwrap();
@@ -5934,7 +5934,7 @@ async fn delete_guard_commit_waits_for_session_audio_lock_and_does_not_resurrect
 
     let activities = crate::meeting::retention::Activities::default();
     let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
-    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths)
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths.clone())
         .with_session_audio_locks(activities.session_audio_locks());
 
     let att_id = format!("session-audio:{}", session_id.0);
@@ -5991,10 +5991,13 @@ async fn delete_guard_commit_waits_for_session_audio_lock_and_does_not_resurrect
 
     let (delete_hit_tx, delete_hit_rx) = tokio::sync::oneshot::channel::<()>();
     let delete_hit_tx = Arc::new(std::sync::Mutex::new(Some(delete_hit_tx)));
-    let _mock_delete = Mock::given(method("POST"))
+    let scheduled_request = Arc::new(std::sync::Mutex::new(Value::Null));
+    let scheduled_request_for_mock = scheduled_request.clone();
+    let mock_delete = Mock::given(method("POST"))
         .and(path("/sync/attachment-backups/delete"))
         .respond_with(move |req: &WireRequest| {
-            let body: serde_json::Value = req.body_json().unwrap();
+            let body: Value = req.body_json().unwrap();
+            *scheduled_request_for_mock.lock().unwrap() = body.clone();
             if let Some(tx) = delete_hit_tx.lock().unwrap().take() {
                 let _ = tx.send(());
             }
@@ -6010,6 +6013,17 @@ async fn delete_guard_commit_waits_for_session_audio_lock_and_does_not_resurrect
                     "deleteNotBefore": "2026-11-30T00:00:00Z"
                 }))
         })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    // First cancel attempt fails transiently (503) so we verify the guard, cloud backup,
+    // absence marker, and retryable delete job are all preserved until cancel succeeds.
+    let mock_cancel_transient = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete/cancel"))
+        .respond_with(ResponseTemplate::new(503).set_body_json(json!({
+            "error": { "code": "service_unavailable" }
+        })))
         .expect(1)
         .mount_as_scoped(&server)
         .await;
@@ -6064,39 +6078,317 @@ async fn delete_guard_commit_waits_for_session_audio_lock_and_does_not_resurrect
     );
     drop(retention_guard);
 
-    let report = tokio::time::timeout(Duration::from_secs(5), delete_task)
+    let report_first = tokio::time::timeout(Duration::from_secs(5), delete_task)
         .await
         .unwrap()
         .unwrap()
         .unwrap();
-    assert_eq!(report.deleted, 1);
-    assert_eq!(report.failed, 0);
+    assert_eq!(report_first.deleted, 0);
+    assert_eq!(report_first.failed, 0);
+    drop(mock_delete);
+    drop(mock_cancel_transient);
 
-    // Local audio must remain evicted and `absent_sha256` preserved while `cloud_object_key` is
-    // cleared and the delete job completes.
+    // Local audio stays absent, cloud backup and retention marker stay intact, and the delete job
+    // stays retryable with its sealed guard preserved on disk.
     assert!(
         !audio_path.exists(),
         "commit_delete_guard must not resurrect retention-evicted audio.mp3"
     );
-    let (storage_kind, cloud_key, avail, absent_sha, pending_unlink): (
+    let (storage_kind, cloud_key, avail, absent_sha, pending_unlink, job_phase, guard_id): (
         String,
         String,
         String,
         String,
         i64,
+        String,
+        String,
     ) = {
         let att = att_id.clone();
         runtime
             .read(CancellationToken::new(), move |services| async move {
-                Ok(sqlx::query_as(
-                    "SELECT a.storage_kind, a.cloud_object_key, l.availability,
-                            l.absent_sha256, l.pending_unlink
+                let (kind, key, avail, absent, pending): (String, String, String, String, i64) =
+                    sqlx::query_as(
+                        "SELECT a.storage_kind, a.cloud_object_key, l.availability,
+                                l.absent_sha256, l.pending_unlink
+                         FROM session_attachments AS a
+                         JOIN attachment_local_state AS l ON l.attachment_id = a.id
+                         WHERE a.id = ?",
+                    )
+                    .bind(&att)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+                let (phase, cache_id): (String, String) = sqlx::query_as(
+                    "SELECT phase, cache_id FROM attachment_transfer_jobs
+                     WHERE attachment_id = ? AND direction = 'delete'",
+                )
+                .bind(&att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                Ok((kind, key, avail, absent, pending, phase, cache_id))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(storage_kind, "private_cloud");
+    assert_eq!(cloud_key, object_key);
+    assert_eq!(avail, "absent");
+    assert_eq!(absent_sha, audio_sha);
+    assert_eq!(pending_unlink, 0);
+    assert_eq!(job_phase, "retry_wait");
+    assert!(!guard_id.is_empty());
+    let guard_path =
+        anlg_attachment_sync_core::delete_guard_path(&paths.delete_guard_root(), &guard_id)
+            .unwrap();
+    assert!(
+        guard_path.is_file(),
+        "sealed delete guard must stay on disk while cancel_delete is retrying"
+    );
+
+    // Retry once the backoff elapses: runner must cancel the exact server delete request without
+    // re-scheduling deletion, retire the delete job, clean up the guard, and keep the backup.
+    {
+        let att = att_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs
+                     SET next_attempt_at = '2000-01-01T00:00:00.000Z'
+                     WHERE attachment_id = ? AND direction = 'delete'",
+                )
+                .bind(&att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let expected_cancel_body = scheduled_request.lock().unwrap().clone();
+    let forbid_reschedule = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let mock_cancel_ok = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete/cancel"))
+        .and(body_json(expected_cancel_body.clone()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(expected_cancel_body))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let report_retry = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(report_retry.processed, 1);
+    assert_eq!(report_retry.deleted, 0);
+    assert_eq!(report_retry.failed, 0);
+    drop(forbid_reschedule);
+    drop(mock_cancel_ok);
+
+    assert!(!audio_path.exists());
+    assert!(
+        !guard_path.exists(),
+        "sealed delete guard must be cleaned up after cancel_delete succeeds"
+    );
+    let (storage_kind, cloud_key, avail, absent_sha, job_phase, remaining_cache_id): (
+        String,
+        String,
+        String,
+        String,
+        String,
+        String,
+    ) = {
+        let att = att_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let (kind, key, avail, absent): (String, String, String, String) = sqlx::query_as(
+                    "SELECT a.storage_kind, a.cloud_object_key, l.availability, l.absent_sha256
                      FROM session_attachments AS a
                      JOIN attachment_local_state AS l ON l.attachment_id = a.id
                      WHERE a.id = ?",
                 )
                 .bind(&att)
                 .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                let (phase, cache_id): (String, String) = sqlx::query_as(
+                    "SELECT phase, cache_id FROM attachment_transfer_jobs
+                     WHERE attachment_id = ? AND direction = 'delete'",
+                )
+                .bind(&att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                Ok((kind, key, avail, absent, phase, cache_id))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(storage_kind, "private_cloud");
+    assert_eq!(cloud_key, object_key);
+    assert_eq!(avail, "absent");
+    assert_eq!(absent_sha, audio_sha);
+    assert_eq!(job_phase, "completed");
+    assert!(remaining_cache_id.is_empty());
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn orphan_upload_delete_completes_terminally_on_404_not_found() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("orphan-delete-404.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Orphan Delete 404").await;
+    let vault = dir.path().join("vault");
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
+
+    let sha = sha256_hex(b"unpromoted-orphan-payload");
+    let att_optout = Uuid::new_v4().to_string();
+    let att_reenabled = Uuid::new_v4().to_string();
+    let key_optout = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    let key_reenabled = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    let job_del_id = Uuid::new_v4().to_string();
+    let job_cancel_id = Uuid::new_v4().to_string();
+    {
+        let sess = session_id.clone();
+        let sha_clone = sha.clone();
+        let att_optout = att_optout.clone();
+        let att_reenabled = att_reenabled.clone();
+        let key_optout = key_optout.clone();
+        let key_reenabled = key_reenabled.clone();
+        let job_del_id = job_del_id.clone();
+        let job_cancel_id = job_cancel_id.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES
+                       (?, ?, ?, 'a.bin', 'attachments/a.bin', 'application/octet-stream',
+                        25, ?, 'local_file', '', 0, 'note_upload', 'a.bin'),
+                       (?, ?, ?, 'b.bin', 'attachments/b.bin', 'application/octet-stream',
+                        25, ?, 'local_file', '', 1, 'note_upload', 'b.bin')",
+                )
+                .bind(&att_optout)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&sha_clone)
+                .bind(&att_reenabled)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&sha_clone)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES
+                       (?, ?, 'attachments/a.bin', 'present'),
+                       (?, ?, 'attachments/b.bin', 'present')",
+                )
+                .bind(&att_optout)
+                .bind(sess.0.as_ref())
+                .bind(&att_reenabled)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_transfer_jobs (
+                       id, attachment_id, session_id, workspace_id, direction,
+                       expected_sha256, expected_size_bytes, object_key, phase
+                     ) VALUES
+                       (?, ?, ?, ?, 'delete', ?, 25, ?, 'queued'),
+                       (?, ?, ?, ?, 'delete', ?, 25, ?, 'queued')",
+                )
+                .bind(&job_del_id)
+                .bind(&att_optout)
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(&sha_clone)
+                .bind(&key_optout)
+                .bind(&job_cancel_id)
+                .bind(&att_reenabled)
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(&sha_clone)
+                .bind(&key_reenabled)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    let mock_delete_404 = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error": { "code": "attachment_backup_not_found" }
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let mock_cancel_404 = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete/cancel"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({
+            "error": { "code": "attachment_backup_not_found" }
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let report = runner
+        .run_pass_with_mode(
+            AttachmentSyncPassMode::DeleteOnly,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(report.processed, 2);
+    assert_eq!(report.failed, 0);
+    drop(mock_delete_404);
+    drop(mock_cancel_404);
+
+    let phases: Vec<(String, String)> = {
+        let job_del_id = job_del_id.clone();
+        let job_cancel_id = job_cancel_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(sqlx::query_as(
+                    "SELECT id, phase FROM attachment_transfer_jobs
+                     WHERE id IN (?, ?)
+                     ORDER BY id",
+                )
+                .bind(&job_del_id)
+                .bind(&job_cancel_id)
+                .fetch_all(services.db.pool())
                 .await
                 .unwrap())
             })
@@ -6105,11 +6397,8 @@ async fn delete_guard_commit_waits_for_session_audio_lock_and_does_not_resurrect
             .await
             .unwrap()
     };
-    assert_eq!(storage_kind, "local_file");
-    assert!(cloud_key.is_empty());
-    assert_eq!(avail, "absent");
-    assert_eq!(absent_sha, audio_sha);
-    assert_eq!(pending_unlink, 0);
+    assert_eq!(phases.len(), 2);
+    assert!(phases.iter().all(|(_, phase)| phase == "completed"));
 
     runtime.shutdown().await.unwrap();
 }

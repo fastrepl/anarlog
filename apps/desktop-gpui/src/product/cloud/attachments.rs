@@ -13,20 +13,21 @@ use std::{
 
 use anlg_attachment_sync_core::{
     AttachmentBackupClient, AttachmentBackupDeleteRequest, AttachmentTransferDirection,
-    AttachmentTransferJob, AttachmentTransferPhase, ClaimedTransferDecision, DeleteGuardOutcome,
-    DownloadControl, DownloadOperation, Error as CoreError, GrantAttachmentBackupUploadRequest,
-    LocalAttachment, PrivateAttachmentUpload, PromoteAttachmentBackupRequest,
-    ReserveAttachmentBackupRequest, RestoredAttachment, ScheduledAttachmentBackupDelete,
-    TransferPaths, TusUploadConfig, UploadCommitOutcome, UploadStepOutcome,
-    claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_linked_delete_guard,
-    cleanup_transfer_cache, commit_delete_guard, complete_cancelled_delete_transfer,
-    complete_upload, complete_without_transfer, defer_delete_for_preservation, describe_upload,
-    download_and_restore_with_commit_lock, fail_transfer_job, is_delete_cancelled,
-    is_delete_too_late, is_dependency_appeared, list_due_delete_transfer_workspace_ids,
-    mark_transfer_phase, prepare_delete_guard, prepare_delete_transfer, prepare_upload,
-    read_upload_range, reconcile_delete_guards, reconcile_delete_transfer_jobs,
-    reconcile_transfer_jobs, recover_interrupted_transfers, reset_process_local_attempts,
-    retry_transfer_job, set_download_grant, set_upload_reservation,
+    AttachmentTransferJob, AttachmentTransferPhase, ClaimedTransferDecision,
+    CommitDeleteGuardOutcome, DeleteGuardOutcome, DownloadControl, DownloadOperation,
+    Error as CoreError, GrantAttachmentBackupUploadRequest, LocalAttachment,
+    PrivateAttachmentUpload, PromoteAttachmentBackupRequest, ReserveAttachmentBackupRequest,
+    RestoredAttachment, ScheduledAttachmentBackupDelete, TransferPaths, TusUploadConfig,
+    UploadCommitOutcome, UploadReservationState, UploadStepOutcome, claim_next_delete_transfer_job,
+    claim_next_transfer_job, cleanup_linked_delete_guard, cleanup_transfer_cache,
+    commit_delete_guard, complete_cancelled_delete_transfer, complete_upload,
+    complete_without_transfer, defer_delete_for_preservation, describe_upload,
+    download_and_restore_with_commit_lock, fail_transfer_job, is_backup_not_found,
+    is_delete_cancelled, is_delete_too_late, is_dependency_appeared,
+    list_due_delete_transfer_workspace_ids, mark_transfer_phase, prepare_delete_guard,
+    prepare_delete_transfer, prepare_upload, read_upload_range, reconcile_delete_guards,
+    reconcile_delete_transfer_jobs, reconcile_transfer_jobs, recover_interrupted_transfers,
+    reset_process_local_attempts, retry_transfer_job, set_download_grant, set_upload_reservation,
     upload_private_attachment_with_config, valid_sha256, validate_attachment_relative_path,
 };
 use anlg_e2ee::WorkspaceKey;
@@ -655,9 +656,15 @@ impl AttachmentSyncRunner {
                 cancel,
             )
             .await?;
-        if set_upload_reservation(pool, job, &reservation.object_id, &reservation.object_key)
-            .await?
-            == UploadStepOutcome::AbortedForCleanup
+        if set_upload_reservation(
+            pool,
+            job,
+            &reservation.object_id,
+            &reservation.object_key,
+            UploadReservationState::from_object_state(&reservation.object_state),
+        )
+        .await?
+            != UploadStepOutcome::Proceed
         {
             cleanup_cache_best_effort(pool, &self.paths, job, &job.cache_id).await;
             return Ok(false);
@@ -731,7 +738,7 @@ impl AttachmentSyncRunner {
                 .filter(|token| !token.is_empty())
             {
                 if mark_transfer_phase(pool, job, AttachmentTransferPhase::Transferring).await?
-                    == UploadStepOutcome::AbortedForCleanup
+                    != UploadStepOutcome::Proceed
                 {
                     return Ok::<bool, TransferError>(false);
                 }
@@ -764,7 +771,7 @@ impl AttachmentSyncRunner {
             }
 
             if mark_transfer_phase(pool, job, AttachmentTransferPhase::Finalizing).await?
-                == UploadStepOutcome::AbortedForCleanup
+                != UploadStepOutcome::Proceed
             {
                 return Ok::<bool, TransferError>(false);
             }
@@ -966,7 +973,12 @@ impl AttachmentSyncRunner {
         };
 
         if !should_delete {
-            client.cancel_delete(&request, cancel).await?;
+            match client.cancel_delete(&request, cancel).await {
+                Ok(_) => {}
+                Err(error)
+                    if is_backup_not_found(&error) && job.current_object_key != job.object_key => {}
+                Err(error) => return Err(error.into()),
+            }
             complete_cancelled_delete_transfer(pool, job).await?;
             cleanup_linked_delete_guard(&self.paths, &job.cache_id).await;
             return Ok(false);
@@ -974,6 +986,7 @@ impl AttachmentSyncRunner {
         if matches!(guard.outcome, DeleteGuardOutcome::Skip) {
             client.cancel_delete(&request, cancel).await?;
             defer_delete_for_preservation(pool, job).await?;
+            cleanup_linked_delete_guard(&self.paths, &job.cache_id).await;
             return Ok(false);
         }
 
@@ -1016,7 +1029,7 @@ impl AttachmentSyncRunner {
         let audio_session_id = (is_session_audio
             || job.attachment_id.starts_with("session-audio:"))
         .then(|| job.session_id.clone());
-        commit_delete_guard(
+        let outcome = commit_delete_guard(
             pool,
             &self.paths,
             |att| resolve_local_attachment_path(&self.vault, att, false),
@@ -1040,7 +1053,22 @@ impl AttachmentSyncRunner {
             guard_id,
         )
         .await?;
-        Ok(true)
+        drop(_commit_bridge);
+        drop(commit_op);
+        match outcome {
+            CommitDeleteGuardOutcome::Committed => Ok(true),
+            CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel => {
+                // Local audio was retention-evicted while remote deletion was in flight. Keep
+                // cloud_object_key, retention absence markers, sealed guard, and retryable job
+                // state intact until cancelling the exact server delete request succeeds.
+                client.cancel_delete(&request, cancel).await?;
+                complete_cancelled_delete_transfer(pool, job).await?;
+                if let Some(guard_id) = guard_id {
+                    cleanup_linked_delete_guard(&self.paths, guard_id).await;
+                }
+                Ok(false)
+            }
+        }
     }
 }
 

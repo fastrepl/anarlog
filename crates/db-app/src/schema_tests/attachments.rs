@@ -598,9 +598,12 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
     sqlx::query(
         "INSERT INTO attachment_transfer_jobs (
             id, attachment_id, session_id, workspace_id, direction,
-            expected_sha256, expected_size_bytes, object_key, phase
-         ) VALUES ('job-del', 'att-local', 'session-1', 'workspace-1', 'delete', ?, 128, 'old/key', 'queued')",
+            expected_sha256, expected_size_bytes, object_key, phase, attempt_count
+         ) VALUES
+            ('job-del', 'att-local', 'session-1', 'workspace-1', 'delete', ?, 128, 'old/key', 'queued', 0),
+            ('job-del-attempted', 'att-local', 'session-1', 'workspace-1', 'delete', ?, 128, 'old/scheduled-key', 'retry_wait', 1)",
     )
+    .bind(&sha256)
     .bind(&sha256)
     .execute(db.pool())
     .await
@@ -625,6 +628,16 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
             .await
             .unwrap();
     assert_eq!(delete_phase, "completed");
+
+    // An already-attempted retry_wait delete job may have scheduled a server deletion, so
+    // re-enabling sync must leave it retryable for the runner to cancel explicitly.
+    let attempted_delete_phase: String = sqlx::query_scalar(
+        "SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del-attempted'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(attempted_delete_phase, "retry_wait");
 
     let upload_jobs: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM attachment_transfer_jobs

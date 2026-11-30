@@ -178,11 +178,35 @@ pub enum ClaimedTransferDecision {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadReservationState {
+    /// Server object is still `reserved` or `ready` (not promoted to `current`); `/delete` rejects
+    /// non-current objects with `404` (`attachment_backup_not_found`) and server GC reaps expired
+    /// unpromoted reservations.
+    Unpromoted,
+    /// Server object is already `current` (promoted); aborting before attaching `cloud_object_key`
+    /// must enqueue explicit remote deletion.
+    Current,
+}
+
+impl UploadReservationState {
+    pub fn from_object_state(object_state: &str) -> Self {
+        if object_state == "current" {
+            Self::Current
+        } else {
+            Self::Unpromoted
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadStepOutcome {
     /// Attachment remained eligible and the upload transfer advanced to the requested state.
     Proceed,
-    /// Attachment became ineligible or the upload attempt was fenced while in flight; any reserved
-    /// remote object was queued for orphan deletion and this attempt should stop cleanly.
+    /// Attachment became ineligible or the upload attempt was fenced before promotion; no delete
+    /// job was enqueued because unpromoted reservations rely on server GC lease expiry.
+    AbortedUnpromoted,
+    /// Attachment became ineligible or the upload attempt was fenced with a promoted `current`
+    /// remote object; an orphan delete job was enqueued and this attempt should stop cleanly.
     AbortedForCleanup,
 }
 
@@ -205,6 +229,16 @@ pub enum DeleteCommitLocalDisposition {
     PreserveRetentionAbsence,
     /// Live attachment still depends on its local copy; ensure canonical bytes are present on disk.
     RestoreLocal(LocalAttachment),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitDeleteGuardOutcome {
+    /// Local state and `cloud_object_key` were updated and the delete job completed.
+    Committed,
+    /// Live `session_audio` became retention-evicted while remote deletion was in flight;
+    /// `cloud_object_key`, retention absence markers, sealed delete guard, and the active delete
+    /// job were preserved so the caller can cancel the exact server delete request first.
+    RetentionEvictedNeedsCancel,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

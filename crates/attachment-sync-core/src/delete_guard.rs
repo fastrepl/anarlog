@@ -20,8 +20,8 @@ use crate::control::DownloadOperation;
 use crate::error::{Error, Result};
 use crate::layout::TransferPaths;
 use crate::models::{
-    DeleteCommitLocalDisposition, DeleteGuardOutcome, DeleteSourcePreflight, LocalAttachment,
-    PreparedDeleteGuard,
+    CommitDeleteGuardOutcome, DeleteCommitLocalDisposition, DeleteGuardOutcome,
+    DeleteSourcePreflight, LocalAttachment, PreparedDeleteGuard,
 };
 use crate::validation::{
     FORMAT_VERSION, MAX_CIPHERTEXT_BYTES, attachment_backup_refs, plaintext_metadata,
@@ -786,8 +786,6 @@ where
         return Ok(prepared(DeleteGuardOutcome::DeleteDirectly));
     };
     if record.is_retention_evicted() || record.local_pending_unlink != 0 {
-        clear_delete_guard_link(pool, operation, job_id, attempt_count, &record).await?;
-        cleanup_linked_delete_guard(paths, &record.cache_id).await;
         return Ok(prepared(DeleteGuardOutcome::Skip));
     }
 
@@ -948,7 +946,7 @@ pub async fn commit_delete_guard<F, K, L, LFut, Guard>(
     job_id: &str,
     attempt_count: i64,
     guard_id: Option<&str>,
-) -> Result<()>
+) -> Result<CommitDeleteGuardOutcome>
 where
     F: Fn(&LocalAttachment) -> Result<PathBuf>,
     K: Fn(&str) -> Result<WorkspaceKey>,
@@ -982,7 +980,7 @@ async fn commit_delete_guard_with_reconcile<F, K, L, LFut, Guard, R>(
     attempt_count: i64,
     guard_id: Option<&str>,
     mut reconcile: R,
-) -> Result<()>
+) -> Result<CommitDeleteGuardOutcome>
 where
     F: Fn(&LocalAttachment) -> Result<PathBuf>,
     K: Fn(&str) -> Result<WorkspaceKey>,
@@ -1124,10 +1122,18 @@ where
                 }
                 Some(attachment)
             }
-            DeleteCommitLocalDisposition::NoLiveReference
-            | DeleteCommitLocalDisposition::PreserveRetentionAbsence => {
+            DeleteCommitLocalDisposition::NoLiveReference => {
                 drop(staged.take());
                 None
+            }
+            DeleteCommitLocalDisposition::PreserveRetentionAbsence => {
+                // Live session_audio was retention-evicted while remote deletion was in flight;
+                // never clear `cloud_object_key`, retire the delete job, or delete the sealed
+                // guard until the caller cancels the exact server delete request.
+                drop(staged.take());
+                transaction.rollback().await?;
+                drop(write_guard);
+                return Ok(CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel);
             }
         };
 
@@ -1375,7 +1381,7 @@ where
     transaction.commit().await?;
     drop(_write_guard);
     cleanup_linked_delete_guard(paths, guard_id).await;
-    Ok(())
+    Ok(CommitDeleteGuardOutcome::Committed)
 }
 
 #[cfg(test)]
@@ -1775,19 +1781,22 @@ mod tests {
         control.begin(&op_id, None).unwrap();
         let op = control.start(&op_id, None).unwrap();
 
-        commit_delete_guard(
-            fixture.db.pool(),
-            &fixture.paths,
-            |_| Ok(fixture.attachment_path.clone()),
-            |ws| fixture.workspace_key(ws),
-            || async {},
-            &op,
-            "job-del",
-            1,
-            Some(&guard_id),
-        )
-        .await
-        .unwrap();
+        assert_eq!(
+            commit_delete_guard(
+                fixture.db.pool(),
+                &fixture.paths,
+                |_| Ok(fixture.attachment_path.clone()),
+                |ws| fixture.workspace_key(ws),
+                || async {},
+                &op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap(),
+            CommitDeleteGuardOutcome::Committed
+        );
 
         assert_eq!(
             std::fs::read(&fixture.attachment_path).unwrap(),
@@ -1854,19 +1863,22 @@ mod tests {
         control.begin(&op_id, None).unwrap();
         let op = control.start(&op_id, None).unwrap();
 
-        commit_delete_guard(
-            fixture.db.pool(),
-            &fixture.paths,
-            |_| Ok(fixture.attachment_path.clone()),
-            |ws| fixture.workspace_key(ws),
-            || async {},
-            &op,
-            "job-del",
-            1,
-            Some(&guard_id),
-        )
-        .await
-        .unwrap();
+        assert_eq!(
+            commit_delete_guard(
+                fixture.db.pool(),
+                &fixture.paths,
+                |_| Ok(fixture.attachment_path.clone()),
+                |ws| fixture.workspace_key(ws),
+                || async {},
+                &op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap(),
+            CommitDeleteGuardOutcome::Committed
+        );
 
         // Local file is preserved, stale remote key is cleared, delete job is completed,
         // obsolete download is retired, and a fresh replacement upload job is queued.
@@ -2066,19 +2078,22 @@ mod tests {
         control.begin(&op_id, None).unwrap();
         let op = control.start(&op_id, None).unwrap();
 
-        commit_delete_guard(
-            fixture.db.pool(),
-            &fixture.paths,
-            |_| Ok(fixture.attachment_path.clone()),
-            |ws| fixture.workspace_key(ws),
-            || async {},
-            &op,
-            "job-del",
-            1,
-            Some(&guard_id),
-        )
-        .await
-        .unwrap();
+        assert_eq!(
+            commit_delete_guard(
+                fixture.db.pool(),
+                &fixture.paths,
+                |_| Ok(fixture.attachment_path.clone()),
+                |ws| fixture.workspace_key(ws),
+                || async {},
+                &op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap(),
+            CommitDeleteGuardOutcome::Committed
+        );
 
         let (dl_phase, dl_cache): (String, String) = sqlx::query_as(
             "SELECT phase, cache_id FROM attachment_transfer_jobs WHERE id = 'job-dl-active'",
@@ -2166,7 +2181,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn commit_delete_guard_does_not_resurrect_retention_evicted_session_audio() {
+    async fn commit_delete_guard_requests_cancel_and_preserves_backup_and_guard_for_retention_evicted_audio()
+     {
         for evict_during_write_lock in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
@@ -2268,7 +2284,7 @@ mod tests {
             let sha_for_lock = sha256.clone();
             let audio_for_lock = audio_path.clone();
             let evicted_once = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-            commit_delete_guard(
+            let outcome = commit_delete_guard(
                 db.pool(),
                 &paths,
                 |_| Ok(audio_path.clone()),
@@ -2305,14 +2321,19 @@ mod tests {
             )
             .await
             .unwrap();
+            assert_eq!(
+                outcome,
+                CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel,
+                "commit_delete_guard must request server cancel instead of dropping the last copy (during_lock={evict_during_write_lock})"
+            );
 
             assert!(
                 !audio_path.exists(),
                 "commit_delete_guard must not resurrect retention-evicted audio (during_lock={evict_during_write_lock})"
             );
             assert!(
-                !guard_path.exists(),
-                "sealed delete guard must be cleaned up"
+                guard_path.is_file(),
+                "sealed delete guard must remain on disk until server cancel succeeds (during_lock={evict_during_write_lock})"
             );
 
             let (storage_kind, cloud_key): (String, String) = sqlx::query_as(
@@ -2322,8 +2343,8 @@ mod tests {
             .fetch_one(db.pool())
             .await
             .unwrap();
-            assert_eq!(storage_kind, "local_file");
-            assert!(cloud_key.is_empty());
+            assert_eq!(storage_kind, "private_cloud");
+            assert_eq!(cloud_key, object_key);
 
             let (availability, absent_sha, pending_unlink): (String, String, i64) = sqlx::query_as(
                 "SELECT availability, absent_sha256, pending_unlink
@@ -2336,13 +2357,14 @@ mod tests {
             assert_eq!(absent_sha, sha256);
             assert_eq!(pending_unlink, 0);
 
-            let del_phase: String = sqlx::query_scalar(
-                "SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del'",
+            let (del_phase, del_cache_id): (String, String) = sqlx::query_as(
+                "SELECT phase, cache_id FROM attachment_transfer_jobs WHERE id = 'job-del'",
             )
             .fetch_one(db.pool())
             .await
             .unwrap();
-            assert_eq!(del_phase, "completed");
+            assert_eq!(del_phase, "finalizing");
+            assert_eq!(del_cache_id, guard_id);
         }
     }
 }

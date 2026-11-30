@@ -43,7 +43,7 @@ pub use gateway::{
     AttachmentBackupUploadGrant, CurrentAttachmentBackup, FinalizedAttachmentBackup,
     GrantAttachmentBackupUploadRequest, PromoteAttachmentBackupRequest, PromotedAttachmentBackup,
     ReserveAttachmentBackupRequest, ReservedAttachmentBackup, ScheduledAttachmentBackupDelete,
-    is_delete_cancelled, is_delete_too_late, is_dependency_appeared,
+    is_backup_not_found, is_delete_cancelled, is_delete_too_late, is_dependency_appeared,
 };
 pub use hydration::{
     claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_transfer_cache,
@@ -60,11 +60,11 @@ pub use hydration::{
 pub use layout::{SHARED_PREVIEW_SCOPE_PREFIX, TransferPaths};
 pub use models::{
     AttachmentLocalPresence, AttachmentTransferDirection, AttachmentTransferJob,
-    AttachmentTransferPhase, ClaimedTransferDecision, DeleteCommitLocalDisposition,
-    DeleteGuardOutcome, DeleteSourcePreflight, LocalAttachment, PreparedDeleteGuard,
-    PreparedSharedUpload, PreparedUpload, ReconcileTransferAction, RestoredAttachment,
-    SharedAttachmentCacheResult, SharedUploadVersion, UploadCommitOutcome, UploadDescriptor,
-    UploadStepOutcome,
+    AttachmentTransferPhase, ClaimedTransferDecision, CommitDeleteGuardOutcome,
+    DeleteCommitLocalDisposition, DeleteGuardOutcome, DeleteSourcePreflight, LocalAttachment,
+    PreparedDeleteGuard, PreparedSharedUpload, PreparedUpload, ReconcileTransferAction,
+    RestoredAttachment, SharedAttachmentCacheResult, SharedUploadVersion, UploadCommitOutcome,
+    UploadDescriptor, UploadReservationState, UploadStepOutcome,
 };
 pub use private_transfer::seal_attachment_to_cache;
 pub use tus::{
