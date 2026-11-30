@@ -228,7 +228,7 @@ export const euDeploymentModes = [
 export const euGovernancePoints = [
   {
     title: "Data minimization by architecture (GDPR Art. 25)",
-    body: 'Lock cloud_sync_enabled: false, telemetry_consent: false, crash_reporting_consent: false, and audio_retention: "none" alongside on-device STT/LLM (or intelligence_disabled: true) via managed_settings.json so audio is deleted right after transcription; staying signed out of optional Anarlog Cloud features (sharing and Cloud API) keeps all data on the device.',
+    body: 'Lock cloud_sync_enabled: false, telemetry_consent: false, crash_reporting_consent: false, and audio_retention: "none" alongside an on-device STT provider (soniqo or apple_speech) and either a local LLM (ollama, lmstudio, unsloth, or apple_foundation) or intelligence_disabled: true via managed_settings.json so audio is deleted right after transcription; staying signed out of optional Anarlog Cloud features (sharing and Cloud API) keeps all data on the device.',
   },
   {
     title: "Works council (Betriebsrat) friendly governance",
