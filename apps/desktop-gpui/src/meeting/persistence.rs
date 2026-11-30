@@ -30,6 +30,48 @@ enum Command {
     Flush(oneshot::Sender<Result<()>>),
 }
 
+struct Admission {
+    mutex: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    on_worker_lock: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+impl Admission {
+    fn new() -> Self {
+        Self {
+            mutex: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            on_worker_lock: Mutex::new(None),
+        }
+    }
+
+    async fn lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.mutex.lock().await
+    }
+
+    fn try_lock(
+        &self,
+    ) -> std::result::Result<tokio::sync::MutexGuard<'_, ()>, tokio::sync::TryLockError> {
+        self.mutex.try_lock()
+    }
+
+    fn try_lock_worker(
+        &self,
+    ) -> std::result::Result<tokio::sync::MutexGuard<'_, ()>, tokio::sync::TryLockError> {
+        let guard = self.mutex.try_lock()?;
+        #[cfg(test)]
+        if let Some(hook) = self
+            .on_worker_lock
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+        {
+            hook();
+        }
+        Ok(guard)
+    }
+}
+
 #[derive(Clone)]
 pub struct Persistence {
     sender: mpsc::Sender<Command>,
@@ -38,7 +80,7 @@ pub struct Persistence {
     text: Arc<Semaphore>,
     pub error: watch::Receiver<Option<ServiceError>>,
     retired: Arc<AtomicBool>,
-    admission: Arc<tokio::sync::Mutex<()>>,
+    admission: Arc<Admission>,
     pending_entries: Arc<AtomicUsize>,
     drained: Arc<AtomicBool>,
     final_ends: FinalEnds,
@@ -51,7 +93,7 @@ impl Persistence {
                 let (sender, receiver) = mpsc::channel(16);
                 let (error, state) = watch::channel(None);
                 let retired = Arc::new(AtomicBool::new(false));
-                let admission = Arc::new(tokio::sync::Mutex::new(()));
+                let admission = Arc::new(Admission::new());
                 let pending_entries = Arc::new(AtomicUsize::new(0));
                 let drained = Arc::new(AtomicBool::new(false));
                 let final_ends = FinalEnds::default();
@@ -96,6 +138,9 @@ impl Persistence {
     }
 
     pub async fn push(&self, mut delta: LiveTranscriptDelta) -> Result<()> {
+        if self.retired.load(Ordering::Acquire) {
+            return Err(ServiceError::Closed);
+        }
         let _admission = self.admission.lock().await;
         if self.retired.load(Ordering::Acquire) {
             return Err(ServiceError::Closed);
@@ -139,6 +184,9 @@ impl Persistence {
     }
 
     pub fn try_push(&self, mut delta: LiveTranscriptDelta) -> Result<()> {
+        if self.retired.load(Ordering::Acquire) {
+            return Err(ServiceError::Closed);
+        }
         let _admission = self.admission.try_lock().map_err(|_| ServiceError::Busy)?;
         if self.retired.load(Ordering::Acquire) {
             return Err(ServiceError::Closed);
@@ -203,8 +251,7 @@ impl Persistence {
     }
 
     async fn retire_with_timeout(&self, timeout: Duration) -> Result<()> {
-        self.close_admission().await;
-        self.flush_with_timeout(timeout).await
+        self.drain_with_timeout(timeout).await
     }
 
     pub(crate) fn close_immediately(&self) {
@@ -240,6 +287,61 @@ impl Persistence {
         })
         .await
         .map_err(|_| failure("Transcript flush timed out; journal and pending writes retained."))?
+    }
+
+    async fn drain_with_timeout(&self, timeout: Duration) -> Result<()> {
+        if self.is_drained() {
+            return Ok(());
+        }
+        self.close_immediately();
+        tokio::time::timeout(timeout, async {
+            self.close_admission().await;
+            let (reply, receive) = oneshot::channel();
+            self.sender
+                .send(Command::Flush(reply))
+                .await
+                .map_err(|_| ServiceError::Closed)?;
+            receive.await.map_err(|_| ServiceError::Closed)??;
+            if !self.is_drained() {
+                let _admission = self.admission.lock().await;
+                if self.retired.load(Ordering::Acquire)
+                    && self.pending_entries.load(Ordering::Acquire) == 0
+                {
+                    self.drained.store(true, Ordering::Release);
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| failure("Transcript flush timed out; journal and pending writes retained."))?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_worker_admission_hook_for_test(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        *self
+            .admission
+            .on_worker_lock
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(hook);
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn acquire_all_words_for_test(&self) -> OwnedSemaphorePermit {
+        self.words
+            .clone()
+            .acquire_many_owned(MAX_WORDS as u32)
+            .await
+            .unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn admission_is_locked_for_test(&self) -> bool {
+        self.admission.try_lock().is_err()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_drained_for_test(&self) -> bool {
+        self.is_drained()
     }
 }
 
@@ -296,7 +398,7 @@ impl PersistenceLease {
                 text: Arc::new(Semaphore::new(MAX_TEXT)),
                 error,
                 retired: Arc::new(AtomicBool::new(false)),
-                admission: Arc::new(tokio::sync::Mutex::new(())),
+                admission: Arc::new(Admission::new()),
                 pending_entries: Arc::new(AtomicUsize::new(0)),
                 drained: Arc::new(AtomicBool::new(false)),
                 final_ends: FinalEnds::default(),
@@ -342,8 +444,8 @@ impl PersistenceRetirer {
     async fn retire_inner(&self, timeout: Duration) -> Result<()> {
         let result = self.persistence.retire_with_timeout(timeout).await;
         match &result {
-            Ok(()) => self.group.finish_retired(self.id),
-            Err(_) => self
+            Ok(()) if self.persistence.is_drained() => self.group.finish_retired(self.id),
+            Ok(()) | Err(_) => self
                 .group
                 .move_to_draining(self.id, self.persistence.clone()),
         }
@@ -371,6 +473,10 @@ impl PersistenceGroup {
     }
 
     async fn flush_all(&self) -> Result<()> {
+        self.flush_all_with_timeout(FLUSH_TIMEOUT).await
+    }
+
+    pub(crate) async fn flush_all_with_timeout(&self, timeout: Duration) -> Result<()> {
         let (active, draining) = {
             let mut state = self.state.lock().map_err(failure)?;
             state
@@ -397,15 +503,15 @@ impl PersistenceGroup {
         let active_results = futures::future::join_all(
             active
                 .into_iter()
-                .map(|member| async move { member.persistence.flush().await }),
+                .map(|member| async move { member.persistence.flush_with_timeout(timeout).await }),
         )
         .await;
         let draining_results = futures::future::join_all(draining.into_iter().map(|member| {
             let group = self.clone();
             async move {
-                let result = member.persistence.flush().await;
-                if result.is_ok() {
-                    group.remove_draining(member.id);
+                let result = member.persistence.drain_with_timeout(timeout).await;
+                if result.is_ok() && member.persistence.is_drained() {
+                    group.prune_drained();
                 }
                 result
             }
@@ -519,14 +625,14 @@ impl PersistenceGroup {
         }
     }
 
-    fn remove_draining(&self, id: u64) {
+    fn prune_drained(&self) {
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         state
             .draining
-            .retain(|member| member.id != id && !member.persistence.is_drained());
+            .retain(|member| !member.persistence.is_drained());
     }
 
     #[cfg(test)]
@@ -570,7 +676,7 @@ async fn run(
     mut receiver: mpsc::Receiver<Command>,
     errors: watch::Sender<Option<ServiceError>>,
     retired: Arc<AtomicBool>,
-    admission: Arc<tokio::sync::Mutex<()>>,
+    admission: Arc<Admission>,
     pending_entries: Arc<AtomicUsize>,
     drained: Arc<AtomicBool>,
     final_ends: FinalEnds,
@@ -654,8 +760,8 @@ async fn run(
             .await;
             if let Err(error) = &result {
                 errors.send_replace(Some(error.clone()));
-            } else if let Ok(_admission) = admission.try_lock()
-                && retired.load(Ordering::Acquire)
+            } else if retired.load(Ordering::Acquire)
+                && let Ok(_admission) = admission.try_lock_worker()
                 && pending_entries.load(Ordering::Acquire) == 0
             {
                 drained.store(true, Ordering::Release);

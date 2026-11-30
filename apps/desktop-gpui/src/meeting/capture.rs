@@ -61,6 +61,12 @@ pub struct Health {
     pub unavailable: bool,
 }
 
+impl Health {
+    fn is_capture_unavailable(&self) -> bool {
+        self.unavailable || (self.mic == Some(false) && self.speaker == Some(false))
+    }
+}
+
 pub struct CaptureUpdate {
     pub session: Option<SessionId>,
     pub phase: Phase,
@@ -124,6 +130,18 @@ enum RepairPass {
     Finalizing,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IncidentKind {
+    /// Transcription/connection/fallback/stall incident where audio capture kept recording;
+    /// finalizing clears once recorded chunks are repaired and no `.part` files remain.
+    Transcription,
+    /// Audio storage or channel/stream incident whose coverage must reach the incident timestamp.
+    AudioBoundary,
+    /// Total audio-source outage (`audio_capture_unavailable` or all channels unavailable), which
+    /// remains unresolved until capture resumes AND audio through the outage is repaired.
+    SourceOutage,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum RepairProgress {
     Complete,
@@ -132,7 +150,8 @@ enum RepairProgress {
         recovered_through_ms: u64,
         incident_observed: bool,
         repaired_since_incident: bool,
-        storage_failed: bool,
+        require_boundary_coverage: bool,
+        source_outage_unresolved: bool,
     },
 }
 
@@ -148,12 +167,18 @@ impl RepairProgress {
                 recovered_through_ms: 0,
                 incident_observed: false,
                 repaired_since_incident: false,
-                storage_failed: false,
+                require_boundary_coverage: false,
+                source_outage_unresolved: false,
             };
         }
     }
 
-    fn record_incident(&mut self, elapsed_ms: u64, storage_failed: bool) {
+    fn record_incident(&mut self, elapsed_ms: u64, kind: IncidentKind) {
+        let require_boundary = matches!(
+            kind,
+            IncidentKind::AudioBoundary | IncidentKind::SourceOutage
+        );
+        let source_outage = kind == IncidentKind::SourceOutage;
         match self {
             Self::Complete => {
                 *self = Self::Pending {
@@ -161,21 +186,34 @@ impl RepairProgress {
                     recovered_through_ms: 0,
                     incident_observed: true,
                     repaired_since_incident: false,
-                    storage_failed,
+                    require_boundary_coverage: require_boundary,
+                    source_outage_unresolved: source_outage,
                 };
             }
             Self::Pending {
                 through_ms,
                 incident_observed,
                 repaired_since_incident,
-                storage_failed: existing_storage_failed,
+                require_boundary_coverage,
+                source_outage_unresolved,
                 ..
             } => {
                 *through_ms = (*through_ms).max(elapsed_ms);
                 *incident_observed = true;
                 *repaired_since_incident = false;
-                *existing_storage_failed |= storage_failed;
+                *require_boundary_coverage |= require_boundary;
+                *source_outage_unresolved |= source_outage;
             }
+        }
+    }
+
+    fn mark_source_recovered(&mut self) {
+        if let Self::Pending {
+            source_outage_unresolved,
+            ..
+        } = self
+        {
+            *source_outage_unresolved = false;
         }
     }
 
@@ -192,7 +230,8 @@ impl RepairProgress {
             recovered_through_ms,
             incident_observed,
             repaired_since_incident,
-            storage_failed,
+            require_boundary_coverage,
+            source_outage_unresolved,
         } = self
         else {
             return false;
@@ -203,12 +242,15 @@ impl RepairProgress {
         }
         let resolved = match pass {
             RepairPass::DuringCapture => {
-                !batch_active && *repaired_since_incident && *recovered_through_ms >= *through_ms
+                !batch_active
+                    && !*source_outage_unresolved
+                    && *repaired_since_incident
+                    && *recovered_through_ms >= *through_ms
             }
             RepairPass::Finalizing => {
-                if unfinalized_parts_remain {
+                if unfinalized_parts_remain || *source_outage_unresolved {
                     false
-                } else if *storage_failed {
+                } else if *require_boundary_coverage {
                     *repaired_since_incident && *recovered_through_ms >= *through_ms
                 } else if *incident_observed {
                     *repaired_since_incident
@@ -299,10 +341,9 @@ impl ActiveCapture {
         self.session.0.as_ref() == session_id
     }
 
-    fn record_incident(&mut self, storage_failed: bool) {
+    fn record_incident(&mut self, kind: IncidentKind) {
         let elapsed = self.capture_start.elapsed().as_millis() as u64;
-        self.repair_progress
-            .record_incident(elapsed, storage_failed);
+        self.repair_progress.record_incident(elapsed, kind);
         self.repair.recovery.incident();
     }
 
@@ -325,7 +366,7 @@ impl ActiveCapture {
         }
         if let Some(error) = error {
             self.error = Some(failure(format!("{error:?}")));
-            self.record_incident(false);
+            self.record_incident(IncidentKind::Transcription);
         }
     }
 }
@@ -780,7 +821,14 @@ impl ListenerRuntime for Adapter {
                 active.health = health;
                 // A lost channel stays a recovery incident; only its display is a warning.
                 if lost {
-                    active.record_incident(false);
+                    let kind = if health.is_capture_unavailable() {
+                        IncidentKind::SourceOutage
+                    } else {
+                        IncidentKind::AudioBoundary
+                    };
+                    active.record_incident(kind);
+                } else if !health.is_capture_unavailable() {
+                    active.repair_progress.mark_source_recovered();
                 }
                 state.revision += 1;
             }
@@ -795,7 +843,12 @@ impl ListenerRuntime for Adapter {
                 let storage_failed = audio && error.starts_with("audio_storage_");
                 active.audio_interrupted |= audio && !storage_failed;
                 active.error = Some(failure(error));
-                active.record_incident(storage_failed);
+                let kind = if audio {
+                    IncidentKind::AudioBoundary
+                } else {
+                    IncidentKind::Transcription
+                };
+                active.record_incident(kind);
                 state.revision += 1;
             }
             Lifecycle::Idle(IdleState::Ready { error: slot }) => {
@@ -883,7 +936,7 @@ impl ListenerRuntime for Adapter {
                     active.error = Some(failure(
                         "Microphone dropouts detected; transcript may be incomplete.",
                     ));
-                    active.record_incident(false);
+                    active.record_incident(IncidentKind::Transcription);
                     state.revision += 1;
                 }
             }
@@ -928,7 +981,7 @@ impl Adapter {
             | Lifecycle::Listening(active)
             | Lifecycle::Finalizing(active) => {
                 active.error = Some(error);
-                active.record_incident(false);
+                active.record_incident(IncidentKind::Transcription);
                 state.revision += 1;
             }
             Lifecycle::Preparing { session, .. } => {
@@ -1112,7 +1165,7 @@ mod callback_tests {
             "fixture".into(),
         );
         if incomplete {
-            active.record_incident(false);
+            active.record_incident(IncidentKind::Transcription);
         }
         Arc::new(Mutex::new(State {
             lifecycle: Lifecycle::Listening(active),
@@ -3069,7 +3122,9 @@ mod callback_tests {
             let mut guard = state.lock().unwrap();
             let active = guard.lifecycle.active_mut().unwrap();
             active.repair.resolver = Some(resolver);
-            active.repair_progress.record_incident(1_000, false);
+            active
+                .repair_progress
+                .record_incident(1_000, IncidentKind::Transcription);
             active.repair.started
         };
 
@@ -3110,7 +3165,9 @@ mod callback_tests {
         {
             let mut guard = state.lock().unwrap();
             let active = guard.lifecycle.active_mut().unwrap();
-            active.repair_progress.record_incident(2_500, false);
+            active
+                .repair_progress
+                .record_incident(2_500, IncidentKind::Transcription);
             active.repair.recovery.incident();
         }
         let (_meeting_runtime, meeting_router) = test_meeting();
@@ -3521,6 +3578,211 @@ mod callback_tests {
             "zero-chunk stop after capture outage must retain its recovery marker"
         );
 
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn earlier_chunk_repair_does_not_clear_unresolved_audio_source_outage() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("outage-earlier-chunk.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_url = format!("http://{}", listener.local_addr().unwrap());
+        let server_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut data = Vec::new();
+                    let headers = loop {
+                        let mut buffer = [0; 4096];
+                        let count = stream.read(&mut buffer).await.unwrap();
+                        if count == 0 {
+                            return;
+                        }
+                        data.extend_from_slice(&buffer[..count]);
+                        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break end + 4;
+                        }
+                    };
+                    let header = String::from_utf8_lossy(&data[..headers]);
+                    let length = header
+                        .lines()
+                        .find_map(|line| {
+                            let (key, value) = line.split_once(':')?;
+                            key.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    while data.len() < headers + length {
+                        let mut buffer = [0; 4096];
+                        let count = stream.read(&mut buffer).await.unwrap();
+                        if count == 0 {
+                            return;
+                        }
+                        data.extend_from_slice(&buffer[..count]);
+                    }
+                    let body = json!({
+                        "metadata": {},
+                        "results": {
+                            "channels": [{
+                                "alternatives": [{
+                                    "transcript": "earlier",
+                                    "confidence": 1.0,
+                                    "words": [{
+                                        "word": "earlier",
+                                        "start": 0.0,
+                                        "end": 0.4,
+                                        "confidence": 1.0,
+                                        "speaker": 0
+                                    }]
+                                }]
+                            }]
+                        }
+                    })
+                    .to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                });
+            }
+        });
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let session = SessionId(format!("s-outage-chunk-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks_dir = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks_dir).unwrap();
+
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-outage-chunk",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let resolver_url = server_url.clone();
+        let resolver: RecoveryResolver = Arc::new(move |session, path| {
+            let base_url = resolver_url.clone();
+            Box::pin(async move {
+                Ok(anlg_listener2_core::BatchParams {
+                    session_id: session.0.to_string(),
+                    provider: anlg_listener2_core::BatchProvider::Deepgram,
+                    file_path: path.to_string_lossy().into_owned(),
+                    model: Some("nova-3".into()),
+                    base_url,
+                    api_key: "fixture-key".into(),
+                    languages: Vec::new(),
+                    keywords: Vec::new(),
+                    num_speakers: None,
+                    min_speakers: None,
+                    max_speakers: None,
+                    known_speakers: Vec::new(),
+                })
+            })
+        });
+        let (started, transcript_id) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(resolver);
+            // Simulate 15 s elapsed when the watchdog reports audio_capture_unavailable after
+            // frames stopped at 10 s.
+            active.capture_start = Instant::now()
+                .checked_sub(Duration::from_secs(15))
+                .unwrap_or_else(Instant::now);
+            (active.repair.started, active.transcript.clone())
+        };
+
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer =
+            hound::WavWriter::create(chunks_dir.join(format!("{started}-0-10000-0.mp3")), spec)
+                .unwrap();
+        for _ in 0..3_200 {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let (events, _receiver) = mpsc::channel(4);
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let adapter = Adapter {
+            runtime: None,
+            storage: storage.clone(),
+            state: state.clone(),
+            meeting_runtime,
+            meeting_router: meeting_router.clone(),
+            events,
+            overload: tokio::sync::Notify::new(),
+        };
+        adapter.emit_error(SessionErrorEvent::AudioError {
+            session_id: session.0.to_string(),
+            error: "audio_capture_unavailable".into(),
+            device: None,
+            is_fatal: false,
+        });
+
+        let err = handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session.0.to_string(),
+                audio_path: None,
+                error: None,
+            },
+            Some("cap-outage-chunk".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("incomplete"),
+            "unexpected error: {err}"
+        );
+        {
+            let guard = state.lock().unwrap();
+            assert_eq!(guard.lifecycle.phase(), Phase::Failed);
+            assert!(matches!(
+                &guard.lifecycle,
+                Lifecycle::Idle(IdleState::Failed { status, .. })
+                    if status.as_ref() != "Recording saved"
+            ));
+        }
+        let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
+        assert_eq!(
+            markers, 1,
+            "repairing an earlier 0-10s chunk must not clear an unresolved audio-source outage"
+        );
+        let snapshot = TranscriptStore(runtime.clone())
+            .snapshot(transcript_id)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(
+            snapshot
+                .words
+                .iter()
+                .any(|word| word.text.trim() == "earlier"),
+            "earlier 0-10s chunk should still be salvaged into the transcript"
+        );
+
+        server_task.abort();
         runtime.shutdown().await.unwrap();
     }
 }
@@ -5528,7 +5790,7 @@ async fn repair_current_once(
             return Ok(());
         };
         if stalled && !active.repair_progress.is_incomplete() {
-            active.record_incident(false);
+            active.record_incident(IncidentKind::Transcription);
         }
         if !active.repair_progress.is_incomplete() && !active.batch {
             return Ok(());

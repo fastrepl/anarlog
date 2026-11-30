@@ -5773,6 +5773,179 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
 }
 
 #[tokio::test]
+async fn live_flush_never_acquires_admission_or_blocks_try_push_with_busy() {
+    use std::sync::atomic::AtomicUsize;
+
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let handle = lease.handle();
+
+    let live_phase = Arc::new(AtomicBool::new(true));
+    let worker_locks_while_live = Arc::new(AtomicUsize::new(0));
+    let live_busy_errors = Arc::new(AtomicUsize::new(0));
+    let worker_locks_after_retire = Arc::new(AtomicUsize::new(0));
+    {
+        let hook_handle = handle.clone();
+        let hook_live = live_phase.clone();
+        let hook_live_locks = worker_locks_while_live.clone();
+        let hook_busy = live_busy_errors.clone();
+        let hook_retired_locks = worker_locks_after_retire.clone();
+        handle.set_worker_admission_hook_for_test(Box::new(move || {
+            if hook_live.load(Ordering::SeqCst) {
+                hook_live_locks.fetch_add(1, Ordering::SeqCst);
+                if matches!(
+                    hook_handle.try_push(delta("during-flush", "live", 1_500)),
+                    Err(ServiceError::Busy)
+                ) {
+                    hook_busy.fetch_add(1, Ordering::SeqCst);
+                }
+            } else {
+                hook_retired_locks.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+    }
+
+    handle
+        .try_push(delta("before-flush", "hello", 1_000))
+        .unwrap();
+    handle.flush().await.unwrap();
+    assert_eq!(
+        worker_locks_while_live.load(Ordering::SeqCst),
+        0,
+        "live flush must check retired before attempting to acquire admission"
+    );
+    assert_eq!(
+        live_busy_errors.load(Ordering::SeqCst),
+        0,
+        "live flush must never cause try_push to return Busy"
+    );
+    assert!(!handle.is_drained_for_test());
+
+    handle
+        .try_push(delta("after-flush", "world", 2_000))
+        .unwrap();
+    live_phase.store(false, Ordering::SeqCst);
+    lease.retire().await.unwrap();
+    assert_eq!(
+        worker_locks_after_retire.load(Ordering::SeqCst),
+        1,
+        "retired flush must still synchronize with admission before marking drained"
+    );
+    assert!(handle.is_drained_for_test());
+
+    let snapshot = fixture
+        .store
+        .snapshot(fixture.transcript.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let ids: Vec<&str> = snapshot.words.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, vec!["before-flush", "after-flush"]);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_and_first_barrier()
+{
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let handle = lease.handle();
+
+    // Hold all word permits so `push` acquires `admission`, passes the `retired` check, and then
+    // pauses before sending `Command::Delta` while still holding `admission`.
+    let words_hold = handle.acquire_all_words_for_test().await;
+    let push_handle = handle.clone();
+    let push_task = tokio::spawn(async move {
+        push_handle
+            .push(delta("admitted-1", "survivor", 1_000))
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !handle.admission_is_locked_for_test() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Dropping the lease sets `retired` and keeps the member in `draining` because admission is
+    // still held by the in-flight producer.
+    drop(lease);
+    assert_eq!(group.draining_len(), 1);
+
+    // First barrier completes while the producer still holds admission; the worker must not mark
+    // the member drained, and a short-timeout `flush_all` must retain it instead of dropping it.
+    handle.flush().await.unwrap();
+    assert!(!handle.is_drained_for_test());
+    assert_eq!(group.draining_len(), 1);
+    assert!(
+        group
+            .flush_all_with_timeout(std::time::Duration::from_millis(150))
+            .await
+            .is_err()
+    );
+    assert_eq!(group.draining_len(), 1);
+
+    // Shutdown's `flush_all` must wait for the in-flight admitted producer, re-flush once the
+    // producer enqueues its delta, and journal the delta before closing SQLite and removing it.
+    let db_path = fixture.directory.join("db.sqlite");
+    let mut runtime_state = fixture.runtime.state();
+    let release_producer = tokio::spawn(async move {
+        loop {
+            if matches!(
+                *runtime_state.borrow_and_update(),
+                desktop_runtime::RuntimeState::Flushing
+            ) {
+                break;
+            }
+            runtime_state.changed().await.unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            matches!(
+                *runtime_state.borrow(),
+                desktop_runtime::RuntimeState::Flushing
+            ),
+            "shutdown must stay in Flushing while an admitted producer is still finishing push"
+        );
+        drop(words_hold);
+        push_task.await.unwrap().unwrap();
+    });
+
+    let _tempdir = fixture.tempdir;
+    fixture.runtime.shutdown().await.unwrap();
+    release_producer.await.unwrap();
+    assert_eq!(group.draining_len(), 0);
+    assert!(handle.is_drained_for_test());
+
+    let (runtime, ready) = RuntimeHandle::start(Profile { database: db_path }).unwrap();
+    ready.receive().await.unwrap();
+    let snapshot = TranscriptStore(runtime.clone())
+        .snapshot(fixture.transcript)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(snapshot.words.len(), 1);
+    assert_eq!(snapshot.words[0].id, "admitted-1");
+    assert_eq!(snapshot.words[0].text, "survivor");
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn summaries_reject_notes_active_capture_and_stale_targets() {
     let fixture = Fixture::new().await;
     let base = fixture
