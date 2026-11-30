@@ -42,7 +42,8 @@ export function RecordingDetails({
       {audio.data &&
         audio.availableLocally &&
         audio.data.transcriptStatus !== "complete" &&
-        hasTranscript === false &&
+        (hasTranscript === false ||
+          audio.data.transcriptStatus === "processing") &&
         (transcription === "running" ? (
           <Text style={styles.transcribeStatus}>Transcribing…</Text>
         ) : (
