@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 
 import { captureBillingEvent, captureTrialEndingEmailSent } from "../analytics";
+import { enableAutomaticTaxForEvent } from "../automatic-tax";
 import { syncBillingBridge } from "../billing-bridge";
 import { withDatabaseRetry } from "../database-retry";
 import { env } from "../env";
@@ -76,6 +77,16 @@ webhook.post("/stripe", async (c) => {
       tags: { event_type: stripeEvent.type },
     });
     return c.json({ error: "personal_plan_transition_failed" }, 500);
+  }
+
+  try {
+    await enableAutomaticTaxForEvent(stripeEvent);
+  } catch (error) {
+    captureOperationalError(error, {
+      operation: "automatic_tax_enable",
+      level: "warning",
+      tags: { event_type: stripeEvent.type },
+    });
   }
 
   try {
