@@ -194,7 +194,7 @@ impl ChangelogView {
                         raw.filter(|raw| !body(raw).is_empty())
                             .map(|raw| Arc::new(pieces(body(&raw)))),
                     );
-                    this.selection.clear();
+                    this.selection.reset();
                     cx.notify();
                 });
             })
@@ -207,7 +207,7 @@ impl ChangelogView {
             workspace,
             sidebar_expanded: true,
             focus: cx.focus_handle(),
-            selection: TextSelection::new().with_strip_pad(CODE_PAD),
+            selection: TextSelection::new(),
         }
     }
 
@@ -293,7 +293,6 @@ fn plain_text(text: &str, id: String, palette: &Palette) -> AnyElement {
         shared.clone(),
         StyledText::new(shared),
         Some(&palette.selection),
-        Vec::new(),
         None,
         Vec::new(),
     )
@@ -405,13 +404,17 @@ fn styled(inline: &Inline, id: String, base: Hsla, palette: &Palette) -> AnyElem
     let text = StyledText::new(shared.clone())
         .with_highlights(highlights)
         .with_font_family_overrides(mono);
+    let code = (!code_ranges.is_empty()).then(|| selectable_text::CodeSpans {
+        ranges: code_ranges,
+        pad_ranges: inline.pad_ranges(),
+        pill: palette.code_pill,
+    });
     let element = selectable_text::element(
         SharedString::from(id),
         shared,
         text,
         Some(&palette.selection),
-        code_ranges,
-        Some(palette.code_pill),
+        code,
         links,
     );
     div().text_color(base).child(element).into_any_element()
@@ -610,7 +613,7 @@ impl Render for ChangelogView {
         if matches!(self.content, Content::Ready(Some(_))) {
             self.selection.prepare_render();
         } else {
-            self.selection.clear_all();
+            self.selection.reset();
         }
         let colors = theme(window);
         let dark = crate::ui::theme::is_dark(window);
@@ -669,22 +672,25 @@ impl Render for ChangelogView {
             .text_base()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down))
-            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     if this.selection.finish_drag() {
                         cx.notify();
                     }
-                } else if this.selection.drag(event.position) {
+                } else if this.selection.drag(event.position, window) {
                     cx.notify();
                 }
             }))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                cx.listener(|this, event: &MouseUpEvent, window, cx| {
                     let dragged = this.selection.finish_drag();
-                    if !dragged && let Some(url) = this.selection.take_clicked_link(event.position)
+                    if !dragged
+                        && let Some(url) = this.selection.take_clicked_link(event.position, window)
                     {
-                        cx.open_url(&url);
+                        this.selection.schedule_activation(cx, move |_, cx| {
+                            cx.open_url(&url);
+                        });
                     }
                     cx.notify();
                 }),
@@ -746,10 +752,11 @@ impl Render for ChangelogView {
                                 .cursor_pointer()
                                 .text_color(colors.muted_foreground)
                                 .hover(|style| style.bg(colors.accent))
-                                .on_click(move |_, _, cx| {
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.selection.cancel_pending_activation();
                                     let _ = workspace
                                         .update(cx, |workspace, cx| workspace.close_current(cx));
-                                })
+                                }))
                                 .child(
                                     gpui::svg()
                                         .path("product/XIcon.svg")
@@ -775,6 +782,7 @@ impl Render for ChangelogView {
                                     event.position,
                                     event.click_count,
                                     event.modifiers.shift,
+                                    window,
                                 );
                                 cx.notify();
                             }),
@@ -782,6 +790,7 @@ impl Render for ChangelogView {
                         .child(body),
                 ),
             )
+            .child(self.selection.paint_boundary())
     }
 }
 
@@ -875,8 +884,10 @@ mod tests {
     ) {
         let (view, cx) = open_changelog(
             cx,
-            "---\ndate: \"2026-11-30\"\n---\n\n- Upgrade to **Soniox 6** (`stt-rt-v6` live) and (`managed_settings.json`).\n",
+            "---\ndate: \"2026-11-30\"\n---\n\n- Upgrade **Soniox 6** (`stt-rt-v6` live) for 10\u{2009}000 users and (`managed_settings.json`).\n",
         );
+        cx.simulate_resize(gpui::size(px(1200.), px(480.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
         let painted = view.read_with(cx, |view, _| {
             view.selection
                 .current_painted()
@@ -895,7 +906,7 @@ mod tests {
         // Monospace font override applies only to the inner code text, keeping CODE_PAD in its
         // own proportional-font runs so monospace cells never inflate surrounding whitespace.
         let blocks = markdown::parse(
-            "- Upgrade to **Soniox 6** (`stt-rt-v6` live) and (`managed_settings.json`).\n",
+            "- Upgrade **Soniox 6** (`stt-rt-v6` live) for 10\u{2009}000 users and (`managed_settings.json`).\n",
         );
         let Block::List { items, .. } = &blocks[0] else {
             panic!("expected bullet list");
@@ -937,33 +948,76 @@ mod tests {
                 .all(|(range, _)| !range.contains(&pad_start) && !range.contains(&code_end))
         );
 
-        let pill_range = pad_start..pad_end;
-        let expected_pill_rect =
-            selectable_text::code_pill_rects(&painted.layout, std::slice::from_ref(&pill_range))[0];
-        assert_eq!(painted.code_pills.len(), 2);
-        assert_eq!(painted.code_pills[0].0, expected_pill_rect);
-        assert!(painted.code_pills[0].0.size.width > px(0.));
-        assert!(painted.code_pills[0].0.size.height > px(0.));
-
-        assert_ne!(
-            code_pill_style(&Theme::light(), false).background,
-            Theme::light().background
+        // Verify the rendered GPUI scene quads directly against the laid-out code token rects.
+        // GPUI splits each rounded bordered quad into four border/corner strip quads sharing the
+        // same outer `bounds`, so deduplicate by bounds to inspect each painted pill.
+        let bullet_bounds = painted.layout.bounds();
+        let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+        let mut pills: Vec<gpui::Bounds<gpui::Pixels>> = Vec::new();
+        for quad in quads {
+            if quad.corner_radii.top_left.as_f32() <= 0. || quad.border_widths.top.as_f32() <= 0. {
+                continue;
+            }
+            let rect = gpui::Bounds::new(
+                gpui::point(
+                    px(quad.bounds.origin.x.as_f32() / scale),
+                    px(quad.bounds.origin.y.as_f32() / scale),
+                ),
+                gpui::size(
+                    px(quad.bounds.size.width.as_f32() / scale),
+                    px(quad.bounds.size.height.as_f32() / scale),
+                ),
+            );
+            if !rect.intersect(&bullet_bounds).is_empty() && !pills.contains(&rect) {
+                pills.push(rect);
+            }
+        }
+        pills.sort_by(|a, b| f32::from(a.origin.x).total_cmp(&f32::from(b.origin.x)));
+        assert_eq!(
+            pills.len(),
+            2,
+            "expected one painted pill per inline code span"
         );
-        assert_ne!(
-            code_pill_style(&Theme::dark(), true).background,
-            Theme::dark().background
-        );
 
-        // Dragging across `(` + inline code + `)` copies raw code with no synthetic padding.
-        let file_start = painted.text.find("managed_settings.json").unwrap() - CODE_PAD.len() - 1;
-        let file_end = painted.text.find("managed_settings.json").unwrap()
+        let line_height = painted.layout.line_height();
+        for (pill, token) in pills.iter().zip(["stt-rt-v6", "managed_settings.json"]) {
+            let token_start = painted.text.find(token).unwrap();
+            let token_end = token_start + token.len();
+            let code_rect =
+                selectable_text::layout_byte_rects(&painted.layout, token_start..token_end, false)
+                    [0];
+            let open_paren_rect = selectable_text::layout_byte_rects(
+                &painted.layout,
+                token_start - CODE_PAD.len() - 1..token_start - CODE_PAD.len(),
+                false,
+            )[0];
+            assert!(pill.size.width > code_rect.size.width);
+            assert!(pill.left() < code_rect.left());
+            assert!(pill.right() > code_rect.right());
+            assert!(
+                pill.left() >= open_paren_rect.right() - px(0.5),
+                "pill must not overlap preceding character"
+            );
+            assert!(pill.size.height > px(0.));
+            assert!(pill.size.height < code_rect.size.height);
+            assert!(pill.size.height <= line_height);
+            assert!(pill.top() >= code_rect.top());
+            assert!(pill.bottom() <= code_rect.bottom());
+        }
+
+        // Dragging across literal thin-space text and inline code preserves literal `\u{2009}`
+        // while stripping synthetic inline-code padding.
+        let copy_start = painted.text.find("10\u{2009}000").unwrap();
+        let copy_end = painted.text.find("managed_settings.json").unwrap()
             + "managed_settings.json".len()
             + CODE_PAD.len()
             + 1;
-        let span_rect =
-            selectable_text::layout_byte_rects(&painted.layout, file_start..file_end, false)[0];
-        let drag_start = gpui::point(span_rect.left() + px(0.5), span_rect.center().y);
-        let drag_end = gpui::point(span_rect.right() - px(0.5), span_rect.center().y);
+        let span_rects =
+            selectable_text::layout_byte_rects(&painted.layout, copy_start..copy_end, false);
+        let first_rect = span_rects.first().unwrap();
+        let last_rect = span_rects.last().unwrap();
+        let drag_start = gpui::point(first_rect.left() + px(0.5), first_rect.center().y);
+        let drag_end = gpui::point(last_rect.right() - px(0.5), last_rect.center().y);
         cx.simulate_mouse_down(drag_start, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_move(drag_end, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(drag_end, MouseButton::Left, gpui::Modifiers::none());
@@ -971,9 +1025,8 @@ mod tests {
         let copied = cx
             .read_from_clipboard()
             .and_then(|item| item.text())
-            .expect("copied inline code");
-        assert_eq!(copied, "(managed_settings.json)");
-        assert!(!copied.contains(CODE_PAD));
+            .expect("copied inline code and thin space");
+        assert_eq!(copied, "10\u{2009}000 users and (managed_settings.json)");
     }
 
     #[gpui::test]
@@ -1010,6 +1063,9 @@ mod tests {
         cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_move(end, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(end, MouseButton::Left, gpui::Modifiers::none());
+        cx.executor()
+            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+        cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
 
         cx.simulate_keystrokes("secondary-c");
@@ -1025,9 +1081,13 @@ mod tests {
         cx.simulate_mouse_down(link_left, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_move(link_right, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(link_right, MouseButton::Left, gpui::Modifiers::none());
+        cx.executor()
+            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+        cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
 
-        // Double-clicking a word inside the link selects the word without opening the URL.
+        // Full native two-click sequence (`count 1` down+up then `count 2` down+up) on a link word
+        // selects the word without opening the URL.
         let word_pt = selectable_text::layout_byte_rects(
             &paragraph.layout,
             link_start..link_start + "release".len(),
@@ -1038,10 +1098,34 @@ mod tests {
             position: word_pt,
             modifiers: gpui::Modifiers::none(),
             button: MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 1,
+        });
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        cx.simulate_event(MouseDownEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
             click_count: 2,
             first_mouse: false,
         });
-        cx.simulate_mouse_up(word_pt, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_event(MouseUpEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 2,
+        });
+        cx.executor()
+            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+        cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
         cx.simulate_keystrokes("secondary-c");
         assert_eq!(
@@ -1049,15 +1133,30 @@ mod tests {
             Some("release".into())
         );
 
-        // Triple-clicking selects the entire paragraph block without opening the URL.
-        cx.simulate_event(MouseDownEvent {
-            position: word_pt,
-            modifiers: gpui::Modifiers::none(),
-            button: MouseButton::Left,
-            click_count: 3,
-            first_mouse: false,
-        });
-        cx.simulate_mouse_up(word_pt, MouseButton::Left, gpui::Modifiers::none());
+        // Full native triple-click sequence selects the entire paragraph without opening the URL.
+        for count in 1..=3 {
+            cx.simulate_event(MouseDownEvent {
+                position: word_pt,
+                modifiers: gpui::Modifiers::none(),
+                button: MouseButton::Left,
+                click_count: count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                position: word_pt,
+                modifiers: gpui::Modifiers::none(),
+                button: MouseButton::Left,
+                click_count: count,
+            });
+            if count < 3 {
+                cx.executor()
+                    .advance_clock(std::time::Duration::from_millis(40));
+                cx.run_until_parked();
+            }
+        }
+        cx.executor()
+            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+        cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
         cx.simulate_keystrokes("secondary-c");
         assert_eq!(
@@ -1065,13 +1164,18 @@ mod tests {
             Some("Read the release guide for details.".into())
         );
 
-        // Plain click on the link without dragging opens the URL.
+        // Plain single-click on the link opens the URL once the double-click window elapses.
         let link_center = link_rect.center();
         cx.simulate_mouse_down(link_center, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(link_center, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(cx.opened_url(), None);
+        cx.executor()
+            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+        cx.run_until_parked();
         assert_eq!(cx.opened_url().as_deref(), Some("https://anarlog.so/docs"));
 
-        // Select-all copies every block including code blocks and banners; Escape clears it.
+        // Select-all copies every block including code blocks and banners; Escape clears it so
+        // Copy leaves the clipboard unchanged.
         cx.simulate_keystrokes("secondary-a");
         cx.simulate_keystrokes("secondary-c");
         let all = cx
@@ -1084,11 +1188,11 @@ mod tests {
         assert!(all.contains("Restart after updating."), "{all}");
 
         cx.simulate_keystrokes("escape");
-        view.read_with(cx, |view, _| {
-            assert_eq!(
-                view.selection.state(),
-                &selectable_text::SelectionState::Idle
-            );
-        });
+        cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into())));
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("sentinel".into())
+        );
     }
 }

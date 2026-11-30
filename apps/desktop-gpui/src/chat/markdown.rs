@@ -24,6 +24,31 @@ pub struct Inline {
     pub spans: Vec<Span>,
 }
 
+impl Inline {
+    /// Sorted byte ranges of synthetic inline-code padding inserted around code spans.
+    pub fn pad_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        for span in &self.spans {
+            if !span.code {
+                continue;
+            }
+            let pad = CODE_PAD.len().min(span.range.len() / 2);
+            if pad > 0 {
+                ranges.push(span.range.start..span.range.start + pad);
+                ranges.push(span.range.end - pad..span.range.end);
+            }
+        }
+        ranges.sort_by_key(|range| (range.start, range.end));
+        ranges
+    }
+
+    /// Plain text with synthetic inline-code padding omitted while preserving literal characters.
+    pub fn plain_text(&self) -> String {
+        let pad_ranges = self.pad_ranges();
+        selectable_text::strip_byte_ranges(&self.text, 0..self.text.len(), &pad_ranges)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Span {
     pub range: Range<usize>,
@@ -247,48 +272,79 @@ pub enum TableMenu {
 
 /// Message interactions Streamdown provides in the browser: dragging a text selection across
 /// blocks, the table copy/download menus and the fullscreen table.
+#[derive(Default)]
 pub struct Interaction {
     pub menu: Option<(String, TableMenu)>,
     pub copied: Option<String>,
     pub fullscreen: Option<(String, Vec<Inline>, Vec<Vec<Inline>>)>,
     pub selection: TextSelection,
-}
-
-impl Default for Interaction {
-    fn default() -> Self {
-        Self {
-            menu: None,
-            copied: None,
-            fullscreen: None,
-            selection: TextSelection::new().with_strip_pad(CODE_PAD),
-        }
-    }
+    pub fullscreen_selection: TextSelection,
 }
 
 impl Interaction {
     pub fn close(&mut self) {
         self.menu = None;
         self.fullscreen = None;
+        self.selection.reset();
+        self.fullscreen_selection.reset();
+    }
+
+    pub fn open_fullscreen(&mut self, table: (String, Vec<Inline>, Vec<Vec<Inline>>)) {
+        self.menu = None;
         self.selection.clear();
+        self.fullscreen_selection.reset();
+        self.fullscreen = Some(table);
+    }
+
+    pub fn close_fullscreen(&mut self) -> bool {
+        if self.fullscreen.take().is_some() {
+            self.menu = None;
+            self.fullscreen_selection.reset();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn active_selection(&self) -> &TextSelection {
+        if self.fullscreen.is_some() {
+            &self.fullscreen_selection
+        } else {
+            &self.selection
+        }
+    }
+
+    pub fn active_selection_mut(&mut self) -> &mut TextSelection {
+        if self.fullscreen.is_some() {
+            &mut self.fullscreen_selection
+        } else {
+            &mut self.selection
+        }
     }
 
     /// Starts a selection at a pressed point; false when it is not over message text.
-    pub fn press(&mut self, position: Point<Pixels>, click_count: usize, extend: bool) -> bool {
+    pub fn press(
+        &mut self,
+        position: Point<Pixels>,
+        click_count: usize,
+        extend: bool,
+        window: &Window,
+    ) -> bool {
         self.menu = None;
-        self.selection.press(position, click_count, extend)
+        self.selection.press(position, click_count, extend, window)
     }
 
-    pub fn drag(&mut self, position: Point<Pixels>) -> bool {
-        self.selection.drag(position)
+    pub fn drag(&mut self, position: Point<Pixels>, window: &Window) -> bool {
+        self.selection.drag(position, window)
     }
 
     pub fn finish_drag(&mut self) -> bool {
         self.selection.finish_drag()
     }
 
-    /// The selected text, element by element in document order.
+    /// The selected text from the active surface, element by element in document order.
     pub fn selected_text(&self) -> Option<String> {
-        self.selection.selected_text()
+        self.active_selection().selected_text()
     }
 }
 
@@ -672,6 +728,9 @@ pub fn table_controls(
         let (chat, table_id) = (chat.clone(), table_id.clone());
         move |cx: &mut gpui::App| {
             let _ = chat.update(cx, |chat, cx| {
+                chat.markdown
+                    .active_selection_mut()
+                    .cancel_pending_activation();
                 let current = chat.markdown.menu.take();
                 if current != Some((table_id.clone(), menu)) {
                     chat.markdown.menu = Some((table_id.clone(), menu));
@@ -750,15 +809,15 @@ pub fn table_controls(
                 "chat/ArrowExpandIcon.svg",
                 style,
                 |button| {
-                    button.on_click(move |_, _, cx| {
+                    button.on_click(move |_, window, cx| {
                         let table = (
                             format!("{expand_id}-fullscreen"),
                             header_cells.clone(),
                             body_rows.clone(),
                         );
                         let _ = expand_chat.update(cx, |chat, cx| {
-                            chat.markdown.menu = None;
-                            chat.markdown.fullscreen = Some(table);
+                            chat.markdown.open_fullscreen(table);
+                            chat.focus.focus(window, cx);
                             cx.notify();
                         });
                     })
@@ -942,7 +1001,7 @@ fn column_widths(header: &[Inline], rows: &[Vec<Inline>]) -> Vec<(f32, f32)> {
 
 /// A cell as the browser reads it for export: its visible text, trimmed.
 fn cell(inline: &Inline) -> String {
-    inline.text.replace(CODE_PAD, "").trim().to_owned()
+    inline.plain_text().trim().to_owned()
 }
 
 /// Streamdown's `tableDataToMarkdown`: `\\` and `|` escaped, short rows padded.
@@ -1015,13 +1074,17 @@ fn text_element(text: &Inline, style: &Style, id: &str) -> AnyElement {
         .collect();
     let pill = code_pill_style(&style.colors, style.colors.background.l < 0.5);
     if style.selection.is_some() {
+        let code = (!code_ranges.is_empty()).then(|| selectable_text::CodeSpans {
+            ranges: code_ranges,
+            pad_ranges: text.pad_ranges(),
+            pill,
+        });
         return selectable_text::element(
             SharedString::from(id.to_owned()),
             SharedString::from(text.text.clone()),
             styled,
             style.selection.as_ref(),
-            code_ranges,
-            Some(pill),
+            code,
             links,
         );
     }
@@ -1225,6 +1288,24 @@ mod tests {
         assert_eq!(widths[0], (4. * 8. + 32., 4.));
         assert!(widths[1].1 > widths[0].1);
         assert_eq!(table_min_width(header, rows), widths[0].0 + widths[1].0);
+
+        let Block::Table { header, rows } =
+            &parse("| Count | Token |\n|---|---|\n| 10\u{2009}000 | `10\u{2009}000` |\n")[0]
+        else {
+            panic!("table");
+        };
+        assert_eq!(
+            table_markdown(header, rows),
+            "| Count | Token |\n| --- | --- |\n| 10\u{2009}000 | 10\u{2009}000 |"
+        );
+        assert_eq!(
+            table_csv(header, rows),
+            "Count,Token\n10\u{2009}000,10\u{2009}000"
+        );
+        assert_eq!(
+            table_tsv(header, rows),
+            "Count\tToken\n10\u{2009}000\t10\u{2009}000"
+        );
     }
 
     #[test]
