@@ -35,7 +35,7 @@ jobs:
           infisical run \
             --token="$INFISICAL_TOKEN" \
             --env=dev \
-            --projectId=87dad7b5-72a6-4791-9228-b3b86b169db1 \
+            --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf \
             --path=/anarlog/stt \
             -- cargo test -p transcribe-proxy --test pro_api_e2e -- --ignored --nocapture
         env:
@@ -58,7 +58,7 @@ jobs:
           infisical run \
             --token="$INFISICAL_TOKEN" \
             --env=dev \
-            --projectId=87dad7b5-72a6-4791-9228-b3b86b169db1 \
+            --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf \
             --path=/anarlog/llm \
             -- cargo test -p llm-proxy --test proxy_e2e proxy_e2e::openrouter -- --ignored --nocapture
         env:
