@@ -86,8 +86,8 @@ impl Render for BlockDrag {
 }
 
 /// Shipping's `AUDIO_EXTENSIONS` plus `qta`, the types a note accepts as its recording.
-const AUDIO: [&str; 9] = [
-    "wav", "mp3", "ogg", "mp4", "m4a", "flac", "webm", "aac", "qta",
+const AUDIO: [&str; 10] = [
+    "wav", "mp3", "ogg", "opus", "mp4", "m4a", "flac", "webm", "aac", "qta",
 ];
 
 pub fn is_audio(path: &Path) -> bool {
@@ -134,6 +134,7 @@ mod tests {
     fn audio_drops_follow_shipping_types_and_leave_the_rest_to_attach() {
         let paths = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
         assert!(note_audio_drop(&paths(&["/tmp/Call.M4A"])));
+        assert!(note_audio_drop(&paths(&["/tmp/voice-note.opus"])));
         assert!(note_audio_drop(&paths(&["/tmp/voice.qta"])));
         assert!(!note_audio_drop(&paths(&["/tmp/photo.png"])));
         assert!(!note_audio_drop(&paths(&["/tmp/a.mp3", "/tmp/b.png"])));

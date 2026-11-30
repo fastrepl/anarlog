@@ -399,6 +399,7 @@ pub fn source_metadata(source_path: &Path) -> std::io::Result<AudioSourceMetadat
     let duration_ms = anlg_audio_utils::source_from_path(source_path)
         .ok()
         .and_then(|source| source.total_duration())
+        .or_else(|| anlg_audio_norm::probe_duration(source_path))
         .and_then(|duration| u64::try_from(duration.as_millis()).ok());
 
     Ok(AudioSourceMetadata {
@@ -929,6 +930,24 @@ mod tests {
         test_import_aac: anlg_data::english_1::AUDIO_AAC_PATH,
         test_import_aiff: anlg_data::english_1::AUDIO_AIFF_PATH,
         test_import_caf: anlg_data::english_1::AUDIO_CAF_PATH,
+    }
+
+    #[test]
+    fn source_metadata_reads_single_link_ogg_opus_and_defers_webm_duration() {
+        let opus_meta = source_metadata(Path::new(anlg_data::english_1::AUDIO_OPUS_PATH)).unwrap();
+        let duration_ms = opus_meta
+            .duration_ms
+            .expect("single-link Ogg Opus should report duration_ms");
+        assert!(
+            (170_000..=180_000).contains(&duration_ms),
+            "opus: expected ~174s duration, got {duration_ms}ms"
+        );
+
+        let webm_meta = source_metadata(Path::new(anlg_data::english_1::AUDIO_WEBM_PATH)).unwrap();
+        assert_eq!(
+            webm_meta.duration_ms, None,
+            "WebM must defer duration to decoded audio instead of container Info.Duration"
+        );
     }
 
     #[test]

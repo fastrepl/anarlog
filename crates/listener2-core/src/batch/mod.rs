@@ -253,7 +253,8 @@ async fn run_batch_inner(
             if supports_progressive_batch(adapter_kind, listen_params.model.as_deref()) {
                 run_progressive_batch_session(runtime, params, listen_params).await
             } else {
-                run_direct_batch_for_adapter_kind(adapter_kind, params, listen_params).await
+                run_direct_batch_for_adapter_kind(runtime, adapter_kind, params, listen_params)
+                    .await
             }
         }
         BatchProvider::WhisperLocal => {
@@ -269,7 +270,7 @@ async fn run_batch_inner(
             let adapter_kind = provider
                 .to_adapter_kind()
                 .expect("all non-special BatchProvider variants have an AdapterKind mapping");
-            run_direct_batch_for_adapter_kind(adapter_kind, params, listen_params).await
+            run_direct_batch_for_adapter_kind(runtime, adapter_kind, params, listen_params).await
         }
     }?;
 

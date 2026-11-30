@@ -10,7 +10,9 @@ anlg-mp3 = { workspace = true }
 anlg-resampler = { workspace = true }
 audioadapter-buffers = "2.0"
 
+opusic-sys = { version = "0.7.9", default-features = false, features = ["bundled"] }
 rodio = { workspace = true, features = ["symphonia-all"] }
+symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "ogg"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]

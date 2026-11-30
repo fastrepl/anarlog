@@ -1,6 +1,7 @@
 mod encode;
 mod error;
 mod file_move;
+mod opus;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -12,6 +13,34 @@ pub use error::Error;
 pub type Result<T> = std::result::Result<T, Error>;
 
 pub use encode::TARGET_SAMPLE_RATE_HZ;
+
+pub fn probe_duration(path: &Path) -> Option<Duration> {
+    use anlg_audio_utils::Source;
+
+    if let Ok(file) = File::open(path)
+        && let Ok(decoder) = rodio::Decoder::try_from(file)
+    {
+        if let Some(duration) = decoder.total_duration() {
+            return Some(duration);
+        }
+        // Symphonia's MP3 demuxer only estimates duration after scanning >16 frames
+        // (~612 ms at 16 kHz), so short CBR normalized MP3s report None. Decode tiny
+        // files directly to measure their exact duration.
+        if std::fs::metadata(path).is_ok_and(|meta| meta.len() <= 64 * 1024) {
+            let channels = usize::from(u16::from(decoder.channels())).max(1);
+            let sample_rate = u32::from(decoder.sample_rate());
+            let frames = decoder.count() / channels;
+            if frames > 0 {
+                return Some(Duration::from_secs_f64(
+                    frames as f64 / f64::from(sample_rate),
+                ));
+            }
+        }
+        return None;
+    }
+
+    opus::probe_duration(path)
+}
 
 pub fn normalize_file(
     source_path: &Path,
@@ -73,7 +102,10 @@ where
         on_progress.as_mut().map(|p| p as &mut dyn FnMut(f64)),
     ) {
         Ok(val) => Ok(val),
-        Err(_first_err) => {
+        Err(first_err) => {
+            if matches!(first_err, Error::Opus(_)) {
+                return Err(first_err);
+            }
             #[cfg(target_os = "macos")]
             {
                 let wav_path = anlg_afconvert::to_wav(source_path)
@@ -87,7 +119,7 @@ where
             }
             #[cfg(not(target_os = "macos"))]
             {
-                Err(_first_err)
+                Err(first_err)
             }
         }
     }
@@ -100,8 +132,22 @@ fn decode_with_rodio<W: Write>(
     on_progress: Option<&mut dyn FnMut(f64)>,
 ) -> Result<usize> {
     let file = File::open(path)?;
-    let decoder = rodio::Decoder::try_from(file)?;
-    encode::encode_source_to_mp3(decoder, max_duration, output, on_progress)
+    match rodio::Decoder::try_from(file) {
+        Ok(decoder) => encode::encode_source_to_mp3(decoder, max_duration, output, on_progress),
+        Err(error) => match opus::OpusSource::open(path) {
+            opus::OpusOpen::Opened(source) => {
+                let error_slot = source.error_slot();
+                let bytes =
+                    encode::encode_source_to_mp3(source, max_duration, output, on_progress)?;
+                if let Some(decode_error) = error_slot.lock().expect("opus error lock").take() {
+                    return Err(decode_error);
+                }
+                Ok(bytes)
+            }
+            opus::OpusOpen::Error(opus_error) => Err(opus_error),
+            opus::OpusOpen::NotOpus => Err(error.into()),
+        },
+    }
 }
 
 #[cfg(test)]
@@ -121,6 +167,8 @@ mod tests {
             ("mp4", anlg_data::english_1::AUDIO_MP4_PATH),
             ("m4a", anlg_data::english_1::AUDIO_M4A_PATH),
             ("ogg", anlg_data::english_1::AUDIO_OGG_PATH),
+            ("opus", anlg_data::english_1::AUDIO_OPUS_PATH),
+            ("webm", anlg_data::english_1::AUDIO_WEBM_PATH),
             ("flac", anlg_data::english_1::AUDIO_FLAC_PATH),
             ("aac", anlg_data::english_1::AUDIO_AAC_PATH),
             ("aiff", anlg_data::english_1::AUDIO_AIFF_PATH),

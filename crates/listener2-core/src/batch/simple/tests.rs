@@ -900,3 +900,640 @@ fn collect_soniqo_channel_transcripts_errors_when_all_channels_fail() {
 
     assert_eq!(error, "Soniqo failed to transcribe all 2 audio channel(s).");
 }
+
+static CHANNEL_UPLOADS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
+> = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+fn take_channel_uploads(key: &str) -> Vec<String> {
+    CHANNEL_UPLOADS
+        .lock()
+        .unwrap()
+        .remove(key)
+        .unwrap_or_default()
+}
+
+/// Answers with the level of the uploaded mono file, so a test can tell which
+/// recorded channel each upload carried.
+#[derive(Clone, Default)]
+struct ChannelLevelAdapter;
+
+impl BatchSttAdapter for ChannelLevelAdapter {
+    fn provider_name(&self) -> &'static str {
+        "channel-level"
+    }
+
+    fn is_supported_languages(
+        &self,
+        _languages: &[anlg_language::Language],
+        _model: Option<&str>,
+    ) -> bool {
+        true
+    }
+
+    fn transcribe_file<'a, P: AsRef<Path> + Send + 'a>(
+        &'a self,
+        _client: &'a reqwest_middleware::ClientWithMiddleware,
+        _api_base: &'a str,
+        api_key: &'a str,
+        params: &'a owhisper_interface::ListenParams,
+        file_path: P,
+    ) -> Pin<
+        Box<dyn Future<Output = std::result::Result<Response, owhisper_client::Error>> + Send + 'a>,
+    > {
+        let path = file_path.as_ref().to_path_buf();
+        let upload_key = api_key.to_string();
+        let channels = params.channels;
+        Box::pin(async move {
+            let mut reader = hound::WavReader::open(&path).unwrap();
+            assert_eq!(reader.spec().channels, 1, "each upload must be mono");
+            assert_eq!(channels, 1, "listen params must describe a mono upload");
+            let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
+            let level = samples.iter().sum::<f32>() / samples.len().max(1) as f32;
+            let label = if level > 0.0 { "mic" } else { "system" };
+            CHANNEL_UPLOADS
+                .lock()
+                .unwrap()
+                .entry(upload_key)
+                .or_default()
+                .push(path.to_string_lossy().into_owned());
+
+            Ok(Response {
+                metadata: serde_json::json!({ "provider": "channel-level" }),
+                results: owhisper_interface::batch::Results {
+                    channels: vec![owhisper_interface::batch::Channel {
+                        alternatives: vec![owhisper_interface::batch::Alternatives {
+                            transcript: label.to_string(),
+                            confidence: 1.0,
+                            words: vec![owhisper_interface::batch::Word {
+                                word: label.to_string(),
+                                start: 0.25,
+                                end: 0.75,
+                                confidence: 1.0,
+                                channel: 0,
+                                speaker: None,
+                                punctuated_word: None,
+                            }],
+                        }],
+                    }],
+                },
+            })
+        })
+    }
+}
+
+fn write_stereo_test_wav(path: &Path, samples: usize, mic: f32, system: f32) {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: TARGET_SAMPLE_RATE,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(path, spec).unwrap();
+    for _ in 0..samples {
+        writer.write_sample(mic).unwrap();
+        writer.write_sample(system).unwrap();
+    }
+    writer.finalize().unwrap();
+}
+
+#[test]
+fn only_downmixing_providers_upload_channels_separately() {
+    use owhisper_client::AdapterKind;
+
+    for kind in [AdapterKind::Groq, AdapterKind::Together] {
+        assert!(uploads_channels_separately(kind, 2), "{kind} should split");
+        assert!(
+            !uploads_channels_separately(kind, 1),
+            "{kind} mono must not split"
+        );
+    }
+    for kind in [
+        // May diarize itself, so its labels must keep the hosted post-pass.
+        AdapterKind::OpenRouter,
+        // May answer with text but no word timings to diarize.
+        AdapterKind::SiliconFlow,
+        AdapterKind::Zai,
+    ] {
+        assert!(
+            !uploads_channels_separately(kind, 2),
+            "{kind} keeps the mixed upload"
+        );
+    }
+}
+
+/// 10 s stereo: a silent mic, and remote speech only in a short burst. The
+/// mean channel difference stays under the local collapse threshold.
+fn write_sparse_remote_speech_wav(path: &Path) {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: TARGET_SAMPLE_RATE,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(path, spec).unwrap();
+    let total = TARGET_SAMPLE_RATE as usize * 10;
+    let burst = TARGET_SAMPLE_RATE as usize / 5;
+    for index in 0..total {
+        let remote = if index < burst {
+            if index % 2 == 0 { 0.02 } else { -0.02 }
+        } else {
+            0.0
+        };
+        writer.write_sample(0.0f32).unwrap();
+        writer.write_sample(remote).unwrap();
+    }
+    writer.finalize().unwrap();
+}
+
+#[test]
+fn hosted_split_keeps_sparse_remote_channel() {
+    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    write_sparse_remote_speech_wav(source.path());
+    let path = source.path().to_str().unwrap();
+
+    let local = resample_audio_to_channel_files_with(
+        path,
+        anlg_audio_utils::source_from_path(path).unwrap(),
+        || false,
+        ChannelCollapse::MeanDifference,
+    )
+    .unwrap();
+    assert_eq!(local.len(), 1, "local heuristic collapses this recording");
+
+    let hosted = resample_audio_to_channel_files_with(
+        path,
+        anlg_audio_utils::source_from_path(path).unwrap(),
+        || false,
+        ChannelCollapse::Identical,
+    )
+    .unwrap();
+    assert_eq!(hosted.len(), 2, "remote speech must not be dropped");
+}
+
+#[test]
+fn hosted_split_keeps_distinct_speech_under_shared_audio() {
+    // Both channels carry the same loud audio (speaker bleed into the mic);
+    // only channel 1 adds a short quiet burst of its own.
+    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: TARGET_SAMPLE_RATE,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut writer = hound::WavWriter::create(source.path(), spec).unwrap();
+    let total = TARGET_SAMPLE_RATE as usize * 10;
+    let burst = TARGET_SAMPLE_RATE as usize / 5;
+    for index in 0..total {
+        let shared = if index % 2 == 0 { 0.5 } else { -0.5 };
+        let extra = if index < burst { 0.005 } else { 0.0 };
+        writer.write_sample(shared).unwrap();
+        writer.write_sample(shared + extra).unwrap();
+    }
+    writer.finalize().unwrap();
+    let path = source.path().to_str().unwrap();
+
+    let files = resample_audio_to_channel_files_with(
+        path,
+        anlg_audio_utils::source_from_path(path).unwrap(),
+        || false,
+        ChannelCollapse::Identical,
+    )
+    .unwrap();
+    assert_eq!(files.len(), 2, "distinct remote speech must not be dropped");
+}
+
+#[test]
+fn hosted_split_collapses_duplicated_channels() {
+    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    write_stereo_test_wav(source.path(), TARGET_SAMPLE_RATE as usize, 0.25, 0.25);
+    let path = source.path().to_str().unwrap();
+
+    let files = resample_audio_to_channel_files_with(
+        path,
+        anlg_audio_utils::source_from_path(path).unwrap(),
+        || false,
+        ChannelCollapse::Identical,
+    )
+    .unwrap();
+    assert_eq!(
+        files.len(),
+        1,
+        "a mono capture stored as stereo uploads once"
+    );
+}
+
+#[test]
+fn merges_channel_responses_onto_their_recorded_channels() {
+    let response = |text: &str, speaker: Option<usize>, channel: i32| Response {
+        metadata: serde_json::json!({ "provider": "groq" }),
+        results: owhisper_interface::batch::Results {
+            channels: vec![owhisper_interface::batch::Channel {
+                alternatives: vec![owhisper_interface::batch::Alternatives {
+                    transcript: text.to_string(),
+                    confidence: 0.9,
+                    words: vec![
+                        owhisper_interface::batch::Word {
+                            word: format!("{text}-late"),
+                            start: 2.0,
+                            end: 2.5,
+                            confidence: 1.0,
+                            channel,
+                            speaker,
+                            punctuated_word: None,
+                        },
+                        owhisper_interface::batch::Word {
+                            word: format!("{text}-early"),
+                            start: 1.0,
+                            end: 1.5,
+                            confidence: 1.0,
+                            channel,
+                            speaker,
+                            punctuated_word: None,
+                        },
+                    ],
+                }],
+            }],
+        },
+    };
+
+    let merged = merge_channel_responses(vec![
+        response("mic", None, 0),
+        // A diarizing provider reports the mixed-capture channel.
+        response("system", Some(1), 2),
+    ]);
+
+    assert_eq!(merged.results.channels.len(), 2);
+    assert_eq!(merged.metadata["provider"], "groq");
+    assert_eq!(merged.metadata[CHANNEL_SPLIT_METADATA_KEY], true);
+    for (index, expected) in ["mic", "system"].into_iter().enumerate() {
+        let alternative = &merged.results.channels[index].alternatives[0];
+        assert_eq!(alternative.transcript, expected);
+        assert_eq!(alternative.words[0].word, format!("{expected}-early"));
+        assert!(
+            alternative
+                .words
+                .iter()
+                .all(|word| word.channel == index as i32)
+        );
+    }
+    assert_eq!(
+        merged.results.channels[1].alternatives[0].words[0].speaker,
+        Some(1)
+    );
+}
+
+#[tokio::test]
+async fn stereo_recording_is_uploaded_one_channel_at_a_time() {
+    let upload_key = "stereo-recording-one-channel-at-a-time";
+    let _ = take_channel_uploads(upload_key);
+    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    write_stereo_test_wav(source.path(), TARGET_SAMPLE_RATE as usize, 0.25, -0.5);
+
+    let params = BatchParams {
+        session_id: "channel-split-test".to_string(),
+        provider: super::super::BatchProvider::Groq,
+        file_path: source.path().to_string_lossy().into_owned(),
+        model: None,
+        base_url: "https://api.groq.com/openai/v1".to_string(),
+        api_key: upload_key.to_string(),
+        languages: vec![anlg_language::ISO639::En.into()],
+        keywords: vec![],
+        num_speakers: None,
+        min_speakers: None,
+        max_speakers: None,
+        known_speakers: vec![],
+    };
+    let listen_params = owhisper_interface::ListenParams {
+        channels: 2,
+        ..Default::default()
+    };
+
+    let output = run_channel_split_batch::<ChannelLevelAdapter>(
+        Arc::new(super::super::test_fixtures::NeverCancelled),
+        "channel-level",
+        params,
+        listen_params,
+        None,
+    )
+    .await
+    .unwrap();
+
+    let uploads = take_channel_uploads(upload_key);
+    assert_eq!(uploads.len(), 2, "one upload per recorded channel");
+    for upload in &uploads {
+        assert!(!Path::new(upload).exists(), "channel file leaked");
+    }
+
+    let channels = &output.response.results.channels;
+    assert_eq!(channels.len(), 2);
+    assert_eq!(channels[0].alternatives[0].transcript, "mic");
+    assert_eq!(channels[1].alternatives[0].transcript, "system");
+    assert_eq!(channels[1].alternatives[0].words[0].channel, 1);
+    assert!(source.path().exists());
+}
+
+fn make_bleed_word(text: &str, start: f64, end: f64) -> owhisper_interface::batch::Word {
+    owhisper_interface::batch::Word {
+        word: text.to_string(),
+        start,
+        end,
+        confidence: 1.0,
+        channel: 0,
+        speaker: None,
+        punctuated_word: Some(text.to_string()),
+    }
+}
+
+fn make_bleed_response(words: Vec<owhisper_interface::batch::Word>) -> Response {
+    Response {
+        metadata: serde_json::json!({ "provider": "groq" }),
+        results: owhisper_interface::batch::Results {
+            channels: vec![owhisper_interface::batch::Channel {
+                alternatives: vec![owhisper_interface::batch::Alternatives {
+                    transcript: words
+                        .iter()
+                        .map(|word| word.word.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    confidence: 1.0,
+                    words,
+                }],
+            }],
+        },
+    }
+}
+
+#[test]
+fn merge_channel_responses_suppresses_cross_channel_bleed_but_keeps_distinct_speech() {
+    // Channel 0 (mic) captures:
+    // - distinct simultaneous speech at 0.0..0.9s
+    // - exact speaker bleed of remote's sentence at 2.0..3.6s (with slight lag & punctuation diff)
+    // - simultaneous 1-word backchannel "Yeah." at 5.0..5.3s
+    // - delayed human repetition of "Let's ship on Friday" at 9.0..10.2s
+    let mic = make_bleed_response(vec![
+        make_bleed_word("Sounds", 0.0, 0.4),
+        make_bleed_word("good.", 0.4, 0.9),
+        make_bleed_word("Let's", 2.08, 2.35),
+        make_bleed_word("ship", 2.35, 2.65),
+        make_bleed_word("this", 2.65, 2.85),
+        make_bleed_word("on", 2.85, 3.05),
+        make_bleed_word("Friday", 3.05, 3.55),
+        make_bleed_word("Yeah.", 5.05, 5.35),
+        make_bleed_word("Let's", 9.0, 9.3),
+        make_bleed_word("ship", 9.3, 9.6),
+        make_bleed_word("on", 9.6, 9.8),
+        make_bleed_word("Friday.", 9.8, 10.2),
+    ]);
+    let remote = make_bleed_response(vec![
+        make_bleed_word("Ready", 0.0, 0.4),
+        make_bleed_word("now.", 0.4, 0.9),
+        make_bleed_word("Let's", 2.00, 2.30),
+        make_bleed_word("ship", 2.30, 2.60),
+        make_bleed_word("this", 2.60, 2.80),
+        make_bleed_word("on", 2.80, 3.00),
+        make_bleed_word("Friday.", 3.00, 3.50),
+        make_bleed_word("Yeah", 5.00, 5.30),
+    ]);
+
+    let merged = merge_channel_responses(vec![mic, remote]);
+    let mic_alt = &merged.results.channels[0].alternatives[0];
+    let remote_alt = &merged.results.channels[1].alternatives[0];
+
+    let mic_words: Vec<&str> = mic_alt.words.iter().map(|w| w.word.as_str()).collect();
+    assert_eq!(
+        mic_words,
+        vec!["Sounds", "good.", "Yeah.", "Let's", "ship", "on", "Friday."]
+    );
+    assert_eq!(
+        mic_alt.transcript,
+        "Sounds good. Yeah. Let's ship on Friday."
+    );
+
+    let remote_words: Vec<&str> = remote_alt.words.iter().map(|w| w.word.as_str()).collect();
+    assert_eq!(
+        remote_words,
+        vec![
+            "Ready", "now.", "Let's", "ship", "this", "on", "Friday.", "Yeah"
+        ]
+    );
+}
+
+#[test]
+fn merge_channel_responses_preserves_simultaneous_phrases_differing_in_one_word() {
+    for (mic_phrase, remote_phrase) in [
+        (["I", "object", "now"], ["I", "agree", "now"]),
+        (["we", "cannot", "ship"], ["we", "can", "ship"]),
+    ] {
+        let mic = make_bleed_response(vec![
+            make_bleed_word(mic_phrase[0], 0.0, 0.2),
+            make_bleed_word(mic_phrase[1], 0.2, 0.4),
+            make_bleed_word(mic_phrase[2], 0.4, 0.6),
+        ]);
+        let remote = make_bleed_response(vec![
+            make_bleed_word(remote_phrase[0], 0.0, 0.2),
+            make_bleed_word(remote_phrase[1], 0.2, 0.4),
+            make_bleed_word(remote_phrase[2], 0.4, 0.6),
+        ]);
+
+        let merged = merge_channel_responses(vec![mic, remote]);
+        let mic_alt = &merged.results.channels[0].alternatives[0];
+        let surviving: Vec<&str> = mic_alt.words.iter().map(|w| w.word.as_str()).collect();
+        assert_eq!(
+            surviving,
+            mic_phrase.as_slice(),
+            "simultaneous conflicting local phrase must survive intact"
+        );
+        assert_eq!(mic_alt.transcript, mic_phrase.join(" "));
+    }
+}
+
+#[test]
+fn merge_channel_responses_keeps_immediate_human_repeat_over_closer_echo() {
+    let mic = make_bleed_response(vec![
+        make_bleed_word("please", 0.02, 0.22),
+        make_bleed_word("wait", 0.22, 0.42),
+        make_bleed_word("wait", 0.70, 0.90),
+    ]);
+    let remote = make_bleed_response(vec![
+        make_bleed_word("please", 0.00, 0.20),
+        make_bleed_word("wait", 0.20, 0.40),
+    ]);
+
+    let merged = merge_channel_responses(vec![mic, remote]);
+    let mic_alt = &merged.results.channels[0].alternatives[0];
+    assert_eq!(mic_alt.words.len(), 1);
+    assert_eq!(mic_alt.words[0].word, "wait");
+    assert!((mic_alt.words[0].start - 0.70).abs() < 1e-6);
+    assert_eq!(mic_alt.transcript, "wait");
+}
+
+#[tokio::test]
+async fn channel_split_stops_before_uploading_when_cancelled() {
+    struct AlwaysCancelled;
+    impl crate::BatchRuntime for AlwaysCancelled {
+        fn emit(&self, _event: crate::BatchEvent) {}
+        fn is_cancelled(&self) -> bool {
+            true
+        }
+    }
+
+    let upload_key = "channel-split-cancel-before-upload";
+    let _ = take_channel_uploads(upload_key);
+    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    write_stereo_test_wav(source.path(), TARGET_SAMPLE_RATE as usize, 0.25, -0.5);
+
+    let params = BatchParams {
+        session_id: "channel-split-cancel-test".to_string(),
+        provider: super::super::BatchProvider::Groq,
+        file_path: source.path().to_string_lossy().into_owned(),
+        model: None,
+        base_url: "https://api.groq.com/openai/v1".to_string(),
+        api_key: upload_key.to_string(),
+        languages: vec![anlg_language::ISO639::En.into()],
+        keywords: vec![],
+        num_speakers: None,
+        min_speakers: None,
+        max_speakers: None,
+        known_speakers: vec![],
+    };
+    let listen_params = owhisper_interface::ListenParams {
+        channels: 2,
+        ..Default::default()
+    };
+
+    let err = run_channel_split_batch::<ChannelLevelAdapter>(
+        Arc::new(AlwaysCancelled),
+        "channel-level",
+        params,
+        listen_params,
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.to_string().contains(LOCAL_BATCH_CANCELLED),
+        "expected cancellation error, got {err}"
+    );
+    assert!(
+        take_channel_uploads(upload_key).is_empty(),
+        "cancelled channel split must not upload any channel"
+    );
+}
+
+#[tokio::test]
+async fn channel_split_drop_aborts_in_flight_split_and_cleans_up_temp_files() {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct GateFirstSplitBlock {
+        calls: Arc<AtomicUsize>,
+        entered_split: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+        release_after_drop: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+        finished: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    }
+
+    impl crate::BatchRuntime for GateFirstSplitBlock {
+        fn emit(&self, _event: crate::BatchEvent) {}
+        fn is_cancelled(&self) -> bool {
+            let call_num = self.calls.fetch_add(1, Ordering::AcqRel) + 1;
+            // Call 1: pre-open check, Call 2: pre-resample check, Call 3: first resampled block.
+            if call_num == 3 {
+                if let Some(tx) = self.entered_split.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = self.release_after_drop.lock().unwrap().take() {
+                    let _ = rx.recv();
+                }
+            }
+            false
+        }
+    }
+
+    impl Drop for GateFirstSplitBlock {
+        fn drop(&mut self) {
+            if let Some(tx) = self.finished.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+        }
+    }
+
+    let upload_key = "channel-split-drop-in-flight";
+    let _ = take_channel_uploads(upload_key);
+    let temp_dir = tempfile::tempdir().unwrap();
+    let source_path = temp_dir.path().join("stereo.wav");
+    write_stereo_test_wav(&source_path, TARGET_SAMPLE_RATE as usize, 0.25, -0.5);
+
+    let calls = Arc::new(AtomicUsize::new(0));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::sync_channel(1);
+    let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+    let runtime = Arc::new(GateFirstSplitBlock {
+        calls: calls.clone(),
+        entered_split: Mutex::new(Some(entered_tx)),
+        release_after_drop: Mutex::new(Some(release_rx)),
+        finished: Mutex::new(Some(finished_tx)),
+    });
+
+    let params = BatchParams {
+        session_id: "channel-split-drop-test".to_string(),
+        provider: super::super::BatchProvider::Groq,
+        file_path: source_path.to_string_lossy().into_owned(),
+        model: None,
+        base_url: "https://api.groq.com/openai/v1".to_string(),
+        api_key: upload_key.to_string(),
+        languages: vec![anlg_language::ISO639::En.into()],
+        keywords: vec![],
+        num_speakers: None,
+        min_speakers: None,
+        max_speakers: None,
+        known_speakers: vec![],
+    };
+    let listen_params = owhisper_interface::ListenParams {
+        channels: 2,
+        ..Default::default()
+    };
+
+    let mut fut = Box::pin(run_channel_split_batch::<ChannelLevelAdapter>(
+        runtime,
+        "channel-level",
+        params,
+        listen_params,
+        None,
+    ));
+
+    tokio::select! {
+        biased;
+        result = &mut fut => panic!("channel split completed before drop: {result:?}"),
+        _ = entered_rx => {}
+    }
+
+    // Dropping the future must flip CancelOnDrop so the blocking split stops on this block.
+    drop(fut);
+    release_tx.send(()).unwrap();
+
+    tokio::time::timeout(Duration::from_secs(5), finished_rx)
+        .await
+        .expect("blocking split task should exit promptly after drop")
+        .unwrap();
+
+    assert_eq!(
+        calls.load(Ordering::Acquire),
+        3,
+        "CancelOnDrop must abort on the first in-flight block instead of finishing all blocks"
+    );
+    assert!(
+        take_channel_uploads(upload_key).is_empty(),
+        "dropped channel split must not upload any channel"
+    );
+    let remaining: Vec<std::path::PathBuf> = std::fs::read_dir(temp_dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(
+        remaining,
+        vec![source_path],
+        "aborted split must clean up temporary channel files"
+    );
+}

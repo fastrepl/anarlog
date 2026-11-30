@@ -91,6 +91,14 @@ pub(super) fn in_person_fixture() -> tempfile::NamedTempFile {
     write_stereo_wav(&left, &right)
 }
 
+/// Silence on the mic channel and both `english_1` speakers on system audio:
+/// the shape of a call where two remote participants speak on channel 1.
+pub(super) fn remote_two_speaker_fixture() -> tempfile::NamedTempFile {
+    let right = english_1_mono();
+    let left = vec![0.0f32; right.len()];
+    write_stereo_wav(&left, &right)
+}
+
 fn write_stereo_wav(left: &[f32], right: &[f32]) -> tempfile::NamedTempFile {
     let file = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
     let mut writer = hound::WavWriter::create(

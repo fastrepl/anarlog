@@ -1654,8 +1654,10 @@ dependencies = [
  "audioadapter-buffers",
  "data",
  "mp3",
+ "opusic-sys",
  "resampler",
  "rodio",
+ "symphonia",
  "thiserror 2.0.18",
 ]
 
@@ -9401,6 +9403,16 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "opusic-sys"
+version = "0.7.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7c7b752cb64088a92cecccb3de3a6f23db8c237faa3ed2191f3ba4479af91532"
+dependencies = [
+ "cmake",
+ "pkg-config",
+]
 
 [[package]]
 name = "ordered-stream"
