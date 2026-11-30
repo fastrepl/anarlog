@@ -146,11 +146,14 @@ pub struct SharedNoteSaveSnapshot {
     pub error: Option<(String, SharedNoteDraft)>,
     pub latest_revision: Option<u64>,
     pub latest_generation: u64,
+    pub acknowledged_generation: u64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum SharedNoteSaveUpdate {
-    Saving,
+    Saving {
+        generation: u64,
+    },
     Saved {
         snapshot: PublishedShareSnapshot,
         editor_revision: Option<u64>,

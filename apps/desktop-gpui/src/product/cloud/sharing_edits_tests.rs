@@ -5739,3 +5739,244 @@ async fn second_device_clean_import_without_journal_records_summary_id_for_auto_
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn same_revision_cache_refresh_preserves_cleared_web_edit_base_and_serializes_reconciliation()
+{
+    use std::time::Duration;
+
+    use desktop_runtime::CancellationToken;
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("same_rev_cache_guard.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let base_doc = doc("Base rev 1");
+    let web_rev2_doc = doc("Web edit rev 2");
+    let owner_rev3_doc = doc("Owner edit rev 3");
+    let session_id = seed_owner_summary(&runtime, "Shared Title", &base_doc, "sum-same-rev").await;
+    let sid = session_id.0.to_string();
+    let web_str = web_rev2_doc.to_string();
+    let base_str = base_doc.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json, published_at)
+                 VALUES (?, ?, ?, ?, 1, 2, 'Web Title Rev 2', ?, '[]', 'editor', 1, 1, 1,
+                         1, 'Shared Title', ?, '2026-07-21T12:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(web_str)
+            .bind(base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // Run owner reconciliation concurrently with a stale same-revision `reconcile_shared` list
+    // response carrying the pre-acknowledgement `web_edit_base_content_revision = 1` and stale
+    // title. Per-share serialization + `<` content/base monotonicity must prevent resurrection.
+    let ack_rev2 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 2
+        })))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(60))
+                .set_body_json(json!([{
+                    "share_id": SHARE,
+                    "acknowledged_content_revision": 2,
+                    "was_pending": true
+                }])),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let stale_list = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/list_my_session_share_snapshot_page_v2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "workspace_id": ACCOUNT,
+            "session_id": session_id.0.as_ref(),
+            "schema_version": 1,
+            "content_revision": 2,
+            "title": "Stale Same-Rev Title",
+            "body_json": doc("Stale same-rev body"),
+            "attachments_json": [],
+            "capability": "editor",
+            "manage_access": true,
+            "access_version": 1,
+            "web_editable": true,
+            "web_edit_base_content_revision": 1,
+            "web_edit_base_title": "Shared Title",
+            "web_edit_base_body_json": base_doc,
+            "published_at": "2026-07-21T12:00:00Z"
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let input = ManagedShareSnapshotInput {
+        account_id: ACCOUNT.into(),
+        share_id: SHARE.into(),
+        session_id: session_id.0.to_string(),
+        workspace_id: ACCOUNT.into(),
+        content_revision: 2,
+        title: "Web Title Rev 2".into(),
+        body: web_rev2_doc.clone(),
+        attachments: vec![],
+        web_edit_base: Some(WebEditBase {
+            content_revision: 1,
+            title: "Shared Title".into(),
+            body: base_doc.clone(),
+        }),
+    };
+    let paths = anlg_attachment_sync_core::TransferPaths::new(
+        directory.path().join("cache"),
+        directory.path().join("data"),
+    );
+    let (reconcile_res, shared_res) =
+        tokio::join!(cloud.reconcile_managed_share_snapshot(input), async {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            cloud
+                .reconcile_shared_with_paths(paths, CancellationToken::new())
+                .await
+        });
+    assert_eq!(reconcile_res.unwrap(), ReconciliationOutcome::Imported);
+    shared_res.unwrap();
+    drop(ack_rev2);
+    drop(stale_list);
+
+    let (cached_title, cached_base): (String, Option<i64>) = runtime
+        .service(|services| async move {
+            Ok(sqlx::query_as(
+                "SELECT title, web_edit_base_content_revision
+                 FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        cached_title, "Web Title Rev 2",
+        "same-revision cache refresh must not clobber cached content"
+    );
+    assert_eq!(
+        cached_base, None,
+        "same-revision cache refresh must not resurrect cleared web_edit_base"
+    );
+
+    // Owner edits locally and auto-publishes: must succeed without stalling on resurrected base.
+    let sid = session_id.0.to_string();
+    let owner_str = owner_rev3_doc.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("UPDATE session_documents SET body = ? WHERE id = 'sum-same-rev'")
+                .bind(owner_str)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query("UPDATE sessions SET title = 'Owner Title Rev 3' WHERE id = ?")
+                .bind(&sid)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let put_rev3 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                3,
+                "Owner Title Rev 3",
+                owner_rev3_doc,
+                json!([]),
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Published
+    );
+    drop(put_rev3);
+
+    // Guarded Publication writes reject stale journal_version / revision overwrites.
+    let scope = crate::product::services::Scope {
+        account_id: Some(ACCOUNT.into()),
+        session_id: Some(session_id.clone()),
+        ..crate::product::services::Scope::default()
+    };
+    let core = cloud.core.clone();
+    let sid_for_cas = session_id.clone();
+    runtime
+        .service(move |services| async move {
+            let lease = core.lease(&scope).await.unwrap();
+            let mut stale = core
+                .share_state(&services, &lease, &sid_for_cas)
+                .await
+                .unwrap()
+                .expect("journal exists");
+            let mut fresh = stale.clone();
+            fresh.revision = 4;
+            core.save_share_state(&services, &lease, &sid_for_cas, &mut fresh)
+                .await
+                .unwrap();
+
+            // Writing the stale copy must fail with Conflict instead of clobbering rev 4.
+            stale.revision = 3;
+            assert!(matches!(
+                core.save_share_state(&services, &lease, &sid_for_cas, &mut stale)
+                    .await,
+                Err(desktop_runtime::ServiceError::Conflict)
+            ));
+            let current = core
+                .share_state(&services, &lease, &sid_for_cas)
+                .await
+                .unwrap()
+                .expect("journal retained");
+            assert_eq!(current.revision, 4);
+            assert_eq!(current.journal_version, fresh.journal_version);
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    runtime.shutdown().await.unwrap();
+}

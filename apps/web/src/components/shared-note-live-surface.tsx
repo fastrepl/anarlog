@@ -1,7 +1,6 @@
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { yXmlFragmentToProsemirrorJSON } from "y-prosemirror";
-import type * as Y from "yjs";
 
 import { schema, seedFragment } from "@anlg/editor/note";
 
@@ -16,18 +15,20 @@ import { readAuthenticatedSharedNote } from "@/functions/shared-notes";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import {
   buildSharedNoteLiveSocketUrl,
-  LIVE_SEED_ORIGIN,
+  SharedNoteFlushController,
   type SharedNoteLiveConnection,
   SharedNoteLiveClient,
-  titleFromDocument,
+  type SharedNoteWebEditInput,
 } from "@/lib/shared-note-live";
 import {
   type SharedNoteSnapshot,
   withoutDuplicateLeadingTitle,
 } from "@/lib/shared-notes";
 
-const FLUSH_DEBOUNCE_MS = 2_000;
-const MAX_AUTO_RETRIES = 3;
+interface LiveSession {
+  client: SharedNoteLiveClient;
+  flusher: SharedNoteFlushController;
+}
 
 /**
  * Editable shared-note surface bound to the api-sync live document. The CRDT
@@ -51,59 +52,29 @@ export function SharedNoteLiveSurface({
   shareId: string;
   snapshot: SharedNoteSnapshot;
 }) {
-  const revisionRef = useRef(snapshot.contentRevision);
-  const dirtyRef = useRef(false);
-  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduleFlushRef = useRef<(delayMs?: number) => void>(() => {});
-  const failedFlushesRef = useRef(0);
   const [generation, setGeneration] = useState(0);
 
   const saveMutation = useMutation({
-    mutationFn: async (fragment: Y.XmlFragment) => {
-      const body = yXmlFragmentToProsemirrorJSON(fragment);
-      const attempt = () =>
-        saveSharedNoteWebEdit({
-          data: {
-            shareId,
-            baseRevision: revisionRef.current,
-            mutationId: crypto.randomUUID(),
-            title: titleFromDocument(body, snapshot.title),
-            body,
-            attachmentIds: snapshot.attachments.map((a) => a.id),
-          },
-        });
-      let result = await attempt();
-      if (result.status === "conflict") {
-        const current = await readAuthenticatedSharedNote({ data: shareId });
-        if (current.status === "ready") {
-          revisionRef.current = Math.max(
-            revisionRef.current,
-            current.note.snapshot.contentRevision,
-          );
-          result = await attempt();
-        }
-      }
-      if (result.status === "ready") {
-        revisionRef.current = Math.max(
-          revisionRef.current,
-          result.snapshot.contentRevision,
-        );
-      }
-      return result;
-    },
+    mutationFn: (input: SharedNoteWebEditInput) =>
+      saveSharedNoteWebEdit({ data: input }),
     retry: false,
   });
-  const { mutate: save, data: saveResult } = saveMutation;
+  const { mutateAsync: saveAsync, data: saveResult } = saveMutation;
 
-  const clientRef = useRef<SharedNoteLiveClient | null>(null);
-  const createClient = useCallback(() => {
+  const sessionRef = useRef<LiveSession | null>(null);
+  const createSession = useCallback((): LiveSession => {
+    let initialRevision = snapshot.contentRevision;
+    let flusher: SharedNoteFlushController | null = null;
+
+    const observeRevision = (contentRevision: number) => {
+      initialRevision = Math.max(initialRevision, contentRevision);
+      flusher?.observeRemoteRevision(contentRevision);
+    };
+
     const connect = async (): Promise<SharedNoteLiveConnection> => {
       const result = await createSharedNoteLiveTicket({ data: shareId });
       if (result.status !== "ready") return result;
-      revisionRef.current = Math.max(
-        revisionRef.current,
-        result.ticket.contentRevision,
-      );
+      observeRevision(result.ticket.contentRevision);
       return {
         status: "ready",
         socket: new WebSocket(
@@ -115,7 +86,8 @@ export function SharedNoteLiveSurface({
         ),
       };
     };
-    const liveClient = new SharedNoteLiveClient({
+
+    const client = new SharedNoteLiveClient({
       connect,
       seed: (fragment) =>
         seedFragment(
@@ -124,96 +96,50 @@ export function SharedNoteLiveSurface({
           fragment,
         ),
       onReset: () => {
-        dirtyRef.current = false;
+        flusher?.handleReset();
         setGeneration((value) => value + 1);
       },
-      onRemoteRevision: (contentRevision) => {
-        revisionRef.current = Math.max(revisionRef.current, contentRevision);
+      onRemoteRevision: observeRevision,
+    });
+
+    flusher = new SharedNoteFlushController({
+      client,
+      shareId,
+      fallbackTitle: snapshot.title,
+      attachmentIds: snapshot.attachments.map((attachment) => attachment.id),
+      initialRevision,
+      readBody: (fragment) => yXmlFragmentToProsemirrorJSON(fragment),
+      save: (input) => saveAsync(input),
+      readCurrentRevision: async () => {
+        const current = await readAuthenticatedSharedNote({ data: shareId });
+        return current.status === "ready"
+          ? current.note.snapshot.contentRevision
+          : null;
       },
     });
-    return liveClient;
-  }, [shareId, snapshot]);
 
-  // The client lives for exactly one effect lifetime, so a StrictMode
+    return { client, flusher };
+  }, [saveAsync, shareId, snapshot]);
+
+  // The session lives for exactly one effect lifetime, so a StrictMode
   // mount/unmount/mount cycle gets a fresh connection instead of a destroyed one.
-  if (clientRef.current === null) clientRef.current = createClient();
-  const client = clientRef.current;
-
-  const flushNow = useCallback(() => {
-    const current = clientRef.current;
-    if (!current || !dirtyRef.current || current.getStatus().kind !== "live") {
-      return;
-    }
-    dirtyRef.current = false;
-    save(current.fragment, {
-      onSettled: (result) => {
-        if (result?.status === "ready") {
-          failedFlushesRef.current = 0;
-          return;
-        }
-        // Keep the edits marked unsaved so a later flush retries them. Only a
-        // few backed-off retries run on their own; after that (or when the
-        // server refuses the edit) the next local edit triggers the retry.
-        dirtyRef.current = true;
-        failedFlushesRef.current += 1;
-        if (
-          result?.status !== "forbidden" &&
-          failedFlushesRef.current <= MAX_AUTO_RETRIES
-        ) {
-          scheduleFlushRef.current(
-            FLUSH_DEBOUNCE_MS * 2 ** failedFlushesRef.current,
-          );
-        }
-      },
-    });
-  }, [save]);
-
-  const scheduleFlush = useCallback(
-    (delayMs: number = FLUSH_DEBOUNCE_MS) => {
-      if (flushTimerRef.current !== null) clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = setTimeout(() => {
-        flushTimerRef.current = null;
-        flushNow();
-      }, delayMs);
-    },
-    [flushNow],
-  );
-  scheduleFlushRef.current = scheduleFlush;
+  if (sessionRef.current === null) sessionRef.current = createSession();
+  const { client } = sessionRef.current;
 
   useMountEffect(() => {
-    if (clientRef.current === null) {
-      clientRef.current = createClient();
+    if (sessionRef.current === null) {
+      sessionRef.current = createSession();
       setGeneration((value) => value + 1);
     }
-    const client = clientRef.current;
-    // Only edits authored in this tab are flushed: remote peers flush their
-    // own, and the relay-applied updates carry the client as origin.
-    const onUpdate = (_update: Uint8Array, origin: unknown, doc: Y.Doc) => {
-      if (
-        origin === client ||
-        origin === LIVE_SEED_ORIGIN ||
-        doc !== client.doc
-      ) {
-        return;
-      }
-      dirtyRef.current = true;
-      scheduleFlush();
-    };
-    let boundDoc = client.doc;
-    boundDoc.on("update", onUpdate);
-    const rebind = client.subscribe(() => {
-      if (client.doc === boundDoc) return;
-      boundDoc = client.doc;
-      boundDoc.on("update", onUpdate);
-    });
-    window.addEventListener("pagehide", flushNow);
+    const active = sessionRef.current;
+    const handlePageHide = () => active.flusher.flushNow();
+    window.addEventListener("pagehide", handlePageHide);
     return () => {
-      window.removeEventListener("pagehide", flushNow);
-      rebind();
-      if (flushTimerRef.current !== null) clearTimeout(flushTimerRef.current);
-      flushNow();
-      client.destroy();
-      clientRef.current = null;
+      window.removeEventListener("pagehide", handlePageHide);
+      active.flusher.flushNow();
+      active.flusher.destroy();
+      active.client.destroy();
+      sessionRef.current = null;
     };
   });
 

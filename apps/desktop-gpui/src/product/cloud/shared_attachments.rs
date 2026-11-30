@@ -1627,7 +1627,7 @@ impl super::Core {
             services,
             lease,
             session,
-            &next_publication,
+            &mut next_publication,
             &snapshot,
             &baseline_hash,
             false,
@@ -1713,9 +1713,23 @@ impl super::Core {
             .as_ref()
             .ok_or_else(|| failure("Open a meeting to share"))?;
         let pool = services.db.pool();
+        let viewer = account(lease)?.to_owned();
 
-        let mut publication = match self.share_state(services, lease, session).await? {
-            Some(state) => state,
+        let (mut publication, _share_guard) = match self
+            .share_state(services, lease, session)
+            .await?
+        {
+            Some(existing) => {
+                let guard = self
+                    .share_reconciliation
+                    .lock(&viewer, &existing.share_id)
+                    .await;
+                let fresh = self
+                    .share_state(services, lease, session)
+                    .await?
+                    .unwrap_or(existing);
+                (fresh, guard)
+            }
             None => {
                 let source = self.share_source(services, lease, scope).await?;
                 let created = self
@@ -1726,22 +1740,30 @@ impl super::Core {
                     )
                     .await?;
                 let share_id = uuid(text(first(&created)?, "share_id")?)?.to_owned();
-                let state = Publication {
-                    share_id,
-                    workspace_id: source.workspace,
-                    revision: 0,
-                    pending: None,
-                    pending_local_baseline: None,
-                    conflict: None,
-                    attachments: Vec::new(),
-                    source: None,
-                    summary_id: None,
-                    pending_summary_id: None,
-                    kept_web_snapshot: None,
+                let guard = self.share_reconciliation.lock(&viewer, &share_id).await;
+                let state = match self.share_state(services, lease, session).await? {
+                    Some(existing) => existing,
+                    None => {
+                        let mut state = Publication {
+                            share_id,
+                            workspace_id: source.workspace,
+                            revision: 0,
+                            pending: None,
+                            pending_local_baseline: None,
+                            conflict: None,
+                            attachments: Vec::new(),
+                            source: None,
+                            summary_id: None,
+                            pending_summary_id: None,
+                            kept_web_snapshot: None,
+                            journal_version: 0,
+                        };
+                        self.save_share_state(services, lease, session, &mut state)
+                            .await?;
+                        state
+                    }
                 };
-                self.save_share_state(services, lease, session, &state)
-                    .await?;
-                state
+                (state, guard)
             }
         };
 
@@ -1917,7 +1939,7 @@ impl super::Core {
         publication.pending = Some(pending);
         publication.pending_local_baseline = preserved_local_source.map(LocalSourceBaseline::from);
         publication.pending_summary_id = Some(source.summary_id.clone());
-        self.save_share_state(services, lease, session, &publication)
+        self.save_share_state(services, lease, session, &mut publication)
             .await?;
 
         let published = self
