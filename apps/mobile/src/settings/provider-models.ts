@@ -1,5 +1,6 @@
 import { fetch } from "expo/fetch";
 
+import { throwIfAborted } from "../lib/abort.ts";
 import { readProviderKey, readProviderSetup } from "./providers";
 import {
   isOAuthSubscriptionProvider,
@@ -35,7 +36,7 @@ export async function discoverProviderModels(
   signal: AbortSignal,
   kind: ProviderKind = "llm",
 ): Promise<string[]> {
-  signal.throwIfAborted();
+  throwIfAborted(signal);
   const connection = validateProviderConnection(kind, config);
   const saved = await readProviderSetup(account, kind, config.provider);
   if (saved.baseUrl !== connection.baseUrl)
@@ -45,12 +46,12 @@ export async function discoverProviderModels(
       account,
       config.provider,
     );
-    signal.throwIfAborted();
+    throwIfAborted(signal);
     return listSubscriptionModels(config.provider, credential, fetch, signal);
   }
   const apiKey = await readProviderKey(account, kind, config.provider);
   if (!apiKey) throw new Error("Add an API key to load models.");
-  signal.throwIfAborted();
+  throwIfAborted(signal);
   const controller = new AbortController();
   const abort = () => controller.abort();
   signal.addEventListener("abort", abort, { once: true });
