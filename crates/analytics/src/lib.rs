@@ -42,8 +42,14 @@ fn is_valid_session_id(value: &str) -> bool {
         && parts.next().is_none()
 }
 
-fn is_sensitive_property_key(key: &str) -> bool {
+fn is_sensitive_property(key: &str, value: &serde_json::Value) -> bool {
     let key = key.to_ascii_lowercase();
+    if key == "bundle_id" {
+        return false;
+    }
+    if key.starts_with("has_") && value.is_boolean() {
+        return false;
+    }
     matches!(
         key.as_str(),
         "email"
@@ -91,22 +97,41 @@ fn sanitized_properties(
 ) -> HashMap<String, serde_json::Value> {
     properties
         .iter()
-        .filter(|(key, _)| !is_sensitive_property_key(key))
-        .filter_map(|(key, value)| {
-            let value = if key == "serving_revision" {
-                value
-                    .as_str()
-                    .filter(|revision| {
-                        revision.len() == 40
-                            && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
-                    .map(|revision| serde_json::Value::String(revision.to_string()))
-            } else {
-                sanitized_value(value)
-            };
-            value.map(|value| (key.clone(), value))
-        })
+        .filter_map(|(key, value)| sanitized_entry(key, value).map(|value| (key.clone(), value)))
         .collect()
+}
+
+fn sanitized_entry(key: &str, value: &serde_json::Value) -> Option<serde_json::Value> {
+    if is_sensitive_property(key, value) {
+        return None;
+    }
+    match key {
+        "serving_revision" => value
+            .as_str()
+            .filter(|revision| {
+                revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .map(|revision| serde_json::Value::String(revision.to_string())),
+        "git_hash" => value
+            .as_str()
+            .filter(|hash| is_safe_git_hash(hash))
+            .map(|hash| serde_json::Value::String(hash.to_string())),
+        "os_version" => value
+            .as_str()
+            .map(str::trim)
+            .filter(|version| is_safe_os_version(version))
+            .map(|version| serde_json::Value::String(version.to_string())),
+        "$ai_model" | "llm_model" | "stt_model" | "current_llm_model" | "current_stt_model" => {
+            match value {
+                serde_json::Value::Null => Some(serde_json::Value::Null),
+                serde_json::Value::String(model) if is_safe_model_id(model) => {
+                    Some(serde_json::Value::String(model.clone()))
+                }
+                _ => None,
+            }
+        }
+        _ => sanitized_value(value),
+    }
 }
 
 fn sanitized_value(value: &serde_json::Value) -> Option<serde_json::Value> {
@@ -125,11 +150,51 @@ fn sanitized_value(value: &serde_json::Value) -> Option<serde_json::Value> {
         serde_json::Value::Object(values) => Some(serde_json::Value::Object(
             values
                 .iter()
-                .filter(|(key, _)| !is_sensitive_property_key(key))
-                .filter_map(|(key, value)| sanitized_value(value).map(|value| (key.clone(), value)))
+                .filter_map(|(key, value)| {
+                    sanitized_entry(key, value).map(|value| (key.clone(), value))
+                })
                 .collect(),
         )),
     }
+}
+
+fn is_safe_git_hash(value: &str) -> bool {
+    ((7..=40).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        || is_safe_analytics_string(value)
+}
+
+fn is_safe_os_version(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 96
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(
+                    byte,
+                    b' ' | b'_' | b'-' | b'.' | b'/' | b'(' | b')' | b'+' | b'!'
+                )
+        })
+        && !value.starts_with('/')
+        && !value.contains("..")
+}
+
+fn is_safe_model_id(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    !value.is_empty()
+        && value.len() <= 96
+        && value.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric()
+                || matches!(byte, b'_' | b'-' | b'.' | b':' | b'/' | b'~' | b'+')
+        })
+        && !value.starts_with('/')
+        && !value.contains("..")
+        && !value.contains(":/")
+        && !is_valid_session_id(value)
+        && !(value.len() >= 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && ![
+            "sk-", "sk_", "pk_", "phc_", "phx_", "ghp_", "gho_", "xox", "aiza", "bearer",
+        ]
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
 }
 
 fn is_safe_analytics_string(value: &str) -> bool {
@@ -139,7 +204,7 @@ fn is_safe_analytics_string(value: &str) -> bool {
             byte.is_ascii_alphanumeric()
                 || matches!(
                     byte,
-                    b'_' | b'-' | b'.' | b':' | b'/' | b'{' | b'}' | b'<' | b'>'
+                    b'_' | b'-' | b'.' | b':' | b'/' | b'+' | b'{' | b'}' | b'<' | b'>'
                 )
         })
         && !value.starts_with('/')
@@ -147,11 +212,23 @@ fn is_safe_analytics_string(value: &str) -> bool {
         && !(value.len() >= 32
             && value
                 .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'+')))
+}
+
+fn is_safe_event_name(value: &str) -> bool {
+    let body = value.strip_prefix('$').unwrap_or(value);
+    !body.is_empty()
+        && value.len() <= 64
+        && body
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':'))
+        && !body.contains("..")
+        && !is_valid_session_id(body)
+        && !(body.len() >= 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn safe_event_name(value: &str) -> &str {
-    if value.len() <= 64 && is_safe_analytics_string(value.strip_prefix('$').unwrap_or(value)) {
+    if is_safe_event_name(value) {
         value
     } else {
         "analytics_event"
@@ -666,5 +743,91 @@ mod tests {
                 serde_json::json!({ "platform": "desktop" })
             )])
         );
+    }
+
+    #[test]
+    fn desktop_metadata_boolean_flags_models_and_long_event_names_survive_sanitization() {
+        let full_sha = "7579c53809295074f346dd7c9669666435a84e65";
+        let properties = HashMap::from([
+            (
+                "bundle_id".to_string(),
+                serde_json::json!("com.hyprnote.stable"),
+            ),
+            ("git_hash".to_string(), serde_json::json!(full_sha)),
+            ("has_email".to_string(), serde_json::json!(true)),
+            ("has_event_id".to_string(), serde_json::json!(false)),
+            (
+                "os_version".to_string(),
+                serde_json::json!("MacOS 15.4 Sequoia"),
+            ),
+            (
+                "account_created_date".to_string(),
+                serde_json::json!("2026-01-01T00:00:00.123456+00:00"),
+            ),
+            (
+                "llm_model".to_string(),
+                serde_json::json!("~anthropic/claude-sonnet-latest"),
+            ),
+            (
+                "current_llm_model".to_string(),
+                serde_json::json!("claude-sonnet-4-5-20250929-thinking"),
+            ),
+            ("current_stt_model".to_string(), serde_json::Value::Null),
+            (
+                "$set".to_string(),
+                serde_json::json!({
+                    "os_version": "Ubuntu 24.04.1 LTS",
+                    "has_email": "alice@example.com",
+                    "email": true,
+                    "llm_model": "/Users/alice/private.gguf",
+                    "stt_model": "sk-proj-1234567890abcdef1234567890"
+                }),
+            ),
+        ]);
+
+        assert_eq!(
+            sanitized_properties(&properties),
+            HashMap::from([
+                (
+                    "bundle_id".to_string(),
+                    serde_json::json!("com.hyprnote.stable")
+                ),
+                ("git_hash".to_string(), serde_json::json!(full_sha)),
+                ("has_email".to_string(), serde_json::json!(true)),
+                ("has_event_id".to_string(), serde_json::json!(false)),
+                (
+                    "os_version".to_string(),
+                    serde_json::json!("MacOS 15.4 Sequoia")
+                ),
+                (
+                    "account_created_date".to_string(),
+                    serde_json::json!("2026-01-01T00:00:00.123456+00:00")
+                ),
+                (
+                    "llm_model".to_string(),
+                    serde_json::json!("~anthropic/claude-sonnet-latest")
+                ),
+                (
+                    "current_llm_model".to_string(),
+                    serde_json::json!("claude-sonnet-4-5-20250929-thinking")
+                ),
+                ("current_stt_model".to_string(), serde_json::Value::Null),
+                (
+                    "$set".to_string(),
+                    serde_json::json!({ "os_version": "Ubuntu 24.04.1 LTS" })
+                ),
+            ])
+        );
+
+        assert_eq!(
+            safe_event_name("trial_offer_switch_to_work_email"),
+            "trial_offer_switch_to_work_email"
+        );
+        assert_eq!(safe_event_name("$ai_generation"), "$ai_generation");
+        assert_eq!(
+            safe_event_name("0194b8c7-6f21-7abc-8def-0123456789ab"),
+            "analytics_event"
+        );
+        assert_eq!(safe_event_name("Jane Doe clicked"), "analytics_event");
     }
 }

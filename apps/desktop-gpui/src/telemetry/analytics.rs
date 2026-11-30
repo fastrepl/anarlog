@@ -879,12 +879,20 @@ mod tests {
             Some(Value::Bool(true))
         );
 
-        let snapshot = crate::product::settings::decode(&[json!({
-            "id": "current_stt_provider",
-            "value_json": "\"anarlog\"",
-            "oversized": 0,
-            "source_rank": 0,
-        })])
+        let snapshot = crate::product::settings::decode(&[
+            json!({
+                "id": "current_stt_provider",
+                "value_json": "\"anarlog\"",
+                "oversized": 0,
+                "source_rank": 0,
+            }),
+            json!({
+                "id": "current_llm_model",
+                "value_json": "\"~anthropic/claude-sonnet-latest\"",
+                "oversized": 0,
+                "source_rank": 0,
+            }),
+        ])
         .unwrap();
         assert!(core.sync_settings_properties(&snapshot));
         assert!(!core.sync_settings_properties(&snapshot));
@@ -909,12 +917,24 @@ mod tests {
             "local_install"
         );
         assert_eq!(first_open_body["properties"]["app_shell"], "gpui");
+        assert_eq!(
+            first_open_body["properties"]["bundle_id"],
+            crate::platform::package::AppIds::current().app_user_model_id
+        );
+        assert_eq!(
+            first_open_body["properties"]["$set"]["os_version"],
+            anlg_host::long_os_version().trim()
+        );
         assert!(first_open_body["properties"]["$session_id"].is_string());
 
         let set_body: Value = serde_json::from_slice(&requests[2].body).unwrap();
         assert_eq!(
             set_body["properties"]["$set"]["current_stt_provider"],
             "anarlog"
+        );
+        assert_eq!(
+            set_body["properties"]["$set"]["current_llm_model"],
+            "~anthropic/claude-sonnet-latest"
         );
     }
 
