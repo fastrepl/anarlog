@@ -17,7 +17,7 @@ use super::{
     services::{Action, Mutation, Operation, Outcome, ProductServices, Request, Surface},
 };
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, radius};
 
 const UNCONFIGURED: &str =
     "Cloud sign-in needs VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY at build or run time.";
@@ -165,6 +165,7 @@ fn pill(
     div()
         .id(id.into())
         .flex_shrink_0()
+        .rounded(radius::FULL)
         .when(chip, |view| {
             view.px_2()
                 .py(px(2.))
@@ -198,6 +199,7 @@ fn status_chip(label: crate::i18n::LocalizedText, emphasis: bool, colors: &Theme
         .a11y_language(label.locale)
         .px_2()
         .py(px(2.))
+        .rounded(radius::FULL)
         .text_size(px(10.))
         .line_height(px(15.))
         .font_weight(crate::ui::theme::MEDIUM)
@@ -227,6 +229,7 @@ fn destructive_button(
         .flex_shrink_0()
         .items_center()
         .justify_center()
+        .rounded(radius::MD)
         .bg(colors.destructive)
         .text_color(colors.destructive_foreground)
         .shadow_xs()
@@ -259,6 +262,7 @@ fn small_outline(
         .flex_shrink_0()
         .items_center()
         .gap_2()
+        .rounded(radius::MD)
         .border_1()
         .border_color(colors.input)
         .bg(colors.background)
@@ -662,6 +666,7 @@ impl ProductPane {
                                 .px_6()
                                 .flex()
                                 .items_center()
+                                .rounded(radius::LG)
                                 .border_2()
                                 .border_color(colors.primary)
                                 .bg(colors.primary)
@@ -826,6 +831,7 @@ impl ProductPane {
                         .flex()
                         .flex_col()
                         .gap_4()
+                        .rounded(radius::XL)
                         .border_1()
                         .border_color(colors.border.opacity(0.45))
                         .bg(colors.card)
@@ -860,6 +866,7 @@ impl ProductPane {
                                         .flex()
                                         .items_center()
                                         .justify_center()
+                                        .rounded(radius::MD)
                                         .border_1()
                                         .border_color(colors.border.opacity(0.7))
                                         .bg(colors.background.opacity(0.5))
@@ -886,6 +893,7 @@ impl ProductPane {
                                         .flex()
                                         .items_center()
                                         .justify_center()
+                                        .rounded(radius::MD)
                                         .bg(colors.destructive)
                                         .text_color(colors.destructive_foreground)
                                         .text_xs()
@@ -1077,6 +1085,7 @@ impl ProductPane {
             None => div()
                 .w(px(96.))
                 .h(px(28.))
+                .rounded(radius::FULL)
                 .bg(colors.muted)
                 .into_any_element(),
             Some(_) if needs_payment => pill(
@@ -1179,13 +1188,20 @@ impl ProductPane {
                     .items_center()
                     .justify_between()
                     .gap_4()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.border.opacity(0.6))
                     .child(
                         div()
                             .min_w_0()
                             .when(tier.is_none(), |view| {
-                                view.child(div().w(px(160.)).h(px(20.)).bg(colors.muted))
+                                view.child(
+                                    div()
+                                        .w(px(160.))
+                                        .h(px(20.))
+                                        .rounded(radius::SM)
+                                        .bg(colors.muted),
+                                )
                             })
                             .when(tier.is_some(), |view| {
                                 view.child(
@@ -1277,12 +1293,14 @@ impl ProductPane {
                             .mt_2()
                             .h(px(6.))
                             .w_full()
+                            .rounded(radius::FULL)
                             .overflow_hidden()
                             .bg(colors.muted)
                             .child(
                                 div()
                                     .h_full()
                                     .w(gpui::relative(fraction.clamp(0., 1.)))
+                                    .rounded(radius::FULL)
                                     .bg(colors.primary),
                             ),
                     )
@@ -1340,6 +1358,8 @@ impl ProductPane {
                 ))
                 .child(
                     div()
+                        .rounded(radius::LG)
+                        .overflow_hidden()
                         .border_1()
                         .border_color(colors.border.opacity(0.6))
                         .children(rows.into_iter().enumerate().map(|(index, row)| {
@@ -1381,6 +1401,7 @@ impl ProductPane {
                 .flex()
                 .items_center()
                 .gap(px(2.))
+                .rounded(radius::LG)
                 .bg(colors.muted)
                 .children(options.into_iter().map(|(yearly, label)| {
                     let selected = self.account_ui.yearly == yearly;
@@ -1392,6 +1413,7 @@ impl ProductPane {
                         })
                         .px(px(10.))
                         .py_1()
+                        .rounded(radius::MD)
                         .text_xs()
                         .line_height(px(16.))
                         .font_weight(crate::ui::theme::MEDIUM)
@@ -1690,6 +1712,7 @@ impl ProductPane {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .rounded(radius::LG)
                             .bg(colors.muted)
                             .child(controls::icon(
                                 "product/CloudOffIcon.svg",
@@ -1866,6 +1889,7 @@ impl ProductPane {
             div()
                 .flex_1()
                 .p_4()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .child(
@@ -1896,6 +1920,7 @@ impl ProductPane {
                     .flex()
                     .flex_col()
                     .gap_3()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.muted.opacity(0.3))
@@ -1955,6 +1980,7 @@ impl ProductPane {
                         .flex_wrap()
                         .items_center()
                         .gap_3()
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .child(div().flex_1().min_w_0().text_sm().child(link.clone()))
@@ -2035,6 +2061,7 @@ impl ProductPane {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .rounded(radius::MD)
                             .text_xs()
                             .font_weight(crate::ui::theme::MEDIUM)
                             .cursor_pointer()
@@ -2060,6 +2087,8 @@ impl ProductPane {
                 ))
             } else {
                 div()
+                    .rounded(radius::LG)
+                    .overflow_hidden()
                     .border_1()
                     .border_color(colors.border)
                     .children(data.invites.iter().enumerate().map(|(index, invite)| {
@@ -2223,6 +2252,7 @@ fn sync_preview(colors: &Theme, cx: &gpui::App) -> Div {
                 )
                 .child(
                     div()
+                        .rounded(radius::LG)
                         .overflow_hidden()
                         .border_1()
                         .border_color(colors.border.opacity(0.6))

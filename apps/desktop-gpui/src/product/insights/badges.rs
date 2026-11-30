@@ -14,7 +14,7 @@ use gpui::{RenderImage, SharedString, div, img, prelude::*, px};
 use serde_json::{Value, json};
 
 use super::Record;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, radius};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Metric {
@@ -321,6 +321,7 @@ pub fn emblem(id: &'static str, collected: bool, large: bool, colors: &Theme) ->
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::FULL)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.background)

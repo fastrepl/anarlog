@@ -13,7 +13,7 @@ use gpui::{
 use super::shell::WorkspaceView;
 use crate::{
     chat::markdown::{self, Block, Inline},
-    ui::theme::{Theme, monospace_font, theme},
+    ui::theme::{Theme, monospace_font, radius, theme},
 };
 
 /// The newest `packages/changelog/content/desktop/<version>.md`, bundled by `build.rs`.
@@ -388,6 +388,7 @@ fn block(item: &Block, id: &str, palette: &Palette) -> AnyElement {
             .into_any_element(),
         Block::Code { code, .. } => div()
             .p_3()
+            .rounded(radius::LG)
             .border_1()
             .border_color(palette.colors.border)
             .font_family(palette.mono.clone())
@@ -477,6 +478,7 @@ fn banner(
         .px_5()
         .pt_4()
         .pb_4()
+        .rounded(radius::LG)
         .border_1()
         .border_color(border)
         .bg(background)
@@ -589,6 +591,7 @@ impl Render for ChangelogView {
                                 .id("changelog-close")
                                 .ml_auto()
                                 .size_7()
+                                .rounded(radius::MD)
                                 .flex()
                                 .items_center()
                                 .justify_center()

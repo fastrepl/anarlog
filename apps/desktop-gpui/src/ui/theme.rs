@@ -4,6 +4,24 @@ use gpui::{
 
 include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
 
+/// Semantic corner radii calibrated for native desktop chrome (aligned with `--radius: 0.5rem`).
+pub mod radius {
+    use gpui::{Pixels, px};
+
+    /// Tiny accents such as micro-indicators and compact stop glyphs.
+    pub const XS: Pixels = px(2.);
+    /// Keycap hints, tiny badges/chips, checkboxes, inline code/tags, tiny icon hovers.
+    pub const SM: Pixels = px(4.);
+    /// Buttons, text inputs, menu items, sidebar list items, segmented control items.
+    pub const MD: Pixels = px(6.);
+    /// Segmented control tracks, chat composer, callouts/banners, code blocks, tables, cards, popovers/menus, floating bars.
+    pub const LG: Pixels = px(8.);
+    /// Toast notification cards, modals/dialogs/overlays, major floating panels.
+    pub const XL: Pixels = px(12.);
+    /// Circular indicators, radio dots, pill badges, status dots, circular buttons, avatars.
+    pub const FULL: Pixels = px(9999.);
+}
+
 /// Tailwind's `font-medium`. font-kit reads San Francisco's Medium face as weight 530, so a
 /// 500 request would fall back to Regular there.
 pub const MEDIUM: FontWeight = FontWeight(if cfg!(target_os = "macos") {

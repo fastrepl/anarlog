@@ -18,7 +18,10 @@ use crate::{
         model::failure,
         store::{SpeakerAssignment, SpeakerScope, TranscriptStore},
     },
-    ui::{input::TextInput, theme::Theme},
+    ui::{
+        input::TextInput,
+        theme::{Theme, radius},
+    },
     workspace::facehash,
 };
 
@@ -465,6 +468,7 @@ impl TranscriptView {
                 Choice::New(name.clone()),
                 div()
                     .size_7()
+                    .rounded(radius::FULL)
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -539,6 +543,7 @@ impl TranscriptView {
                 .w(px(320.))
                 .occlude()
                 .p(px(2.))
+                .rounded(radius::XL)
                 .border_1()
                 .border_color(colors.app_floating_border)
                 .bg(colors.app_floating_chrome)
@@ -567,6 +572,7 @@ impl TranscriptView {
                                 .flex()
                                 .flex_col()
                                 .overflow_hidden()
+                                .rounded(radius::LG)
                                 .border_1()
                                 .border_color(colors.app_floating_border)
                                 .bg(colors.app_floating_panel)
@@ -634,6 +640,7 @@ impl TranscriptView {
                                             .child(
                                                 div()
                                                     .size_4()
+                                                    .rounded(radius::SM)
                                                     .flex_shrink_0()
                                                     .flex()
                                                     .items_center()
@@ -670,6 +677,7 @@ impl TranscriptView {
                                         .id("speaker-confirm")
                                         .h_8()
                                         .px_3()
+                                        .rounded(radius::MD)
                                         .flex()
                                         .items_center()
                                         .bg(colors.primary)

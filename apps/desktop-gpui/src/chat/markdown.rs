@@ -13,7 +13,7 @@ use serde_json::Value;
 
 use super::ChatView;
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, radius};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inline {
@@ -579,6 +579,7 @@ fn render_block(block: &Block, style: &Style, id: &str) -> AnyElement {
                             .gap_2()
                             .px(px(6.))
                             .py_1()
+                            .rounded(radius::MD)
                             .border_1()
                             .border_color(colors.border)
                             .child(download_button(
@@ -593,6 +594,7 @@ fn render_block(block: &Block, style: &Style, id: &str) -> AnyElement {
                 .child(
                     div()
                         .p_4()
+                        .rounded(radius::MD)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.background)
@@ -628,6 +630,7 @@ fn render_block(block: &Block, style: &Style, id: &str) -> AnyElement {
             .child(
                 table(header, rows, style, id)
                     .overflow_hidden()
+                    .rounded(radius::MD)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.background),
@@ -828,6 +831,7 @@ fn menu(items: Vec<gpui::Stateful<gpui::Div>>, style: &Style) -> impl IntoElemen
                 .occlude()
                 .min_w(px(120.))
                 .overflow_hidden()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.background)
@@ -870,6 +874,7 @@ fn frame(colors: &Theme) -> gpui::Div {
         .flex()
         .flex_col()
         .p_2()
+        .rounded(radius::LG)
         .border_1()
         .border_color(colors.border)
 }
@@ -899,6 +904,7 @@ fn control(
             .a11y_disabled(style.streaming)
             .group(group.clone())
             .p_1()
+            .rounded(radius::SM)
             .when(style.streaming, |view| view.opacity(0.5))
             .when(!style.streaming, |view| view.cursor_pointer())
             .child(

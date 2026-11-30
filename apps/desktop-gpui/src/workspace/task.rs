@@ -15,7 +15,7 @@ use super::navigation::Route;
 use crate::{
     chat::markdown,
     editor::document::Document,
-    ui::theme::{MEDIUM, Theme, monospace_font, theme},
+    ui::theme::{MEDIUM, Theme, monospace_font, radius, theme},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -396,6 +396,7 @@ impl TaskView {
             .gap_1()
             .px(px(10.))
             .py(px(2.))
+            .rounded(radius::FULL)
             .text_xs()
             .line_height(px(16.))
             .font_weight(MEDIUM)
@@ -472,6 +473,7 @@ impl TaskView {
                             .id(SharedString::from(format!("task-open-{index}")))
                             .flex_none()
                             .p(px(6.))
+                            .rounded(radius::MD)
                             .cursor_pointer()
                             .hover(move |style| style.bg(accent))
                             .on_click(move |_: &ClickEvent, _, cx| cx.open_url(&url))
@@ -527,6 +529,7 @@ impl TaskView {
                     div()
                         .px(px(10.))
                         .py(px(2.))
+                        .rounded(radius::FULL)
                         .border_1()
                         .border_color(border)
                         .bg(background)
@@ -595,6 +598,8 @@ impl TaskView {
                     .child(div().flex().flex_col().gap_4().children(
                         comments.iter().enumerate().map(|(position, comment)| {
                             div()
+                                .rounded(radius::LG)
+                                .overflow_hidden()
                                 .border_1()
                                 .border_color(colors.border)
                                 .bg(colors.muted.opacity(0.5))

@@ -17,7 +17,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
     workspace::sidebar::{floating_panel, floating_panel_body},
 };
@@ -629,6 +629,7 @@ impl Contacts {
                             .ml(px(-8.))
                             .h(px(28.))
                             .px_2()
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .w_auto()
@@ -696,6 +697,7 @@ impl Contacts {
             .ml(px(-8.))
             .px_2()
             .py_1()
+            .rounded(radius::MD)
             .flex()
             .items_center()
             .cursor_pointer()
@@ -800,6 +802,7 @@ impl Contacts {
             .w_full()
             .flex()
             .flex_col()
+            .rounded(radius::MD)
             .overflow_hidden()
             .border_1()
             .border_color(colors.border)
@@ -814,6 +817,7 @@ impl Contacts {
                         div()
                             .mr_2()
                             .size(px(20.))
+                            .rounded(radius::FULL)
                             .flex_shrink_0()
                             .flex()
                             .items_center()
@@ -846,6 +850,7 @@ impl Contacts {
                             div()
                                 .mr_2()
                                 .size(px(20.))
+                                .rounded(radius::FULL)
                                 .flex_shrink_0()
                                 .flex()
                                 .items_center()
@@ -903,6 +908,7 @@ impl Contacts {
                                         .w_full()
                                         .px_2()
                                         .py(px(4.))
+                                        .rounded(radius::MD)
                                         .flex()
                                         .items_center()
                                         .gap_2()
@@ -991,6 +997,7 @@ impl Contacts {
                 let selected = selected.clone();
                 div()
                     .p_2()
+                    .rounded(radius::LG)
                     .flex()
                     .items_center()
                     .justify_between()
@@ -1027,6 +1034,7 @@ impl Contacts {
                             .id(SharedString::from(format!("merge-{duplicate_id}")))
                             .h(px(28.))
                             .px_2()
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .font_weight(crate::ui::theme::MEDIUM)
@@ -1226,6 +1234,7 @@ impl Contacts {
                     .group("enrich-contact-button")
                     .h(px(28.))
                     .px_2()
+                    .rounded(radius::MD)
                     .flex()
                     .items_center()
                     .gap_2()
@@ -1267,6 +1276,7 @@ impl Contacts {
                         .w(px(288.))
                         .px_3()
                         .py(px(10.))
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.popover)
@@ -1434,6 +1444,7 @@ impl Contacts {
                             .w_full()
                             .px_2()
                             .py_2()
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .gap_3()
@@ -1447,6 +1458,7 @@ impl Contacts {
                             .child(
                                 div()
                                     .size(px(6.))
+                                    .rounded(radius::FULL)
                                     .flex_shrink_0()
                                     .bg(colors.muted_foreground),
                             )
@@ -1480,6 +1492,7 @@ impl Contacts {
             .w(px(208.))
             .max_w(gpui::relative(0.48))
             .px(px(10.))
+            .rounded(radius::MD)
             .flex()
             .items_center()
             .gap_2()
@@ -1580,6 +1593,7 @@ fn summary(facts: &[SharedString], colors: Theme, cx: &gpui::App) -> impl IntoEl
         .child(
             div()
                 .p_4()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.muted)
@@ -1608,7 +1622,12 @@ fn summary(facts: &[SharedString], colors: Theme, cx: &gpui::App) -> impl IntoEl
                                         .pl(px(3.5))
                                         .flex()
                                         .items_center()
-                                        .child(div().size(px(5.)).bg(colors.foreground)),
+                                        .child(
+                                            div()
+                                                .size(px(5.))
+                                                .rounded(radius::FULL)
+                                                .bg(colors.foreground),
+                                        ),
                                 )
                                 .child(div().flex_1().min_w_0().child(fact.clone()))
                         })))

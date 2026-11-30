@@ -50,7 +50,7 @@ use crate::{
     ui::{
         a11y::Accessible,
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
 };
 
@@ -1537,6 +1537,7 @@ impl SharedNoteView {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.border.opacity(0.6))
                     .child(
@@ -2401,6 +2402,7 @@ impl Render for SharedNoteView {
                                                     .flex()
                                                     .items_center()
                                                     .gap(px(4.))
+                                                    .rounded(radius::MD)
                                                     .cursor_pointer()
                                                     .text_xs()
                                                     .text_color(if comments_open {
@@ -2535,6 +2537,7 @@ fn skeleton(colors: Theme) -> Div {
         div()
             .h(px(height))
             .w(gpui::relative(width))
+            .rounded(radius::SM)
             .bg(colors.muted.opacity(opacity))
     };
     div()

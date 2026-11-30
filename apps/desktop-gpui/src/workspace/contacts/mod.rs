@@ -34,7 +34,7 @@ use person::PersonPage;
 
 use super::sidebar::{floating_panel, floating_panel_body};
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, theme};
+use crate::ui::theme::{Theme, radius, theme};
 
 pub enum ContactsEvent {
     Back,
@@ -128,6 +128,7 @@ pub(super) fn menu_trigger(
         .id(id.clone())
         .group(id.clone())
         .size(px(28.))
+        .rounded(radius::MD)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -200,6 +201,7 @@ pub(super) fn radio_item(
         .py(px(6.))
         .pl(px(32.))
         .pr_2()
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .text_color(colors.popover_foreground)
@@ -214,7 +216,12 @@ pub(super) fn radio_item(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(div().size(px(8.)).bg(colors.popover_foreground)),
+                    .child(
+                        div()
+                            .size(px(8.))
+                            .rounded(radius::FULL)
+                            .bg(colors.popover_foreground),
+                    ),
             )
         })
         .child(label);
@@ -740,6 +747,7 @@ impl Contacts {
                 .group(id)
                 .h(px(32.))
                 .px_2()
+                .rounded(radius::MD)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -842,6 +850,7 @@ impl Contacts {
                 div()
                     .absolute()
                     .inset_0()
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .justify_center()

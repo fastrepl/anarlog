@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::controls;
 use crate::ui::{
     input::{InputEvent, TextInput},
-    theme::theme,
+    theme::{radius, theme},
 };
 
 /// Shipping's `useOwnerUserId`: the local library's owner when nobody is signed in.
@@ -351,6 +351,7 @@ impl Render for ProfileCard {
                 .when(multiline, |view| view.min_h(px(78.)).py_2().items_start())
                 .px_3()
                 .flex()
+                .rounded(radius::MD)
                 .border_1()
                 .border_color(colors.input)
                 .text_sm()
@@ -454,6 +455,7 @@ impl Render for ProfileCard {
                                 .flex()
                                 .items_center()
                                 .justify_center()
+                                .rounded(radius::FULL)
                                 .border_1()
                                 .border_color(gpui::black().opacity(0.1))
                                 .bg(colors.muted)

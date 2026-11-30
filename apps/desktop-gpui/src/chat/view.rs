@@ -16,7 +16,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     chat::state::{ChatEvent, ChatMode},
-    ui::theme::{Theme, monospace_font, theme},
+    ui::theme::{Theme, monospace_font, radius, theme},
     workspace::navigation::Route,
 };
 
@@ -160,6 +160,7 @@ pub fn overlay(
                             .flex()
                             .items_center()
                             .px_4()
+                            .rounded(radius::XL)
                             .border_1()
                             .border_color(colors.border.opacity(0.7))
                             .bg(if dark(window) {
@@ -201,6 +202,7 @@ pub fn overlay(
                 .flex_col()
                 .min_h_0()
                 .overflow_hidden()
+                .rounded(radius::XL)
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .border_t_1()
@@ -318,6 +320,7 @@ impl ChatView {
             .a11y_language(label.locale)
             .group(id)
             .size(px(size))
+            .rounded(radius::MD)
             .flex()
             .flex_none()
             .items_center()
@@ -395,6 +398,7 @@ impl ChatView {
             .h(px(button))
             .ml(px(-8.))
             .px(px(10.))
+            .rounded(radius::MD)
             .flex()
             .flex_none()
             .items_center()
@@ -457,6 +461,7 @@ impl ChatView {
                 .gap(px(10.))
                 .px(px(10.))
                 .py(px(6.))
+                .rounded(radius::MD)
                 .cursor_pointer()
                 .when(active, |view| {
                     view.bg(colors.muted).hover(|s| s.bg(colors.accent))
@@ -511,6 +516,7 @@ impl ChatView {
             .occlude()
             .w(px(288.))
             .p(px(2.))
+            .rounded(radius::XL)
             .border_1()
             .border_color(colors.app_floating_border)
             .bg(colors.app_floating_chrome)
@@ -523,6 +529,7 @@ impl ChatView {
             .child(
                 div()
                     .p(px(6.))
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.app_floating_border)
                     .bg(colors.app_floating_panel)
@@ -680,6 +687,7 @@ impl ChatView {
                             .line_height(px(20.))
                             .when(user, |view| {
                                 view.bg(rgb(0xdbeafe))
+                                    .rounded(radius::XL)
                                     .px_3()
                                     .py_1()
                                     .text_color(rgb(0x262626))
@@ -713,6 +721,7 @@ impl ChatView {
                                         .a11y_button(copy_message_label.text)
                                         .a11y_language(copy_message_label.locale)
                                         .p_1()
+                                        .rounded(radius::SM)
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.copy(id.clone(), text.clone(), cx)
@@ -730,6 +739,7 @@ impl ChatView {
                                             .a11y_button(regenerate_message_label.text)
                                             .a11y_language(regenerate_message_label.locale)
                                             .p_1()
+                                            .rounded(radius::SM)
                                             .cursor_pointer()
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| this.regenerate(cx)),
@@ -777,6 +787,7 @@ impl ChatView {
                                 div()
                                     .px(px(6.))
                                     .py(px(2.))
+                                    .rounded(radius::FULL)
                                     .border_1()
                                     .border_color(rgb(0xbae6fd))
                                     .bg(rgb(0xe0f2fe))
@@ -815,6 +826,7 @@ impl ChatView {
                             .gap(px(6.))
                             .px_3()
                             .py(px(6.))
+                            .rounded(radius::MD)
                             .border_1()
                             .border_color(colors.primary)
                             .bg(colors.primary)
@@ -929,6 +941,7 @@ impl ChatView {
                                 .gap(px(6.))
                                 .py_2()
                                 .pr_3()
+                                .rounded(radius::MD)
                                 .cursor_pointer()
                                 .text_sm()
                                 .line_height(px(20.))
@@ -1085,6 +1098,7 @@ impl ChatView {
                             .group("chat-error")
                             .relative()
                             .max_w_full()
+                            .rounded(radius::LG)
                             .border_1()
                             .border_color(rgb(0xfecaca))
                             .bg(rgb(0xfef2f2))
@@ -1137,6 +1151,7 @@ impl ChatView {
                                     .top(px(-4.))
                                     .right(px(-4.))
                                     .p_1()
+                                    .rounded(radius::FULL)
                                     .bg(rgb(0xfee2e2))
                                     .hover(|style| style.bg(rgb(0xfecaca)))
                                     .cursor_pointer()
@@ -1203,6 +1218,7 @@ impl ChatView {
                                 .a11y_language(recent_label.locale)
                                 .h(px(32.))
                                 .px_3()
+                                .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
                                 .gap_1()
@@ -1247,6 +1263,7 @@ impl ChatView {
                             .gap_2()
                             .px_2()
                             .py_1()
+                            .rounded(radius::MD)
                             .text_xs()
                             .line_height(px(16.))
                             .text_color(colors.muted_foreground)
@@ -1268,6 +1285,7 @@ impl ChatView {
                                     .id(SharedString::from(format!("chat-queued-remove-{id}")))
                                     .a11y_button(format!("Remove queued message: {text}"))
                                     .size(px(24.))
+                                    .rounded(radius::SM)
                                     .flex()
                                     .items_center()
                                     .justify_center()
@@ -1299,6 +1317,7 @@ impl ChatView {
         let mic = div()
             .id("chat-voice")
             .size(px(28.))
+            .rounded(radius::FULL)
             .flex()
             .flex_none()
             .items_center()
@@ -1318,6 +1337,7 @@ impl ChatView {
                 .a11y_button(send_label.text)
                 .a11y_disabled(!has_content)
                 .size(px(28.))
+                .rounded(radius::FULL)
                 .flex()
                 .flex_none()
                 .items_center()
@@ -1349,6 +1369,7 @@ impl ChatView {
             .a11y_button(stop_label.text)
             .a11y_language(stop_label.locale)
             .size(px(28.))
+            .rounded(radius::FULL)
             .flex()
             .flex_none()
             .items_center()
@@ -1408,6 +1429,7 @@ impl ChatView {
             div()
                 .flex()
                 .flex_col()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.card)
@@ -1437,6 +1459,7 @@ impl ChatView {
                 .min_h(px(40.))
                 .max_h(px(160.))
                 .overflow_hidden()
+                .rounded(radius::LG)
                 .pl_4()
                 .pr(px(6.))
                 .border_1()
@@ -1508,6 +1531,7 @@ impl ChatView {
                 Some(_) => view.children((0..voice::WAVEFORM.len()).map(|index| {
                     div()
                         .w(px(1.))
+                        .rounded(radius::FULL)
                         .flex_shrink_0()
                         .bg(colors.muted_foreground.opacity(0.55))
                         .h(px(voice::bar_height(index, 0.)))
@@ -1555,6 +1579,7 @@ impl ChatView {
                 .a11y_button(voice_stop_label.text)
                 .a11y_disabled(recording.is_none())
                 .size(px(28.))
+                .rounded(radius::FULL)
                 .flex()
                 .flex_none()
                 .items_center()
@@ -1619,6 +1644,8 @@ impl ChatView {
                             .gap(px(8.))
                             .px(px(10.))
                             .py(px(6.))
+                            .overflow_hidden()
+                            .rounded(radius::XL)
                             .border_1()
                             .border_color(colors.border.opacity(0.7))
                             .bg(colors.popover)
@@ -1700,6 +1727,7 @@ impl ChatView {
                                         .a11y_language(close_label.locale)
                                         .group("chat-table-fullscreen-close")
                                         .p_1()
+                                        .rounded(radius::MD)
                                         .cursor_pointer()
                                         .hover(|style| style.bg(colors.muted))
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1727,6 +1755,8 @@ impl ChatView {
                                 .child(
                                     markdown::table(header, rows, &style, id)
                                         .w_full()
+                                        .overflow_hidden()
+                                        .rounded(radius::LG)
                                         .border_1()
                                         .border_color(colors.border),
                                 ),

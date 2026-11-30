@@ -19,7 +19,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     meeting::{ai_view::AiViewServices, model::failure, tools::Approvals},
-    ui::theme::{MEDIUM, Theme, monospace_font, theme},
+    ui::theme::{MEDIUM, Theme, monospace_font, radius, theme},
 };
 
 /// Bumped whenever a proposal is created, applied or declined, so banners refresh at once.
@@ -54,6 +54,7 @@ pub fn button(
         .items_center()
         .justify_center()
         .gap_2()
+        .rounded(radius::MD)
         .text_xs()
         .line_height(px(16.))
         .font_weight(MEDIUM)
@@ -763,9 +764,10 @@ fn diff_view(name: &str, lines: &[DiffLine], ends_with_newline: bool, cx: &App) 
                         .flex()
                         .items_center()
                         .justify_center()
+                        .rounded(radius::SM)
                         .border(px(1.5))
                         .border_color(rgb(0x009fff))
-                        .child(div().size(px(6.)).bg(rgb(0x009fff))),
+                        .child(div().size(px(6.)).rounded(radius::FULL).bg(rgb(0x009fff))),
                 )
                 .child(
                     div()
@@ -882,6 +884,7 @@ impl Render for PendingEdits {
                 .items_center()
                 .justify_between()
                 .gap_3()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .bg(colors.card.opacity(0.8))

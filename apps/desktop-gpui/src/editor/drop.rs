@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use desktop_runtime::SessionId;
 use gpui::{Context, SharedString, Window, div, prelude::*, px};
 
-use crate::ui::theme::theme;
+use crate::ui::theme::{radius, theme};
 
 /// A timeline note being dragged: chat adds it as context, the editor mentions it.
 #[derive(Clone, Debug)]
@@ -49,6 +49,7 @@ impl Render for SessionDrag {
             .max_w(px(240.))
             .px_3()
             .py_2()
+            .rounded(radius::MD)
             .bg(colors.accent)
             .text_sm()
             .text_color(colors.foreground)
@@ -73,6 +74,7 @@ impl Render for BlockDrag {
             .max_w(px(240.))
             .px_3()
             .py_2()
+            .rounded(radius::LG)
             .border_1()
             .border_color(colors.border)
             .bg(colors.card)

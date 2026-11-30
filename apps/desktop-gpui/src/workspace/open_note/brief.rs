@@ -27,7 +27,7 @@ use crate::{
         live::SessionMode,
         model::failure,
     },
-    ui::theme::Theme,
+    ui::theme::{Theme, radius},
     workspace::calendar::parse_instant,
 };
 
@@ -1052,6 +1052,7 @@ impl NoteView {
                 .h_8()
                 .max_w_full()
                 .px_2()
+                .rounded(radius::MD)
                 .flex()
                 .items_center()
                 .gap_2()

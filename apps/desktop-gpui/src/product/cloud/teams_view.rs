@@ -30,7 +30,7 @@ use crate::{
     ui::{
         a11y::Accessible,
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, theme},
+        theme::{MEDIUM, Theme, radius, theme},
     },
     workspace::{contacts::facehash, resource_list as list},
 };
@@ -1300,6 +1300,7 @@ pub(super) fn button(
         .items_center()
         .justify_center()
         .gap_2()
+        .rounded(radius::MD)
         .font_weight(MEDIUM)
         .text_color(foreground)
         .when(small, |view| view.h(px(28.)).px_2().text_xs())
@@ -1336,6 +1337,7 @@ pub(super) fn field(input: &Entity<TextInput>, colors: &Theme) -> Div {
         .px_3()
         .flex()
         .items_center()
+        .rounded(radius::MD)
         .border_1()
         .border_color(colors.input)
         .bg(colors.card)
@@ -1449,6 +1451,7 @@ fn logo_mark(logo: Option<&str>, size: f32, colors: &Theme) -> Div {
         .flex()
         .items_center()
         .justify_center()
+        .rounded(radius::FULL)
         .bg(colors.primary.opacity(0.1))
         .child(controls::icon(
             "product/Building03Icon.svg",
@@ -1477,6 +1480,7 @@ fn menu_item(
         .flex()
         .items_center()
         .gap_2()
+        .rounded(radius::MD)
         .text_sm()
         .text_color(color)
         .cursor_pointer()
@@ -1492,7 +1496,7 @@ fn skeleton(colors: &Theme) -> Div {
         .flex()
         .flex_col()
         .gap_2()
-        .children((0..3).map(|_| div().h(px(44.)).bg(colors.muted)))
+        .children((0..3).map(|_| div().h(px(44.)).rounded(radius::LG).bg(colors.muted)))
 }
 
 // ---- Rendering ----------------------------------------------------------------------------
@@ -1618,6 +1622,7 @@ impl TeamsView {
                     .py(px(6.))
                     .pr_3()
                     .pl(px(6.))
+                    .rounded(radius::FULL)
                     .text_sm()
                     .line_height(px(20.))
                     .cursor_pointer()
@@ -1649,6 +1654,7 @@ impl TeamsView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::FULL)
                     .cursor_pointer()
                     .when(self.creating, |view| view.bg(colors.muted))
                     .when(!self.creating, |view| {
@@ -1793,13 +1799,14 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_3()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .p_4()
                 .child(
                     div()
                         .child(if pending {
-                            div().h(px(20.)).w(px(80.)).bg(colors.muted)
+                            div().h(px(20.)).w(px(80.)).rounded(radius::SM).bg(colors.muted)
                         } else {
                             div()
                                 .text_sm()
@@ -1942,6 +1949,7 @@ impl TeamsView {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .rounded(radius::FULL)
                             .bg(gpui::black().opacity(0.4))
                             .when(!pending, |view| {
                                 view.opacity(0.)
@@ -1972,6 +1980,7 @@ impl TeamsView {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .rounded(radius::FULL)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.background)
@@ -2097,6 +2106,7 @@ impl TeamsView {
                 .flex_wrap()
                 .items_center()
                 .gap_3()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .p_3()
@@ -2430,6 +2440,7 @@ impl TeamsView {
         let count = rows.len();
         div()
             .overflow_hidden()
+            .rounded(radius::LG)
             .border_1()
             .border_color(border)
             .children(rows.into_iter().enumerate().map(|(index, row)| {
@@ -2572,6 +2583,7 @@ impl TeamsView {
             .flex()
             .items_center()
             .justify_center()
+            .rounded(radius::MD)
             .child(controls::icon(
                 "product/MoreHorizontalIcon.svg",
                 16.,
@@ -2796,6 +2808,7 @@ impl TeamsView {
                         .flex()
                         .items_center()
                         .overflow_hidden()
+                        .rounded(radius::MD)
                         .border_1()
                         .border_color(colors.input)
                         .bg(colors.card)

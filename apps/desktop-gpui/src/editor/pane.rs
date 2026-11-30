@@ -185,6 +185,7 @@ impl Render for AttachmentTooltip {
         div()
             .px_2()
             .py_1()
+            .rounded(crate::ui::theme::radius::MD)
             .border_1()
             .border_color(self.colors.border)
             .bg(self.colors.popover)
@@ -2820,6 +2821,7 @@ impl EditorPane {
                 .gap_1()
                 .px_2()
                 .py(px(3.))
+                .rounded(crate::ui::theme::radius::MD)
                 .border_1()
                 .border_color(colors.border)
                 .bg(if overlay {
@@ -2875,6 +2877,7 @@ impl EditorPane {
             .gap_1()
             .px_2()
             .py(px(3.))
+            .rounded(crate::ui::theme::radius::MD)
             .border_1()
             .border_color(if focused { colors.ring } else { colors.border })
             .bg(if focused {
@@ -3095,6 +3098,7 @@ impl EditorPane {
                 .when(!left, |view| view.right(px(4.)))
                 .h(px(56.))
                 .w(px(16.))
+                .rounded(crate::ui::theme::radius::FULL)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -3103,7 +3107,13 @@ impl EditorPane {
                 .bg(colors.card.opacity(0.95))
                 .shadow_sm()
                 .cursor(gpui::CursorStyle::ResizeLeftRight)
-                .child(div().h(px(32.)).w(px(4.)).bg(colors.muted_foreground))
+                .child(
+                    div()
+                        .h(px(32.))
+                        .w(px(4.))
+                        .rounded(crate::ui::theme::radius::FULL)
+                        .bg(colors.muted_foreground),
+                )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
@@ -3211,6 +3221,7 @@ impl EditorPane {
                     .child(
                         gpui::img(source)
                             .w_full()
+                            .rounded(crate::ui::theme::radius::MD)
                             .bg(colors.card)
                             .object_fit(gpui::ObjectFit::Contain),
                     )
@@ -3223,6 +3234,7 @@ impl EditorPane {
                                 .left(px(-3.))
                                 .right(px(-3.))
                                 .bottom(px(-3.))
+                                .rounded(crate::ui::theme::radius::LG)
                                 .border_1()
                                 .border_color(if selected {
                                     colors.foreground.opacity(0.55)
@@ -3335,6 +3347,7 @@ impl EditorPane {
                     div()
                         .id(("attachment", node.id))
                         .my_1()
+                        .rounded(crate::ui::theme::radius::LG)
                         .border_1()
                         .px_3()
                         .py(px(10.))
@@ -3372,6 +3385,7 @@ impl EditorPane {
                                 gpui::img(image_path)
                                     .w(px(40.))
                                     .h(px(40.))
+                                    .rounded(crate::ui::theme::radius::SM)
                                     .object_fit(gpui::ObjectFit::Contain),
                             )
                         })
@@ -3412,6 +3426,7 @@ impl EditorPane {
                 Some(
                     div()
                         .my_1()
+                        .rounded(crate::ui::theme::radius::LG)
                         .border_1()
                         .px_3()
                         .py(px(10.))
@@ -3832,6 +3847,12 @@ impl EditorPane {
                 let grid = block.grid.as_ref().expect("grid");
                 let colors = theme(window);
                 let table_id = block.source.id;
+                let max_row = grid
+                    .cells
+                    .iter()
+                    .map(|cell| cell.row + cell.rowspan as i16 - 1)
+                    .max()
+                    .unwrap_or(0);
                 div()
                     .id(("editor-table", table_id))
                     .role(gpui::Role::Table)
@@ -3840,10 +3861,13 @@ impl EditorPane {
                     .grid_cols(grid.columns)
                     .w_full()
                     .my_4()
-                    .border_t_1()
-                    .border_l_1()
+                    .overflow_hidden()
+                    .rounded(crate::ui::theme::radius::LG)
+                    .border_1()
                     .border_color(colors.border)
                     .children(grid.cells.iter().enumerate().map(|(cell_ix, cell)| {
+                        let last_col = cell.column + cell.colspan as i16 > grid.columns as i16;
+                        let last_row = cell.row + cell.rowspan as i16 > max_row;
                         div()
                             .id(("editor-cell", table_id.wrapping_mul(10007) + cell_ix as u64))
                             .role(if cell.header {
@@ -3858,8 +3882,8 @@ impl EditorPane {
                             .row_span(cell.rowspan)
                             .row_start(cell.row)
                             .min_w_0()
-                            .border_r_1()
-                            .border_b_1()
+                            .when(!last_col, |view| view.border_r_1())
+                            .when(!last_row, |view| view.border_b_1())
                             .border_color(colors.border)
                             .py_2()
                             .px_3()
@@ -4468,6 +4492,7 @@ impl Render for EditorPane {
                         .max_h(px(256.))
                         .overflow_y_scroll()
                         .p_1()
+                        .rounded(crate::ui::theme::radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.popover)
@@ -4498,6 +4523,7 @@ impl Render for EditorPane {
                                     })
                                     .h(px(32.))
                                     .px_2()
+                                    .rounded(crate::ui::theme::radius::MD)
                                     .flex()
                                     .items_center()
                                     .gap(px(6.))
@@ -4555,6 +4581,7 @@ impl Render for EditorPane {
                     .max_w(px(280.))
                     .min_w(px(160.))
                     .p_1()
+                    .rounded(crate::ui::theme::radius::LG)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.popover)
@@ -4578,6 +4605,7 @@ impl Render for EditorPane {
                                 })
                                 .h(px(32.))
                                 .px_2()
+                                .rounded(crate::ui::theme::radius::MD)
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -4635,6 +4663,7 @@ impl Render for EditorPane {
                 .min_w(px(180.))
                 .max_w(px(240.))
                 .p_1()
+                .rounded(crate::ui::theme::radius::LG)
                 .border_1()
                 .border_color(colors.border)
                 .bg(colors.popover)
@@ -4666,6 +4695,7 @@ impl Render for EditorPane {
                                 })
                                 .h(px(28.))
                                 .px_2()
+                                .rounded(crate::ui::theme::radius::MD)
                                 .flex()
                                 .items_center()
                                 .text_sm()
@@ -4691,6 +4721,7 @@ impl Render for EditorPane {
                         .a11y_press(cx, |this, window, cx| this.ignore_spelling(window, cx))
                         .h(px(28.))
                         .px_2()
+                        .rounded(crate::ui::theme::radius::MD)
                         .flex()
                         .items_center()
                         .text_sm()
@@ -4713,6 +4744,7 @@ impl Render for EditorPane {
                         .a11y_press(cx, |this, window, cx| this.learn_spelling(window, cx))
                         .h(px(28.))
                         .px_2()
+                        .rounded(crate::ui::theme::radius::MD)
                         .flex()
                         .items_center()
                         .text_sm()
@@ -5017,6 +5049,7 @@ impl Render for EditorPane {
                             .items_center()
                             .gap(px(2.))
                             .p_1()
+                            .rounded(crate::ui::theme::radius::LG)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.popover)
@@ -5056,6 +5089,7 @@ impl Render for EditorPane {
                                                 })
                                                 .group(kind)
                                                 .size(px(28.))
+                                                .rounded(crate::ui::theme::radius::MD)
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
@@ -5112,6 +5146,7 @@ impl Render for EditorPane {
                                         })
                                         .h(px(28.))
                                         .px_2()
+                                        .rounded(crate::ui::theme::radius::MD)
                                         .flex()
                                         .items_center()
                                         .gap(px(4.))
@@ -5149,6 +5184,7 @@ impl Render for EditorPane {
                             .items_center()
                             .gap_2()
                             .p_2()
+                            .rounded(crate::ui::theme::radius::LG)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.popover)
@@ -5169,6 +5205,7 @@ impl Render for EditorPane {
                                     .a11y_press(cx, |this, window, cx| this.commit_link(window, cx))
                                     .px_2()
                                     .py_1()
+                                    .rounded(crate::ui::theme::radius::MD)
                                     .text_sm()
                                     .cursor_pointer()
                                     .child("Apply")
@@ -5187,6 +5224,7 @@ impl Render for EditorPane {
                                     .a11y_press(cx, |this, window, cx| this.remove_link(window, cx))
                                     .px_2()
                                     .py_1()
+                                    .rounded(crate::ui::theme::radius::MD)
                                     .text_sm()
                                     .cursor_pointer()
                                     .child("Remove")

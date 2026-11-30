@@ -22,7 +22,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     chat::state::distance_to_now,
     editor::EditorPane,
-    ui::theme::{MEDIUM, Theme},
+    ui::theme::{MEDIUM, Theme, radius},
 };
 
 /// Note documents use id == session_id, so both conflict kinds key off the session id.
@@ -393,6 +393,7 @@ impl NoteView {
                         .gap_3()
                         .px_3()
                         .py_2()
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(amber.opacity(0.35))
                         .bg(amber.opacity(0.1))
@@ -592,6 +593,7 @@ impl NoteView {
                 .flex()
                 .flex_col()
                 .gap_4()
+                .rounded(radius::XL)
                 .overflow_hidden()
                 .p_6()
                 .border_1()
@@ -646,6 +648,7 @@ impl NoteView {
                         .absolute()
                         .top_4()
                         .right_4()
+                        .rounded(radius::SM)
                         .opacity(0.7)
                         .hover(|style| style.opacity(1.))
                         .cursor_pointer()
@@ -690,6 +693,7 @@ fn button(
         .id(id)
         .h(px(28.))
         .px_2()
+        .rounded(radius::MD)
         .flex()
         .flex_shrink_0()
         .items_center()

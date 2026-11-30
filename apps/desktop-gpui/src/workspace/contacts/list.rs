@@ -18,7 +18,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
     workspace::sidebar::{floating_panel, floating_panel_body},
 };
@@ -43,6 +43,7 @@ impl Render for Dragged {
         text_sm(div())
             .px_3()
             .py_2()
+            .rounded(radius::MD)
             .bg(colors.accent)
             .font_weight(crate::ui::theme::MEDIUM)
             .child(self.label.clone())
@@ -248,6 +249,7 @@ impl ContactsList {
             .w_full()
             .px_3()
             .py_2()
+            .rounded(radius::LG)
             .flex()
             .items_center()
             .gap_2()
@@ -320,6 +322,7 @@ impl ContactsList {
                             .group(SharedString::from(format!("pin-{id}")))
                             .flex_shrink_0()
                             .p_1()
+                            .rounded(radius::SM)
                             .when(!read_only, |pin| {
                                 pin.cursor_pointer()
                                     .on_mouse_down(
@@ -599,6 +602,7 @@ impl ContactsList {
                 .h(px(32.))
                 .w_full()
                 .px_3()
+                .rounded(radius::MD)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -664,6 +668,7 @@ impl ContactsList {
                     .h(px(32.))
                     .w_full()
                     .px_3()
+                    .rounded(radius::MD)
                     .flex()
                     .items_center()
                     .gap_2()
@@ -719,6 +724,7 @@ impl ContactsList {
                     .role(gpui::Role::Menu)
                     .w(px(224.))
                     .p_1()
+                    .rounded(radius::LG)
                     .bg(colors.card)
                     .border_1()
                     .border_color(colors.border)
@@ -735,6 +741,7 @@ impl ContactsList {
                             .a11y_menu_item(label.clone())
                             .h(px(30.))
                             .px_3()
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .cursor_pointer()

@@ -19,7 +19,7 @@ use crate::{
     product::{account, cloud::host::Handoff},
     ui::{
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, monospace_font, system_font, theme},
+        theme::{MEDIUM, Theme, monospace_font, radius, system_font, theme},
     },
 };
 
@@ -294,6 +294,7 @@ impl Instruction {
             .a11y_language(back.locale)
             .h(px(36.))
             .px_3()
+            .rounded(radius::MD)
             .flex()
             .items_center()
             .gap(px(6.))
@@ -328,6 +329,7 @@ impl Instruction {
             .w_full()
             .h(px(40.))
             .px_4()
+            .rounded(radius::MD)
             .flex()
             .items_center()
             .justify_center()
@@ -409,6 +411,7 @@ impl Instruction {
                         div()
                             .h(px(40.))
                             .px_3()
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .border_1()
@@ -428,6 +431,7 @@ impl Instruction {
                             .a11y_disabled_language(!enabled, submit.locale)
                             .h(px(40.))
                             .px_4()
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .justify_center()

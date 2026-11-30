@@ -21,7 +21,7 @@ use crate::{
     ui::{
         a11y::Accessible,
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
 };
 
@@ -622,6 +622,7 @@ impl CommentsPopover {
             .flex()
             .flex_col()
             .gap(px(6.))
+            .rounded(radius::LG)
             .border_1()
             .border_color(if active {
                 amber_border
@@ -643,6 +644,7 @@ impl CommentsPopover {
                     div()
                         .px_2()
                         .py_1()
+                        .rounded(radius::SM)
                         .border_l_2()
                         .border_color(amber_border)
                         .bg(amber_bg)
@@ -702,6 +704,7 @@ impl CommentsPopover {
                                 .flex()
                                 .items_center()
                                 .justify_center()
+                                .rounded(radius::SM)
                                 .cursor_pointer()
                                 .hover(|style| style.bg(colors.accent))
                                 .when(!deleting, |btn| {
@@ -746,6 +749,8 @@ impl Render for CommentsPopover {
             .flex()
             .flex_col()
             .occlude()
+            .overflow_hidden()
+            .rounded(radius::XL)
             .border_1()
             .border_color(colors.app_floating_border)
             .bg(colors.app_floating_panel)
@@ -788,6 +793,7 @@ impl Render for CommentsPopover {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(radius::SM)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.accent))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -807,6 +813,7 @@ impl Render for CommentsPopover {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(radius::SM)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.accent))
                                     .on_click(cx.listener(|_, _, _, cx| {
@@ -887,6 +894,7 @@ impl Render for CommentsPopover {
                                 div()
                                     .px_2()
                                     .py_1()
+                                    .rounded(radius::SM)
                                     .border_l_2()
                                     .border_color(amber_border)
                                     .bg(amber_bg)
@@ -911,6 +919,7 @@ impl Render for CommentsPopover {
                                             .flex()
                                             .items_center()
                                             .justify_center()
+                                            .rounded(radius::SM)
                                             .cursor_pointer()
                                             .hover(|style| style.bg(colors.accent))
                                             .on_click(cx.listener(|this, _, _, cx| {
@@ -932,6 +941,7 @@ impl Render for CommentsPopover {
                                 .max_h(px(120.))
                                 .px_2()
                                 .py(px(6.))
+                                .rounded(radius::MD)
                                 .border_1()
                                 .border_color(colors.border)
                                 .bg(colors.background)

@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{MEDIUM, system_font, theme};
+use crate::ui::theme::{MEDIUM, radius, system_font, theme};
 
 /// `TOAST_DURATIONS` in `@anlg/ui` toast.tsx.
 const SUCCESS: Duration = Duration::from_millis(3_000);
@@ -415,6 +415,7 @@ fn button(
         .min_w_0()
         .px(px(10.))
         .py(px(4.))
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .justify_center()
@@ -457,7 +458,10 @@ impl Toasts {
         let remaining = item.remaining(now);
         let (icon, color) = tone_icon(toast.tone, &colors);
         let leading = if let Some(image) = &toast.image {
-            img(image.clone()).size(px(20.)).into_any_element()
+            img(image.clone())
+                .size(px(20.))
+                .rounded(radius::SM)
+                .into_any_element()
         } else if toast.loading {
             svg()
                 .path("product/LoaderCircleIcon.svg")
@@ -615,6 +619,8 @@ impl Toasts {
             })
             .relative()
             .w(if behind { width * scale } else { width })
+            .overflow_hidden()
+            .rounded(radius::XL)
             .border_1()
             .border_color(colors.border.opacity(0.7))
             .bg(colors.popover)

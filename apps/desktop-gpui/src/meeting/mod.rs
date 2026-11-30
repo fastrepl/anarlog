@@ -731,6 +731,7 @@ impl Render for MeetingPane {
                             div()
                                 .id(SharedString::from(id.clone()))
                                 .px_2()
+                                .rounded(crate::ui::theme::radius::MD)
                                 .cursor_pointer()
                                 .when(assignment.human_id == *id, |view| view.bg(colors.accent))
                                 .child(name.clone())

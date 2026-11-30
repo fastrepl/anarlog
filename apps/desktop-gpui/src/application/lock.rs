@@ -17,7 +17,7 @@ use crate::{
     meeting::{access, capture::Phase},
     platform::device_auth,
     product::settings,
-    ui::theme::{MEDIUM, Theme, theme},
+    ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
 /// `DEVICE_AUTH_REASON` in `lock/auth.ts`.
@@ -521,6 +521,7 @@ fn screen_for_locale(
                 .child(
                     div()
                         .size(px(56.))
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -562,6 +563,7 @@ fn screen_for_locale(
                         .mt_6()
                         .h(px(36.))
                         .px_4()
+                        .rounded(radius::MD)
                         .flex()
                         .items_center()
                         .justify_center()

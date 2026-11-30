@@ -21,7 +21,7 @@ use crate::{
     ui::{
         a11y::Accessible,
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, theme},
+        theme::{MEDIUM, Theme, radius, theme},
     },
 };
 
@@ -314,6 +314,7 @@ impl PreferencesView {
                                 .flex()
                                 .items_center()
                                 .gap_1()
+                                .rounded(radius::MD)
                                 .cursor_pointer()
                                 .hover(move |style| style.bg(accent))
                                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
@@ -520,6 +521,7 @@ impl PreferencesView {
                             .mt_1()
                             .w(px(288.))
                             .p_1()
+                            .rounded(radius::LG)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.popover)
@@ -538,6 +540,7 @@ impl PreferencesView {
                                         )))
                                         .px_3()
                                         .py(px(6.))
+                                        .rounded(radius::MD)
                                         .text_sm()
                                         .text_color(muted)
                                         .cursor_pointer()
@@ -582,6 +585,7 @@ impl PreferencesView {
                     .px_3()
                     .flex()
                     .items_center()
+                    .rounded(radius::MD)
                     .border_1()
                     .border_color(colors.input)
                     .shadow_xs()
@@ -661,6 +665,7 @@ impl PreferencesView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::MD)
                     .bg(colors.primary)
                     .when(self.ticket.requesting, |button| button.opacity(0.5))
                     .when(!self.ticket.requesting, |button| {

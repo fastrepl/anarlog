@@ -23,7 +23,10 @@ use crate::{
         model::{EditorModel, Selection},
         surface::{BlockStyle, Row, Span, VisibleLayout},
     },
-    ui::{caret::Caret, theme::theme},
+    ui::{
+        caret::Caret,
+        theme::{radius, theme},
+    },
 };
 
 pub enum ComposerEvent {
@@ -816,6 +819,7 @@ impl Composer {
             .gap_1()
             .px(px(6.))
             .py(px(2.))
+            .rounded(radius::MD)
             .border_1()
             .border_color(colors.border)
             .bg(colors.muted)
@@ -825,6 +829,7 @@ impl Composer {
             .child(match thumbnail {
                 Some(image) => gpui::img(image)
                     .size(px(16.))
+                    .rounded(radius::SM)
                     .flex_shrink_0()
                     .object_fit(gpui::ObjectFit::Cover)
                     .into_any_element(),
@@ -854,6 +859,7 @@ impl Composer {
                     })
                     .flex_shrink_0()
                     .p(px(2.))
+                    .rounded(radius::SM)
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.accent))
                     .on_mouse_down(
@@ -1060,6 +1066,7 @@ impl Composer {
                 .w_full()
                 .h(px(32.))
                 .px_2()
+                .rounded(radius::MD)
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -1109,6 +1116,7 @@ impl Composer {
                             .occlude()
                             .max_w(px(280.))
                             .p_1()
+                            .rounded(radius::LG)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.popover)
@@ -1179,6 +1187,7 @@ fn mention_avatar(node: &NodeRef, colors: &crate::ui::theme::Theme) -> AnyElemen
                     .bg(ink.opacity(0.7))
             };
             tile.relative()
+                .rounded(radius::SM)
                 .bg(rgb(background))
                 .child(eye(5.5))
                 .child(eye(10.5))

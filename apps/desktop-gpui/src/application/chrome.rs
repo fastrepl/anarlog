@@ -7,7 +7,7 @@ use super::ApplicationView;
 use crate::{
     ui::{
         a11y::Accessible,
-        theme::{system_font, theme},
+        theme::{radius, system_font, theme},
     },
     workspace::navigation::Route,
 };
@@ -276,6 +276,7 @@ impl ApplicationView {
                     .ml_2()
                     .size(px(28.))
                     .id("title-sidebar")
+                    .rounded(radius::MD)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -302,6 +303,7 @@ impl ApplicationView {
                         .a11y_language(label.locale)
                         .w(px(46.))
                         .h(px(28.))
+                        .rounded(radius::MD)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -411,6 +413,7 @@ impl ApplicationView {
                             .a11y_language(menu_title.locale)
                             .w(px(224.))
                             .p_1()
+                            .rounded(radius::LG)
                             .border_1()
                             .border_color(colors.border)
                             .bg(colors.card)
@@ -458,6 +461,7 @@ impl ApplicationView {
                                     .a11y_language(label.locale)
                                     .px_2()
                                     .py(px(6.))
+                                    .rounded(radius::MD)
                                     .flex()
                                     .items_center()
                                     .justify_between()

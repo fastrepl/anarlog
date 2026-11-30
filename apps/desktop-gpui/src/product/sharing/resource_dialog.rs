@@ -25,7 +25,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
     workspace::{
         navigation::Route,
@@ -272,6 +272,7 @@ fn gate(description: impl Into<SharedString>, action: AnyElement, colors: Theme)
         .items_center()
         .justify_between()
         .gap_3()
+        .rounded(radius::LG)
         .bg(colors.accent.opacity(0.45))
         .child(
             div()
@@ -401,6 +402,7 @@ impl ResourceShareDialog {
                 .px_3()
                 .flex()
                 .items_center()
+                .rounded(radius::MD)
                 .border_1()
                 .border_color(colors.input)
                 .bg(colors.card.opacity(0.6))
@@ -638,6 +640,7 @@ impl ResourceShareDialog {
             .flex()
             .flex_col()
             .gap_2()
+            .rounded(radius::LG)
             .border_1()
             .border_color(colors.border)
             .bg(colors.accent.opacity(0.45))
@@ -714,6 +717,7 @@ impl ResourceShareDialog {
                         .px_2()
                         .flex()
                         .items_center()
+                        .rounded(radius::MD)
                         .text_xs()
                         .font_weight(crate::ui::theme::MEDIUM)
                         .when_else(
@@ -757,6 +761,7 @@ impl ResourceShareDialog {
                         .flex()
                         .items_center()
                         .gap_2()
+                        .rounded(radius::MD)
                         .text_xs()
                         .font_weight(crate::ui::theme::MEDIUM)
                         .text_color(red)

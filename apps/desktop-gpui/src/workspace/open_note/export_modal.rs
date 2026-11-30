@@ -24,7 +24,7 @@ use crate::{
         },
         settings::{self, Snapshot},
     },
-    ui::theme::{MEDIUM, Theme, theme},
+    ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
 /// Shows a finished export; tests install a recorder instead of Finder.
@@ -310,6 +310,7 @@ impl ExportModal {
             .child(
                 div()
                     .size(px(13.))
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -321,7 +322,7 @@ impl ExportModal {
                     })
                     .bg(colors.background)
                     .when(checked, |control| {
-                        control.child(div().size(px(7.)).bg(colors.primary))
+                        control.child(div().size(px(7.)).rounded(radius::FULL).bg(colors.primary))
                     }),
             )
             .child(label)
@@ -353,6 +354,7 @@ impl ExportModal {
             .child(
                 div()
                     .size(px(13.))
+                    .rounded(radius::SM)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -401,6 +403,7 @@ impl Render for ExportModal {
             .flex_col()
             .gap_4()
             .p_5()
+            .rounded(radius::XL)
             .border_1()
             .border_color(colors.border.opacity(0.8))
             .bg(colors.background)
@@ -546,6 +549,7 @@ impl Render for ExportModal {
                         .a11y_disabled(disabled)
                         .h(px(40.))
                         .w_full()
+                        .rounded(radius::MD)
                         .flex()
                         .items_center()
                         .justify_center()

@@ -18,7 +18,7 @@ use super::catalog_icons::{self, TEMPLATE_ICONS};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     input::TextInput,
-    theme::{Theme, is_dark},
+    theme::{Theme, is_dark, radius},
 };
 
 /// Follows a live query until `cancel`, handing each snapshot (or error) to `apply`.
@@ -239,6 +239,7 @@ pub fn ghost_icon_button(
         .id(id.clone())
         .group(id.clone())
         .size(px(28.))
+        .rounded(radius::MD)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -270,6 +271,7 @@ pub fn search_field(
             .items_center()
             .gap_2()
             .px_3()
+            .rounded(radius::MD)
             .border_1()
             .border_color(colors.border)
             .bg(if focused {
@@ -286,6 +288,7 @@ pub fn search_field(
                         .a11y_button(clear.text)
                         .a11y_language(clear.locale)
                         .size(px(16.))
+                        .rounded(radius::SM)
                         .flex_shrink_0()
                         .cursor_pointer()
                         .on_click(on_clear)
@@ -315,6 +318,7 @@ pub fn list_row(
         .w_full()
         .px_3()
         .py_2()
+        .rounded(radius::LG)
         .text_sm()
         .line_height(px(20.))
         .cursor_pointer()
@@ -358,6 +362,7 @@ pub fn floating_menu(width: f32, colors: Theme) -> gpui::Div {
     div()
         .w(px(width))
         .p(px(2.))
+        .rounded(radius::XL)
         .border_1()
         .border_color(colors.app_floating_border)
         .bg(colors.app_floating_chrome)
@@ -367,6 +372,7 @@ pub fn floating_menu(width: f32, colors: Theme) -> gpui::Div {
 pub fn floating_menu_body(colors: Theme) -> gpui::Div {
     div()
         .p(px(6.))
+        .rounded(radius::LG)
         .border_1()
         .border_color(colors.app_floating_border)
         .bg(colors.app_floating_panel)
@@ -395,6 +401,7 @@ pub fn menu_item(
         .a11y_disabled(disabled)
         .h(px(32.))
         .px_2()
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .text_sm()
@@ -413,6 +420,7 @@ pub fn context_menu(colors: Theme) -> gpui::Div {
     div()
         .w(px(224.))
         .p_1()
+        .rounded(radius::LG)
         .bg(colors.card)
         .border_1()
         .border_color(colors.border)
@@ -429,6 +437,7 @@ pub fn context_item(
         .a11y_menu_item(label)
         .h(px(30.))
         .px_3()
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .text_sm()
@@ -521,6 +530,7 @@ pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
         .role(gpui::Role::Dialog)
         .w(px(320.))
         .p_5()
+        .rounded(radius::XL)
         .flex()
         .flex_col()
         .gap_4()
@@ -548,6 +558,7 @@ pub fn dialog_button(
         .id(id)
         .h(px(32.))
         .px_4()
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .justify_center()
@@ -586,6 +597,7 @@ pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful
         .group(id)
         .h(px(28.))
         .px_2()
+        .rounded(radius::MD)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -635,6 +647,7 @@ impl WarningToast {
                 .min_h(px(28.))
                 .px(px(10.))
                 .py_1()
+                .rounded(radius::MD)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -669,6 +682,7 @@ impl WarningToast {
                 .right(px(16.))
                 .w(px(320.))
                 .overflow_hidden()
+                .rounded(radius::XL)
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .bg(colors.popover)

@@ -28,7 +28,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, is_dark, theme},
+        theme::{Theme, is_dark, radius, theme},
     },
     workspace::{
         automation_runner::{AutomationClient, Choice, Connection, TargetList},
@@ -1125,6 +1125,7 @@ impl AutomationsView {
                     .flex_col()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::XL)
                     .border_1()
                     .border_dashed()
                     .border_color(colors.border)
@@ -1132,6 +1133,7 @@ impl AutomationsView {
                     .child(
                         div()
                             .size(px(44.))
+                            .rounded(radius::LG)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -1477,6 +1479,7 @@ impl AutomationsView {
         cards.push(arrow(colors));
         cards.push(self.render_add_step(workflow, colors, cx));
         div()
+            .rounded(radius::XL)
             .overflow_hidden()
             .border_1()
             .border_color(colors.border)
@@ -1561,6 +1564,7 @@ impl AutomationsView {
             .items_center()
             .justify_between()
             .gap_3()
+            .rounded(radius::LG)
             .border_1()
             .border_dashed()
             .border_color(colors.border)
@@ -1599,6 +1603,7 @@ impl AutomationsView {
                             .h(px(32.))
                             .w_full()
                             .px(px(11.))
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .justify_between()
@@ -1907,6 +1912,7 @@ impl AutomationsView {
                             .h(px(32.))
                             .w_full()
                             .px_3()
+                            .rounded(radius::MD)
                             .flex()
                             .items_center()
                             .border_1()
@@ -2234,6 +2240,7 @@ impl AutomationsView {
                                     .flex_1()
                                     .min_w_0()
                                     .px_3()
+                                    .rounded(radius::MD)
                                     .flex()
                                     .items_center()
                                     .border_1()
@@ -2271,6 +2278,7 @@ impl AutomationsView {
                                     .id(ElementId::Name(format!("notion-{}", page.id).into()))
                                     .px_3()
                                     .py(px(6.))
+                                    .rounded(radius::MD)
                                     .text_xs()
                                     .line_height(px(16.))
                                     .cursor_pointer()
@@ -2705,6 +2713,7 @@ impl AutomationsView {
                     .flex()
                     .items_start()
                     .gap_3()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.card)
@@ -2712,6 +2721,7 @@ impl AutomationsView {
                         div()
                             .mt(px(2.))
                             .size(px(28.))
+                            .rounded(radius::LG)
                             .flex_shrink_0()
                             .flex()
                             .items_center()
@@ -2806,6 +2816,7 @@ impl AutomationsView {
         };
         let last_run = self.settings.starter_last_run(id);
         let section = div()
+            .rounded(radius::XL)
             .overflow_hidden()
             .border_1()
             .border_color(colors.border)
@@ -2953,6 +2964,7 @@ impl Toast {
                 .bottom(px(16.))
                 .right(px(16.))
                 .w(px(320.))
+                .rounded(radius::XL)
                 .overflow_hidden()
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
@@ -3176,6 +3188,7 @@ fn button(
         .id(id)
         .h(px(28.))
         .px_2()
+        .rounded(radius::MD)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -3226,6 +3239,7 @@ fn button_ghost_icon(id: &str, colors: Theme) -> Stateful<Div> {
         .id(ElementId::Name(id.to_owned().into()))
         .ml_auto()
         .size(px(28.))
+        .rounded(radius::MD)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -3247,6 +3261,7 @@ fn badge(label: &'static str, small: bool, colors: Theme) -> Div {
         .flex_shrink_0()
         .px(px(if small { 7. } else { 9. }))
         .py(px(1.))
+        .rounded(radius::FULL)
         .border_1()
         .border_color(colors.border)
         .text_xs()
@@ -3283,6 +3298,7 @@ fn select_trigger(
         .h(px(32.))
         .w_full()
         .px(px(11.))
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .justify_between()
@@ -3326,6 +3342,7 @@ fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) ->
             .mt_1()
             .min_w(px(width.unwrap_or(128.).max(128.)))
             .p_1()
+            .rounded(radius::LG)
             .flex()
             .flex_col()
             .border_1()
@@ -3343,6 +3360,7 @@ fn select_menu(options: Vec<SelectOption>, width: Option<f32>, colors: Theme) ->
                     .py(px(6.))
                     .pl_2()
                     .pr_8()
+                    .rounded(radius::MD)
                     .text_sm()
                     .line_height(px(20.))
                     .whitespace_nowrap()
@@ -3397,6 +3415,7 @@ fn page_title(title: &'static str) -> Div {
 fn checkbox(checked: bool, colors: Theme) -> Div {
     div()
         .size(px(13.))
+        .rounded(radius::SM)
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -3510,6 +3529,7 @@ fn workflow_card(
         .flex()
         .items_start()
         .gap_3()
+        .rounded(radius::LG)
         .border_1()
         .border_color(colors.border)
         .bg(colors.card)
@@ -3517,6 +3537,7 @@ fn workflow_card(
             div()
                 .mt(px(2.))
                 .size(px(28.))
+                .rounded(radius::LG)
                 .flex_shrink_0()
                 .flex()
                 .items_center()

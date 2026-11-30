@@ -16,7 +16,7 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     input::{InputEvent, TextInput},
-    theme::{Theme, theme},
+    theme::{Theme, radius, theme},
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -456,6 +456,7 @@ impl FindBar {
             )
             .a11y_disabled(disabled)
             .p(px(2.))
+            .rounded(radius::SM)
             .flex_shrink_0()
             .when(active, |view| view.bg(colors.accent))
             .when(!disabled, |view| {
@@ -487,6 +488,7 @@ impl Render for FindBar {
         let row = || {
             div()
                 .h(px(28.))
+                .rounded(radius::MD)
                 .flex()
                 .items_center()
                 .gap(px(6.))

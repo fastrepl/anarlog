@@ -61,6 +61,7 @@ impl Render for SegmentRow {
                     let time = word.start_ms;
                     div()
                         .id(index)
+                        .rounded(crate::ui::theme::radius::SM)
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.accent))
                         .when(!word.is_final, |view| {
