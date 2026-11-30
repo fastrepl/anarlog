@@ -165,9 +165,24 @@ pub(super) fn is_platform_active_call_control(platform: &MeetingPlatform, node: 
 }
 
 pub(super) fn nodes_show_remote_screen_share(nodes: &[AxNode]) -> bool {
-    nodes
-        .iter()
-        .any(|node| node_labels(node).any(label_indicates_remote_screen_share))
+    nodes.iter().any(|node| {
+        node_labels(node).any(label_indicates_remote_screen_share) || is_remote_share_control(node)
+    })
+}
+
+// Teams offers "Take control" (the presenter's own toolbar shows "Give control" instead) and
+// Zoom "Request remote control" only while someone else's screen is on the stage.
+fn is_remote_share_control(node: &AxNode) -> bool {
+    matches!(
+        node.role.as_deref(),
+        Some("AXButton") | Some("AXMenuItem") | Some("AXPopUpButton")
+    ) && node.enabled != Some(false)
+        && node_labels(node).any(|label| {
+            matches!(
+                label.trim().to_lowercase().as_str(),
+                "take control" | "request control" | "request remote control"
+            )
+        })
 }
 
 // Someone else's share is what the meeting window shows; our own share only
@@ -185,6 +200,12 @@ pub(super) fn label_indicates_remote_screen_share(label: &str) -> bool {
         && !label.starts_with("you're viewing")
     {
         return false;
+    }
+
+    // The new Teams labels the share stage "Content shared by <name>", without a
+    // "<name> is presenting" label anywhere in the window.
+    if let Some(sharer) = label.strip_prefix("content shared by ") {
+        return !matches!(sharer.trim(), "" | "you" | "me");
     }
 
     label.contains(" is presenting")
