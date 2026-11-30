@@ -48,6 +48,11 @@ pub struct SessionParams {
     /// session-wide `.delete-audio-on-stop` marker and stop-time archive unlink.
     #[serde(default)]
     pub preserve_existing_archive: bool,
+    /// The live transcript is only a preview that a batch pass over the recording replaces
+    /// after capture, so a failing local live model degrades to batch fallback instead of
+    /// stopping the recording that pass needs.
+    #[serde(default)]
+    pub live_preview: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -200,6 +205,7 @@ mod tests {
             speaker_assignments: vec![],
             capture_started_at_ms: None,
             preserve_existing_archive: false,
+            live_preview: false,
         }
     }
 

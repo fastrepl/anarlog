@@ -277,6 +277,7 @@ fn params(session_id: &str, address: std::net::SocketAddr) -> SessionParams {
         speaker_assignments: vec![],
         capture_started_at_ms: None,
         preserve_existing_archive: false,
+        live_preview: false,
     }
 }
 

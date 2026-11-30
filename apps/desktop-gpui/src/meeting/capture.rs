@@ -874,6 +874,7 @@ mod callback_tests {
                         speaker_assignments: Vec::new(),
                         capture_started_at_ms: None,
                         preserve_existing_archive: false,
+                        live_preview: false,
                     },
                     provider: "fixture".into(),
                     retention: Retention::Forever,

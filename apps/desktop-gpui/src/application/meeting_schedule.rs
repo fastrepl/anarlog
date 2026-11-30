@@ -2722,6 +2722,7 @@ mod tests {
                         speaker_assignments: Vec::new(),
                         capture_started_at_ms: None,
                         preserve_existing_archive: false,
+                        live_preview: false,
                     },
                     provider: "fixture".into(),
                     retention: crate::meeting::model::Retention::Forever,

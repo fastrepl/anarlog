@@ -587,8 +587,11 @@ async fn retry_listener(myself: ActorRef<SessionMsg>, state: &mut SessionState) 
 }
 
 fn should_stop_on_listener_failure(state: &SessionState) -> bool {
-    state.ctx.params.uses_local_soniqo_live_model()
-        || state.ctx.params.uses_local_apple_speech_live_model()
+    // A live preview is replaced by a batch pass after capture: losing it must not stop the
+    // recording that pass needs, so it degrades to batch fallback like a remote provider.
+    !state.ctx.params.live_preview
+        && (state.ctx.params.uses_local_soniqo_live_model()
+            || state.ctx.params.uses_local_apple_speech_live_model())
 }
 
 async fn stop_after_listener_failure(
@@ -810,6 +813,7 @@ mod tests {
                 speaker_assignments: vec![],
                 capture_started_at_ms: None,
                 preserve_existing_archive: false,
+                live_preview: false,
             },
             app_dir: std::env::temp_dir(),
             started_at_instant: Instant::now(),
@@ -946,6 +950,17 @@ mod tests {
                 "case: {label}"
             );
         }
+    }
+
+    #[test]
+    fn live_preview_listener_failure_keeps_recording() {
+        let mut ctx = test_ctx();
+        ctx.params.base_url = anlg_transcribe_speechanalyzer::LOCAL_BASE_URL.to_string();
+        ctx.params.model = anlg_transcribe_speechanalyzer::MODEL_ID.to_string();
+        assert!(should_stop_on_listener_failure(&test_state(ctx.clone())));
+
+        ctx.params.live_preview = true;
+        assert!(!should_stop_on_listener_failure(&test_state(ctx)));
     }
 
     #[test]
