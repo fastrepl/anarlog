@@ -150,8 +150,8 @@ fn validate_remote_party_stereo_wav(body: &[u8]) -> Result<(), String> {
         .samples::<i16>()
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| format!("invalid PCM samples: {error}"))?;
-    let direct_mic_is_silent = samples.chunks_exact(2).all(|frame| frame[0] == 0);
-    let remote_party_has_audio = samples.chunks_exact(2).any(|frame| frame[1] != 0);
+    let direct_mic_is_silent = samples.as_chunks::<2>().0.iter().all(|frame| frame[0] == 0);
+    let remote_party_has_audio = samples.as_chunks::<2>().0.iter().any(|frame| frame[1] != 0);
 
     if !direct_mic_is_silent || !remote_party_has_audio {
         return Err(

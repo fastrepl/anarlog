@@ -308,7 +308,6 @@ fn build_client_binary_message_mapper(
 }
 
 fn build_proxy_plan(
-    provider: Provider,
     selected: &SelectedProvider,
     channels: u8,
     sample_rate: u32,
@@ -317,6 +316,7 @@ fn build_proxy_plan(
     analytics_ctx: AnalyticsContext,
     dashscope_streaming: Option<&DashScopeStreamingSessions>,
 ) -> Result<StreamingProxyPlan, crate::ProxyError> {
+    let provider = selected.provider();
     let mut plan = StreamingProxyPlan::new(StreamingTransport::for_channels(
         channels,
         provider.supports_native_multichannel()
@@ -432,7 +432,6 @@ pub async fn build_proxy(
     let dashscope_streaming =
         dashscope_streaming_sessions(provider, listen_params.model.as_deref());
     let plan = build_proxy_plan(
-        provider,
         selected,
         channels,
         listen_params.sample_rate,

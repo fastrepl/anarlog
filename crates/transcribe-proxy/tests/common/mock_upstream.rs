@@ -68,6 +68,7 @@ impl MockUpstreamServer {
         self.listener.local_addr().unwrap()
     }
 
+    #[allow(clippy::result_large_err)]
     async fn accept_one(&self) -> Result<(), MockUpstreamError> {
         let (stream, _) = self.listener.accept().await?;
         let captured_requests = self.captured_requests.clone();
@@ -168,11 +169,7 @@ async fn drain_client_messages(
     duration: Duration,
 ) -> Result<(), MockUpstreamError> {
     let deadline = Instant::now() + duration;
-    loop {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         match tokio::time::timeout(remaining, receiver.next()).await {
             Ok(Some(Ok(message))) => record_client_message(captured_client_messages, &message)?,
             Ok(Some(Err(_))) | Ok(None) | Err(_) => break,
@@ -323,6 +320,7 @@ pub async fn start_mock_server_with_config(
     })
 }
 
+#[allow(clippy::result_large_err)]
 pub async fn start_mock_server_group_with_config(
     recordings: Vec<WsRecording>,
     config: MockUpstreamConfig,
@@ -391,6 +389,7 @@ pub async fn start_mock_server_group_with_config(
     })
 }
 
+#[allow(clippy::result_large_err)]
 pub async fn start_split_mock_server_with_config(
     mic_recording: WsRecording,
     spk_recording: WsRecording,
@@ -502,11 +501,7 @@ async fn detect_split_channel(
     spk_probe: &[u8],
 ) -> SplitChannel {
     let deadline = Instant::now() + Duration::from_millis(250);
-    loop {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-
+    while let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
         match tokio::time::timeout(remaining, receiver.next()).await {
             Ok(Some(Ok(message))) => {
                 let _ = record_client_message(captured_client_messages, &message);

@@ -288,7 +288,8 @@ async fn streaming_dual_soniox_pending_finalize_is_downgraded_before_non_normal_
 }
 
 #[tokio::test]
-async fn streaming_dual_soniox_keeps_pending_finalize_buffered_until_emitting_channel_closes() {
+async fn streaming_dual_soniox_completes_requested_finalize_when_sibling_closes_and_downgrades_later_finalize()
+ {
     let mic_recording = WsRecording {
         messages: vec![
             soniox_finalize_ws_message("Mic first", 20),
@@ -302,17 +303,18 @@ async fn streaming_dual_soniox_keeps_pending_finalize_buffered_until_emitting_ch
     let transcripts = transcript_events(&result.messages);
     assert_eq!(terminal_finalize_count(&result.messages), 1);
     assert!(
-        has_transcript(&transcripts, "Mic first", 0, false),
-        "the earlier finalize should stay buffered until the mic channel closes and then downgrade when replaced: {transcripts:?}"
+        has_transcript(&transcripts, "Mic first", 0, true),
+        "requested finalize should complete once the sibling closes cleanly: {transcripts:?}"
     );
     assert!(
-        has_transcript(&transcripts, "Mic second", 0, true),
-        "the later finalize should become terminal only when the emitting channel closes: {transcripts:?}"
+        has_transcript(&transcripts, "Mic second", 0, false),
+        "later finalize after the requested cycle completed must stay non-terminal: {transcripts:?}"
     );
 }
 
 #[tokio::test]
-async fn streaming_dual_soniox_keeps_replacing_pending_finalize_until_emitting_channel_closes() {
+async fn streaming_dual_soniox_emits_terminal_finalize_on_keep_open_channels_and_downgrades_later_finalize()
+ {
     let mic_recording = soniox_finalize_recording("Mic done", 20, 220, "mic done");
     let spk_recording = WsRecording {
         messages: vec![
@@ -327,16 +329,89 @@ async fn streaming_dual_soniox_keeps_replacing_pending_finalize_until_emitting_c
     assert_eq!(terminal_finalize_count(&result.messages), 1);
     assert!(
         has_transcript(&transcripts, "Mic done", 0, false),
-        "the earlier pending finalize should be downgraded once the later channel replaces it: {transcripts:?}"
+        "the earlier pending finalize should be downgraded once both channels finalize: {transcripts:?}"
     );
     assert!(
-        has_transcript(&transcripts, "Speaker first", 1, false),
-        "earlier finalize-bearing updates from the still-open terminal channel should stay non-terminal: {transcripts:?}"
+        has_transcript(&transcripts, "Speaker first", 1, true),
+        "the completing finalize response should become terminal immediately on keep-open channels: {transcripts:?}"
     );
     assert!(
-        has_transcript(&transcripts, "Speaker second", 1, true),
-        "the latest finalize from the still-open emitting channel should become terminal only when that channel closes: {transcripts:?}"
+        has_transcript(&transcripts, "Speaker second", 1, false),
+        "later finalize without a new request must be downgraded to non-terminal: {transcripts:?}"
     );
+}
+
+#[tokio::test]
+async fn streaming_dual_soniox_keep_open_emits_terminal_finalize_without_upstream_close() {
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::accept_async;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+
+    tokio::spawn(async move {
+        for _ in 0..2 {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let Ok(mut ws) = accept_async(stream).await else {
+                    return;
+                };
+                let mut channel_label: Option<&'static str> = None;
+                while let Some(Ok(msg)) = ws.next().await {
+                    match msg {
+                        Message::Binary(bytes) if channel_label.is_none() => {
+                            channel_label = if bytes.as_ref() == [1, 0, 2, 0] {
+                                Some("Mic done")
+                            } else {
+                                Some("Speaker done")
+                            };
+                        }
+                        Message::Text(text) if text.contains("finalize") => {
+                            let label = channel_label.unwrap_or("Mic done");
+                            let payload = common::soniox_finalize_message(label);
+                            let _ = ws.send(Message::Text(payload.into())).await;
+                            // Keep the upstream socket open indefinitely (manual finalization).
+                            futures_util::future::pending::<()>().await;
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+    });
+
+    let deepgram_mock = start_mock_ws().await;
+    let proxy = start_proxy(Some(&deepgram_mock.ws_url()), Some(&format!("ws://{addr}"))).await;
+
+    let mut ws = connect_to_url(&stereo_listen_url(proxy, DUAL_QUERY)).await;
+    ws.send(Message::Binary(split_test_audio_frame().into()))
+        .await
+        .expect("failed to send stereo frame");
+    ws.send(Message::Text(
+        serde_json::to_string(&ControlMessage::Finalize)
+            .unwrap()
+            .into(),
+    ))
+    .await
+    .expect("failed to send finalize");
+
+    let mut messages = Vec::new();
+    while messages.len() < 2 {
+        let next = tokio::time::timeout(TIMEOUT, ws.next())
+            .await
+            .expect("timed out waiting for keep-open terminal finalize");
+        if let Some(Ok(Message::Text(text))) = next {
+            messages.push(serde_json::from_str::<serde_json::Value>(&text).unwrap());
+        }
+    }
+
+    assert_eq!(terminal_finalize_count(&messages), 1);
+    let transcripts = transcript_events(&messages);
+    assert!(transcripts.iter().any(|event| event.text == "Mic done"));
+    assert!(transcripts.iter().any(|event| event.text == "Speaker done"));
+    let _ = ws.close(None).await;
 }
 
 #[tokio::test]

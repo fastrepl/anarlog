@@ -679,6 +679,7 @@ async fn streaming_failover_recovers_from_retryable_soniox_startup_error_and_rep
 }
 
 #[tokio::test]
+#[allow(clippy::result_large_err)]
 async fn streaming_gladia_http_upstream_url_routes_directly_to_websocket_gateway() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -764,6 +765,7 @@ async fn streaming_gladia_http_upstream_url_routes_directly_to_websocket_gateway
 }
 
 #[tokio::test]
+#[allow(clippy::result_large_err)]
 async fn streaming_channel_split_failover_interrupts_backpressured_upstream_write() {
     use std::sync::atomic::AtomicBool;
 
@@ -1693,4 +1695,166 @@ async fn streaming_channel_split_final_fallback_flushes_buffered_finalize_transc
     assert_eq!(messages[0]["type"], "Error");
     assert_eq!(messages[0]["error_code"], 503);
     assert_eq!(close_info, Some((4500, "provider error".to_string())));
+}
+
+#[tokio::test]
+async fn streaming_final_fallback_disarms_after_startup_audio_budget_and_records_on_close() {
+    use std::sync::Mutex;
+    use transcribe_proxy::{SttAnalyticsReporter, SttEvent};
+
+    struct RecordingAnalytics {
+        events: Mutex<Vec<SttEvent>>,
+    }
+
+    impl SttAnalyticsReporter for RecordingAnalytics {
+        fn report_stt(
+            &self,
+            event: SttEvent,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>> {
+            self.events.lock().unwrap().push(event);
+            Box::pin(async {})
+        }
+    }
+
+    // Candidate 1 (Soniox) returns retryable 503 after first audio chunk so failover populates
+    // a withheld error and enters ReportPreCommitFailure on Candidate 2 (Deepgram).
+    let (sox_503_url, _) =
+        start_soniox_error_after_audio_mock(503, "Cannot continue request (code 1).").await;
+
+    // Candidate 2 (Deepgram) accepts replayed audio + >512 KiB of silent audio without committing
+    // any transcript, then closes with 1011.
+    const STARTUP_BUDGET_BYTES: usize = 512 * 1024;
+    let dg_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dg_addr = dg_listener.local_addr().unwrap();
+    let (dg_connected_tx, dg_connected_rx) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = dg_listener.accept().await
+            && let Ok(mut ws) = accept_async(stream).await
+        {
+            let _ = dg_connected_tx.send(());
+            let mut total_bytes = 0usize;
+            while let Some(Ok(msg)) = ws.next().await {
+                if let Message::Binary(bytes) = msg {
+                    total_bytes += bytes.len();
+                    if total_bytes > STARTUP_BUDGET_BYTES {
+                        let _ = ws
+                            .send(Message::Close(Some(CloseFrame {
+                                code: CloseCode::Error,
+                                reason: "late upstream disconnect".into(),
+                            })))
+                            .await;
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let analytics = Arc::new(RecordingAnalytics {
+        events: Mutex::new(Vec::new()),
+    });
+
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.soniox_api_key = Some("test-key".to_string());
+    env.stt.deepgram_api_key = Some("test-key".to_string());
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_analytics(analytics.clone())
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::Soniox, Provider::Deepgram],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::Soniox, sox_503_url)
+        .with_upstream_url(Provider::Deepgram, format!("ws://{dg_addr}"));
+    let proxy = start_server(config).await;
+
+    let url = format!(
+        "ws://{proxy}/listen?provider=anarlog&model=cloud&language=en&encoding=linear16&sample_rate=16000&channels=1"
+    );
+    let mut ws = connect_to_url(&url).await;
+    // First small chunk triggers Soniox 503 failover to Deepgram (ReportPreCommitFailure).
+    ws.send(Message::Binary(vec![0u8; 4].into()))
+        .await
+        .expect("failed to send initial chunk");
+    tokio::time::timeout(TIMEOUT, dg_connected_rx)
+        .await
+        .expect("timed out waiting for failover to Deepgram")
+        .expect("Deepgram signal dropped");
+
+    // Stream past the 512 KiB startup audio budget in 32 KiB chunks on the final candidate.
+    let chunk = vec![0u8; 32 * 1024];
+    for _ in 0..17 {
+        if ws
+            .send(Message::Binary(chunk.clone().into()))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+
+    let (messages, _close_info) = collect_json_messages(ws, TIMEOUT).await;
+    assert!(
+        messages.is_empty(),
+        "late disconnect on disarmed final fallback must not replay Candidate 1's stale withheld error: {messages:?}"
+    );
+
+    let recorded = common::wait_for(TIMEOUT, || {
+        let events = analytics.events.lock().unwrap();
+        (!events.is_empty()).then(|| events.clone())
+    })
+    .await;
+    assert_eq!(recorded.len(), 1);
+    assert_eq!(recorded[0].provider, "deepgram");
+}
+
+#[tokio::test]
+async fn streaming_unmapped_non_retryable_upstream_error_closes_without_hanging() {
+    let dg_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let dg_addr = dg_listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        if let Ok((stream, _)) = dg_listener.accept().await
+            && let Ok(mut ws) = accept_async(stream).await
+        {
+            while let Some(Ok(msg)) = ws.next().await {
+                if matches!(msg, Message::Binary(_)) {
+                    // Deepgram auth error detected by Provider::detect_any_error (401 non-retryable),
+                    // unmapped by DeepgramAdapter::parse_response, while upstream keeps socket open.
+                    let _ = ws
+                        .send(Message::Text(
+                            r#"{"err_code":"INVALID_AUTH","err_msg":"Invalid credentials.","request_id":"req-1"}"#
+                                .into(),
+                        ))
+                        .await;
+                    futures_util::future::pending::<()>().await;
+                }
+            }
+        }
+    });
+
+    let proxy = start_proxy(Some(&format!("ws://{dg_addr}")), None).await;
+    let url = format!(
+        "ws://{proxy}/listen?provider=anarlog&model=cloud&language=en&encoding=linear16&sample_rate=16000&channels=1"
+    );
+    let mut ws = connect_to_url(&url).await;
+    ws.send(Message::Binary(vec![0u8, 1, 2, 3].into()))
+        .await
+        .expect("failed to send audio");
+
+    let (messages, close_info) = collect_json_messages(ws, TIMEOUT).await;
+    assert_eq!(
+        messages.len(),
+        1,
+        "unmapped non-retryable upstream error should emit a synthesized ErrorResponse: {messages:?}"
+    );
+    assert_eq!(messages[0]["type"], "Error");
+    assert_eq!(messages[0]["error_code"], 401);
+    assert_eq!(messages[0]["error_message"], "Invalid credentials.");
+    assert_eq!(messages[0]["provider"], "deepgram");
+    assert_eq!(close_info, Some((4401, "provider error".to_string())));
 }

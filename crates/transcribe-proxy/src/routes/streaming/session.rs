@@ -11,6 +11,7 @@ use super::parse_param;
 
 #[derive(serde::Deserialize)]
 pub struct InitResponse {
+    #[allow(dead_code)]
     pub id: String,
     pub url: String,
 }
