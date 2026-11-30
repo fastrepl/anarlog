@@ -1508,8 +1508,13 @@ async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
         .mount(&server)
         .await;
+    let expected_client_version = format!("desktop@{}", crate::platform::package::VERSION);
     Mock::given(method("GET"))
         .and(path("/subscription/can-start-trial"))
+        .and(wiremock::matchers::header(
+            "x-anarlog-client-version",
+            expected_client_version.as_str(),
+        ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "canStartTrial": true,
             "reason": "eligible",
@@ -1566,6 +1571,10 @@ async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
     {
         let _start = Mock::given(method("POST"))
             .and(path("/subscription/start-trial"))
+            .and(wiremock::matchers::header(
+                "x-anarlog-client-version",
+                expected_client_version.as_str(),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "started": true,
                 "reason": "started",

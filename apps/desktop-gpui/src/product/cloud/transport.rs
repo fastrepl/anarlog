@@ -101,6 +101,10 @@ impl Transport {
         body: Option<&Value>,
         headers: &[(&str, String)],
     ) -> Result<Response> {
+        let targets_api = bearer.is_some()
+            && url.origin() == self.config.api.origin()
+            && (url.origin() != self.config.supabase.origin()
+                || !(url.path().starts_with("/auth/") || url.path().starts_with("/rest/")));
         let mut request = self
             .client
             .request(method, url)
@@ -110,6 +114,12 @@ impl Transport {
                 .map_err(|_| failure("Invalid authorization credential"))?;
             header.set_sensitive(true);
             request = request.header("Authorization", header);
+            if targets_api {
+                request = request.header(
+                    "x-anarlog-client-version",
+                    format!("desktop@{}", crate::platform::package::VERSION),
+                );
+            }
         }
         for (key, value) in headers {
             request = request.header(*key, value);
