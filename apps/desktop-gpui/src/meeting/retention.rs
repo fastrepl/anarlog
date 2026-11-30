@@ -358,14 +358,20 @@ pub(super) enum UnlinkTarget {
     Version(Option<String>),
 }
 
-const RETENTION_SESSION_COLUMNS: &str = "id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
-     EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND (COALESCE(l.availability, 'present') != 'absent' OR COALESCE(l.pending_unlink, 0) != 0)) AS tombstone, \
-     EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.pending_unlink != 0) AS pending_unlink, \
-     EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, \
-     COALESCE((SELECT a.sha256 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS catalog_sha256, \
-     COALESCE((SELECT l.absent_sha256 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS absent_sha256, \
-     deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NULL AND json_valid(a.metadata_json) AND json_extract(a.metadata_json, '$.transcript_status') = 'processing') AS expirable, \
-     EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = sessions.id AND t.deleted_at IS NULL AND json_valid(t.words_json) AND json_array_length(t.words_json) > 0) AS has_words";
+fn retention_session_columns() -> String {
+    let exempt_prefix = anlg_db_app::SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX;
+    format!(
+        "id, CAST(unixepoch(created_at) * 1000 AS INTEGER) AS created_ms, \
+         EXISTS (SELECT 1 FROM session_attachments a LEFT JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NOT NULL AND (COALESCE(l.availability, 'present') != 'absent' OR COALESCE(l.pending_unlink, 0) != 0)) AS tombstone, \
+         EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.pending_unlink != 0) AS pending_unlink, \
+         EXISTS (SELECT 1 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND l.availability = 'present') AS local_present, \
+         COALESCE((SELECT a.sha256 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS catalog_sha256, \
+         COALESCE((SELECT l.absent_sha256 FROM session_attachments a JOIN attachment_local_state l ON l.attachment_id = a.id WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' ORDER BY a.updated_at DESC, a.id LIMIT 1), '') AS absent_sha256, \
+         COALESCE((SELECT CASE WHEN json_valid(s.value_json) AND json_type(s.value_json, '$.sha256') = 'text' THEN json_extract(s.value_json, '$.sha256') ELSE '' END FROM app_settings s WHERE s.id = '{exempt_prefix}' || sessions.id LIMIT 1), '') AS retention_exempt_sha256, \
+         deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_attachments a WHERE a.session_id = sessions.id AND a.source_type = 'session_audio' AND a.source_id = 'primary' AND a.deleted_at IS NULL AND json_valid(a.metadata_json) AND json_extract(a.metadata_json, '$.transcript_status') = 'processing') AS expirable, \
+         EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = sessions.id AND t.deleted_at IS NULL AND json_valid(t.words_json) AND json_array_length(t.words_json) > 0) AS has_words"
+    )
+}
 
 struct RetentionCandidate {
     id: String,
@@ -374,6 +380,7 @@ struct RetentionCandidate {
     local_present: bool,
     catalog_sha256: String,
     absent_sha256: String,
+    retention_exempt_sha256: String,
     expired: bool,
 }
 
@@ -425,6 +432,9 @@ impl RetentionCandidate {
         let local_present = integer(row, "local_present")? != 0;
         let catalog_sha256 = string(row, "catalog_sha256").unwrap_or_default().to_owned();
         let absent_sha256 = string(row, "absent_sha256").unwrap_or_default().to_owned();
+        let retention_exempt_sha256 = string(row, "retention_exempt_sha256")
+            .unwrap_or_default()
+            .to_owned();
         let expired = integer(row, "expirable")? != 0
             && integer(row, "created_ms").unwrap_or(i64::MAX) <= cutoff
             && (retention != Retention::Never || integer(row, "has_words")? != 0);
@@ -435,12 +445,19 @@ impl RetentionCandidate {
             local_present,
             catalog_sha256,
             absent_sha256,
+            retention_exempt_sha256,
             expired,
         })
     }
 
+    fn is_retention_exempt(&self, sha256: &str) -> bool {
+        !sha256.is_empty() && self.retention_exempt_sha256 == sha256
+    }
+
     fn eligible(&self) -> bool {
-        self.tombstone || self.pending_unlink || self.expired
+        self.tombstone
+            || self.pending_unlink
+            || (self.expired && !self.is_retention_exempt(&self.catalog_sha256))
     }
 
     fn plan_action(
@@ -474,6 +491,9 @@ impl RetentionCandidate {
             } else {
                 primary_files[0].sha256.clone()
             };
+            if self.is_retention_exempt(&target_sha256) {
+                return RetentionAction::Skip;
+            }
             return RetentionAction::EvictExpired {
                 target_sha256: Some(target_sha256),
             };
@@ -484,9 +504,15 @@ impl RetentionCandidate {
             };
         }
         if self.local_present {
+            if self.is_retention_exempt(&self.catalog_sha256) {
+                return RetentionAction::Skip;
+            }
             return RetentionAction::EvictExpired {
                 target_sha256: Some(self.catalog_sha256.clone()),
             };
+        }
+        if self.is_retention_exempt(&self.catalog_sha256) {
+            return RetentionAction::Skip;
         }
         RetentionAction::EvictExpired {
             target_sha256: None,
@@ -552,13 +578,14 @@ where
         Retention::Days(days) => now_ms.saturating_sub(i64::from(days) * 86_400_000),
         Retention::Forever => i64::MIN,
     };
+    let columns = retention_session_columns();
     let page_sql = format!(
-        "SELECT {RETENTION_SESSION_COLUMNS} FROM sessions \
+        "SELECT {columns} FROM sessions \
          WHERE id > ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) \
          ORDER BY id LIMIT 100"
     );
     let single_sql = format!(
-        "SELECT {RETENTION_SESSION_COLUMNS} FROM sessions \
+        "SELECT {columns} FROM sessions \
          WHERE id = ? AND NOT EXISTS (SELECT 1 FROM app_settings WHERE id = 'capture_lifecycle_pending:' || sessions.id) \
          LIMIT 1"
     );

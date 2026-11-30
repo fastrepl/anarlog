@@ -183,8 +183,9 @@ pub enum UploadReservationState {
     /// non-current objects with `404` (`attachment_backup_not_found`) and server GC reaps expired
     /// unpromoted reservations.
     Unpromoted,
-    /// Server object is already `current` (promoted); aborting before attaching `cloud_object_key`
-    /// must enqueue explicit remote deletion.
+    /// Server object is already `current` (potentially promoted by another device sharing the
+    /// reservation key for `(owner, version_ref)`); aborting before attaching `cloud_object_key`
+    /// must not enqueue orphan deletion or persist the observed key as attempt-owned.
     Current,
 }
 
@@ -205,8 +206,13 @@ pub enum UploadStepOutcome {
     /// Attachment became ineligible or the upload attempt was fenced before promotion; no delete
     /// job was enqueued because unpromoted reservations rely on server GC lease expiry.
     AbortedUnpromoted,
+    /// Attachment became ineligible or the upload attempt was fenced while observing an already
+    /// `current` remote object (potentially promoted by another device); no delete job was
+    /// enqueued.
+    AbortedObservedExisting,
     /// Attachment became ineligible or the upload attempt was fenced with a promoted `current`
-    /// remote object; an orphan delete job was enqueued and this attempt should stop cleanly.
+    /// remote object created by this attempt; an orphan delete job was enqueued and this attempt
+    /// should stop cleanly.
     AbortedForCleanup,
 }
 

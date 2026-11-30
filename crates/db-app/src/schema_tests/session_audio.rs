@@ -399,3 +399,174 @@ async fn session_audio_absence_fences_inflight_uploads_and_queues_orphan_delete_
             .unwrap();
     assert_eq!(phase_b, "queued");
 }
+
+#[tokio::test]
+async fn session_audio_retention_exemption_lifecycle_respects_sha_replacement_backup_and_tombstone()
+{
+    let db = test_db().await;
+    let pool = db.pool();
+    let sha_a = "a".repeat(64);
+    let sha_b = "b".repeat(64);
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, created_at)
+         VALUES ('s1', 'ws1', '2020-01-01T00:00:00.000Z')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES
+           ('session-audio:s1', 'ws1', 's1', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            256, ?, 'local_file', '', 0, 'session_audio', 'primary'),
+           ('note-upload:s1', 'ws1', 's1', 'audio.mp3', 'attachments/audio.mp3', 'audio/mpeg',
+            256, ?, 'private_cloud', 'ws1/note.anb1', 1, 'note_upload', 'audio.mp3')",
+    )
+    .bind(&sha_a)
+    .bind(&sha_a)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Setting the exemption scopes it to (s1, sha_a) and excludes s1 from retention candidates.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert_eq!(
+        set_session_audio_retention_exempt(&mut tx, "s1", &sha_a)
+            .await
+            .unwrap(),
+        1
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s1")
+            .await
+            .unwrap(),
+        Some(sha_a.clone())
+    );
+    assert_eq!(
+        get_session_audio_retention_candidate(pool, "s1")
+            .await
+            .unwrap(),
+        None
+    );
+
+    // Re-cataloging the same sha256 keeps the exemption intact; note_upload backups or an empty
+    // cloud_object_key on session_audio must not clear it.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    assert_eq!(
+        update_session_audio_attachment(
+            &mut tx,
+            "audio.mp3",
+            "audio/mpeg",
+            256,
+            &sha_a,
+            "session-audio:s1",
+            "s1",
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        clear_session_audio_retention_exempt_if_backed_up(&mut tx, "note-upload:s1", "s1", &sha_a)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        clear_session_audio_retention_exempt_if_backed_up(
+            &mut tx,
+            "session-audio:s1",
+            "s1",
+            &sha_a,
+        )
+        .await
+        .unwrap(),
+        0
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s1")
+            .await
+            .unwrap(),
+        Some(sha_a.clone())
+    );
+
+    // Confirming a fresh cloud backup on primary session_audio clears the exemption.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query(
+        "UPDATE session_attachments
+         SET storage_kind = 'private_cloud', cloud_object_key = 'ws1/fresh.anb1'
+         WHERE id = 'session-audio:s1'",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        clear_session_audio_retention_exempt_if_backed_up(
+            &mut tx,
+            "session-audio:s1",
+            "s1",
+            &sha_a,
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s1")
+            .await
+            .unwrap(),
+        None
+    );
+
+    // Replacing audio with a different sha256 clears the exemption.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    set_session_audio_retention_exempt(&mut tx, "s1", &sha_a)
+        .await
+        .unwrap();
+    assert_eq!(
+        update_session_audio_attachment(
+            &mut tx,
+            "audio.mp3",
+            "audio/mpeg",
+            512,
+            &sha_b,
+            "session-audio:s1",
+            "s1",
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s1")
+            .await
+            .unwrap(),
+        None
+    );
+
+    // Explicitly tombstoning audio clears the exemption.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    set_session_audio_retention_exempt(&mut tx, "s1", &sha_b)
+        .await
+        .unwrap();
+    assert_eq!(
+        tombstone_session_audio_attachment(&mut tx, "session-audio:s1", "s1")
+            .await
+            .unwrap(),
+        1
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s1")
+            .await
+            .unwrap(),
+        None
+    );
+}

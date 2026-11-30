@@ -6761,13 +6761,354 @@ async fn delete_guard_recovers_retention_evicted_audio_on_cancel_too_late() {
 }
 
 #[tokio::test]
-async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_delete() {
-    for via_409_retry in [false, true] {
+async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or_deleted() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("recovered-retention-exemption.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Expired Recovered Audio").await;
+    let vault = dir.path().join("vault");
+    let session_dir = vault.join("sessions").join(session_id.0.as_ref());
+    std::fs::create_dir_all(&session_dir).unwrap();
+    let audio_bytes = b"ID3-expired-recording-recovered-with-sync-disabled".to_vec();
+    let audio_sha = sha256_hex(&audio_bytes);
+    let audio_path = session_dir.join("audio.mp3");
+    std::fs::write(&audio_path, &audio_bytes).unwrap();
+
+    let activities = crate::meeting::retention::Activities::default();
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths.clone())
+        .with_session_audio_locks(activities.session_audio_locks());
+
+    let att_id = format!("session-audio:{}", session_id.0);
+    let old_object_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let sha = audio_sha.clone();
+        let key = old_object_key.clone();
+        let len = audio_bytes.len() as i64;
+        runtime
+            .submit(move |services| async move {
+                // Make the session expired under both Days(7) and Never (has transcript words).
+                sqlx::query(
+                    "UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?",
+                )
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO transcripts (id, workspace_id, session_id, words_json)
+                     VALUES (?, ?, ?, '[{\"text\":\"important\"}]')",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (
+                       ?, ?, ?, 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                       ?, ?, 'private_cloud', ?, 1, 'session_audio', 'primary'
+                     )",
+                )
+                .bind(&att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(len)
+                .bind(&sha)
+                .bind(&key)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'audio.mp3', 'present')",
+                )
+                .bind(&att)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // Opt out of attachment cloud sync so a remote delete is scheduled with a sealed guard.
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), false)
+            .await
+            .unwrap()
+    );
+
+    let (delete_hit_tx, delete_hit_rx) = tokio::sync::oneshot::channel::<()>();
+    let delete_hit_tx = Arc::new(std::sync::Mutex::new(Some(delete_hit_tx)));
+    let mock_delete = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete"))
+        .respond_with(move |req: &WireRequest| {
+            let body: Value = req.body_json().unwrap();
+            if let Some(tx) = delete_hit_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(300))
+                .set_body_json(json!({
+                    "objectKey": body["objectKey"],
+                    "attachmentRef": body["attachmentRef"],
+                    "versionRef": body["versionRef"],
+                    "deleteRequestId": body["deleteRequestId"],
+                    "deleteFenceId": "fence-retention-exempt",
+                    "deleteGeneration": 1,
+                    "deleteNotBefore": "2026-11-30T00:00:00Z"
+                }))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let mock_cancel_too_late = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete/cancel"))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "error": { "code": "attachment_backup_delete_too_late" }
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let delete_task = tokio::spawn({
+        let runner = runner.clone();
+        async move { runner.run_pass(&CancellationToken::new()).await }
+    });
+
+    tokio::time::timeout(Duration::from_secs(5), delete_hit_rx)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Real retention sweep evicts the expired local recording while the server delete is in flight.
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let evicted = crate::meeting::retention::cleanup(
+        &runtime,
+        vault.clone(),
+        activities.clone(),
+        crate::meeting::model::Retention::Days(7),
+        now_ms,
+    )
+    .await
+    .unwrap();
+    assert_eq!(evicted, vec![session_id.clone()]);
+    assert!(!audio_path.exists());
+
+    // Delete pass hits `attachment_backup_delete_too_late` and recovers the recording from guard.
+    let report = tokio::time::timeout(Duration::from_secs(5), delete_task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    drop(mock_delete);
+    drop(mock_cancel_too_late);
+    assert_eq!(report.deleted, 1);
+    assert_eq!(report.failed, 0);
+    assert_eq!(std::fs::read(&audio_path).unwrap(), audio_bytes);
+
+    // With cloud sync still disabled and the session still expired, subsequent real retention
+    // sweeps (both Days and Never) must preserve the recovered local copy.
+    for policy in [
+        crate::meeting::model::Retention::Days(7),
+        crate::meeting::model::Retention::Never,
+    ] {
+        let swept = crate::meeting::retention::cleanup(
+            &runtime,
+            vault.clone(),
+            activities.clone(),
+            policy,
+            now_ms,
+        )
+        .await
+        .unwrap();
+        assert!(
+            swept.is_empty(),
+            "retention sweep ({policy:?}) must not erase a guard-recovered recording with no cloud backup"
+        );
+        assert_eq!(std::fs::read(&audio_path).unwrap(), audio_bytes);
+    }
+
+    // Re-enabling cloud sync queues a fresh backup upload, but the recording must remain exempt
+    // until that backup upload actually commits.
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), true)
+            .await
+            .unwrap()
+    );
+    let swept_before_backup = crate::meeting::retention::cleanup(
+        &runtime,
+        vault.clone(),
+        activities.clone(),
+        crate::meeting::model::Retention::Days(7),
+        now_ms,
+    )
+    .await
+    .unwrap();
+    assert!(swept_before_backup.is_empty());
+    assert_eq!(std::fs::read(&audio_path).unwrap(), audio_bytes);
+
+    // Once a fresh cloud backup upload commits, the exemption clears and retention resumes.
+    let fresh_object_id = Uuid::new_v4().to_string();
+    let fresh_object_key = format!("{ACCOUNT}/{fresh_object_id}.anb1");
+    let captured_meta = Arc::new(Mutex::new((String::new(), 0_u64)));
+    let mock_reserve = {
+        let fresh_object_id = fresh_object_id.clone();
+        let fresh_object_key = fresh_object_key.clone();
+        let meta = captured_meta.clone();
+        Mock::given(method("POST"))
+            .and(path("/sync/attachment-backups/reserve"))
+            .respond_with(move |req: &WireRequest| {
+                let body: Value = req.body_json().unwrap();
+                let size = body["ciphertextSizeBytes"].as_u64().unwrap();
+                let version_ref = body["versionRef"].as_str().unwrap().to_owned();
+                *meta.lock().unwrap() = (version_ref, size);
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "objectId": fresh_object_id,
+                    "objectKey": fresh_object_key,
+                    "objectState": "ready",
+                    "ciphertextSizeBytes": size,
+                    "formatVersion": 1,
+                    "ciphertextSha256": "f".repeat(64)
+                }))
+            })
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await
+    };
+    let mock_head = Mock::given(method("GET"))
+        .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
+        .respond_with(ResponseTemplate::new(404))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let mock_promote = {
+        let fresh_object_key = fresh_object_key.clone();
+        let meta = captured_meta.clone();
+        Mock::given(method("PUT"))
+            .and(path("/sync/attachment-backups/head"))
+            .respond_with(move |_req: &WireRequest| {
+                let (version_ref, _) = meta.lock().unwrap().clone();
+                ResponseTemplate::new(200).set_body_json(json!({
+                    "currentObjectKey": fresh_object_key,
+                    "currentVersionRef": version_ref,
+                    "currentCiphertextSha256": "f".repeat(64),
+                    "displacedObjectKey": null,
+                    "wasPromoted": true
+                }))
+            })
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await
+    };
+
+    let upload_report = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    drop(mock_reserve);
+    drop(mock_head);
+    drop(mock_promote);
+    assert_eq!(upload_report.uploaded, 1);
+    assert_eq!(upload_report.failed, 0);
+
+    let (stored_key, exempt_sha): (String, Option<String>) = {
+        let att = att_id.clone();
+        let sess = session_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let key: String = sqlx::query_scalar(
+                    "SELECT cloud_object_key FROM session_attachments WHERE id = ?",
+                )
+                .bind(&att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                let exempt = anlg_db_app::get_session_audio_retention_exempt_sha(
+                    services.db.pool(),
+                    sess.0.as_ref(),
+                )
+                .await
+                .unwrap();
+                Ok((key, exempt))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(stored_key, fresh_object_key);
+    assert_eq!(exempt_sha, None);
+
+    let evicted_after_backup = crate::meeting::retention::cleanup(
+        &runtime,
+        vault,
+        activities,
+        crate::meeting::model::Retention::Days(7),
+        now_ms,
+    )
+    .await
+    .unwrap();
+    assert_eq!(evicted_after_backup, vec![session_id]);
+    assert!(!audio_path.exists());
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
+    #[derive(Clone, Copy, Debug)]
+    enum Scenario {
+        /// Fenced while `reserve` returns `current` for the shared reservation key.
+        ReserveCurrent,
+        /// Retried job already carrying the shared `job.object_key`, fenced while `reserve`
+        /// returns `current` for that exact key.
+        RetriedJobReserveCurrent,
+        /// `reserve` returns `ready` for the shared key; early `head` returns that SAME shared key.
+        EarlyHeadSharedKey,
+        /// `reserve` returns `ready` for the shared key; `promote` returns 409 and follow-up
+        /// `head` returns that SAME shared key.
+        Conflict409SharedKey,
+        /// `reserve` returns `ready` for the shared key; `promote` returns 200 with
+        /// `wasPromoted: false` (another device promoted the shared key first).
+        PromoteAlreadyCurrentSharedKey,
+        /// Contrast: `reserve` returns `ready` and this attempt's own `promote` directly succeeds
+        /// (`wasPromoted: true`) -> MUST enqueue orphan delete for the promoted key.
+        DirectPromoteCreatedByAttempt,
+    }
+
+    for scenario in [
+        Scenario::ReserveCurrent,
+        Scenario::RetriedJobReserveCurrent,
+        Scenario::EarlyHeadSharedKey,
+        Scenario::Conflict409SharedKey,
+        Scenario::PromoteAlreadyCurrentSharedKey,
+        Scenario::DirectPromoteCreatedByAttempt,
+    ] {
         let server = MockServer::start().await;
         let recovery_key = RecoveryKey::generate().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: dir.path().join("foreign-key-upload-fence.sqlite"),
+            database: dir.path().join("shared-key-upload-fence.sqlite"),
         })
         .unwrap();
         ready.receive().await.unwrap();
@@ -6776,11 +7117,11 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
             .set_test_workspace_key(ACCOUNT, &recovery_key)
             .unwrap();
 
-        let session_id = seed_session_with_workspace(&runtime, "Foreign Key Fence").await;
+        let session_id = seed_session_with_workspace(&runtime, "Shared Key Fence").await;
         let vault = dir.path().join("vault");
         let session_dir = vault.join("sessions").join(session_id.0.as_ref());
         std::fs::create_dir_all(&session_dir).unwrap();
-        let audio_bytes = b"ID3-audio-uploaded-elsewhere".to_vec();
+        let audio_bytes = b"ID3-audio-shared-reservation-key".to_vec();
         let audio_sha = sha256_hex(&audio_bytes);
         let audio_path = session_dir.join("audio.mp3");
         std::fs::write(&audio_path, &audio_bytes).unwrap();
@@ -6788,12 +7129,27 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
         let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
         let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
 
+        let shared_object_id = Uuid::new_v4().to_string();
+        let shared_object_key = format!("{ACCOUNT}/{shared_object_id}.anb1");
         let att_id = format!("session-audio:{}", session_id.0);
         {
             let sess = session_id.clone();
             let att = att_id.clone();
             let sha = audio_sha.clone();
             let len = audio_bytes.len() as i64;
+            let preseeded_id = matches!(scenario, Scenario::RetriedJobReserveCurrent)
+                .then(|| shared_object_id.clone())
+                .unwrap_or_default();
+            let preseeded_key = matches!(scenario, Scenario::RetriedJobReserveCurrent)
+                .then(|| shared_object_key.clone())
+                .unwrap_or_default();
+            let initial_phase = if matches!(scenario, Scenario::RetriedJobReserveCurrent) {
+                "retry_wait"
+            } else {
+                "queued"
+            };
+            let initial_attempts =
+                i64::from(matches!(scenario, Scenario::RetriedJobReserveCurrent));
             runtime
                 .submit(move |services| async move {
                     sqlx::query(
@@ -6826,8 +7182,9 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
                     sqlx::query(
                         "INSERT INTO attachment_transfer_jobs (
                            id, attachment_id, session_id, workspace_id, direction,
-                           expected_sha256, expected_size_bytes, phase
-                         ) VALUES (?, ?, ?, ?, 'upload', ?, ?, 'queued')",
+                           expected_sha256, expected_size_bytes, remote_object_id, object_key,
+                           phase, attempt_count, next_attempt_at
+                         ) VALUES (?, ?, ?, ?, 'upload', ?, ?, ?, ?, ?, ?, '2000-01-01T00:00:00.000Z')",
                     )
                     .bind(Uuid::new_v4().to_string())
                     .bind(&att)
@@ -6835,6 +7192,10 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
                     .bind(ACCOUNT)
                     .bind(&sha)
                     .bind(len)
+                    .bind(&preseeded_id)
+                    .bind(&preseeded_key)
+                    .bind(initial_phase)
+                    .bind(initial_attempts)
                     .execute(services.db.pool())
                     .await
                     .unwrap();
@@ -6846,14 +7207,26 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
                 .unwrap();
         }
 
-        let own_object_id = Uuid::new_v4().to_string();
-        let own_object_key = format!("{ACCOUNT}/{own_object_id}.anb1");
-        let foreign_object_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
         let captured_meta = Arc::new(Mutex::new((String::new(), 0_u64)));
+        let (fence_hit_tx, fence_hit_rx) = tokio::sync::oneshot::channel::<()>();
+        let fence_hit_tx = Arc::new(std::sync::Mutex::new(Some(fence_hit_tx)));
+
+        let reserve_state = match scenario {
+            Scenario::ReserveCurrent | Scenario::RetriedJobReserveCurrent => "current",
+            Scenario::EarlyHeadSharedKey
+            | Scenario::Conflict409SharedKey
+            | Scenario::PromoteAlreadyCurrentSharedKey
+            | Scenario::DirectPromoteCreatedByAttempt => "ready",
+        };
         {
-            let own_object_id = own_object_id.clone();
-            let own_object_key = own_object_key.clone();
+            let shared_object_id = shared_object_id.clone();
+            let shared_object_key = shared_object_key.clone();
             let meta = captured_meta.clone();
+            let fence_tx = fence_hit_tx.clone();
+            let fence_during_reserve = matches!(
+                scenario,
+                Scenario::ReserveCurrent | Scenario::RetriedJobReserveCurrent
+            );
             Mock::given(method("POST"))
                 .and(path("/sync/attachment-backups/reserve"))
                 .respond_with(move |req: &WireRequest| {
@@ -6861,87 +7234,170 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
                     let size = body["ciphertextSizeBytes"].as_u64().unwrap();
                     let version_ref = body["versionRef"].as_str().unwrap().to_owned();
                     *meta.lock().unwrap() = (version_ref, size);
-                    ResponseTemplate::new(200).set_body_json(json!({
-                        "objectId": own_object_id,
-                        "objectKey": own_object_key,
-                        "objectState": "ready",
+                    let mut response = ResponseTemplate::new(200).set_body_json(json!({
+                        "objectId": shared_object_id,
+                        "objectKey": shared_object_key,
+                        "objectState": reserve_state,
                         "ciphertextSizeBytes": size,
                         "formatVersion": 1,
                         "ciphertextSha256": "f".repeat(64)
-                    }))
+                    }));
+                    if fence_during_reserve {
+                        if let Some(tx) = fence_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        response = response.set_delay(Duration::from_millis(80));
+                    }
+                    response
                 })
                 .expect(1)
                 .mount(&server)
                 .await;
         }
 
-        let (fence_hit_tx, fence_hit_rx) = tokio::sync::oneshot::channel::<()>();
-        let fence_hit_tx = Arc::new(std::sync::Mutex::new(Some(fence_hit_tx)));
-        if via_409_retry {
-            let head_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-            let foreign_key = foreign_object_key.clone();
-            let meta = captured_meta.clone();
-            Mock::given(method("GET"))
-                .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
-                .respond_with(move |_req: &WireRequest| {
-                    if head_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-                        ResponseTemplate::new(404)
-                    } else {
+        match scenario {
+            Scenario::ReserveCurrent | Scenario::RetriedJobReserveCurrent => {
+                Mock::given(method("GET"))
+                    .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
+                    .respond_with(ResponseTemplate::new(200))
+                    .expect(0)
+                    .mount(&server)
+                    .await;
+                Mock::given(method("PUT"))
+                    .and(path("/sync/attachment-backups/head"))
+                    .respond_with(ResponseTemplate::new(200))
+                    .expect(0)
+                    .mount(&server)
+                    .await;
+            }
+            Scenario::EarlyHeadSharedKey => {
+                let shared_key = shared_object_key.clone();
+                let meta = captured_meta.clone();
+                let fence_tx = fence_hit_tx.clone();
+                Mock::given(method("GET"))
+                    .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
+                    .respond_with(move |_req: &WireRequest| {
+                        if let Some(tx) = fence_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
                         let (version_ref, size) = meta.lock().unwrap().clone();
-                        ResponseTemplate::new(200).set_body_json(json!({
-                            "versionRef": version_ref,
-                            "objectKey": foreign_key,
-                            "ciphertextSha256": "e".repeat(64),
-                            "ciphertextSizeBytes": size,
-                            "formatVersion": 1
-                        }))
-                    }
-                })
-                .expect(2)
-                .mount(&server)
-                .await;
+                        ResponseTemplate::new(200)
+                            .set_delay(Duration::from_millis(80))
+                            .set_body_json(json!({
+                                "versionRef": version_ref,
+                                "objectKey": shared_key,
+                                "ciphertextSha256": "e".repeat(64),
+                                "ciphertextSizeBytes": size,
+                                "formatVersion": 1
+                            }))
+                    })
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+                Mock::given(method("PUT"))
+                    .and(path("/sync/attachment-backups/head"))
+                    .respond_with(ResponseTemplate::new(200))
+                    .expect(0)
+                    .mount(&server)
+                    .await;
+            }
+            Scenario::Conflict409SharedKey => {
+                let head_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let shared_key = shared_object_key.clone();
+                let meta = captured_meta.clone();
+                Mock::given(method("GET"))
+                    .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
+                    .respond_with(move |_req: &WireRequest| {
+                        if head_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                            ResponseTemplate::new(404)
+                        } else {
+                            let (version_ref, size) = meta.lock().unwrap().clone();
+                            ResponseTemplate::new(200).set_body_json(json!({
+                                "versionRef": version_ref,
+                                "objectKey": shared_key,
+                                "ciphertextSha256": "e".repeat(64),
+                                "ciphertextSizeBytes": size,
+                                "formatVersion": 1
+                            }))
+                        }
+                    })
+                    .expect(2)
+                    .mount(&server)
+                    .await;
+                let fence_tx = fence_hit_tx.clone();
+                Mock::given(method("PUT"))
+                    .and(path("/sync/attachment-backups/head"))
+                    .respond_with(move |_req: &WireRequest| {
+                        if let Some(tx) = fence_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        ResponseTemplate::new(409)
+                            .set_delay(Duration::from_millis(80))
+                            .set_body_json(json!({
+                                "error": { "code": "attachment_backup_conflict" }
+                            }))
+                    })
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+            }
+            Scenario::PromoteAlreadyCurrentSharedKey | Scenario::DirectPromoteCreatedByAttempt => {
+                Mock::given(method("GET"))
+                    .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
+                    .respond_with(ResponseTemplate::new(404))
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+                let shared_key = shared_object_key.clone();
+                let meta = captured_meta.clone();
+                let fence_tx = fence_hit_tx.clone();
+                let was_promoted = matches!(scenario, Scenario::DirectPromoteCreatedByAttempt);
+                Mock::given(method("PUT"))
+                    .and(path("/sync/attachment-backups/head"))
+                    .respond_with(move |_req: &WireRequest| {
+                        if let Some(tx) = fence_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        let (version_ref, _) = meta.lock().unwrap().clone();
+                        ResponseTemplate::new(200)
+                            .set_delay(Duration::from_millis(80))
+                            .set_body_json(json!({
+                                "currentObjectKey": shared_key,
+                                "currentVersionRef": version_ref,
+                                "currentCiphertextSha256": "f".repeat(64),
+                                "displacedObjectKey": null,
+                                "wasPromoted": was_promoted
+                            }))
+                    })
+                    .expect(1)
+                    .mount(&server)
+                    .await;
+            }
+        }
 
-            Mock::given(method("PUT"))
-                .and(path("/sync/attachment-backups/head"))
-                .respond_with(move |_req: &WireRequest| {
-                    if let Some(tx) = fence_hit_tx.lock().unwrap().take() {
-                        let _ = tx.send(());
-                    }
-                    ResponseTemplate::new(409)
-                        .set_delay(Duration::from_millis(80))
-                        .set_body_json(json!({
-                            "error": { "code": "attachment_backup_conflict" }
-                        }))
+        if matches!(scenario, Scenario::DirectPromoteCreatedByAttempt) {
+            let expected_delete_key = shared_object_key.clone();
+            Mock::given(method("POST"))
+                .and(path("/sync/attachment-backups/delete"))
+                .respond_with(move |req: &WireRequest| {
+                    let body: Value = req.body_json().unwrap();
+                    assert_eq!(body["objectKey"], expected_delete_key);
+                    ResponseTemplate::new(200).set_body_json(json!({
+                        "objectKey": body["objectKey"],
+                        "attachmentRef": body["attachmentRef"],
+                        "versionRef": body["versionRef"],
+                        "deleteRequestId": body["deleteRequestId"],
+                        "deleteFenceId": "fence-orphan-direct-promote",
+                        "deleteGeneration": 1,
+                        "deleteNotBefore": "2026-11-30T00:00:00Z"
+                    }))
                 })
                 .expect(1)
                 .mount(&server)
                 .await;
         } else {
-            let foreign_key = foreign_object_key.clone();
-            let meta = captured_meta.clone();
-            Mock::given(method("GET"))
-                .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
-                .respond_with(move |_req: &WireRequest| {
-                    if let Some(tx) = fence_hit_tx.lock().unwrap().take() {
-                        let _ = tx.send(());
-                    }
-                    let (version_ref, size) = meta.lock().unwrap().clone();
-                    ResponseTemplate::new(200)
-                        .set_delay(Duration::from_millis(80))
-                        .set_body_json(json!({
-                            "versionRef": version_ref,
-                            "objectKey": foreign_key,
-                            "ciphertextSha256": "e".repeat(64),
-                            "ciphertextSizeBytes": size,
-                            "formatVersion": 1
-                        }))
-                })
-                .expect(1)
-                .mount(&server)
-                .await;
-
-            Mock::given(method("PUT"))
-                .and(path("/sync/attachment-backups/head"))
+            Mock::given(method("POST"))
+                .and(path("/sync/attachment-backups/delete"))
                 .respond_with(ResponseTemplate::new(200))
                 .expect(0)
                 .mount(&server)
@@ -6957,7 +7413,7 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
             .await
             .unwrap()
             .unwrap();
-        // Evict local audio while promote_upload is observing another device's current key.
+        // Evict local audio while the upload request is in flight.
         {
             let att = att_id.clone();
             let sha = audio_sha.clone();
@@ -6986,9 +7442,17 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
             .unwrap()
             .unwrap()
             .unwrap();
-        assert_eq!(report.processed, 1);
-        assert_eq!(report.uploaded, 0);
-        assert_eq!(report.failed, 0);
+        if matches!(scenario, Scenario::DirectPromoteCreatedByAttempt) {
+            assert_eq!(report.processed, 2, "scenario={scenario:?}");
+            assert_eq!(report.uploaded, 0, "scenario={scenario:?}");
+            assert_eq!(report.deleted, 1, "scenario={scenario:?}");
+            assert_eq!(report.failed, 0, "scenario={scenario:?}");
+        } else {
+            assert_eq!(report.processed, 1, "scenario={scenario:?}");
+            assert_eq!(report.uploaded, 0, "scenario={scenario:?}");
+            assert_eq!(report.deleted, 0, "scenario={scenario:?}");
+            assert_eq!(report.failed, 0, "scenario={scenario:?}");
+        }
 
         let (cloud_key, delete_keys): (String, Vec<String>) = {
             let att = att_id.clone();
@@ -7016,15 +7480,19 @@ async fn fenced_upload_observing_foreign_current_key_does_not_enqueue_orphan_del
                 .await
                 .unwrap()
         };
-        assert!(cloud_key.is_empty());
-        assert!(
-            !delete_keys.contains(&foreign_object_key),
-            "fenced upload must never enqueue orphan delete for another device's key (via_409_retry={via_409_retry}, keys={delete_keys:?})"
-        );
-        assert!(
-            delete_keys.is_empty(),
-            "unpromoted reservation should be left to gateway GC rather than enqueued for delete (via_409_retry={via_409_retry}, keys={delete_keys:?})"
-        );
+        assert!(cloud_key.is_empty(), "scenario={scenario:?}");
+        if matches!(scenario, Scenario::DirectPromoteCreatedByAttempt) {
+            assert_eq!(
+                delete_keys,
+                vec![shared_object_key.clone()],
+                "fenced attempt whose own promote directly succeeded must enqueue orphan cleanup (scenario={scenario:?})"
+            );
+        } else {
+            assert!(
+                delete_keys.is_empty(),
+                "fenced attempt observing a shared reservation key must never enqueue orphan delete (scenario={scenario:?}, keys={delete_keys:?})"
+            );
+        }
 
         runtime.shutdown().await.unwrap();
     }

@@ -1302,6 +1302,16 @@ where
         if local_state.rows_affected() != 1 {
             return Err(Error::DeleteGuardChanged);
         }
+        if retention_policy == RetentionEvictedDeletePolicy::RecoverFromGuard
+            && attachment.source_type == "session_audio"
+        {
+            anlg_db_app::set_session_audio_retention_exempt(
+                &mut transaction,
+                &attachment.session_id,
+                &attachment.sha256,
+            )
+            .await?;
+        }
     }
 
     sqlx::query(
@@ -2466,9 +2476,16 @@ mod tests {
             assert!(matches!(err, Error::WorkspaceKeyUnavailable));
             assert!(guard_path.is_file());
             assert!(!audio_path.exists());
+            assert_eq!(
+                anlg_db_app::get_session_audio_retention_exempt_sha(db.pool(), "s1")
+                    .await
+                    .unwrap(),
+                None
+            );
 
             // Once recovery succeeds, the recording is restored from the guard, the dead cloud
-            // reference is cleared, the delete job completes, and the guard file is removed.
+            // reference is cleared, a durable retention exemption is recorded, the delete job
+            // completes, and the guard file is removed.
             let recover_id = Uuid::new_v4().to_string();
             control.begin(&recover_id, None).unwrap();
             let recover_op = control.start(&recover_id, None).unwrap();
@@ -2492,6 +2509,12 @@ mod tests {
 
             assert_eq!(std::fs::read(&audio_path).unwrap(), canonical);
             assert!(!guard_path.exists());
+            assert_eq!(
+                anlg_db_app::get_session_audio_retention_exempt_sha(db.pool(), "s1")
+                    .await
+                    .unwrap(),
+                Some(sha256.clone())
+            );
             let (recovered_kind, recovered_key): (String, String) = sqlx::query_as(
                 "SELECT storage_kind, cloud_object_key
                  FROM session_attachments WHERE id = 'session-audio:s1'",

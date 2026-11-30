@@ -887,10 +887,15 @@ pub async fn set_upload_reservation(
     reservation_state: UploadReservationState,
 ) -> Result<UploadStepOutcome> {
     let now = now_iso8601();
-    let expected_size =
-        i64::try_from(job.expected_size_bytes).map_err(|_| Error::InvalidMetadata)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let eligible_sql = upload_attachment_eligible_sql();
+    // Never store an observed-existing `current` object key on the upload job row; another device
+    // sharing `(owner, version_ref)` may have promoted it, so fencing/retry cleanup must never
+    // treat that key as attempt-owned.
+    let (stored_object_id, stored_object_key) = match reservation_state {
+        UploadReservationState::Unpromoted => (object_id, object_key),
+        UploadReservationState::Current => ("", ""),
+    };
     let sql = format!(
         "UPDATE attachment_transfer_jobs
          SET remote_object_id = ?, object_key = ?, phase = 'preparing', updated_at = ?
@@ -898,8 +903,8 @@ pub async fn set_upload_reservation(
            AND phase <> 'completed' AND {eligible_sql}"
     );
     let updated = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(object_id)
-        .bind(object_key)
+        .bind(stored_object_id)
+        .bind(stored_object_key)
         .bind(&now)
         .bind(&job.id)
         .bind(job.attempt_count)
@@ -933,23 +938,11 @@ pub async fn set_upload_reservation(
     }
 
     // Opt-out, tombstone, or retention absence happened while `client.reserve` was in flight.
-    // Only already-promoted `current` objects require explicit remote deletion; unpromoted
-    // (`reserved` / `ready`) objects are rejected by `/delete` with 404 and reaped by server GC.
+    // Neither unpromoted reservations (reaped by server GC) nor already-`current` objects returned
+    // by `reserve` (which are `ObservedExisting` and may have been promoted by another device
+    // sharing `(owner, version_ref)`) may enqueue an orphan upload delete.
     let outcome = match reservation_state {
-        UploadReservationState::Current => {
-            enqueue_orphan_upload_delete(
-                &mut tx,
-                &Uuid::new_v4().to_string(),
-                &job.attachment_id,
-                &job.session_id,
-                &job.workspace_id,
-                &job.expected_sha256,
-                expected_size,
-                object_key,
-            )
-            .await?;
-            UploadStepOutcome::AbortedForCleanup
-        }
+        UploadReservationState::Current => UploadStepOutcome::AbortedObservedExisting,
         UploadReservationState::Unpromoted => UploadStepOutcome::AbortedUnpromoted,
     };
     if is_active_attempt {
@@ -1231,6 +1224,15 @@ pub async fn complete_upload(
             .execute(&mut *tx)
             .await?;
         committed = updated.rows_affected() == 1;
+        if committed {
+            anlg_db_app::clear_session_audio_retention_exempt_if_backed_up(
+                &mut tx,
+                &job.attachment_id,
+                &job.session_id,
+                &job.expected_sha256,
+            )
+            .await?;
+        }
     }
 
     let mut orphan_delete_enqueued = false;
@@ -3916,7 +3918,9 @@ mod tests {
         );
 
         // 4. Opt-out fences an upload while `client.reserve` is in flight:
-        //    - already-promoted `current` objects enqueue orphan delete;
+        //    - already-promoted `current` objects returned by `reserve` are `ObservedExisting`
+        //      (potentially promoted by another device sharing `(owner, version_ref)`) and must
+        //      never enqueue orphan deletion;
         //    - unpromoted (`reserved` / `ready`) objects rely on server GC lease expiry.
         assert!(
             anlg_db_app::set_attachment_cloud_sync_enabled(
@@ -3938,7 +3942,7 @@ mod tests {
             )
             .await
             .unwrap(),
-            UploadStepOutcome::AbortedForCleanup
+            UploadStepOutcome::AbortedObservedExisting
         );
 
         assert!(
@@ -3984,7 +3988,8 @@ mod tests {
             );
         }
 
-        // Only promoted (`current`) orphan objects get a delete job; unpromoted reservations do not.
+        // Only objects directly promoted by this attempt get a delete job; already-current
+        // reservations and unpromoted reservations do not.
         let mut claimed_keys = Vec::new();
         while let Some(del_job) = claim_next_delete_transfer_job(pool).await.unwrap() {
             assert_eq!(del_job.direction, AttachmentTransferDirection::Delete);
@@ -4000,7 +4005,6 @@ mod tests {
             key_optout.to_string(),
             key_tombstone.to_string(),
             key_fenced.to_string(),
-            key_reserved_current.to_string(),
         ];
         expected_keys.sort();
         assert_eq!(claimed_keys, expected_keys);
@@ -4015,11 +4019,14 @@ mod tests {
             "11111111-1111-4111-8111-111111111111/77777777-7777-4777-8777-777777777777.anb1";
         let foreign_current_key =
             "11111111-1111-4111-8111-111111111111/88888888-8888-4888-8888-888888888888.anb1";
+        let shared_retry_key =
+            "11111111-1111-4111-8111-111111111111/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.anb1";
 
         sqlx::query(
             "INSERT INTO sessions (id, workspace_id, title) VALUES
                ('s-observed', 'ws1', 'Observed'),
-               ('s-mismatch', 'ws1', 'Mismatch')",
+               ('s-mismatch', 'ws1', 'Mismatch'),
+               ('s-retried-current', 'ws1', 'RetriedCurrent')",
         )
         .execute(pool)
         .await
@@ -4028,6 +4035,11 @@ mod tests {
         for (att_id, sess_id, job_id) in [
             ("session-audio:s-observed", "s-observed", "job-up-observed"),
             ("session-audio:s-mismatch", "s-mismatch", "job-up-mismatch"),
+            (
+                "session-audio:s-retried-current",
+                "s-retried-current",
+                "job-up-retried-current",
+            ),
         ] {
             sqlx::query(
                 "INSERT INTO session_attachments (
@@ -4066,9 +4078,22 @@ mod tests {
             .await
             .unwrap();
         }
+        // Simulate a retried upload that still carries the shared key from a prior attempt.
+        sqlx::query(
+            "UPDATE attachment_transfer_jobs
+             SET object_key = ?, remote_object_id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+             WHERE id = 'job-up-retried-current'",
+        )
+        .bind(shared_retry_key)
+        .execute(pool)
+        .await
+        .unwrap();
 
         let job_observed = claim_next_transfer_job(pool).await.unwrap().unwrap();
         let job_mismatch = claim_next_transfer_job(pool).await.unwrap().unwrap();
+        let job_retried_current = claim_next_transfer_job(pool).await.unwrap().unwrap();
+        assert_eq!(job_retried_current.object_key, shared_retry_key);
+
         assert_eq!(
             set_upload_reservation(
                 pool,
@@ -4105,6 +4130,27 @@ mod tests {
                 .unwrap(),
             UploadStepOutcome::Proceed
         );
+        // Observing `Current` on retry clears any previously stored `object_key` on the job row so
+        // an immediate opt-out before `complete_upload` cannot treat that shared key as attempt-owned.
+        assert_eq!(
+            set_upload_reservation(
+                pool,
+                &job_retried_current,
+                "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                shared_retry_key,
+                UploadReservationState::Current,
+            )
+            .await
+            .unwrap(),
+            UploadStepOutcome::Proceed
+        );
+        let cleared_job_key: String = sqlx::query_scalar(
+            "SELECT object_key FROM attachment_transfer_jobs WHERE id = 'job-up-retried-current'",
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert!(cleared_job_key.is_empty());
 
         // Simulate direct retention/opt-out state change before complete_upload runs.
         sqlx::query(
@@ -4116,6 +4162,16 @@ mod tests {
         .execute(pool)
         .await
         .unwrap();
+        assert!(
+            anlg_db_app::set_attachment_cloud_sync_enabled(
+                pool,
+                "s-retried-current",
+                "session-audio:s-retried-current",
+                false,
+            )
+            .await
+            .unwrap()
+        );
 
         // 1. Explicit `ObservedExisting` (head or 409 retry returned another device's key).
         assert_eq!(
@@ -4144,6 +4200,20 @@ mod tests {
             UploadCommitOutcome::AbortedWithoutOrphanDelete
         );
 
+        // 3. Retried job observing `Current` with matching prior `job.object_key` opted out before
+        //    commit must not enqueue an orphan delete for the shared key.
+        assert_eq!(
+            complete_upload(
+                pool,
+                &job_retried_current,
+                shared_retry_key,
+                UploadCommitOwnership::ObservedExisting,
+            )
+            .await
+            .unwrap(),
+            UploadCommitOutcome::AbortedWithoutOrphanDelete
+        );
+
         let delete_keys: Vec<String> = sqlx::query_scalar(
             "SELECT object_key FROM attachment_transfer_jobs WHERE direction = 'delete'",
         )
@@ -4152,7 +4222,7 @@ mod tests {
         .unwrap();
         assert!(
             delete_keys.is_empty(),
-            "foreign current key and unpromoted reservation keys must not enqueue orphan deletes, got {delete_keys:?}"
+            "foreign current key, shared retried current key, and unpromoted reservation keys must not enqueue orphan deletes, got {delete_keys:?}"
         );
     }
 }

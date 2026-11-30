@@ -674,14 +674,12 @@ impl AttachmentSyncRunner {
         if reservation.object_state == "current" || reservation.object_state == "ready" {
             let result = async {
                 let target = if reservation.object_state == "current" {
-                    let ownership = if job.object_key == reservation.object_key {
-                        UploadCommitOwnership::CreatedByAttempt
-                    } else {
-                        UploadCommitOwnership::ObservedExisting
-                    };
+                    // `reserve_attachment_backup` reuses the same reservation/object key across
+                    // devices for `(owner, version_ref)`, so an already-`current` reservation
+                    // never proves this attempt created or promoted the object (even on retry).
                     PromotedUploadTarget {
                         object_key: reservation.object_key.clone(),
-                        ownership,
+                        ownership: UploadCommitOwnership::ObservedExisting,
                     }
                 } else {
                     promote_upload(
@@ -1202,20 +1200,14 @@ async fn promote_upload(
     candidate_object_key: &str,
     cancel: &CancellationToken,
 ) -> std::result::Result<PromotedUploadTarget, TransferError> {
-    let ownership_for = |object_key: &str| {
-        if object_key == candidate_object_key {
-            UploadCommitOwnership::CreatedByAttempt
-        } else {
-            UploadCommitOwnership::ObservedExisting
-        }
-    };
-
     let current = client.head(attachment_ref, cancel).await?;
     if let Some(current) = current.as_ref()
         && current.version_ref == version_ref
     {
+        // Even if `current.object_key == candidate_object_key`, another device sharing the same
+        // reservation key for `(owner, version_ref)` may have promoted it first.
         return Ok(PromotedUploadTarget {
-            ownership: ownership_for(&current.object_key),
+            ownership: UploadCommitOwnership::ObservedExisting,
             object_key: current.object_key.clone(),
         });
     }
@@ -1236,8 +1228,17 @@ async fn promote_upload(
                     "The promoted attachment version did not match the local attachment.".into(),
                 ));
             }
+            // Only a direct promotion performed by this request (`was_promoted == true`) for our
+            // candidate key establishes attempt ownership; an idempotent 200 with
+            // `was_promoted == false` means the shared reservation was already `current`.
+            let ownership =
+                if promoted.was_promoted && promoted.current_object_key == candidate_object_key {
+                    UploadCommitOwnership::CreatedByAttempt
+                } else {
+                    UploadCommitOwnership::ObservedExisting
+                };
             Ok(PromotedUploadTarget {
-                ownership: ownership_for(&promoted.current_object_key),
+                ownership,
                 object_key: promoted.current_object_key,
             })
         }
@@ -1247,7 +1248,7 @@ async fn promote_upload(
                 && raced.version_ref == version_ref
             {
                 return Ok(PromotedUploadTarget {
-                    ownership: ownership_for(&raced.object_key),
+                    ownership: UploadCommitOwnership::ObservedExisting,
                     object_key: raced.object_key,
                 });
             }

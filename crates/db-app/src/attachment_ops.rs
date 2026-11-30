@@ -1,5 +1,9 @@
 use sqlx::SqliteConnection;
 
+use crate::session_audio_ops::{
+    clear_session_audio_retention_exempt, clear_session_audio_retention_exempt_if_sha_differs,
+};
+
 /// Canonical SQL predicate matching a `session_audio` row whose current version
 /// has been locally evicted (or has an unfinished local unlink) by audio retention.
 ///
@@ -448,6 +452,9 @@ pub async fn update_session_audio_attachment(
     .bind(session_id)
     .execute(&mut *conn)
     .await?;
+    if result.rows_affected() > 0 {
+        clear_session_audio_retention_exempt_if_sha_differs(conn, session_id, sha256).await?;
+    }
     Ok(result.rows_affected())
 }
 
@@ -510,6 +517,9 @@ pub async fn insert_session_audio_attachment(
     .bind(attachment_id)
     .execute(&mut *conn)
     .await?;
+    if result.rows_affected() > 0 {
+        clear_session_audio_retention_exempt_if_sha_differs(conn, session_id, sha256).await?;
+    }
     Ok(result.rows_affected())
 }
 
@@ -1014,5 +1024,6 @@ pub async fn tombstone_session_audio_attachment(
     .bind(session_id)
     .execute(&mut *conn)
     .await?;
+    clear_session_audio_retention_exempt(conn, session_id).await?;
     Ok(result.rows_affected())
 }
