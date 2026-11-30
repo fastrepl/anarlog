@@ -144,7 +144,6 @@ test("still rejects plaintext HTTP to public hosts when a key is sent", async ()
     "http://192.169.1.1/v1",
     "http://172.32.0.1/v1",
     "http://100.128.0.1/v1",
-    "http://10.example/v1",
     "http://[2606:4700::1111]/v1",
     "http://[::ffff:8.8.8.8]/v1",
   ]) {

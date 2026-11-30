@@ -264,7 +264,9 @@ impl ProviderServices {
             }
             connection.api_key = (self.secret)(kind, connection.provider.clone())
                 .await?
-                .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into());
+                .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into())
+                .trim()
+                .into();
             if connection.api_key.trim().is_empty()
                 && ((matches!(kind, ProviderKind::Stt)
                     && !matches!(connection.provider.as_str(), "nvidia" | "custom"))

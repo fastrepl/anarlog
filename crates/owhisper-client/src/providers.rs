@@ -25,6 +25,10 @@ pub enum Auth {
 
 impl Auth {
     pub fn build_header(&self, api_key: &str) -> Option<(&'static str, String)> {
+        let api_key = api_key.trim();
+        if api_key.is_empty() {
+            return None;
+        }
         match self {
             Auth::Header { name, prefix } => {
                 let value = match prefix {

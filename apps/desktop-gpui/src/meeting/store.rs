@@ -34,7 +34,7 @@ pub enum SpeakerScope {
         channel: i32,
         speaker_index: i32,
     },
-    /// Every segment in this transcript rendering with the same unnumbered speaker key
+    /// Every segment in this session rendering with the same unnumbered speaker key
     /// and rendered speaker label, persisted as a word-scoped (`"segment"`) assignment.
     AllUnnumbered {
         key: anlg_transcript::SegmentKey,
@@ -389,6 +389,42 @@ impl TranscriptStore {
                         transcript_id: id, anchor, human_id: human_id.clone(),
                         scope: SpeakerScope::Segment { word_ids: ids },
                     })?;
+                } else if let Some(rendered) = rendered_session.as_deref() {
+                    let snapshot_words: std::collections::HashSet<&str> = snapshot
+                        .words
+                        .iter()
+                        .map(|word| word.id.as_str())
+                        .collect();
+                    let mut word_ids = Vec::new();
+                    let mut seen = std::collections::HashSet::new();
+                    for assignment in &assignments {
+                        if let SpeakerScope::AllUnnumbered { key, speaker_label } = &assignment.scope
+                        {
+                            for word_id in same_speaker_word_ids_in_transcript(
+                                rendered,
+                                &snapshot_words,
+                                &assignment.anchor,
+                                key,
+                                speaker_label,
+                            ) {
+                                if seen.insert(word_id.clone()) {
+                                    word_ids.push(word_id);
+                                }
+                            }
+                        }
+                    }
+                    let Some(anchor) = word_ids.first().cloned() else {
+                        continue;
+                    };
+                    apply_assignment(
+                        snapshot,
+                        &SpeakerAssignment {
+                            transcript_id: id,
+                            anchor,
+                            human_id: human_id.clone(),
+                            scope: SpeakerScope::Segment { word_ids },
+                        },
+                    )?;
                 } else { continue; }
                 statements.extend(save_statements(snapshot)?);
             }
@@ -474,42 +510,108 @@ fn segment_text(words: &mut [Word], word_ids: &[String], text: &str) {
     }
 }
 
+enum SegmentHintTrim {
+    NotSegment(Value),
+    Retained(Value),
+    Removed,
+}
+
+/// Removes `removed` word IDs from a word-scoped (`"segment"`) speaker assignment hint.
+/// Keeps remaining word IDs intact and re-anchors the hint when its anchor word was removed
+/// or its id collides with `reserved_id`.
+fn trim_segment_assignment_hint(
+    mut hint: Value,
+    removed: &std::collections::HashSet<&str>,
+    reserved_id: Option<&str>,
+    used_ids: &mut std::collections::HashSet<String>,
+) -> SegmentHintTrim {
+    let hint_type = match hint["type"].as_str() {
+        Some("automatic_speaker_assignment") => "automatic_speaker_assignment",
+        Some("user_speaker_assignment") => "user_speaker_assignment",
+        _ => return SegmentHintTrim::NotSegment(hint),
+    };
+    let Ok(mut existing) = super::model::hint_value(&hint) else {
+        return SegmentHintTrim::NotSegment(hint);
+    };
+    if existing["scope"] != "segment" {
+        return SegmentHintTrim::NotSegment(hint);
+    }
+    let Some(ids) = existing["word_ids"].as_array() else {
+        return SegmentHintTrim::NotSegment(hint);
+    };
+    let remaining: Vec<String> = ids
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|word_id| !removed.contains(word_id))
+        .map(str::to_owned)
+        .collect();
+    if remaining.is_empty() {
+        return SegmentHintTrim::Removed;
+    }
+    let anchor_removed = hint["word_id"]
+        .as_str()
+        .is_some_and(|word_id| removed.contains(word_id));
+    let id_collides = reserved_id.is_some_and(|id| hint["id"].as_str() == Some(id));
+    if remaining.len() != ids.len() {
+        existing["word_ids"] = json!(remaining);
+        hint["value"] = Value::String(existing.to_string());
+    }
+    if anchor_removed || id_collides {
+        let next_anchor = remaining[0].clone();
+        let mut next_id = format!("{next_anchor}:{hint_type}:segment");
+        let mut n = 1usize;
+        while !used_ids.insert(next_id.clone()) {
+            next_id = format!("{next_anchor}:{hint_type}:segment:{n}");
+            n += 1;
+        }
+        hint["id"] = json!(next_id);
+        hint["word_id"] = json!(next_anchor);
+    }
+    SegmentHintTrim::Retained(hint)
+}
+
 /// Shipping's `unifyProviderSpeakerIndex`: the words' provider speaker index becomes
-/// `speaker_index`, and person assignments scoped to any of them are dropped so the index
-/// decides who spoke.
+/// `speaker_index`, and person assignments are stripped from those words while keeping
+/// any unselected words in multi-turn segment hints intact.
 fn unify_speaker_index(snapshot: &mut Transcript, word_ids: &[String], speaker_index: i32) {
     let selected: std::collections::HashSet<&str> = word_ids.iter().map(String::as_str).collect();
-    let channel = |word_id: &str| {
-        snapshot
-            .words
-            .iter()
-            .find(|word| word.id == word_id)
-            .map_or(0, |word| word.channel)
-    };
+    let mut used_ids: std::collections::HashSet<String> = snapshot
+        .hints
+        .iter()
+        .filter_map(|hint| hint["id"].as_str().map(str::to_owned))
+        .collect();
     let mut renumbered = std::collections::HashSet::new();
     let mut hints = Vec::with_capacity(snapshot.hints.len() + word_ids.len());
-    for hint in &snapshot.hints {
-        let word_id = hint["word_id"].as_str().filter(|id| selected.contains(id));
-        let value = super::model::hint_value(hint).unwrap_or_default();
-        match (hint["type"].as_str(), word_id) {
-            (Some("provider_speaker_index"), Some(word_id)) => {
-                let channel = value["channel"]
-                    .as_i64()
-                    .map_or_else(|| channel(word_id), |channel| channel as i32);
-                let mut hint = hint.clone();
-                hint["value"] = json!({"channel": channel, "speaker_index": speaker_index})
-                    .to_string()
-                    .into();
-                renumbered.insert(word_id.to_owned());
+    for mut hint in std::mem::take(&mut snapshot.hints) {
+        if hint["type"].as_str() == Some("provider_speaker_index")
+            && let Some(word_id) = hint["word_id"]
+                .as_str()
+                .filter(|id| selected.contains(id))
+                .map(str::to_owned)
+        {
+            let value = super::model::hint_value(&hint).unwrap_or_default();
+            let channel = value["channel"].as_i64().map_or_else(
+                || {
+                    snapshot
+                        .words
+                        .iter()
+                        .find(|word| word.id == word_id)
+                        .map_or(0, |word| word.channel)
+                },
+                |channel| channel as i32,
+            );
+            hint["value"] = json!({"channel": channel, "speaker_index": speaker_index})
+                .to_string()
+                .into();
+            renumbered.insert(word_id);
+            hints.push(hint);
+            continue;
+        }
+        match trim_segment_assignment_hint(hint, &selected, None, &mut used_ids) {
+            SegmentHintTrim::Retained(hint) | SegmentHintTrim::NotSegment(hint) => {
                 hints.push(hint);
             }
-            (Some("automatic_speaker_assignment" | "user_speaker_assignment"), _)
-                if value["scope"] == "segment"
-                    && value["word_ids"].as_array().is_some_and(|ids| {
-                        ids.iter()
-                            .any(|id| id.as_str().is_some_and(|id| selected.contains(id)))
-                    }) => {}
-            _ => hints.push(hint.clone()),
+            SegmentHintTrim::Removed => {}
         }
     }
     for word in &snapshot.words {
@@ -628,40 +730,16 @@ fn apply_assignment(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -
             .filter_map(|hint| hint["id"].as_str().map(str::to_owned))
             .collect();
         used_ids.insert(id.clone());
-        for mut hint in std::mem::take(&mut snapshot.hints) {
-            if hint["type"] == "user_speaker_assignment"
-                && let Ok(mut existing) = super::model::hint_value(&hint)
-                && existing["scope"] == "segment"
-                && let Some(ids) = existing["word_ids"].as_array()
-            {
-                let remaining: Vec<String> = ids
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter(|word_id| !assigned.contains(word_id))
-                    .map(str::to_owned)
-                    .collect();
-                if remaining.is_empty() {
-                    continue;
-                }
-                if remaining.len() != ids.len() {
-                    existing["word_ids"] = json!(remaining);
-                    hint["value"] = Value::String(existing.to_string());
-                }
-                if hint["id"].as_str() == Some(id.as_str()) {
-                    let next_anchor = remaining[0].clone();
-                    let mut next_id = format!("{next_anchor}:user_speaker_assignment:segment");
-                    let mut n = 1usize;
-                    while !used_ids.insert(next_id.clone()) {
-                        next_id = format!("{next_anchor}:user_speaker_assignment:segment:{n}");
-                        n += 1;
+        for hint in std::mem::take(&mut snapshot.hints) {
+            match trim_segment_assignment_hint(hint, &assigned, Some(&id), &mut used_ids) {
+                SegmentHintTrim::Retained(hint) => updated_hints.push(hint),
+                SegmentHintTrim::Removed => {}
+                SegmentHintTrim::NotSegment(hint) => {
+                    if hint["id"] != id {
+                        updated_hints.push(hint);
                     }
-                    hint["id"] = json!(next_id);
-                    hint["word_id"] = json!(next_anchor);
                 }
-            } else if hint["id"] == id {
-                continue;
             }
-            updated_hints.push(hint);
         }
         snapshot.hints = updated_hints;
     } else {
@@ -1022,6 +1100,230 @@ mod tests {
                 .await
                 .is_empty()
         );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn merging_one_unnumbered_turn_into_numbered_speaker_preserves_other_turns() {
+        let word = |id: &str, start: i64, channel: i32| Word {
+            id: id.into(),
+            text: id.into(),
+            start_ms: start,
+            end_ms: start + 100,
+            channel,
+            extra: Default::default(),
+        };
+        let mut transcript = Transcript {
+            id: "t".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("numbered", 0, 0),
+                word("turn1", 200, 0),
+                word("remote", 400, 1),
+                word("turn2", 600, 0),
+            ],
+            hints: vec![
+                json!({
+                    "id": "numbered:provider_speaker_index",
+                    "word_id": "numbered",
+                    "type": "provider_speaker_index",
+                    "value": json!({"channel": 0, "speaker_index": 0}).to_string(),
+                }),
+                json!({
+                    "id": "turn1:user_speaker_assignment:segment",
+                    "word_id": "turn1",
+                    "type": "user_speaker_assignment",
+                    "value": json!({
+                        "human_id": "alice",
+                        "scope": "segment",
+                        "word_ids": ["turn1", "turn2"],
+                        "extend_to_adjacent": false,
+                    })
+                    .to_string(),
+                }),
+            ],
+        };
+
+        unify_speaker_index(&mut transcript, &["numbered".into(), "turn1".into()], 0);
+
+        let rendered = anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
+            transcripts: vec![transcript.render_input().unwrap()],
+            speaker_context: None,
+            preview: None,
+            participant_human_ids: Vec::new(),
+            self_human_id: None,
+            humans: vec![RenderTranscriptHuman {
+                human_id: "alice".into(),
+                name: "Alice".into(),
+            }],
+        });
+        let speaker_for = |word_id: &str| {
+            rendered
+                .iter()
+                .find(|seg| seg.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                .map(|seg| (seg.key.speaker_index, seg.key.speaker_human_id.clone()))
+                .unwrap()
+        };
+        assert_eq!(speaker_for("numbered"), (Some(0), None));
+        assert_eq!(speaker_for("turn1"), (Some(0), None));
+        assert_eq!(
+            speaker_for("turn2"),
+            (None, Some("alice".into())),
+            "unselected turn in the same multi-turn hint must retain its saved speaker"
+        );
+        let retained_hint = transcript
+            .hints
+            .iter()
+            .find(|hint| hint["type"] == "user_speaker_assignment")
+            .expect("retained segment hint should still exist");
+        assert_eq!(retained_hint["word_id"], "turn2");
+        assert_eq!(retained_hint["id"], "turn2:user_speaker_assignment:segment");
+    }
+
+    #[tokio::test]
+    async fn unnumbered_apply_to_all_fans_out_across_matching_transcripts_in_session() {
+        use anlg_transcript::{ChannelProfile, FinalizedWord, SegmentKey, WordState};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |sql: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql("INSERT INTO sessions (id, title) VALUES ('s', 'Resumed')").await;
+        sql("INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')").await;
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES
+              ('t1', 's', 0, 1000, '[{"id":"w1","text":"First","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote1","start_ms":300,"end_ms":500,"channel":1}]'),
+              ('t2', 's', 2000, 3000, '[{"id":"w3","text":"Second","start_ms":0,"end_ms":200,"channel":0},{"id":"w4","text":"Remote2","start_ms":300,"end_ms":500,"channel":1}]')"#,
+        )
+        .await;
+
+        let store = TranscriptStore(runtime.clone());
+        store
+            .journal(
+                "t2".into(),
+                "delta-1".into(),
+                LiveTranscriptDelta {
+                    new_words: vec![FinalizedWord {
+                        id: "w5".into(),
+                        text: "LiveResumed".into(),
+                        start_ms: 600,
+                        end_ms: 800,
+                        channel: 0,
+                        state: WordState::Final,
+                        speaker_index: None,
+                    }],
+                    replaced_ids: Vec::new(),
+                    partials: Vec::new(),
+                },
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let key = SegmentKey {
+            channel: ChannelProfile::DirectMic,
+            speaker_index: None,
+            speaker_human_id: None,
+        };
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t1".into(),
+                    anchor: "w1".into(),
+                    human_id: "alice".into(),
+                    scope: SpeakerScope::AllUnnumbered {
+                        key: key.clone(),
+                        speaker_label: "Speaker 1".into(),
+                    },
+                },
+                None,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let load_labels = || async {
+            let loaded = store
+                .load(SessionId("s".into()), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let find = |word_id: &str| {
+                loaded
+                    .segments
+                    .iter()
+                    .find(|seg| seg.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                    .map(|seg| seg.speaker_label.clone())
+                    .unwrap()
+            };
+            (find("w1"), find("w2"), find("w3"), find("w4"), find("w5"))
+        };
+
+        let (w1, w2, w3, w4, w5) = load_labels().await;
+        assert_eq!(w1, "Alice");
+        assert_eq!(w3, "Alice", "second transcript stored turn must be named");
+        assert_eq!(w5, "Alice", "second transcript live turn must be named");
+        assert_ne!(w2, "Alice");
+        assert_ne!(w4, "Alice");
+
+        // Reassigning Alice to Bob with previous_human propagates across both transcripts.
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t1".into(),
+                    anchor: "w1".into(),
+                    human_id: "bob".into(),
+                    scope: SpeakerScope::AllUnnumbered {
+                        key: SegmentKey {
+                            speaker_human_id: Some("alice".into()),
+                            ..key
+                        },
+                        speaker_label: "Alice".into(),
+                    },
+                },
+                Some("alice".into()),
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let (w1, w2, w3, w4, w5) = load_labels().await;
+        assert_eq!(w1, "Bob");
+        assert_eq!(w3, "Bob");
+        assert_eq!(w5, "Bob");
+        assert_ne!(w2, "Bob");
+        assert_ne!(w4, "Bob");
+
         runtime.shutdown().await.unwrap();
     }
 }

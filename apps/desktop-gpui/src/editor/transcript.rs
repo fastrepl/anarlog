@@ -131,7 +131,7 @@ impl TranscriptView {
                (SELECT json_group_array(json_object('id', h.id, 'name', h.name)) FROM humans h
                 WHERE h.deleted_at IS NULL AND instr(t.speaker_hints_json, h.id) > 0) AS humans
              FROM transcripts t
-             WHERE t.session_id = ? AND t.deleted_at IS NULL ORDER BY t.started_at_ms, t.id"
+             WHERE t.session_id = ? AND t.deleted_at IS NULL ORDER BY t.started_at_ms, t.created_at, t.id"
                 .into(),
             vec![json!(session)],
         );
@@ -572,6 +572,7 @@ fn normalize(text: &str) -> String {
 #[derive(Debug)]
 struct Row {
     id: String,
+    transcript: Option<Arc<str>>,
     key: SegmentKey,
     label: SharedString,
     start_ms: i64,
@@ -579,15 +580,44 @@ struct Row {
     text: String,
 }
 
+fn row_transcript(
+    words: &[SegmentWord],
+    word_transcripts: &HashMap<String, Arc<str>>,
+    fallback: Option<&Arc<str>>,
+) -> Option<Arc<str>> {
+    words
+        .iter()
+        .filter_map(|word| word.id.as_deref())
+        .find_map(|id| word_transcripts.get(id))
+        .or(fallback)
+        .cloned()
+}
+
 /// Shipping's `mergeRenderedAndLiveSegments` then `mergeAdjacentSpeakerSegments`: stored words
-/// the live stream still carries come from the live side, and consecutive segments from one
-/// speaker join.
-fn merge(stored: &[RenderedTranscriptSegment], live: &[Arc<LiveTranscriptSegment>]) -> Vec<Row> {
+/// the live stream still carries come from the live side (inheriting persisted speaker
+/// assignments so live edits show immediately), and consecutive segments from one speaker within
+/// the same transcript join.
+fn merge(
+    stored: &[RenderedTranscriptSegment],
+    live: &[Arc<LiveTranscriptSegment>],
+    word_transcripts: &HashMap<String, Arc<str>>,
+    live_transcript: Option<&Arc<str>>,
+) -> Vec<Row> {
     let live_ids: HashSet<&str> = live.iter().map(|segment| segment.id.as_str()).collect();
     let live_words: HashSet<&str> = live
         .iter()
         .flat_map(|segment| segment.words.iter().filter_map(|word| word.id.as_deref()))
         .collect();
+    let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str)> = HashMap::new();
+    for segment in stored {
+        if segment.key.speaker_human_id.is_some() {
+            for word in &segment.words {
+                if let Some(id) = word.id.as_deref() {
+                    stored_word_speakers.insert(id, (&segment.key, segment.speaker_label.as_str()));
+                }
+            }
+        }
+    }
     let mut labeler = SpeakerLabeler::new();
     let mut rows: Vec<Row> = Vec::new();
     for segment in stored {
@@ -606,8 +636,10 @@ fn merge(stored: &[RenderedTranscriptSegment], live: &[Arc<LiveTranscriptSegment
         if words.is_empty() && !segment.words.is_empty() {
             continue;
         }
+        let transcript = row_transcript(&words, word_transcripts, None);
         rows.push(Row {
             id: segment.id.clone(),
+            transcript,
             key: segment.key.clone(),
             label: segment.speaker_label.clone().into(),
             start_ms: segment.start_ms,
@@ -616,21 +648,86 @@ fn merge(stored: &[RenderedTranscriptSegment], live: &[Arc<LiveTranscriptSegment
         });
     }
     for segment in live {
-        let label = rows
-            .iter()
-            .find(|row| row.key == segment.key)
-            .map(|row| row.label.clone())
-            .unwrap_or_else(|| {
-                format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into()
+        let fallback_label = |rows: &[Row], labeler: &mut SpeakerLabeler| -> SharedString {
+            rows.iter()
+                .find(|row| row.key == segment.key)
+                .map(|row| row.label.clone())
+                .unwrap_or_else(|| {
+                    format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into()
+                })
+        };
+        let transcript = row_transcript(&segment.words, word_transcripts, live_transcript);
+        if segment.words.is_empty() {
+            let label = fallback_label(&rows, &mut labeler);
+            rows.push(Row {
+                id: segment.id.clone(),
+                transcript,
+                key: segment.key.clone(),
+                label,
+                start_ms: segment.start_ms,
+                words: Vec::new(),
+                text: segment.text.clone(),
             });
-        rows.push(Row {
-            id: segment.id.clone(),
-            key: segment.key.clone(),
-            label,
-            start_ms: segment.start_ms,
-            words: segment.words.clone(),
-            text: segment.text.clone(),
-        });
+            continue;
+        }
+        let mut runs: Vec<(SegmentKey, SharedString, Vec<SegmentWord>)> = Vec::new();
+        for word in &segment.words {
+            let resolved = word
+                .id
+                .as_deref()
+                .and_then(|id| stored_word_speakers.get(id))
+                .map(|(key, label)| ((*key).clone(), SharedString::from((*label).to_owned())));
+            let (key, label) = match resolved {
+                Some(found) => found,
+                None if !word.is_final => runs
+                    .last()
+                    .map(|(key, label, _)| (key.clone(), label.clone()))
+                    .unwrap_or_else(|| (segment.key.clone(), fallback_label(&rows, &mut labeler))),
+                None => (segment.key.clone(), fallback_label(&rows, &mut labeler)),
+            };
+            match runs.last_mut() {
+                Some((last_key, last_label, words)) if *last_key == key && *last_label == label => {
+                    words.push(word.clone());
+                }
+                _ => runs.push((key, label, vec![word.clone()])),
+            }
+        }
+        if runs.len() == 1 {
+            let (key, label, words) = runs.into_iter().next().unwrap();
+            rows.push(Row {
+                id: segment.id.clone(),
+                transcript,
+                key,
+                label,
+                start_ms: segment.start_ms,
+                words,
+                text: segment.text.clone(),
+            });
+        } else {
+            for (index, (key, label, words)) in runs.into_iter().enumerate() {
+                let start_ms = words.first().map_or(segment.start_ms, |w| w.start_ms);
+                let text = words
+                    .iter()
+                    .map(|word| word.text.trim())
+                    .filter(|text| !text.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                let run_transcript = row_transcript(&words, word_transcripts, live_transcript);
+                rows.push(Row {
+                    id: if index == 0 {
+                        segment.id.clone()
+                    } else {
+                        format!("{}:{index}", segment.id)
+                    },
+                    transcript: run_transcript,
+                    key,
+                    label,
+                    start_ms,
+                    words,
+                    text,
+                });
+            }
+        }
     }
     if live.is_empty() {
         return rows;
@@ -639,7 +736,7 @@ fn merge(stored: &[RenderedTranscriptSegment], live: &[Arc<LiveTranscriptSegment
     let mut merged: Vec<Row> = Vec::new();
     for row in rows {
         match merged.last_mut() {
-            Some(last) if last.key == row.key => {
+            Some(last) if last.key == row.key && last.transcript == row.transcript => {
                 last.words.extend(row.words);
                 last.text.push(' ');
                 last.text.push_str(&row.text);
@@ -1052,12 +1149,19 @@ impl TranscriptView {
         }
     }
 
-    fn rows(&self, cx: &App) -> Vec<Row> {
-        let live = self.live(cx);
+    fn merge_rows(&self, live: Option<&LiveMeeting>) -> Vec<Row> {
+        let live_transcript = live.and(self.latest_transcript.as_ref());
         merge(
             &self.segments,
-            live.as_ref().map(|live| &live.segments[..]).unwrap_or(&[]),
+            live.map(|live| &live.segments[..]).unwrap_or(&[]),
+            &self.word_transcripts,
+            live_transcript,
         )
+    }
+
+    fn rows(&self, cx: &App) -> Vec<Row> {
+        let live = self.live(cx);
+        self.merge_rows(live.as_ref())
     }
 
     fn change_selected_speaker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1350,11 +1454,7 @@ impl TranscriptView {
         let Some((query, options, _)) = &self.find else {
             return Vec::new();
         };
-        let live = self.live(cx);
-        let rows = merge(
-            &self.segments,
-            live.as_ref().map(|live| &live.segments[..]).unwrap_or(&[]),
-        );
+        let rows = self.rows(cx);
         let words: Vec<(usize, usize, &str)> = rows
             .iter()
             .enumerate()
@@ -1617,10 +1717,7 @@ impl Render for TranscriptView {
             ),
             Screen::Ready => {
                 let paused = live.as_ref().and_then(|live| live.paused.clone());
-                let rows = merge(
-                    &self.segments,
-                    live.as_ref().map(|live| &live.segments[..]).unwrap_or(&[]),
-                );
+                let rows = self.merge_rows(live.as_ref());
                 self.order = rows.iter().map(|row| row.id.clone()).collect();
                 // Shipping edits and seeks only once the meeting is over.
                 let editing = self.edit_mode && live.is_none();
@@ -1782,7 +1879,7 @@ impl TranscriptView {
             .picker
             .as_ref()
             .is_some_and(|picker| picker.segment.as_deref() == Some(row.id.as_str()));
-        let target = speakers::Target::new(row, &self.word_transcripts, live_transcript);
+        let targets = speakers::Target::for_row(row, &self.word_transcripts, live_transcript);
         div()
             .relative()
             .py_1()
@@ -1835,9 +1932,10 @@ impl TranscriptView {
                             .text_color(color)
                             .when(open, |label| label.underline())
                             .hover(|style| style.underline())
-                            .when_some(target, |label, target| {
+                            .when(!targets.is_empty(), |label| {
+                                let segment = row.id.clone();
                                 label.on_click(cx.listener(move |this, _, window, cx| {
-                                    this.open_picker(target.clone(), window, cx)
+                                    this.open_picker(segment.clone(), targets.clone(), window, cx)
                                 }))
                             })
                             .child(row.label.clone()),
@@ -2382,7 +2480,7 @@ mod tests {
             text: String::new(),
             words: vec![word(Some("b"), " there", true), word(None, " frie", false)],
         })];
-        let rows = merge(&stored, &live);
+        let rows = merge(&stored, &live, &HashMap::new(), None);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].label.as_ref(), "Speaker 1");
         let (text, highlights, _) = row_text(&rows[0], None, None, false, gpui::black());
@@ -2405,6 +2503,7 @@ mod tests {
         };
         let row = Row {
             id: "s".into(),
+            transcript: None,
             key,
             label: "Speaker 1".into(),
             start_ms: 0,
@@ -2500,6 +2599,7 @@ mod tests {
     fn only_adjacent_segments_of_one_channel_merge_into_a_first_segment_with_a_known_speaker() {
         let row = |id: &str, channel, speaker_index| Row {
             id: id.into(),
+            transcript: Some(Arc::from("t")),
             key: SegmentKey {
                 channel,
                 speaker_index,

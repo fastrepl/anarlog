@@ -115,17 +115,20 @@ impl<A: RealtimeSttAdapter> ListenClientBuilder<A> {
         })?;
 
         let mut request = anlg_ws_client::client::ClientRequestBuilder::new(uri);
+        let api_key = self
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|key| !key.is_empty());
 
         if is_anarlog_proxy(original_api_base) {
-            if let Some(api_key) = self.api_key.as_deref() {
+            if let Some(api_key) = api_key {
                 request = request.with_header("Authorization", format!("Bearer {}", api_key));
             }
             for (name, value) in &self.extra_headers {
                 request = request.with_header(name, value);
             }
-        } else if let Some((header_name, header_value)) =
-            adapter.build_auth_header(self.api_key.as_deref())
-        {
+        } else if let Some((header_name, header_value)) = adapter.build_auth_header(api_key) {
             request = request.with_header(header_name, header_value);
         }
 
