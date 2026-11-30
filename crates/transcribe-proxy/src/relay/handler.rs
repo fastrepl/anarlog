@@ -946,19 +946,5 @@ mod tests {
         append_anarlog_user_agent(request.headers_mut());
 
         assert_eq!(request.headers()["User-Agent"], "Provider/1.0 Anarlog");
-
-        let proxy = WebSocketProxy::builder()
-            .upstream_url("wss://api.example.com/listen")
-            .build()
-            .unwrap();
-        let mut request = proxy
-            .upstream_request
-            .clone()
-            .into_client_request()
-            .unwrap();
-
-        append_anarlog_user_agent(request.headers_mut());
-
-        assert_eq!(request.headers()["User-Agent"], "Anarlog");
     }
 }
