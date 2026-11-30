@@ -14,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::{
     caret::Caret,
     text::TextBuffer,
-    theme::{is_dark, theme},
+    theme::{is_dark, radius, theme},
 };
 
 #[derive(Clone, Debug)]
@@ -1270,6 +1270,7 @@ impl Render for TextInput {
             .when(!self.inline, |view| {
                 view.px_2()
                     .py_1()
+                    .rounded(radius::MD)
                     .border_1()
                     .border_color(if self.focus.is_focused(window) {
                         colors.ring

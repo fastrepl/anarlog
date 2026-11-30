@@ -20,7 +20,7 @@ use crate::ui::{
         position_in_wrapped_line, range_rects_in_wrapped_line, visual_row_for_index, visual_row_x,
         wrapped_visual_rows,
     },
-    theme::theme,
+    theme::{radius, theme},
 };
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -989,6 +989,7 @@ pub fn render_row(
             .min_w_0()
             .py(px(14.))
             .px(px(10.5))
+            .rounded(radius::LG)
             .bg(colors.muted)
             .child(text_stack)
             .into_any_element(),
@@ -1090,6 +1091,7 @@ pub fn render_row(
                         .left(px(marker_left))
                         .top(px(font_size * 0.375))
                         .size(px(font_size))
+                        .rounded(radius::SM)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1136,6 +1138,7 @@ pub fn render_row(
                         .left(px(marker_left + font_size * 0.5 - size / 2.))
                         .top(px(font_size * 0.875 - size / 2.))
                         .size(px(size))
+                        .when(variant != 2, |view| view.rounded(radius::FULL))
                         .when_else(
                             variant == 1,
                             |view| view.border(px(1.5)).border_color(marker_color),

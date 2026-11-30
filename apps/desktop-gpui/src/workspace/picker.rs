@@ -26,7 +26,7 @@ use crate::{
     product::account,
     ui::{
         input::{InputEvent, TextInput},
-        theme::{system_font, theme},
+        theme::{radius, system_font, theme},
     },
 };
 
@@ -463,6 +463,7 @@ impl NotePicker {
             .gap_3()
             .px_3()
             .py(px(10.))
+            .rounded(radius::MD)
             .text_size(px(14.))
             .line_height(px(20.))
             .text_color(muted)
@@ -652,6 +653,7 @@ impl Render for NotePicker {
                     .a11y_button(close.text)
                     .a11y_language(close.locale)
                     .size(px(20.))
+                    .rounded(radius::FULL)
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -753,6 +755,7 @@ impl Render for NotePicker {
                         div()
                             .flex()
                             .flex_col()
+                            .rounded(radius::XL)
                             .overflow_hidden()
                             .border_1()
                             .border_color(colors.border.opacity(0.8))

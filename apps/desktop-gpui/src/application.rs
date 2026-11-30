@@ -2084,6 +2084,7 @@ impl Render for ApplicationView {
                                                         .a11y_button(hide.text)
                                                         .a11y_language(hide.locale)
                                                         .p_2()
+                                                        .rounded(crate::ui::theme::radius::MD)
                                                         .cursor_pointer()
                                                         .child(hide.text)
                                                         .on_click(cx.listener(|this, _, _, cx| {

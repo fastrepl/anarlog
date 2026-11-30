@@ -17,7 +17,7 @@ use crate::{
     platform::package,
     ui::{
         a11y::Accessible,
-        theme::{MEDIUM, Theme, UiFonts, monospace_font, theme},
+        theme::{MEDIUM, Theme, UiFonts, monospace_font, radius, theme},
     },
 };
 
@@ -245,6 +245,7 @@ fn support_link(
         .track_focus(focus)
         .a11y_link(label)
         .px_1()
+        .rounded(radius::SM)
         .border_1()
         .border_color(if focus.is_focused(window) {
             colors.ring
@@ -350,6 +351,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                             view.child(
                                 div()
                                     .w_full()
+                                    .rounded(radius::LG)
                                     .border_1()
                                     .border_color(colors.border)
                                     .bg(colors.muted)
@@ -407,6 +409,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                         .a11y_button(copy_label)
                                         .h(px(36.))
                                         .px_4()
+                                        .rounded(radius::MD)
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -443,6 +446,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                         .a11y_language(quit.locale)
                                         .h(px(36.))
                                         .px_4()
+                                        .rounded(radius::MD)
                                         .flex()
                                         .items_center()
                                         .justify_center()

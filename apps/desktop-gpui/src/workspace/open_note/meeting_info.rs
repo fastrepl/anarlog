@@ -20,7 +20,7 @@ use crate::{
     meeting::widgets::spinner,
     ui::{
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, theme},
+        theme::{MEDIUM, Theme, radius, theme},
     },
 };
 
@@ -838,6 +838,7 @@ impl MeetingInfo {
                                 .a11y_link("Join")
                                 .h(px(28.))
                                 .px_2()
+                                .rounded(radius::MD)
                                 .flex()
                                 .flex_shrink_0()
                                 .items_center()
@@ -920,6 +921,7 @@ impl MeetingInfo {
                                         .gap_1()
                                         .px_2()
                                         .py(px(2.))
+                                        .rounded(radius::FULL)
                                         .bg(chip_bg)
                                         .hover(move |style| {
                                             style.bg(colors.foreground.opacity(0.15))
@@ -1000,6 +1002,7 @@ impl MeetingInfo {
                                             .gap_1()
                                             .px_2()
                                             .py(px(2.))
+                                            .rounded(radius::FULL)
                                             .bg(chip_bg)
                                             .opacity(0.6)
                                             .text_xs()
@@ -1117,6 +1120,7 @@ impl MeetingInfo {
             .mt_1()
             .w(px(CONTENT_WIDTH))
             .occlude()
+            .rounded(radius::LG)
             .overflow_hidden()
             .border_1()
             .border_color(colors.border)
@@ -1234,6 +1238,7 @@ impl Render for MeetingInfo {
         div()
             .id("meeting-info")
             .max_h(window.viewport_size().height * 0.8)
+            .rounded(radius::LG)
             .overflow_y_scroll()
             .border_1()
             .border_color(colors.app_floating_border)
@@ -1274,6 +1279,7 @@ fn round_button(id: &'static str, path: &'static str, colors: Theme) -> gpui::St
         .id(id)
         .group(id)
         .size(px(28.))
+        .rounded(radius::FULL)
         .flex()
         .flex_shrink_0()
         .items_center()

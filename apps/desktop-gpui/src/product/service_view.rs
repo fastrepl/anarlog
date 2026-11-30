@@ -9,7 +9,7 @@ use crate::{
     contracts::ProductEvent,
     ui::{
         input::{InputEvent, TextInput},
-        theme::theme,
+        theme::{radius, theme},
     },
 };
 
@@ -327,6 +327,7 @@ impl Render for ServiceView {
                 div()
                     .id(SharedString::from(row.id.clone()))
                     .p_3()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.border)
                     .child(div().child(row.title.to_string()))
@@ -362,6 +363,7 @@ impl Render for ServiceView {
                         .a11y_disabled(busy || reason.is_some())
                         .px_3()
                         .py_2()
+                        .rounded(radius::MD)
                         .bg(colors.accent)
                         .child(label)
                         .when_some(reason.clone(), |view, reason| {
@@ -412,6 +414,7 @@ impl Render for ServiceView {
             view = view.child(
                 div()
                     .p_4()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.destructive)
                     .child(

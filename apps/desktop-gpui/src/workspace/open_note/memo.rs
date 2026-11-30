@@ -13,7 +13,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     editor::EditorPane,
     meeting::model::failure,
-    ui::theme::Theme,
+    ui::theme::{Theme, radius},
     workspace::templates::{Library, Template},
 };
 
@@ -150,6 +150,7 @@ impl NoteView {
                 .h_8()
                 .max_w_full()
                 .px_2()
+                .rounded(radius::MD)
                 .flex()
                 .items_center()
                 .gap_2()

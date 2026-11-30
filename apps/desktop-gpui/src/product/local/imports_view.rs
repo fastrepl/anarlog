@@ -20,7 +20,7 @@ use crate::{
         controls::{self, dropdown, icon, menu_panel},
         integrations::{self, Connection, Integrations},
     },
-    ui::theme::{MEDIUM, Theme, theme},
+    ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
 const SYNC_INTERVAL: Duration = Duration::from_secs(5 * 60);
@@ -460,6 +460,7 @@ pub(crate) fn provider_icon(name: &str, logo: Option<&'static str>, colors: &The
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::MD)
                     .bg(colors.muted)
                     .text_color(colors.muted_foreground)
                     .text_xs()
@@ -484,6 +485,7 @@ pub(crate) fn connect_group(
         .h(px(28.))
         .flex_none()
         .flex()
+        .rounded(radius::MD)
         .overflow_hidden()
         .map(|group| {
             if primary {
@@ -588,6 +590,7 @@ pub(crate) fn menu_entry(
         .gap_2()
         .px_2()
         .py(px(6.))
+        .rounded(radius::MD)
         .text_sm()
         .line_height(px(20.))
         .when(!enabled, |item| item.opacity(0.5))
@@ -666,6 +669,7 @@ impl ImportsView {
                 .items_center()
                 .justify_center()
                 .gap_2()
+                .rounded(radius::MD)
                 .border_1()
                 .border_color(colors.input)
                 .bg(colors.background)
@@ -1068,6 +1072,7 @@ impl Render for ImportsView {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .rounded(radius::MD)
                     .text_xs()
                     .font_weight(MEDIUM)
                     .cursor_pointer()
@@ -1117,6 +1122,7 @@ impl Render for ImportsView {
             .when(settled, |view| {
                 view.child(
                     div()
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.card)

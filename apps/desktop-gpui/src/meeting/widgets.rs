@@ -6,8 +6,10 @@ use std::time::Duration;
 
 use gpui::{
     Animation, AnimationExt, ElementId, Hsla, LineCap, PathBuilder, PathStyle, StrokeOptions,
-    canvas, div, fill, point, prelude::*, px, size,
+    canvas, div, point, prelude::*, px, size,
 };
+
+use crate::ui::theme::radius;
 
 /// One clock for every indicator; a long synced period keeps phases continuous.
 fn clock(
@@ -103,7 +105,7 @@ pub fn dancing_sticks(
         return frame
             .flex()
             .items_center()
-            .child(div().w(px(width)).h(px(1.)).bg(color))
+            .child(div().w(px(width)).h(px(1.)).rounded(radius::FULL).bg(color))
             .into_any_element();
     }
     let count = (((width + gap) / (stick_width + gap)).floor() as usize).max(1);
@@ -120,7 +122,7 @@ pub fn dancing_sticks(
                     for (index, stick) in sticks.iter().enumerate() {
                         let phase = ((time - stick.delay) / stick.duration).rem_euclid(1.);
                         let length = height * scale * stick.max_scale * stick_scale(phase);
-                        window.paint_quad(fill(
+                        window.paint_quad(radius::pill_fill(
                             gpui::Bounds::new(
                                 point(
                                     left + px(index as f32 * (stick_width + gap)),
@@ -228,7 +230,7 @@ pub fn dancing_bars(id: impl Into<ElementId>, amplitude: f32, color: Hsla) -> im
                             let drive = 0.4 + normalized * 0.9;
                             let height =
                                 (20. * drive * envelope * (0.4 + wave * 0.6)).clamp(4., 20.) as f32;
-                            window.paint_quad(fill(
+                            window.paint_quad(radius::pill_fill(
                                 gpui::Bounds::new(
                                     point(
                                         left + px(index as f32 * 5.),

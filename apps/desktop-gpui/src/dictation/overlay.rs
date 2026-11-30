@@ -16,6 +16,7 @@ use crate::meeting::{
     widgets::{dancing_bars, spinner},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::theme::radius;
 
 /// Dictation sends `opacity: 1`, which the panel clamps to its maximum.
 const OPACITY: f32 = 0.95;
@@ -185,6 +186,7 @@ impl DictationBar {
                                 .gap(px(6.))
                                 .px(px(12.))
                                 .py(px(7.))
+                                .rounded(radius::FULL)
                                 .bg(chip.0)
                                 .border(px(0.5))
                                 .border_color(chip.1)
@@ -235,6 +237,7 @@ impl Render for DictationBar {
             .a11y_disabled_language(transcribing, crate::i18n::SOURCE_LOCALE)
             .w(px(STOP_WIDTH))
             .h(px(ICON_SIZE))
+            .rounded(radius::FULL)
             .flex()
             .items_center()
             .justify_center()
@@ -262,7 +265,7 @@ impl Render for DictationBar {
                             .items_center()
                             .gap(px(6.))
                             .text_color(accent)
-                            .child(div().size(px(9.)).bg(accent))
+                            .child(div().size(px(9.)).rounded(radius::XS).bg(accent))
                             .child(
                                 div()
                                     .text_size(px(12.))
@@ -290,6 +293,7 @@ impl Render for DictationBar {
                     .a11y_language(crate::i18n::SOURCE_LOCALE)
                     .aria_expanded(expanded)
                     .size(px(ICON_SIZE))
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -308,6 +312,11 @@ impl Render for DictationBar {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(BarEvent::ToggleExpanded))),
             );
         let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
+        let bar_radius = if expanded || handle {
+            radius::XL
+        } else {
+            px(COMPACT_HEIGHT / 2.)
+        };
         crate::i18n::locale_scope(
             "dictation-locale-root",
             crate::i18n::SOURCE_LOCALE,
@@ -330,6 +339,7 @@ impl Render for DictationBar {
                         .w(width)
                         .h(bar_height)
                         .overflow_hidden()
+                        .rounded(bar_radius)
                         .bg(if handle {
                             palette.envelope
                         } else {
@@ -344,6 +354,7 @@ impl Render for DictationBar {
                                 .left(px(1.))
                                 .right(px(1.))
                                 .bottom(px(1.))
+                                .rounded(bar_radius - px(1.))
                                 .border(px(0.5))
                                 .border_color(palette.inner),
                         )

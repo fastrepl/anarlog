@@ -17,7 +17,7 @@ use super::{mutations::failure, resource_list::Glyph};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     input::{InputEvent, TextInput},
-    theme::{Theme, theme},
+    theme::{Theme, radius, theme},
 };
 
 /// Folder paths the shipping picker offers: explicit folders plus folders that only exist on
@@ -335,6 +335,7 @@ impl FolderPicker {
             .gap_2()
             .px_2()
             .py(px(6.))
+            .rounded(radius::MD)
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.foreground)
@@ -369,6 +370,7 @@ impl Render for FolderPicker {
             .capture_key_down(cx.listener(Self::key))
             .child(
                 div()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.app_floating_border)
                     .bg(colors.app_floating_panel)
@@ -443,6 +445,7 @@ impl Render for FolderPicker {
                     .gap_1()
                     .px_3()
                     .py(px(6.))
+                    .rounded_b(radius::LG)
                     .text_xs()
                     .line_height(px(16.))
                     .font_weight(crate::ui::theme::MEDIUM)

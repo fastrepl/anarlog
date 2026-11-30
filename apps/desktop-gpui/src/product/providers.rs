@@ -12,7 +12,7 @@ use crate::{
     meeting::config::{ProviderKind, ProviderServices},
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, theme},
+        theme::{Theme, radius, theme},
     },
 };
 
@@ -418,6 +418,7 @@ pub(super) fn provider_logo(info: &ProviderInfo, size: f32, colors: &Theme) -> g
         .flex()
         .items_center()
         .justify_center()
+        .rounded(radius::SM)
         .bg(colors.border)
         .text_size(px(10.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -1382,6 +1383,7 @@ impl ProviderView {
         let id = info.id;
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
+            .rounded(radius::LG)
             .border_2()
             .border_color(colors.border)
             .when(!ready, |view| view.border_dashed())
@@ -1417,6 +1419,7 @@ impl ProviderView {
                         view.child(
                             div()
                                 .px_2()
+                                .rounded(radius::FULL)
                                 .border_1()
                                 .border_color(colors.border)
                                 .text_xs()
@@ -1776,6 +1779,7 @@ fn pill(colors: &Theme) -> Div {
         .flex()
         .items_center()
         .gap_2()
+        .rounded(radius::MD)
         .border_1()
         .border_color(colors.input)
         .bg(colors.card)
@@ -1931,6 +1935,7 @@ impl Render for ProviderView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
+                                    .rounded(radius::MD)
                                     .border_1()
                                     .border_color(colors.border)
                                     .bg(colors.accent.opacity(0.5))

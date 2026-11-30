@@ -29,7 +29,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{MEDIUM, Theme, monospace_font, theme},
+        theme::{MEDIUM, Theme, monospace_font, radius, theme},
     },
 };
 
@@ -652,6 +652,7 @@ fn button(
         .items_center()
         .justify_center()
         .gap_2()
+        .rounded(radius::MD)
         .text_xs()
         .line_height(px(16.))
         .font_weight(MEDIUM)
@@ -711,6 +712,7 @@ fn code(text: impl Into<SharedString>, colors: &Theme, cx: &gpui::App) -> Div {
         .overflow_hidden()
         .px(px(6.))
         .py(px(2.))
+        .rounded(radius::SM)
         .bg(colors.muted)
         .font_family(monospace_font(cx))
         .text_xs()
@@ -738,6 +740,7 @@ fn input_box(input: Entity<TextInput>, max_width: f32, colors: &Theme) -> Div {
         .px_3()
         .flex()
         .items_center()
+        .rounded(radius::MD)
         .border_1()
         .border_color(colors.input)
         .text_sm()
@@ -837,7 +840,14 @@ impl DevelopersView {
                         .gap(px(6.))
                         .text_xs()
                         .line_height(px(16.))
-                        .child(div().mt_1().size(px(8.)).flex_shrink_0().bg(dot))
+                        .child(
+                            div()
+                                .mt_1()
+                                .size(px(8.))
+                                .flex_shrink_0()
+                                .rounded(radius::FULL)
+                                .bg(dot),
+                        )
                         .child(div().text_color(colors.muted_foreground).child(text)),
                 )
             }
@@ -995,6 +1005,7 @@ impl DevelopersView {
                 .flex()
                 .items_center()
                 .gap_2()
+                .rounded(radius::MD)
                 .text_sm()
                 .line_height(px(20.))
                 .when(!enabled, |item| item.opacity(0.5))
@@ -1005,6 +1016,7 @@ impl DevelopersView {
             .mt_1()
             .w(px(208.))
             .p(px(2.))
+            .rounded(radius::XL)
             .border_1()
             .border_color(colors.app_floating_border)
             .bg(colors.app_floating_chrome)
@@ -1014,6 +1026,7 @@ impl DevelopersView {
             .child(
                 div()
                     .p(px(6.))
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.app_floating_border)
                     .bg(colors.app_floating_panel)
@@ -1232,6 +1245,7 @@ impl DevelopersView {
         div()
             .mt_3()
             .p_3()
+            .rounded(radius::LG)
             .border_1()
             .border_color(colors.border)
             .bg(colors.muted.opacity(0.3))

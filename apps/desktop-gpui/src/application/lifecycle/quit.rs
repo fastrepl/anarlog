@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::ui::{
     a11y::Accessible,
-    theme::{MEDIUM, system_font},
+    theme::{MEDIUM, radius, system_font},
 };
 
 pub const QUIT_OVERLAY_DURATION: Duration = Duration::from_millis(1500);
@@ -184,6 +184,7 @@ impl Render for QuitOverlayView {
             .a11y_text(prompt.text)
             .a11y_language(prompt.locale)
             .size_full()
+            .rounded(radius::XL)
             .bg(hsla(0., 0., 0.12, 0.88))
             .flex()
             .items_center()

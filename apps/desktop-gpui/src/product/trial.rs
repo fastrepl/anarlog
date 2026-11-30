@@ -15,7 +15,7 @@ use gpui::{
 };
 use serde_json::json;
 
-use crate::ui::theme::{Theme, theme};
+use crate::ui::theme::{Theme, radius, theme};
 
 use super::{
     account::{self, Account},
@@ -306,6 +306,7 @@ fn button(
         .flex()
         .items_center()
         .justify_center()
+        .rounded(radius::MD)
         .text_xs()
         .font_weight(crate::ui::theme::MEDIUM)
         .cursor_pointer()
@@ -335,6 +336,7 @@ fn button(
 fn icon(started: bool) -> impl IntoElement {
     div()
         .size(px(56.))
+        .rounded(radius::XL)
         .overflow_hidden()
         .shadow(vec![gpui::BoxShadow {
             color: if started {
@@ -576,6 +578,7 @@ impl Render for TrialDialogs {
                                 .flex()
                                 .flex_col()
                                 .gap_4()
+                                .rounded(radius::XL)
                                 .border_1()
                                 .border_color(colors.border.opacity(0.45))
                                 .bg(colors.card)

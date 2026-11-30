@@ -9,7 +9,7 @@ use gpui::{
     svg,
 };
 
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, radius};
 
 const RASTER: usize = 64;
 const BAYER: [f64; 16] = [
@@ -228,6 +228,8 @@ pub fn facehash(name: &str, size: f32) -> gpui::Div {
     let initials = initials(name);
     div()
         .size(px(size))
+        .rounded(radius::FULL)
+        .overflow_hidden()
         .flex_shrink_0()
         .relative()
         .shadow(vec![gpui::BoxShadow {
@@ -242,6 +244,7 @@ pub fn facehash(name: &str, size: f32) -> gpui::Div {
                 .absolute()
                 .inset_0()
                 .size_full()
+                .rounded(radius::FULL)
                 .object_fit(ObjectFit::Cover),
         )
         .when(!initials.is_empty(), |view| {
@@ -263,6 +266,7 @@ pub fn facehash(name: &str, size: f32) -> gpui::Div {
             div()
                 .absolute()
                 .inset_0()
+                .rounded(radius::FULL)
                 .border_1()
                 .border_color(rgba(0x0000001a)),
         )
@@ -276,6 +280,8 @@ pub fn contact_image(data_url: &str, fallback: &str, size: f32) -> gpui::Div {
     };
     div()
         .size(px(size))
+        .rounded(radius::FULL)
+        .overflow_hidden()
         .flex_shrink_0()
         .relative()
         .shadow(vec![gpui::BoxShadow {
@@ -290,12 +296,14 @@ pub fn contact_image(data_url: &str, fallback: &str, size: f32) -> gpui::Div {
                 .absolute()
                 .inset_0()
                 .size_full()
+                .rounded(radius::FULL)
                 .object_fit(ObjectFit::Cover),
         )
         .child(
             div()
                 .absolute()
                 .inset_0()
+                .rounded(radius::FULL)
                 .border_1()
                 .border_color(rgba(0x0000001a)),
         )
@@ -321,6 +329,7 @@ pub fn organization(
     }
     div()
         .size(px(size))
+        .rounded(radius::FULL)
         .flex_shrink_0()
         .flex()
         .items_center()

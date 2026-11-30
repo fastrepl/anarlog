@@ -24,7 +24,7 @@ use super::{
     mutations::{failure, statement, transaction},
 };
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, monospace_font, theme};
+use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
 const COMPACT_PAST_DAYS: u64 = 42;
 const COMPACT_FUTURE_DAYS: u64 = 42;
@@ -1060,6 +1060,7 @@ fn primary_button(
         .w_full()
         .min_h(px(32.))
         .px_2()
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .justify_center()
@@ -1091,6 +1092,7 @@ fn secondary_button(
         .w_full()
         .min_h(px(32.))
         .px_2()
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .justify_center()
@@ -1123,6 +1125,7 @@ fn floating(width: f32, colors: Theme, content: impl IntoElement) -> gpui::Div {
     div()
         .w(px(width))
         .p(px(2.))
+        .rounded(radius::XL)
         .border_1()
         .border_color(colors.app_floating_border)
         .bg(colors.app_floating_chrome)
@@ -1130,6 +1133,7 @@ fn floating(width: f32, colors: Theme, content: impl IntoElement) -> gpui::Div {
         .shadow_lg()
         .child(
             div()
+                .rounded(radius::LG)
                 .border_1()
                 .border_color(colors.app_floating_border)
                 .bg(colors.app_floating_panel)
@@ -1206,6 +1210,7 @@ impl CalendarView {
         let chip = if item.all_day && !item.note {
             chip.px(px(6.))
                 .py(px(2.))
+                .rounded(radius::SM)
                 .truncate()
                 .bg(color)
                 .text_color(colors.primary_foreground)
@@ -1213,6 +1218,7 @@ impl CalendarView {
         } else {
             let marker = div()
                 .w(px(if item.note { 4. } else { 2.5 }))
+                .rounded(radius::FULL)
                 .flex_shrink_0()
                 .self_stretch();
             chip.flex()
@@ -1381,6 +1387,7 @@ impl CalendarView {
                                     .a11y_button("Join")
                                     .h(px(28.))
                                     .px_2()
+                                    .rounded(radius::MD)
                                     .flex()
                                     .flex_shrink_0()
                                     .items_center()
@@ -1461,6 +1468,7 @@ impl CalendarView {
             .w_full()
             .min_h(px(32.))
             .px_2()
+            .rounded(radius::MD)
             .flex()
             .items_center()
             .gap_2()
@@ -1802,6 +1810,7 @@ impl CalendarView {
                     div()
                         .mb_1()
                         .size(px(28.))
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1924,6 +1933,7 @@ impl CalendarView {
                                 .a11y_button(refresh.text)
                                 .a11y_language(refresh.locale)
                                 .size(px(24.))
+                                .rounded(radius::MD)
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1940,6 +1950,7 @@ impl CalendarView {
                     .h(px(28.))
                     .flex()
                     .items_center()
+                    .rounded(radius::MD)
                     .overflow_hidden()
                     .border_1()
                     .border_color(colors.border)

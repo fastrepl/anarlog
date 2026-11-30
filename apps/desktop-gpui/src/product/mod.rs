@@ -36,7 +36,7 @@ use crate::{
     contracts::{LaneContext, ProductEvent, ProductRoute},
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, system_font, theme},
+        theme::{Theme, radius, system_font, theme},
     },
 };
 
@@ -583,6 +583,7 @@ impl ProductPane {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .rounded(radius::MD)
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.accent))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -605,6 +606,7 @@ impl ProductPane {
                 .flex()
                 .items_center()
                 .gap_2()
+                .rounded(radius::MD)
                 .border_1()
                 .border_color(colors.border)
                 .bg(if focused {
@@ -713,6 +715,7 @@ impl ProductPane {
                             .flex()
                             .items_center()
                             .gap_2()
+                            .rounded(radius::MD)
                             .text_sm()
                             .line_height(px(20.))
                             .cursor_pointer()
@@ -760,6 +763,7 @@ impl ProductPane {
                     .flex()
                     .items_center()
                     .gap_2()
+                    .rounded(radius::MD)
                     .text_sm()
                     .line_height(px(20.))
                     .cursor_pointer()

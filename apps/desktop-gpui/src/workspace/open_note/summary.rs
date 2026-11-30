@@ -21,7 +21,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::Theme,
+        theme::{Theme, radius},
     },
     workspace::{
         resource_list::Glyph,
@@ -388,6 +388,7 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .rounded(radius::MD)
         .flex()
         .flex_shrink_0()
         .items_center()
@@ -1129,6 +1130,7 @@ impl NoteView {
                                         .left(px(depth as f32 * 24. - 16.))
                                         .top(px(size * 0.125 + 10.))
                                         .size(px(6.))
+                                        .rounded(radius::FULL)
                                         .bg(colors.foreground.opacity(0.65)),
                                 )
                             })
@@ -1163,6 +1165,7 @@ impl NoteView {
                 .flex_shrink_0()
                 .w_full()
                 .px(px(10.))
+                .rounded(radius::MD)
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -1198,6 +1201,7 @@ impl NoteView {
                             .gap_1()
                             .px(px(6.))
                             .py(px(2.))
+                            .rounded(radius::SM)
                             .text_size(px(11.))
                             .line_height(px(16.5))
                             .font_weight(crate::ui::theme::MEDIUM)
@@ -1255,6 +1259,7 @@ impl NoteView {
                     .flex_shrink_0()
                     .w_full()
                     .px(px(10.))
+                    .rounded(radius::MD)
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -1308,6 +1313,8 @@ impl NoteView {
                 .occlude()
                 .p(px(2.))
                 .pb_0()
+                .rounded(radius::XL)
+                .overflow_hidden()
                 .border_1()
                 .border_color(colors.app_floating_border)
                 .bg(colors.app_floating_chrome)
@@ -1329,6 +1336,7 @@ impl NoteView {
                     div()
                         .flex()
                         .flex_col()
+                        .rounded(radius::LG)
                         .overflow_hidden()
                         .border_1()
                         .border_color(colors.app_floating_border)
@@ -1360,6 +1368,7 @@ impl NoteView {
                                                 .a11y_button(clear_search.text)
                                                 .a11y_language(clear_search.locale)
                                                 .p(px(2.))
+                                                .rounded(radius::SM)
                                                 .cursor_pointer()
                                                 .hover(move |style| style.bg(colors.accent))
                                                 .on_click(cx.listener(|this, _, _, cx| {

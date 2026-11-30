@@ -11,7 +11,7 @@ use super::{
     timeline::{Grouping, Ordering, View},
 };
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, theme};
+use crate::ui::theme::{Theme, radius, theme};
 
 const MENU_WIDTH: f32 = 224.;
 const SUBMENU_WIDTH: f32 = 176.;
@@ -115,6 +115,7 @@ fn chrome_button(
         .group(id)
         .relative()
         .size(px(28.))
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .justify_center()
@@ -138,6 +139,7 @@ fn menu_item(
         .id(id)
         .h(px(MENU_ITEM_HEIGHT))
         .px_2()
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .gap_2()
@@ -154,6 +156,7 @@ pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
     div()
         .w(px(width))
         .p(px(2.))
+        .rounded(radius::XL)
         .border_1()
         .border_color(colors.app_floating_border)
         .bg(colors.app_floating_chrome)
@@ -163,6 +166,7 @@ pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
 pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
     div()
         .p(px(6.))
+        .rounded(radius::LG)
         .border_1()
         .border_color(colors.app_floating_border)
         .bg(colors.app_floating_panel)
@@ -457,11 +461,17 @@ impl WorkspaceView {
                             .top(px(2.))
                             .right(px(2.))
                             .size(px(10.))
+                            .rounded(radius::FULL)
                             .bg(colors.background)
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(div().size(px(6.)).bg(gpui::rgb(0xfb2c36))),
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded(radius::FULL)
+                                    .bg(gpui::rgb(0xfb2c36)),
+                            ),
                     )
                 }),
             )

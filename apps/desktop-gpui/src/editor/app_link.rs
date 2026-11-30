@@ -19,7 +19,7 @@ use super::{
     document::NodeRef,
     surface::{Row, Span, VisibleLayout},
 };
-use crate::ui::theme::{MEDIUM, Theme};
+use crate::ui::theme::{MEDIUM, Theme, radius};
 
 const NO_BREAK_SPACE: &str = "\u{a0}";
 const HEIGHT: f32 = 24.;
@@ -457,7 +457,7 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
     let bounds = hitbox.bounds;
     window.paint_quad(quad(
         bounds,
-        px(0.),
+        radius::clamped_quad_radii(radius::MD, bounds.size),
         if hovered {
             colors.accent
         } else {
@@ -479,9 +479,10 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
             } else {
                 (colors.card, colors.border)
             };
+            let checkbox = square(x, 20.);
             window.paint_quad(quad(
-                square(x, 20.),
-                px(0.),
+                checkbox,
+                radius::clamped_quad_radii(radius::SM, checkbox.size),
                 fill,
                 px(2.),
                 border,

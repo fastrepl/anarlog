@@ -5,7 +5,7 @@ use super::{
     shell::{Navigate, WorkspaceAction, WorkspaceView},
 };
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{monospace_font, system_font, theme};
+use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
 impl WorkspaceView {
     fn empty_action(
@@ -50,6 +50,7 @@ impl WorkspaceView {
             .gap_8()
             .px_4()
             .py_2()
+            .rounded(radius::MD)
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.foreground)
@@ -64,6 +65,7 @@ impl WorkspaceView {
                     .h(px(20.))
                     .min_w(px(20.))
                     .px_1()
+                    .rounded(radius::SM)
                     .flex()
                     .items_center()
                     .justify_center()

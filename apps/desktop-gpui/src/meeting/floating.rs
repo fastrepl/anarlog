@@ -9,13 +9,16 @@ use anlg_transcript::{ChannelProfile, SegmentKey, SpeakerLabeler};
 use desktop_runtime::SessionId;
 use gpui::{
     Context, Entity, EventEmitter, FontWeight, Hsla, MouseButton, Render, ScrollEvent,
-    SharedString, Size, Subscription, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
-    svg,
+    SharedString, Size, Subscription, Window, canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 
 use super::live::{CaptureMode, LiveMeeting, LiveState};
 use super::widgets::dancing_bars;
-use crate::ui::{a11y::Accessible, scroll::BottomAnchor, theme::theme};
+use crate::ui::{
+    a11y::Accessible,
+    scroll::BottomAnchor,
+    theme::{radius, theme},
+};
 
 pub const INSET: f32 = 4.;
 pub const COMPACT_HEIGHT: f32 = 38.;
@@ -372,6 +375,7 @@ impl FloatingBar {
                                     .gap(px(6.))
                                     .px(px(12.))
                                     .py(px(7.))
+                                    .rounded(radius::FULL)
                                     .bg(palette.chip)
                                     .border(px(0.5))
                                     .border_color(palette.chip_stroke)
@@ -491,6 +495,7 @@ fn bubble_row(bubble: &Bubble, label: bool, palette: &Palette) -> impl IntoEleme
                 .w_full()
                 .px(px(11.))
                 .py(px(8.))
+                .rounded(radius::LG)
                 .bg(if bubble.is_self {
                     palette.bubble_self
                 } else {
@@ -525,7 +530,7 @@ pub(crate) fn hover_handle(color: Hsla) -> impl IntoElement {
             while y <= HANDLE_HEIGHT {
                 let mut x = DOT / 2.;
                 while px(x) <= bounds.size.width {
-                    window.paint_quad(fill(
+                    window.paint_quad(radius::pill_fill(
                         gpui::Bounds::new(
                             point(
                                 bounds.left() + px(x - DOT / 2.),
@@ -585,6 +590,7 @@ impl Render for FloatingBar {
             .a11y_language(stop_listening.locale)
             .w(px(stop_width))
             .h(px(ICON_SIZE))
+            .rounded(radius::FULL)
             .flex()
             .items_center()
             .justify_center()
@@ -608,7 +614,7 @@ impl Render for FloatingBar {
                             .items_center()
                             .gap(px(6.))
                             .text_color(rgb(ACCENT))
-                            .child(div().size(px(9.)).bg(rgb(ACCENT)))
+                            .child(div().size(px(9.)).rounded(radius::XS).bg(rgb(ACCENT)))
                             .child(
                                 div()
                                     .text_size(px(12.))
@@ -623,8 +629,8 @@ impl Render for FloatingBar {
                             .flex_col()
                             .items_center()
                             .gap(px(1.5))
-                            .child(div().w(px(3.2)).h(px(8.)).bg(accent))
-                            .child(div().size(px(3.2)).bg(accent)),
+                            .child(div().w(px(3.2)).h(px(8.)).rounded(radius::FULL).bg(accent))
+                            .child(div().size(px(3.2)).rounded(radius::FULL).bg(accent)),
                     )
                 } else {
                     stop.child(dancing_bars("floating-bars", live.amplitude, accent))
@@ -647,6 +653,7 @@ impl Render for FloatingBar {
                         .a11y_language(crate::i18n::SOURCE_LOCALE)
                         .aria_expanded(expanded)
                         .size(px(ICON_SIZE))
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -668,6 +675,11 @@ impl Render for FloatingBar {
                 )
             });
         let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
+        let bar_radius = if expanded || handle {
+            radius::XL
+        } else {
+            px(COMPACT_HEIGHT / 2.)
+        };
         let meeting_label = crate::i18n::t_resolved("Meeting", cx);
         crate::i18n::locale_scope(
             "floating-bar-locale-root",
@@ -691,6 +703,7 @@ impl Render for FloatingBar {
                         .w(width)
                         .h(bar_height)
                         .overflow_hidden()
+                        .rounded(bar_radius)
                         .bg(if handle {
                             palette.envelope
                         } else {
@@ -705,6 +718,7 @@ impl Render for FloatingBar {
                                 .left(px(1.))
                                 .right(px(1.))
                                 .bottom(px(1.))
+                                .rounded(bar_radius - px(1.))
                                 .border(px(0.5))
                                 .border_color(palette.inner),
                         )

@@ -8,7 +8,7 @@ use std::time::Duration;
 use desktop_runtime::{RuntimeHandle, SessionId};
 use gpui::{
     Bounds, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    Render, Task, Window, canvas, div, fill, point, prelude::*, px, rgb, size, svg,
+    Render, Task, Window, canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 
 use super::playback::{Command, Playback, RATES, Snapshot, State};
@@ -16,7 +16,7 @@ use super::upload::Uploads;
 use crate::ui::a11y::Accessible;
 use crate::{
     product::account,
-    ui::theme::{Theme, monospace_font, theme},
+    ui::theme::{Theme, monospace_font, radius, theme},
     workspace::resource_list,
 };
 
@@ -173,6 +173,7 @@ impl PlayerView {
                                         .a11y_disabled(disabled)
                                         .h(px(30.))
                                         .px_3()
+                                        .rounded(radius::MD)
                                         .flex()
                                         .items_center()
                                         .text_sm()
@@ -321,11 +322,11 @@ impl Render for PlayerView {
                             size(px(BAR_WIDTH), px(height)),
                         );
                         let color = if left < cursor { *played } else { *wave };
-                        window.paint_quad(fill(bar_bounds, rgb(color)));
+                        window.paint_quad(radius::pill_fill(bar_bounds, rgb(color)));
                     }
                 }
                 if duration > 0. {
-                    window.paint_quad(fill(
+                    window.paint_quad(radius::pill_fill(
                         Bounds::new(
                             point(cursor - px(1.), bounds.top()),
                             size(px(2.), px(HEIGHT)),
@@ -350,6 +351,7 @@ impl Render for PlayerView {
                 .a11y_button(transport.text)
                 .a11y_language(transport.locale)
                 .size_7()
+                .rounded(radius::FULL)
                 .flex()
                 .flex_shrink_0()
                 .items_center()
@@ -403,6 +405,7 @@ impl Render for PlayerView {
                     .aria_expanded(self.rates_open)
                     .h_6()
                     .px(px(6.))
+                    .rounded(radius::MD)
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -475,6 +478,8 @@ impl Render for PlayerView {
                         .right(px(12.))
                         .bottom(px(36.))
                         .py_1()
+                        .overflow_hidden()
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.card)

@@ -979,6 +979,7 @@ fn button(
         .a11y_button(label)
         .h_7()
         .px_2()
+        .rounded(crate::ui::theme::radius::MD)
         .flex()
         .items_center()
         .gap_2()
@@ -1293,6 +1294,7 @@ impl TranscriptView {
                 .items_center()
                 .gap(px(6.))
                 .px_2()
+                .rounded(crate::ui::theme::radius::MD)
                 .whitespace_nowrap()
                 .font_weight(crate::ui::theme::MEDIUM)
         };
@@ -1306,6 +1308,7 @@ impl TranscriptView {
             .gap_2()
             .p_1()
             .pl_3()
+            .rounded(crate::ui::theme::radius::LG)
             .border_1()
             .border_color(colors.border)
             .bg(colors.card)
@@ -1394,6 +1397,7 @@ impl TranscriptView {
                     .a11y_button(clear_selection.text)
                     .a11y_language(clear_selection.locale)
                     .size_7()
+                    .rounded(crate::ui::theme::radius::MD)
                     .flex_shrink_0()
                     .flex()
                     .items_center()
@@ -1789,12 +1793,14 @@ impl Render for TranscriptView {
                                     .aria_selected(selected)
                                     .relative()
                                     .px_2()
+                                    .rounded(crate::ui::theme::radius::MD)
                                     .when(editing, |view| view.cursor_pointer())
                                     .when(selected, |view| {
                                         view.bg(colors.primary.opacity(0.1)).child(
                                             div()
                                                 .absolute()
                                                 .inset_0()
+                                                .rounded(crate::ui::theme::radius::MD)
                                                 .border_1()
                                                 .border_color(colors.primary.opacity(0.3)),
                                         )
@@ -1904,6 +1910,7 @@ impl TranscriptView {
                 header.child(
                     div()
                         .size_4()
+                        .rounded(crate::ui::theme::radius::FULL)
                         .flex_shrink_0()
                         .flex()
                         .items_center()
@@ -2200,6 +2207,7 @@ impl TranscriptView {
                                 .a11y_disabled(disabled)
                                 .h(px(30.))
                                 .px_3()
+                                .rounded(crate::ui::theme::radius::MD)
                                 .flex()
                                 .items_center()
                                 .text_sm()
@@ -2347,6 +2355,7 @@ impl TranscriptView {
                         .flex()
                         .flex_col()
                         .overflow_hidden()
+                        .rounded(crate::ui::theme::radius::LG)
                         .border_1()
                         .border_color(gpui::transparent_black())
                         .hover(move |style| {

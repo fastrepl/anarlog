@@ -10,7 +10,7 @@ use crate::{
     product::services::{
         Mutation, Operation, Outcome, Panel, ProductServices, RequestGate, Scope, Surface,
     },
-    ui::theme::{Theme, theme},
+    ui::theme::{Theme, radius, theme},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -347,6 +347,7 @@ impl LocalSettingsView {
                             .flex()
                             .items_center()
                             .justify_center()
+                            .rounded(radius::MD)
                             .when(!granted, |view| {
                                 view.bg(colors.primary)
                                     .hover(|style| style.bg(colors.primary.opacity(0.9)))
@@ -532,6 +533,7 @@ impl Render for LocalSettingsView {
                                     .a11y_radio(format.to_uppercase(), selected)
                                     .px_3()
                                     .py_2()
+                                    .rounded(radius::MD)
                                     .border_1()
                                     .border_color(colors.border)
                                     .when(selected, |v| v.bg(colors.accent))
@@ -600,6 +602,7 @@ impl Render for LocalSettingsView {
                                 .a11y_disabled(!enabled)
                                 .px_3()
                                 .py_2()
+                                .rounded(radius::MD)
                                 .bg(colors.accent)
                                 .text_sm()
                                 .child(operation.label.to_string())
@@ -618,6 +621,7 @@ impl Render for LocalSettingsView {
             view = view.child(
                 div()
                     .p_4()
+                    .rounded(radius::LG)
                     .border_1()
                     .border_color(colors.border)
                     .flex()

@@ -16,7 +16,7 @@ use gpui::{
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{MEDIUM, system_font, theme};
+use crate::ui::theme::{MEDIUM, radius, system_font, theme};
 
 /// `TOAST_DURATIONS` in `@anlg/ui` toast.tsx.
 const SUCCESS: Duration = Duration::from_millis(3_000);
@@ -392,15 +392,21 @@ fn tone_icon(tone: Tone, colors: &crate::ui::theme::Theme) -> (&'static str, Hsl
     }
 }
 
-/// A bar along the card's bottom edge.
-fn bottom_bar(fraction: f32, height: f32, color: Hsla) -> gpui::Div {
+/// A rounded progress pill inset from the toast card's edges so it stays clear of the rounded
+/// corners (GPUI's `overflow_hidden()` clips to a rectangle, not the corner arc).
+fn progress_track(fraction: f32, height: f32, track: Hsla, color: Hsla) -> gpui::Div {
     div()
-        .absolute()
-        .left_0()
-        .bottom_0()
+        .w_full()
         .h(px(height))
-        .w(relative(fraction))
-        .bg(color)
+        .rounded(radius::FULL)
+        .bg(track)
+        .child(
+            div()
+                .h_full()
+                .w(relative(fraction.clamp(0., 1.)))
+                .rounded(radius::FULL)
+                .bg(color),
+        )
 }
 
 fn button(
@@ -415,6 +421,7 @@ fn button(
         .min_w_0()
         .px(px(10.))
         .py(px(4.))
+        .rounded(radius::MD)
         .flex()
         .items_center()
         .justify_center()
@@ -457,7 +464,10 @@ impl Toasts {
         let remaining = item.remaining(now);
         let (icon, color) = tone_icon(toast.tone, &colors);
         let leading = if let Some(image) = &toast.image {
-            img(image.clone()).size(px(20.)).into_any_element()
+            img(image.clone())
+                .size(px(20.))
+                .rounded(radius::SM)
+                .into_any_element()
         } else if toast.loading {
             svg()
                 .path("product/LoaderCircleIcon.svg")
@@ -548,15 +558,14 @@ impl Toasts {
             let id = id.clone();
             div()
                 .id(SharedString::from(format!("toast-timer-{id}")))
-                .relative()
                 .w_full()
                 .min_h(px(32.))
                 .px(px(10.))
                 .py(px(6.))
+                .when(gauge.is_none(), |view| view.rounded_b(radius::XL - px(1.)))
                 .flex()
-                .items_center()
-                .justify_between()
-                .gap(px(12.))
+                .flex_col()
+                .gap(px(5.))
                 .border_t_1()
                 .border_color(colors.border.opacity(0.6))
                 .bg(colors.muted.opacity(0.5))
@@ -578,24 +587,37 @@ impl Toasts {
                 }))
                 .child(
                     div()
+                        .w_full()
                         .flex()
-                        .gap(px(3.))
-                        .child(if paused { "Timer paused" } else { "Closing in" })
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(3.))
+                                .child(if paused { "Timer paused" } else { "Closing in" })
+                                .child(
+                                    div()
+                                        .text_color(colors.foreground)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(seconds.to_string()),
+                                )
+                                .child(if seconds == 1 { "second" } else { "seconds" }),
+                        )
                         .child(
                             div()
                                 .text_color(colors.foreground)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(seconds.to_string()),
-                        )
-                        .child(if seconds == 1 { "second" } else { "seconds" }),
+                                .font_weight(MEDIUM)
+                                .child(crate::i18n::t(if paused { "Resume" } else { "Pause" }, cx)),
+                        ),
                 )
-                .child(
-                    div()
-                        .text_color(colors.foreground)
-                        .font_weight(MEDIUM)
-                        .child(crate::i18n::t(if paused { "Resume" } else { "Pause" }, cx)),
-                )
-                .child(bottom_bar(progress, 2., bar))
+                .child(progress_track(
+                    progress,
+                    2.,
+                    colors.border.opacity(0.4),
+                    bar,
+                ))
         });
         let scale = (1. - depth as f32 * STACK_SCALE_STEP).max(0.88);
         let width = (window.viewport_size().width - px(32.)).min(px(WIDTH));
@@ -615,6 +637,8 @@ impl Toasts {
             })
             .relative()
             .w(if behind { width * scale } else { width })
+            .overflow_hidden()
+            .rounded(radius::XL)
             .border_1()
             .border_color(colors.border.opacity(0.7))
             .bg(colors.popover)
@@ -678,8 +702,12 @@ impl Toasts {
             })
             .children(footer)
             .when_some(gauge, |card, progress| {
-                card.child(bottom_bar(1., 4., colors.muted))
-                    .child(bottom_bar(progress, 4., colors.primary))
+                card.child(div().px(px(10.)).pb(px(8.)).child(progress_track(
+                    progress,
+                    4.,
+                    colors.muted,
+                    colors.primary,
+                )))
             });
         let leaving = item.leaving.map(|left| now.saturating_duration_since(left));
         let wrapper = div()

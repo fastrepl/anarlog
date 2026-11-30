@@ -22,7 +22,7 @@ use futures::{
 };
 use gpui::{
     App, AppContext, Bounds, Context, Entity, EventEmitter, ExternalPaths, Global, IntoElement,
-    SharedString, Window, canvas, div, fill, point, prelude::*, px, rgba, size, svg,
+    SharedString, Window, canvas, div, point, prelude::*, px, rgba, size, svg,
 };
 use owhisper_interface::batch::Response;
 use serde_json::{Value, json};
@@ -34,7 +34,7 @@ use super::retention::{Activities, session_directory};
 use super::{MeetingServices, store::statement};
 use crate::application::toasts;
 use crate::platform::dialogs::{DialogAdapter, FileFilter, NativePicker, Picker};
-use crate::ui::theme::{MEDIUM, Theme};
+use crate::ui::theme::{MEDIUM, Theme, radius};
 
 pub const AUDIO_EXTENSIONS: [&str; 9] = [
     "wav", "mp3", "ogg", "opus", "mp4", "m4a", "flac", "webm", "aac",
@@ -1701,7 +1701,7 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                     while y < height {
                         let mut x = offset(width) + step / 2.;
                         while x < width {
-                            window.paint_quad(fill(
+                            window.paint_quad(radius::pill_fill(
                                 Bounds::new(
                                     bounds.origin + point(px(x - 1.), px(y - 1.)),
                                     size(px(2.), px(2.)),
@@ -1723,6 +1723,7 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                 .flex()
                 .items_center()
                 .gap_3()
+                .rounded(radius::XL)
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .bg(colors.card.opacity(0.95))

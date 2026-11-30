@@ -22,7 +22,7 @@ use crate::{
     application::toasts,
     ui::{
         a11y::Accessible,
-        theme::{MEDIUM, Theme, theme},
+        theme::{MEDIUM, Theme, radius, theme},
     },
 };
 
@@ -854,6 +854,7 @@ impl Render for CrmView {
                 }
                 view.child(
                     div()
+                        .rounded(radius::LG)
                         .border_1()
                         .border_color(colors.border)
                         .bg(colors.card)

@@ -22,7 +22,7 @@ use crate::{
             section,
         },
     },
-    ui::theme::{Theme, system_font, theme},
+    ui::theme::{Theme, radius, system_font, theme},
     workspace::{
         calendar,
         calendar_sidebar::{self, Provider},
@@ -73,6 +73,7 @@ fn button(id: impl Into<ElementId>) -> Stateful<Div> {
         .gap_2()
         .px_6()
         .py(px(10.))
+        .rounded(radius::LG)
         .text_size(px(14.))
         .line_height(px(20.))
         .font_weight(crate::ui::theme::MEDIUM)
@@ -101,6 +102,7 @@ fn secondary_button(id: impl Into<ElementId>, colors: &Theme) -> Stateful<Div> {
         .flex_none()
         .px_6()
         .py_2()
+        .rounded(radius::LG)
         .border_1()
         .border_color(colors.border.opacity(0.6))
         .bg(card.opacity(0.55))
@@ -178,6 +180,7 @@ fn offer_card(
         .py_4()
         .pr_6()
         .pl_5()
+        .rounded(radius::XL)
         .border_1()
         .border_color(Hsla::from(rgb(AMBER_900)).opacity(0.1))
         // `bg-white/75` over the page, made opaque: GPUI paints box shadows under translucent
@@ -409,6 +412,7 @@ impl OnboardingView {
                 .gap_3()
                 .px_3()
                 .py(px(10.))
+                .rounded(radius::LG)
                 .border_1()
                 .map(|block| {
                     if authorized {
@@ -433,6 +437,7 @@ impl OnboardingView {
                         .flex()
                         .items_center()
                         .justify_center()
+                        .rounded(radius::MD)
                         .when(!authorized, |icon| {
                             icon.bg(colors.primary_foreground.opacity(0.1))
                         })
@@ -863,6 +868,7 @@ impl OnboardingView {
             .flex_col()
             .gap_3()
             .p_4()
+            .rounded(radius::LG)
             .border_1()
             .border_color(colors.border);
         for provider in Provider::visible() {
@@ -907,6 +913,7 @@ impl OnboardingView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
+                                    .rounded(radius::SM)
                                     .border_1()
                                     .border_color(color)
                                     .when(row.enabled, |check| {
@@ -1014,6 +1021,7 @@ impl OnboardingView {
             .h(px(28.))
             .flex_none()
             .flex()
+            .rounded(radius::MD)
             .overflow_hidden()
             .bg(group_bg)
             .when(!signed_in, |group| {
@@ -1133,6 +1141,7 @@ impl OnboardingView {
                     .gap_2()
                     .px_2()
                     .py(px(6.))
+                    .rounded(radius::MD)
                     .text_size(px(14.))
                     .line_height(px(20.))
                     .cursor_pointer()
@@ -1157,6 +1166,8 @@ impl OnboardingView {
             .gap_4()
             .child(
                 div()
+                    .rounded(radius::LG)
+                    .overflow_hidden()
                     .border_1()
                     .border_color(colors.border)
                     .bg(colors.card)
@@ -1505,6 +1516,7 @@ impl Render for OnboardingView {
                             .a11y_button(mute_label.text)
                             .a11y_language(mute_label.locale)
                             .p(px(6.))
+                            .rounded(radius::MD)
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.accent))
                             .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_muted(cx)))
