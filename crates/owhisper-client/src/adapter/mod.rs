@@ -759,7 +759,7 @@ impl AdapterKind {
                 DeepgramAdapter::language_support_live(languages, model)
             }
             Self::Soniox => SonioxAdapter::language_support_live(languages),
-            Self::AssemblyAI => AssemblyAIAdapter::language_support_live(languages),
+            Self::AssemblyAI => AssemblyAIAdapter::language_support_live(languages, model),
             Self::Gladia => GladiaAdapter::language_support_live(languages, model),
             Self::OpenAI => OpenAIAdapter::language_support_live(languages),
             Self::OpenRouter => LanguageSupport::NotSupported,

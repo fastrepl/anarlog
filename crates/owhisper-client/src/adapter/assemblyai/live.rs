@@ -16,9 +16,9 @@ impl RealtimeSttAdapter for AssemblyAIAdapter {
     fn is_supported_languages(
         &self,
         languages: &[anlg_language::Language],
-        _model: Option<&str>,
+        model: Option<&str>,
     ) -> bool {
-        languages.is_empty() || Self::language_support_live(languages).is_supported()
+        languages.is_empty() || Self::language_support_live(languages, model).is_supported()
     }
 
     fn supports_native_multichannel(&self) -> bool {
@@ -39,11 +39,10 @@ impl RealtimeSttAdapter for AssemblyAIAdapter {
             let sample_rate = params.sample_rate.to_string();
             query_pairs.append_pair("sample_rate", &sample_rate);
             query_pairs.append_pair("encoding", "pcm_s16le");
-            let speech_model = match params.model.as_deref() {
-                Some("universal-3-6-pro-realtime") => "universal-3-6-pro",
-                _ => LIVE_SPEECH_MODEL,
-            };
-            query_pairs.append_pair("speech_model", speech_model);
+            query_pairs.append_pair(
+                "speech_model",
+                Self::live_speech_model(params.model.as_deref()),
+            );
             if params.languages.len() > 1 {
                 query_pairs.append_pair("language_detection", "true");
             }
@@ -204,6 +203,13 @@ struct AssemblyAIWord {
 const LIVE_SPEECH_MODEL: &str = "universal-3-5-pro";
 
 impl AssemblyAIAdapter {
+    pub(super) fn live_speech_model(model: Option<&str>) -> &'static str {
+        match model {
+            Some("universal-3-6-pro-realtime" | "universal-3-6-pro") => "universal-3-6-pro",
+            _ => LIVE_SPEECH_MODEL,
+        }
+    }
+
     fn streaming_max_speakers(params: &ListenParams) -> Option<u32> {
         params.max_speakers.or(params.num_speakers).or_else(|| {
             params
@@ -433,21 +439,58 @@ mod tests {
     }
 
     #[test]
-    fn test_language_support_live_is_limited_to_universal_3_5_pro_languages() {
-        assert!(AssemblyAIAdapter::language_support_live(&[]).is_supported());
-        assert!(AssemblyAIAdapter::language_support_live(&[ISO639::Ja.into()]).is_supported());
+    fn test_language_support_live_tracks_selected_streaming_model() {
+        assert!(AssemblyAIAdapter::language_support_live(&[], None).is_supported());
         assert!(
-            AssemblyAIAdapter::language_support_live(&[ISO639::En.into(), ISO639::Es.into()])
+            AssemblyAIAdapter::language_support_live(&[ISO639::Ja.into()], None).is_supported()
+        );
+        assert!(
+            AssemblyAIAdapter::language_support_live(&[ISO639::En.into(), ISO639::Es.into()], None)
                 .is_supported()
         );
 
-        // Korean is batch-only (Universal-2); without whisper-rt there is no
-        // streaming model for it, so live must report unsupported.
-        assert!(!AssemblyAIAdapter::language_support_live(&[ISO639::Ko.into()]).is_supported());
+        // Korean is not supported by universal-3-5-pro streaming, but is supported
+        // by universal-3-6-pro-realtime (32 streaming languages) and batch Universal-2.
         assert!(
-            !AssemblyAIAdapter::language_support_live(&[ISO639::En.into(), ISO639::Ko.into()])
-                .is_supported()
+            !AssemblyAIAdapter::language_support_live(&[ISO639::Ko.into()], None).is_supported()
         );
+        assert!(
+            !AssemblyAIAdapter::language_support_live(
+                &[ISO639::En.into(), ISO639::Ko.into()],
+                None
+            )
+            .is_supported()
+        );
+        assert!(
+            !AssemblyAIAdapter::language_support_live(
+                &[ISO639::Ko.into()],
+                Some("universal-3-5-pro-realtime")
+            )
+            .is_supported()
+        );
+        assert!(
+            AssemblyAIAdapter::language_support_live(
+                &[ISO639::Ko.into()],
+                Some("universal-3-6-pro-realtime")
+            )
+            .is_supported()
+        );
+        assert!(
+            AssemblyAIAdapter::language_support_live(
+                &[ISO639::En.into(), ISO639::Ko.into()],
+                Some("universal-3-6-pro-realtime")
+            )
+            .is_supported()
+        );
+        // Thai is still batch-only (not in universal-3-6-pro's 32 streaming languages).
+        assert!(
+            !AssemblyAIAdapter::language_support_live(
+                &[ISO639::Th.into()],
+                Some("universal-3-6-pro-realtime")
+            )
+            .is_supported()
+        );
+        assert!(AssemblyAIAdapter::language_support_batch(&[ISO639::Th.into()]).is_supported());
         assert!(AssemblyAIAdapter::language_support_batch(&[ISO639::Ko.into()]).is_supported());
     }
 

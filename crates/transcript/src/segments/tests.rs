@@ -427,6 +427,26 @@ fn completed_intervening_turns_do_not_join_separate_speech() {
 }
 
 #[test]
+fn completed_word_in_earlier_overlapping_block_starts_new_turn() {
+    let words = vec![
+        fw_si("mic-first", 0, 100, 0, 0),
+        fw_si("remote-first", 50, 150, 1, 0),
+        fw_si("mic-second", 200, 300, 0, 0),
+        fw_si("remote-second", 350, 450, 1, 0),
+    ];
+    let result = build_segments(&words, &[], &[], None);
+    assert_eq!(
+        result.iter().map(texts).collect::<Vec<_>>(),
+        vec![
+            vec!["mic-first", "mic-second"],
+            vec!["remote-first"],
+            vec!["remote-second"],
+        ]
+    );
+    assert_eq!(result[2].key, key_speaker(1, 0));
+}
+
+#[test]
 fn speech_starting_in_a_pause_keeps_the_returning_turn_separate() {
     for leading_overlap in [false, true] {
         let mut words = vec![fw_si("mic-first", 0, 100, 0, 0)];
