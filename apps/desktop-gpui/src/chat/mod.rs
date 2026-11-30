@@ -1813,4 +1813,341 @@ mod tests {
         });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
+
+    #[gpui::test]
+    fn new_chat_clears_previous_replies_from_selection_and_copy(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, _) = chat_with_model(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let runtime_view = runtime.clone();
+        let (chat, cx) =
+            cx.add_window_view(|_, cx| ChatView::new(runtime_view, WeakEntity::new_invalid(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(420.), gpui::px(320.)));
+        chat.update(cx, |chat, cx| {
+            chat.mode = ChatMode::RightPanelOpen;
+            chat.entries = vec![Entry::new(ChatMessage {
+                id: "m-1".into(),
+                user: false,
+                parts: vec![Display::Text("Secret reply from earlier chat".into())],
+                created_at: None,
+                refs: Vec::new(),
+            })];
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let old_reply_pt = chat.read_with(cx, |chat, _| {
+            chat.markdown
+                .selection
+                .current_painted()
+                .borrow()
+                .iter()
+                .find(|p| p.text.contains("Secret reply"))
+                .expect("previous reply painted")
+                .layout
+                .bounds()
+                .center()
+        });
+
+        chat.update(cx, |chat, cx| chat.new_chat(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        cx.update(|_, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string("sentinel".into()))
+        });
+        cx.simulate_mouse_down(
+            old_reply_pt,
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_mouse_up(
+            old_reply_pt,
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("sentinel".into())
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn fullscreen_table_opens_links_supports_selection_and_occludes_background_chat(
+        cx: &mut TestAppContext,
+    ) {
+        let (_directory, runtime, _, _) = chat_with_model(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let runtime_view = runtime.clone();
+        let (chat, cx) =
+            cx.add_window_view(|_, cx| ChatView::new(runtime_view, WeakEntity::new_invalid(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(560.), gpui::px(420.)));
+        let md = "| Resource | Notes |\n|---|---|\n| [Table docs](https://table.example) | Modal cell |\n";
+        chat.update(cx, |chat, cx| {
+            chat.mode = ChatMode::RightPanelOpen;
+            chat.entries = vec![
+                Entry::new(ChatMessage {
+                    id: "m-1".into(),
+                    user: false,
+                    parts: vec![Display::Text(md.into())],
+                    created_at: None,
+                    refs: Vec::new(),
+                }),
+                Entry::new(ChatMessage {
+                    id: "m-2".into(),
+                    user: false,
+                    parts: vec![Display::Text(
+                        "Lower paragraph with [background link](https://background.example)."
+                            .into(),
+                    )],
+                    created_at: None,
+                    refs: Vec::new(),
+                }),
+            ];
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let bg_link_pt = chat.read_with(cx, |chat, _| {
+            let painted = chat.markdown.selection.current_painted();
+            let painted = painted.borrow();
+            let lower = painted
+                .iter()
+                .find(|p| p.text.contains("background link"))
+                .expect("background link painted");
+            let start = lower.text.find("background link").unwrap();
+            let end = start + "background link".len();
+            crate::ui::selectable_text::layout_byte_rects(&lower.layout, start..end, false)[0]
+                .center()
+        });
+
+        let table_blocks = markdown::parse(md);
+        let markdown::Block::Table { header, rows } = table_blocks
+            .into_iter()
+            .find(|block| matches!(block, markdown::Block::Table { .. }))
+            .expect("parsed table")
+        else {
+            unreachable!()
+        };
+        chat.update(cx, |chat, cx| {
+            chat.markdown
+                .open_fullscreen(("chat-md-0-fullscreen".into(), header, rows));
+            cx.notify();
+        });
+        cx.update(|window, cx| {
+            let focus = chat.read(cx).focus.clone();
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+
+        let (link_word_pt, link_center) = chat.read_with(cx, |chat, _| {
+            let painted = chat.markdown.fullscreen_selection.current_painted();
+            let painted = painted.borrow();
+            let cell = painted
+                .iter()
+                .find(|p| p.text.contains("Table docs"))
+                .expect("fullscreen table link painted");
+            let start = cell.text.find("Table").unwrap();
+            let word_pt = crate::ui::selectable_text::layout_byte_rects(
+                &cell.layout,
+                start..start + "Table".len(),
+                false,
+            )[0]
+            .center();
+            let link_pt = crate::ui::selectable_text::layout_byte_rects(
+                &cell.layout,
+                start..start + "Table docs".len(),
+                false,
+            )[0]
+            .center();
+            (word_pt, link_pt)
+        });
+
+        // Clicking an empty spot in the fullscreen modal over a background chat link must not
+        // fall through to the occluded chat behind it.
+        cx.simulate_mouse_down(bg_link_pt, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(bg_link_pt, gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.executor()
+            .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
+        cx.run_until_parked();
+        assert_eq!(cx.opened_url(), None);
+
+        // Full native double-click on a link word in the fullscreen table selects the word
+        // without opening the link.
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: link_word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: link_word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 1,
+        });
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: link_word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: link_word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: gpui::MouseButton::Left,
+            click_count: 2,
+        });
+        cx.executor()
+            .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
+        cx.run_until_parked();
+        assert_eq!(cx.opened_url(), None);
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("Table".into())
+        );
+
+        // Plain single-click on the fullscreen table link opens its URL.
+        cx.simulate_mouse_down(
+            link_center,
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_mouse_up(
+            link_center,
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        cx.executor()
+            .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
+        cx.run_until_parked();
+        assert_eq!(cx.opened_url().as_deref(), Some("https://table.example"));
+
+        // Select-all copies only the fullscreen table, not background chat messages.
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("copied fullscreen table");
+        assert!(copied.contains("Table docs"), "{copied}");
+        assert!(copied.contains("Modal cell"), "{copied}");
+        assert!(!copied.contains("background link"), "{copied}");
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn scrolled_off_chat_link_behind_toolbar_is_not_clickable(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, _) = chat_with_model(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let runtime_view = runtime.clone();
+        let (chat, cx) =
+            cx.add_window_view(|_, cx| ChatView::new(runtime_view, WeakEntity::new_invalid(), cx));
+        cx.simulate_resize(gpui::size(gpui::px(360.), gpui::px(240.)));
+        chat.update(cx, |chat, cx| {
+            chat.mode = ChatMode::RightPanelOpen;
+            let mut entries = vec![Entry::new(ChatMessage {
+                id: "m-0".into(),
+                user: false,
+                parts: vec![Display::Text(
+                    "Open [scrolled link](https://scrolled.example) now.".into(),
+                )],
+                created_at: None,
+                refs: Vec::new(),
+            })];
+            entries.extend((1..16).map(|index| {
+                Entry::new(ChatMessage {
+                    id: format!("m-{index}"),
+                    user: index % 2 == 1,
+                    parts: vec![Display::Text(format!(
+                        "Filler message {index} line one\nFiller message {index} line two"
+                    ))],
+                    created_at: None,
+                    refs: Vec::new(),
+                })
+            }));
+            chat.entries = entries;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        // Detach from the bottom anchor before positioning the first message's link directly
+        // behind the chat toolbar above the scroll viewport.
+        let scroll_center = chat.read_with(cx, |chat, _| chat.scroll.handle().bounds().center());
+        cx.simulate_event(gpui::ScrollEvent {
+            position: scroll_center,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(24.))),
+            ..Default::default()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let shift_into_toolbar = chat.read_with(cx, |chat, _| {
+            assert!(!chat.scroll.is_pinned());
+            let painted = chat.markdown.selection.current_painted();
+            let painted = painted.borrow();
+            let first = painted
+                .iter()
+                .find(|p| p.text.contains("scrolled link"))
+                .expect("first message painted");
+            let start = first.text.find("scrolled link").unwrap();
+            let end = start + "scrolled link".len();
+            let link_y =
+                crate::ui::selectable_text::layout_byte_rects(&first.layout, start..end, false)[0]
+                    .center()
+                    .y;
+            let scroll_top = chat.scroll.handle().bounds().top();
+            assert!(scroll_top > gpui::px(20.), "expected toolbar above scroll");
+            let target_y = scroll_top * 0.5;
+            chat.scroll.handle().offset().y + (target_y - link_y)
+        });
+        chat.update(cx, |chat, cx| {
+            chat.scroll
+                .handle()
+                .set_offset(gpui::point(gpui::px(0.), shift_into_toolbar));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let (hidden_link_pt, scroll_top) = chat.read_with(cx, |chat, _| {
+            let painted = chat.markdown.selection.current_painted();
+            let painted = painted.borrow();
+            let first = painted
+                .iter()
+                .find(|p| p.text.contains("scrolled link"))
+                .expect("scrolled-off message stays in document order");
+            let start = first.text.find("scrolled link").unwrap();
+            let end = start + "scrolled link".len();
+            let pt =
+                crate::ui::selectable_text::layout_byte_rects(&first.layout, start..end, false)[0]
+                    .center();
+            assert!(!first.visible_bounds.contains(&pt));
+            (pt, chat.scroll.handle().bounds().top())
+        });
+        assert!(hidden_link_pt.y > gpui::px(0.) && hidden_link_pt.y < scroll_top);
+
+        cx.simulate_mouse_down(
+            hidden_link_pt,
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_mouse_up(
+            hidden_link_pt,
+            gpui::MouseButton::Left,
+            gpui::Modifiers::none(),
+        );
+        cx.executor()
+            .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
+        cx.run_until_parked();
+        assert_eq!(cx.opened_url(), None);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
 }

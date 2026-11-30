@@ -2,23 +2,51 @@
 //! `apps/desktop/src/chat/components/message/normal.tsx`. Parsing reuses the TipTap
 //! converter; GFM tables, which it drops, are split out first.
 
-use std::{cell::RefCell, ops::Range, path::PathBuf, rc::Rc};
+use std::{ops::Range, path::PathBuf, rc::Rc};
 
 use gpui::{
     AnyElement, ClipboardItem, FontStyle, FontWeight, HighlightStyle, InteractiveText, MouseButton,
-    Pixels, Point, SharedString, StrikethroughStyle, StyledText, TextLayout, UnderlineStyle,
-    WeakEntity, Window, anchored, canvas, deferred, div, fill, point, prelude::*, px, size, svg,
+    Pixels, Point, SharedString, StrikethroughStyle, StyledText, UnderlineStyle, WeakEntity,
+    Window, anchored, canvas, deferred, div, prelude::*, px, svg,
 };
 use serde_json::Value;
 
 use super::ChatView;
-use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, radius};
+use crate::ui::{
+    a11y::Accessible,
+    selectable_text::{self, SelectionRender, TextSelection, code_pill_style},
+    theme::{Theme, radius},
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Inline {
     pub text: String,
     pub spans: Vec<Span>,
+}
+
+impl Inline {
+    /// Sorted byte ranges of synthetic inline-code padding inserted around code spans.
+    pub fn pad_ranges(&self) -> Vec<Range<usize>> {
+        let mut ranges = Vec::new();
+        for span in &self.spans {
+            if !span.code {
+                continue;
+            }
+            let pad = CODE_PAD.len().min(span.range.len() / 2);
+            if pad > 0 {
+                ranges.push(span.range.start..span.range.start + pad);
+                ranges.push(span.range.end - pad..span.range.end);
+            }
+        }
+        ranges.sort_by_key(|range| (range.start, range.end));
+        ranges
+    }
+
+    /// Plain text with synthetic inline-code padding omitted while preserving literal characters.
+    pub fn plain_text(&self) -> String {
+        let pad_ranges = self.pad_ranges();
+        selectable_text::strip_byte_ranges(&self.text, 0..self.text.len(), &pad_ranges)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -221,7 +249,7 @@ fn inline(node: &Value) -> Inline {
     result
 }
 
-const CODE_PAD: &str = "\u{2009}\u{2009}";
+pub(crate) const CODE_PAD: &str = "\u{2009}";
 
 #[derive(Clone)]
 pub struct Style {
@@ -230,8 +258,7 @@ pub struct Style {
     pub chat: WeakEntity<ChatView>,
     pub menu: Option<(String, TableMenu)>,
     pub copied: Option<String>,
-    pub selection: Option<(Caret, Caret)>,
-    pub texts: Rc<RefCell<Vec<Painted>>>,
+    pub selection: Option<SelectionRender>,
     /// Streamdown disables block controls while a reply streams.
     pub streaming: bool,
     pub locale: &'static str,
@@ -243,21 +270,6 @@ pub enum TableMenu {
     Download,
 }
 
-/// A point in the rendered messages: a text element's key and a byte in its text.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Caret {
-    pub key: SharedString,
-    pub byte: usize,
-}
-
-/// A text element as last painted, in document order.
-#[derive(Clone)]
-pub struct Painted {
-    pub key: SharedString,
-    pub text: SharedString,
-    pub layout: TextLayout,
-}
-
 /// Message interactions Streamdown provides in the browser: dragging a text selection across
 /// blocks, the table copy/download menus and the fullscreen table.
 #[derive(Default)]
@@ -265,107 +277,74 @@ pub struct Interaction {
     pub menu: Option<(String, TableMenu)>,
     pub copied: Option<String>,
     pub fullscreen: Option<(String, Vec<Inline>, Vec<Vec<Inline>>)>,
-    pub selection: Option<(Caret, Caret)>,
-    pub selecting: bool,
-    pub texts: Rc<RefCell<Vec<Painted>>>,
+    pub selection: TextSelection,
+    pub fullscreen_selection: TextSelection,
 }
 
 impl Interaction {
     pub fn close(&mut self) {
         self.menu = None;
         self.fullscreen = None;
-        self.selection = None;
-        self.selecting = false;
+        self.selection.reset();
+        self.fullscreen_selection.reset();
     }
 
-    fn caret_at(&self, position: Point<Pixels>, nearest: bool) -> Option<Caret> {
-        let texts = self.texts.borrow();
-        let inside = texts.iter().find(|painted| {
-            let bounds = painted.layout.bounds();
-            bounds.contains(&position)
-        });
-        let painted = inside.or_else(|| {
-            nearest
-                .then(|| {
-                    texts.iter().min_by(|a, b| {
-                        let distance = |painted: &Painted| {
-                            let bounds = painted.layout.bounds();
-                            let y = f32::from(position.y);
-                            if y < f32::from(bounds.top()) {
-                                f32::from(bounds.top()) - y
-                            } else {
-                                (y - f32::from(bounds.bottom())).max(0.)
-                            }
-                        };
-                        distance(a).total_cmp(&distance(b))
-                    })
-                })
-                .flatten()
-        })?;
-        let byte = painted
-            .layout
-            .index_for_position(position)
-            .unwrap_or_else(|byte| byte);
-        Some(Caret {
-            key: painted.key.clone(),
-            byte,
-        })
+    pub fn open_fullscreen(&mut self, table: (String, Vec<Inline>, Vec<Vec<Inline>>)) {
+        self.menu = None;
+        self.selection.clear();
+        self.fullscreen_selection.reset();
+        self.fullscreen = Some(table);
+    }
+
+    pub fn close_fullscreen(&mut self) -> bool {
+        if self.fullscreen.take().is_some() {
+            self.menu = None;
+            self.fullscreen_selection.reset();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn active_selection(&self) -> &TextSelection {
+        if self.fullscreen.is_some() {
+            &self.fullscreen_selection
+        } else {
+            &self.selection
+        }
+    }
+
+    pub fn active_selection_mut(&mut self) -> &mut TextSelection {
+        if self.fullscreen.is_some() {
+            &mut self.fullscreen_selection
+        } else {
+            &mut self.selection
+        }
     }
 
     /// Starts a selection at a pressed point; false when it is not over message text.
-    pub fn press(&mut self, position: Point<Pixels>) -> bool {
+    pub fn press(
+        &mut self,
+        position: Point<Pixels>,
+        click_count: usize,
+        extend: bool,
+        window: &Window,
+    ) -> bool {
         self.menu = None;
-        let caret = self.caret_at(position, false);
-        self.selecting = caret.is_some();
-        self.selection = caret.map(|caret| (caret.clone(), caret));
-        self.selecting
+        self.selection.press(position, click_count, extend, window)
     }
 
-    pub fn drag(&mut self, position: Point<Pixels>) -> bool {
-        if !self.selecting {
-            return false;
-        }
-        let Some(head) = self.caret_at(position, true) else {
-            return false;
-        };
-        match &mut self.selection {
-            Some((_, current)) if *current != head => {
-                *current = head;
-                true
-            }
-            _ => false,
-        }
+    pub fn drag(&mut self, position: Point<Pixels>, window: &Window) -> bool {
+        self.selection.drag(position, window)
     }
 
-    /// The selected text, element by element in document order.
+    pub fn finish_drag(&mut self) -> bool {
+        self.selection.finish_drag()
+    }
+
+    /// The selected text from the active surface, element by element in document order.
     pub fn selected_text(&self) -> Option<String> {
-        let (anchor, head) = self.selection.as_ref()?;
-        let texts = self.texts.borrow();
-        let index = |caret: &Caret| texts.iter().position(|painted| painted.key == caret.key);
-        let (a, b) = (index(anchor)?, index(head)?);
-        let ((start, from), (end, to)) = if (a, anchor.byte) <= (b, head.byte) {
-            ((a, anchor.byte), (b, head.byte))
-        } else {
-            ((b, head.byte), (a, anchor.byte))
-        };
-        let parts = texts[start..=end]
-            .iter()
-            .enumerate()
-            .map(|(offset, painted)| {
-                let text = painted.text.as_ref();
-                let first = if offset == 0 { from.min(text.len()) } else { 0 };
-                let last = if start + offset == end {
-                    to.min(text.len())
-                } else {
-                    text.len()
-                };
-                text.get(first..last.max(first))
-                    .unwrap_or_default()
-                    .replace(CODE_PAD, "")
-            })
-            .collect::<Vec<_>>();
-        let text = parts.join("\n");
-        (!text.is_empty()).then_some(text)
+        self.active_selection().selected_text()
     }
 }
 
@@ -749,6 +728,9 @@ pub fn table_controls(
         let (chat, table_id) = (chat.clone(), table_id.clone());
         move |cx: &mut gpui::App| {
             let _ = chat.update(cx, |chat, cx| {
+                chat.markdown
+                    .active_selection_mut()
+                    .cancel_pending_activation();
                 let current = chat.markdown.menu.take();
                 if current != Some((table_id.clone(), menu)) {
                     chat.markdown.menu = Some((table_id.clone(), menu));
@@ -827,15 +809,15 @@ pub fn table_controls(
                 "chat/ArrowExpandIcon.svg",
                 style,
                 |button| {
-                    button.on_click(move |_, _, cx| {
+                    button.on_click(move |_, window, cx| {
                         let table = (
                             format!("{expand_id}-fullscreen"),
                             header_cells.clone(),
                             body_rows.clone(),
                         );
                         let _ = expand_chat.update(cx, |chat, cx| {
-                            chat.markdown.menu = None;
-                            chat.markdown.fullscreen = Some(table);
+                            chat.markdown.open_fullscreen(table);
+                            chat.focus.focus(window, cx);
                             cx.notify();
                         });
                     })
@@ -1019,7 +1001,7 @@ fn column_widths(header: &[Inline], rows: &[Vec<Inline>]) -> Vec<(f32, f32)> {
 
 /// A cell as the browser reads it for export: its visible text, trimmed.
 fn cell(inline: &Inline) -> String {
-    inline.text.replace(CODE_PAD, "").trim().to_owned()
+    inline.plain_text().trim().to_owned()
 }
 
 /// Streamdown's `tableDataToMarkdown`: `\\` and `|` escaped, short rows padded.
@@ -1078,101 +1060,81 @@ fn table_tsv(header: &[Inline], rows: &[Vec<Inline>]) -> String {
 }
 
 fn text_element(text: &Inline, style: &Style, id: &str) -> AnyElement {
-    let element = styled_text(text, style, id);
-    let layout = element.1;
-    let key = SharedString::from(id.to_owned());
-    let painted_text = SharedString::from(text.text.clone());
-    let texts = style.texts.clone();
-    let selection = style.selection.clone();
+    let styled = styled_text(text, style);
+    let code_ranges: Vec<Range<usize>> = text
+        .spans
+        .iter()
+        .filter(|span| span.code)
+        .map(|span| span.range.clone())
+        .collect();
+    let links: Vec<(Range<usize>, SharedString)> = text
+        .spans
+        .iter()
+        .filter_map(|span| Some((span.range.clone(), SharedString::from(span.link.clone()?))))
+        .collect();
+    let pill = code_pill_style(&style.colors, style.colors.background.l < 0.5);
+    if style.selection.is_some() {
+        let code = (!code_ranges.is_empty()).then(|| selectable_text::CodeSpans {
+            ranges: code_ranges,
+            pad_ranges: text.pad_ranges(),
+            pill,
+        });
+        return selectable_text::element(
+            SharedString::from(id.to_owned()),
+            SharedString::from(text.text.clone()),
+            styled,
+            style.selection.as_ref(),
+            code,
+            links,
+        );
+    }
+    let layout = styled.layout().clone();
+    let inner = if links.is_empty() {
+        styled.into_any_element()
+    } else {
+        let ranges = links.iter().map(|(range, _)| range.clone()).collect();
+        InteractiveText::new(SharedString::from(id.to_owned()), styled)
+            .on_click(ranges, move |index, _, cx| {
+                let url = links[index].1.as_ref();
+                if opens_externally(url) {
+                    cx.open_url(url);
+                }
+            })
+            .into_any_element()
+    };
+    if code_ranges.is_empty() {
+        return inner;
+    }
     div()
         .relative()
-        // Painted first, so the selection sits behind the text like the browser's.
+        .min_w_0()
         .child(
             canvas(
                 |_, _, _| (),
                 move |_, (), window, _| {
-                    let mut texts = texts.borrow_mut();
-                    paint_selection(&texts, &key, &layout, selection.as_ref(), window);
-                    texts.push(Painted {
-                        key: key.clone(),
-                        text: painted_text.clone(),
-                        layout: layout.clone(),
-                    });
+                    selectable_text::paint_code_pills(&layout, &code_ranges, pill, window);
                 },
             )
             .absolute()
             .inset_0(),
         )
-        .child(element.0)
+        .child(inner)
         .into_any_element()
 }
 
-/// The webview's text selection colour as shipping renders it.
-const SELECTION: u32 = 0xafd3fa;
-
-/// Paints this element's share of the selection; elements painted earlier come first.
-fn paint_selection(
-    earlier: &[Painted],
-    key: &SharedString,
-    layout: &TextLayout,
-    selection: Option<&(Caret, Caret)>,
-    window: &mut Window,
-) {
-    let Some((anchor, head)) = selection else {
-        return;
-    };
-    let seen = |caret: &Caret| earlier.iter().any(|painted| painted.key == caret.key);
-    let len = layout.len();
-    let range = match (anchor.key == *key, head.key == *key) {
-        (true, true) => anchor.byte.min(head.byte)..anchor.byte.max(head.byte),
-        (true, false) if seen(head) => 0..anchor.byte,
-        (true, false) => anchor.byte..len,
-        (false, true) if seen(anchor) => 0..head.byte,
-        (false, true) => head.byte..len,
-        (false, false) if seen(anchor) != seen(head) => 0..len,
-        _ => return,
-    };
-    if range.is_empty() {
-        return;
-    }
-    let (Some(a), Some(b)) = (
-        layout.position_for_index(range.start),
-        layout.position_for_index(range.end.min(len)),
-    ) else {
-        return;
-    };
-    let height = layout.line_height();
-    let bounds = layout.bounds();
-    let mut y = a.y;
-    while y <= b.y {
-        let left = if y == a.y { a.x } else { bounds.left() };
-        let right = if y == b.y { b.x } else { bounds.right() };
-        window.paint_quad(fill(
-            gpui::Bounds::new(point(left, y), size((right - left).max(px(1.)), height)),
-            gpui::rgb(SELECTION),
-        ));
-        y += height;
-    }
-}
-
-fn styled_text(text: &Inline, style: &Style, id: &str) -> (AnyElement, TextLayout) {
+fn styled_text(text: &Inline, style: &Style) -> StyledText {
     let highlights = text
         .spans
         .iter()
         .flat_map(|span| {
-            // A code span's padding gets its own runs: GPUI only switches a font for runs
-            // that lie wholly inside the override, so the code itself must be its own run.
+            // A code span's padding gets its own proportional-font runs: GPUI only switches
+            // font family for runs wholly inside the override, so the code stays its own run.
             let pad = if span.code {
                 CODE_PAD.len().min(span.range.len() / 2)
             } else {
                 0
             };
             let (start, end) = (span.range.start, span.range.end);
-            let ranges = if pad > 0 {
-                vec![start..start + pad, start + pad..end - pad, end - pad..end]
-            } else {
-                vec![span.range.clone()]
-            };
             let highlight = HighlightStyle {
                 font_weight: if span.bold {
                     Some(FontWeight::SEMIBOLD)
@@ -1181,7 +1143,6 @@ fn styled_text(text: &Inline, style: &Style, id: &str) -> (AnyElement, TextLayou
                 },
                 font_style: span.italic.then_some(FontStyle::Italic),
                 color: span.link.as_ref().map(|_| style.colors.primary),
-                background_color: span.code.then_some(style.colors.muted),
                 strikethrough: span.strike.then(|| StrikethroughStyle {
                     thickness: px(1.),
                     color: None,
@@ -1193,7 +1154,15 @@ fn styled_text(text: &Inline, style: &Style, id: &str) -> (AnyElement, TextLayou
                 }),
                 ..HighlightStyle::default()
             };
-            ranges.into_iter().map(move |range| (range, highlight))
+            if pad > 0 {
+                vec![
+                    (start..start + pad, HighlightStyle::default()),
+                    (start + pad..end - pad, highlight),
+                    (end - pad..end, HighlightStyle::default()),
+                ]
+            } else {
+                vec![(span.range.clone(), highlight)]
+            }
         })
         .collect::<Vec<_>>();
     let mono = text
@@ -1208,28 +1177,9 @@ fn styled_text(text: &Inline, style: &Style, id: &str) -> (AnyElement, TextLayou
             )
         })
         .collect::<Vec<_>>();
-    let styled = StyledText::new(SharedString::from(text.text.clone()))
+    StyledText::new(SharedString::from(text.text.clone()))
         .with_highlights(highlights)
-        .with_font_family_overrides(mono);
-    let layout = styled.layout().clone();
-    let links = text
-        .spans
-        .iter()
-        .filter_map(|span| Some((span.range.clone(), span.link.clone()?)))
-        .collect::<Vec<_>>();
-    if links.is_empty() {
-        return (styled.into_any_element(), layout);
-    }
-    let ranges = links.iter().map(|(range, _)| range.clone()).collect();
-    let element = InteractiveText::new(SharedString::from(id.to_owned()), styled)
-        .on_click(ranges, move |index, _, cx| {
-            let url = &links[index].1;
-            if opens_externally(url) {
-                cx.open_url(url);
-            }
-        })
-        .into_any_element();
-    (element, layout)
+        .with_font_family_overrides(mono)
 }
 
 /// Model-written links open only on the web or in mail, like the editor's: never `file:` or
@@ -1338,6 +1288,24 @@ mod tests {
         assert_eq!(widths[0], (4. * 8. + 32., 4.));
         assert!(widths[1].1 > widths[0].1);
         assert_eq!(table_min_width(header, rows), widths[0].0 + widths[1].0);
+
+        let Block::Table { header, rows } =
+            &parse("| Count | Token |\n|---|---|\n| 10\u{2009}000 | `10\u{2009}000` |\n")[0]
+        else {
+            panic!("table");
+        };
+        assert_eq!(
+            table_markdown(header, rows),
+            "| Count | Token |\n| --- | --- |\n| 10\u{2009}000 | 10\u{2009}000 |"
+        );
+        assert_eq!(
+            table_csv(header, rows),
+            "Count,Token\n10\u{2009}000,10\u{2009}000"
+        );
+        assert_eq!(
+            table_tsv(header, rows),
+            "Count\tToken\n10\u{2009}000\t10\u{2009}000"
+        );
     }
 
     #[test]
@@ -1361,7 +1329,7 @@ mod tests {
 
     #[test]
     fn markdown_controls_tag_resolved_language_and_preserve_disabled_state() {
-        use gpui::{Context, Render, Role};
+        use gpui::{Context, Render, Role, size};
 
         struct Probe {
             blocks: Vec<Block>,
@@ -1378,7 +1346,6 @@ mod tests {
                     menu: None,
                     copied: None,
                     selection: None,
-                    texts: Rc::default(),
                     streaming: self.streaming,
                     locale: self.locale,
                 };

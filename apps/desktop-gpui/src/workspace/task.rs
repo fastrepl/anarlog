@@ -1,7 +1,7 @@
 //! Shipping's Task tab (`task/*`): the GitHub issues and pull requests linked from a note,
 //! opened by clicking their chips (`editor-bridge/app-link-view.tsx`).
 
-use std::{collections::HashMap, rc::Rc, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use desktop_runtime::{Result, RuntimeHandle, ServiceError};
 use futures::future::BoxFuture;
@@ -364,7 +364,6 @@ impl TaskView {
             menu: None,
             copied: None,
             selection: None,
-            texts: Rc::default(),
             streaming: false,
             locale: crate::i18n::current_locale(cx),
         };
