@@ -15,7 +15,7 @@ use tokio_tungstenite::{
 
 use owhisper_client::Provider;
 
-use super::ANARLOG_USER_AGENT;
+use super::append_anarlog_user_agent;
 use super::builder::WebSocketProxyBuilder;
 use super::pending::{FlushError, PendingState, QueuedPayload};
 use super::types::{
@@ -96,10 +96,7 @@ impl WebSocketProxy {
             .clone()
             .into_client_request()
             .map_err(|e| crate::ProxyError::InvalidRequest(e.to_string()))?;
-        req.headers_mut().insert(
-            "user-agent",
-            axum::http::HeaderValue::from_static(ANARLOG_USER_AGENT),
-        );
+        append_anarlog_user_agent(req.headers_mut());
         anlg_observability::inject_current_trace_context(req.headers_mut());
 
         let connect_start = Instant::now();
@@ -923,5 +920,45 @@ impl WebSocketProxy {
         }
 
         client_sender
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::append_anarlog_user_agent;
+    use super::WebSocketProxy;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    #[test]
+    fn preserves_builder_user_agent_and_appends_anarlog_once() {
+        let proxy = WebSocketProxy::builder()
+            .upstream_url("wss://api.example.com/listen")
+            .header("User-Agent", "Provider/1.0")
+            .build()
+            .unwrap();
+        let mut request = proxy
+            .upstream_request
+            .clone()
+            .into_client_request()
+            .unwrap();
+
+        append_anarlog_user_agent(request.headers_mut());
+        append_anarlog_user_agent(request.headers_mut());
+
+        assert_eq!(request.headers()["User-Agent"], "Provider/1.0 Anarlog");
+
+        let proxy = WebSocketProxy::builder()
+            .upstream_url("wss://api.example.com/listen")
+            .build()
+            .unwrap();
+        let mut request = proxy
+            .upstream_request
+            .clone()
+            .into_client_request()
+            .unwrap();
+
+        append_anarlog_user_agent(request.headers_mut());
+
+        assert_eq!(request.headers()["User-Agent"], "Anarlog");
     }
 }

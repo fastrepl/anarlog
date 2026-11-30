@@ -8,10 +8,10 @@ mod upstream_error;
 use std::collections::HashMap;
 use std::time::Duration;
 
-pub(crate) use anlg_http::ANARLOG_USER_AGENT;
+use anlg_http::ANARLOG_USER_AGENT;
 use axum::body::Body;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
-use axum::http::Response;
+use axum::http::{HeaderMap, HeaderValue, Response};
 use owhisper_client::Auth;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
@@ -26,6 +26,33 @@ pub use upstream_error::{UpstreamError, detect_upstream_error};
 
 use crate::provider_selector::SelectedProvider;
 use channel_split::ChannelSplitProxy;
+
+fn append_anarlog_user_agent(headers: &mut HeaderMap) {
+    let Some(existing) = headers.get("user-agent") else {
+        headers.insert("user-agent", HeaderValue::from_static(ANARLOG_USER_AGENT));
+        return;
+    };
+
+    let already_present = existing
+        .as_bytes()
+        .split(|byte| byte.is_ascii_whitespace())
+        .any(|product| {
+            product.split(|byte| *byte == b'/').next() == Some(ANARLOG_USER_AGENT.as_bytes())
+        });
+    if already_present {
+        return;
+    }
+
+    let mut value = existing.as_bytes().to_vec();
+    if value.last().is_some_and(|byte| !byte.is_ascii_whitespace()) {
+        value.push(b' ');
+    }
+    value.extend_from_slice(ANARLOG_USER_AGENT.as_bytes());
+    headers.insert(
+        "user-agent",
+        HeaderValue::from_bytes(&value).expect("appended User-Agent value is valid"),
+    );
+}
 
 #[derive(Clone, Copy)]
 pub enum StreamingTransport {
