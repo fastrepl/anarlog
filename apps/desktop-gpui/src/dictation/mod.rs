@@ -163,7 +163,8 @@ fn open_overlay_window(
     let opened = cx.open_window(options, |window, cx| {
         crate::platform::windows::configure_floating_panel(window);
         window::keep_focus_elsewhere(window);
-        cx.new(|_| DictationBar::new(panel))
+        let native = crate::platform::windows::frame_window(window);
+        cx.new(|_| DictationBar::new(panel).with_native(native))
     });
     let (handle, bar) = opened
         .ok()
