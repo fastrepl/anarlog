@@ -425,6 +425,9 @@ impl ApplicationView {
     /// capture.
     pub fn close_main(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
+            if self.drain_timed_out {
+                self.force_quit_after_drain(cx);
+            }
             return;
         }
         if super::startup::refused(cx) {
@@ -528,6 +531,10 @@ impl ApplicationView {
     }
 
     fn confirm_quit_completely(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if (self.closing && self.drain_timed_out) || self.drained {
+            self.quit_now(window, cx);
+            return;
+        }
         if self.lifecycle.confirming {
             return;
         }
@@ -1044,7 +1051,7 @@ impl ApplicationView {
                 match outcome {
                     Ok(InstallOutcome::Installed(restart)) => {
                         crate::platform::windows::request_restart(restart);
-                        this.request_quit(cx);
+                        this.request_quit_after_update(cx);
                         (true, None)
                     }
                     Ok(InstallOutcome::Deferred(update)) => {
@@ -3995,6 +4002,340 @@ mod tests {
         drop(server);
         let _ =
             cx.update(|cx| cx.update_window(fixture.main_window, |_, win, _| win.remove_window()));
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn ui_stays_rendered_while_writers_paused_and_closing_and_allows_quit_shortcuts(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::channel::oneshot;
+
+        let fixture = open_app_with_detached_note(cx);
+        let draw_has_summary =
+            |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| -> bool {
+                let mut visual = gpui::VisualTestContext::from_window(window, cx);
+                visual.update(|window, cx| window.draw(cx).clear(cx));
+                visual.run_until_parked();
+                visual.debug_bounds("summary-editor").is_some_and(|bounds| {
+                    bounds.size.width > gpui::px(0.) && bounds.size.height > gpui::px(0.)
+                })
+            };
+
+        assert!(
+            draw_has_summary(fixture.main_window, cx),
+            "baseline main window should render workspace summary editor"
+        );
+        assert!(
+            draw_has_summary(fixture.detached_window, cx),
+            "baseline detached note window should render summary editor"
+        );
+
+        // Pausing writers must keep both windows rendered (never blank white) while blocking edits.
+        let pause = cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.pause_writers(cx))
+        });
+        let (pause_tx, mut pause_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_tx.send(pause.await);
+        })
+        .detach();
+        wait_until(cx, |_| {
+            pause_rx
+                .try_recv()
+                .ok()
+                .flatten()
+                .transpose()
+                .unwrap()
+                .is_some()
+        });
+        cx.read(|cx| assert!(fixture.app_entity.read(cx).writers_paused));
+        assert!(
+            draw_has_summary(fixture.main_window, cx),
+            "main window must keep workspace rendered while writers_paused"
+        );
+        assert!(
+            draw_has_summary(fixture.detached_window, cx),
+            "detached note window must stay rendered while writers_paused"
+        );
+        assert!(!try_edit(
+            fixture.main_window,
+            &fixture.main_memo,
+            " blocked",
+            cx
+        ));
+
+        // Blocking shutdown drain must also keep the workspace rendered while `closing` is true.
+        let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
+        let (release_flush, held_flush) = oneshot::channel::<()>();
+        let flush_started_tx = Arc::new(std::sync::Mutex::new(Some(flush_started_tx)));
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .register_flush(Box::new(move || {
+                    let started = flush_started_tx.clone();
+                    Box::pin(async move {
+                        if let Some(tx) = started.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        let _ = held_flush.await;
+                        Ok(())
+                    })
+                }))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.resume_writers(cx);
+                app.request_quit(cx);
+            });
+        });
+        wait_until(cx, |_| flush_started_rx.try_recv().ok().flatten().is_some());
+        cx.read(|cx| assert!(fixture.app_entity.read(cx).closing));
+        assert!(
+            draw_has_summary(fixture.main_window, cx),
+            "main window must keep workspace rendered while closing"
+        );
+
+        #[cfg(target_os = "macos")]
+        {
+            assert!(super::super::is_quit_shortcut(
+                &gpui::Keystroke::parse("cmd-q").unwrap()
+            ));
+            assert!(super::super::is_quit_shortcut(
+                &gpui::Keystroke::parse("cmd-shift-q").unwrap()
+            ));
+        }
+        assert!(!super::super::is_quit_shortcut(
+            &gpui::Keystroke::parse("a").unwrap()
+        ));
+
+        let _ = release_flush.send(());
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn timed_out_quit_drain_allows_second_quit_and_quit_anyway_action(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::channel::oneshot;
+
+        #[cfg(target_os = "macos")]
+        struct ClearRestart(PathBuf);
+        #[cfg(target_os = "macos")]
+        impl Drop for ClearRestart {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+                let _ = crate::platform::windows::run_requested_restart();
+            }
+        }
+
+        for use_toast_action in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            #[cfg(target_os = "macos")]
+            let (script, marker) = {
+                use std::os::unix::fs::PermissionsExt;
+                let script = dir.path().join("relaunch.sh");
+                let marker = dir.path().join("restarted");
+                std::fs::write(&script, "#!/bin/sh\n: > \"$(dirname \"$0\")/restarted\"\n")
+                    .unwrap();
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+                (script, marker)
+            };
+            #[cfg(target_os = "macos")]
+            let _clear = ClearRestart(script.clone());
+
+            let fixture = open_app_with_detached_note(cx);
+            let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
+            let (release_flush, held_flush) = oneshot::channel::<()>();
+            let flush_started_tx = Arc::new(std::sync::Mutex::new(Some(flush_started_tx)));
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .register_flush(Box::new(move || {
+                        let started = flush_started_tx.clone();
+                        Box::pin(async move {
+                            if let Some(tx) = started.lock().unwrap().take() {
+                                let _ = tx.send(());
+                            }
+                            let _ = held_flush.await;
+                            Ok(())
+                        })
+                    }))
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+
+            #[cfg(target_os = "macos")]
+            crate::platform::windows::request_restart(Restart::Installer(script));
+
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.request_quit(cx));
+            });
+            wait_until(cx, |_| flush_started_rx.try_recv().ok().flatten().is_some());
+
+            // Before the 12s deadline, a second quit does not prematurely bypass the drain.
+            cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.request_quit(cx));
+            });
+            cx.run_until_parked();
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                assert!(app.closing && !app.drain_timed_out && !app.drained);
+            });
+            #[cfg(target_os = "macos")]
+            assert!(!marker.exists());
+
+            // Once the 12s drain deadline elapses, finish_drain exposes the escape hatch.
+            cx.executor().advance_clock(Duration::from_secs(13));
+            wait_until(cx, |cx| {
+                cx.read(|cx| {
+                    let app = fixture.app_entity.read(cx);
+                    app.closing && app.drain_timed_out && !app.drained
+                })
+            });
+            cx.read(|cx| {
+                let toast = fixture
+                    .app_entity
+                    .read(cx)
+                    .toasts
+                    .read(cx)
+                    .active_toast("quit")
+                    .expect("Quit paused toast should stay visible");
+                assert!(toast.0.contains("Quit paused:"), "{}", toast.0);
+                assert_eq!(toast.1.as_deref(), Some("Quit Anyway"));
+            });
+
+            if use_toast_action {
+                let triggered = cx.update(|cx| {
+                    cx.update_window(fixture.main_window, |_, window, cx| {
+                        crate::application::toasts::trigger_action("quit", window, cx)
+                    })
+                    .unwrap()
+                });
+                assert!(triggered, "Quit Anyway action should trigger");
+            } else {
+                cx.update(|cx| {
+                    fixture
+                        .app_entity
+                        .update(cx, |app, cx| app.request_quit(cx));
+                });
+            }
+
+            wait_until(cx, |cx| {
+                cx.read(|cx| {
+                    let app = fixture.app_entity.read(cx);
+                    app.drained && !app.closing && !app.drain_timed_out
+                })
+            });
+            #[cfg(target_os = "macos")]
+            wait_until(cx, |_| marker.exists());
+
+            let _ = release_flush.send(());
+            let _ = futures::executor::block_on(fixture.runtime.shutdown());
+        }
+    }
+
+    #[gpui::test]
+    fn update_triggered_quit_abort_before_shutdown_resumes_writers(cx: &mut gpui::TestAppContext) {
+        use futures::channel::oneshot;
+
+        let fixture = open_app_with_detached_note(cx);
+
+        // Case 1: async pre-shutdown abort (`workspace.can_close` fails) after update pause.
+        let pause = cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.pause_writers(cx))
+        });
+        let (pause_tx, mut pause_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_tx.send(pause.await);
+        })
+        .detach();
+        wait_until(cx, |_| {
+            pause_rx
+                .try_recv()
+                .ok()
+                .flatten()
+                .transpose()
+                .unwrap()
+                .is_some()
+        });
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                assert!(app.writers_paused);
+                app.workspace.update(cx, |ws, cx| {
+                    ws.set_recording(fixture.session_id.clone(), true, cx)
+                });
+                app.request_quit_after_update(cx);
+                assert!(app.closing);
+            });
+        });
+        wait_until(cx, |cx| cx.read(|cx| !fixture.app_entity.read(cx).closing));
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.shutdown_begun());
+            assert!(
+                !app.writers_paused,
+                "update-triggered quit abort before shutdown must resume writers"
+            );
+        });
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |ws, cx| {
+                    ws.set_recording(fixture.session_id.clone(), false, cx)
+                });
+            });
+        });
+        verify_editable_and_flush(&fixture, "update-async-abort", cx);
+
+        // Case 2: synchronous pre-shutdown bail (`pins_saving`) after update pause.
+        let pause = cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.pause_writers(cx))
+        });
+        let (pause_tx, mut pause_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_tx.send(pause.await);
+        })
+        .detach();
+        wait_until(cx, |_| {
+            pause_rx
+                .try_recv()
+                .ok()
+                .flatten()
+                .transpose()
+                .unwrap()
+                .is_some()
+        });
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                assert!(app.writers_paused);
+                app.pins_saving = true;
+                app.request_quit_after_update(cx);
+                app.pins_saving = false;
+                assert!(!app.closing);
+                assert!(
+                    !app.writers_paused,
+                    "synchronous update-triggered quit bail must resume writers"
+                );
+            });
+        });
+        verify_editable_and_flush(&fixture, "update-sync-abort", cx);
+
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 }

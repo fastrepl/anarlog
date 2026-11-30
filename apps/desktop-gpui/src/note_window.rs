@@ -306,22 +306,32 @@ impl Render for NoteWindow {
                 .font_family(system_font(cx))
                 .child(gate)
                 .into_any_element()
-        } else if self.paused {
-            div()
-                .id("note-window")
-                .size_full()
-                .bg(colors.background)
-                .into_any_element()
         } else {
             let route = Route::Session(self.id.clone());
+            let paused = self.paused;
             div()
                 .id("note-window")
+                .relative()
                 .size_full()
                 .flex()
                 .font_family(system_font(cx))
                 .text_color(colors.foreground)
                 .bg(colors.background)
                 .track_focus(&self.focus)
+                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if this.paused {
+                        if crate::application::is_quit_shortcut(&event.keystroke) {
+                            return;
+                        }
+                        cx.stop_propagation();
+                    }
+                }))
+                .when(paused, |view| {
+                    view.capture_any_mouse_down(|_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
+                })
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         this.escape(window, cx);
@@ -355,6 +365,23 @@ impl Render for NoteWindow {
                         .children(crate::chat::overlay(&self.chat, &route, window, cx)),
                 )
                 .children(crate::chat::right_panel(&self.chat, window, cx))
+                .when(paused, |view| {
+                    view.child(
+                        div()
+                            .id("note-window-input-block")
+                            .absolute()
+                            .inset_0()
+                            .bg(colors.background.opacity(0.35))
+                            .occlude()
+                            .on_any_mouse_down(|_, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            })
+                            .on_scroll(|_, _, cx| {
+                                cx.stop_propagation();
+                            }),
+                    )
+                })
                 .into_any_element()
         };
         crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)

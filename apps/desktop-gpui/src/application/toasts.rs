@@ -381,6 +381,46 @@ impl Toasts {
             cx.notify();
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn active_toast(&self, id: &str) -> Option<(SharedString, Option<SharedString>)> {
+        self.items
+            .iter()
+            .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
+            .map(|item| {
+                (
+                    item.toast.message.clone(),
+                    item.toast
+                        .action
+                        .as_ref()
+                        .map(|action| action.label.clone()),
+                )
+            })
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> bool {
+    let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
+        return false;
+    };
+    let handler = store.read(cx).items.iter().find_map(|item| {
+        (item.toast.id.as_ref() == id && item.leaving.is_none())
+            .then(|| {
+                item.toast
+                    .action
+                    .as_ref()
+                    .map(|action| action.handler.clone())
+            })
+            .flatten()
+    });
+    let Some(handler) = handler else {
+        return false;
+    };
+    handler(window, cx);
+    let id = SharedString::from(id.to_owned());
+    store.update(cx, |this, cx| this.close(id, cx));
+    true
 }
 
 fn tone_icon(tone: Tone, colors: &crate::ui::theme::Theme) -> (&'static str, Hsla) {

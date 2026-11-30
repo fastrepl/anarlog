@@ -507,7 +507,12 @@ impl CloudServices {
         Box::pin(async move {
             this.runtime
                 .service(move |services| async move {
-                    this.core.deliver_captures(&server, &services).await
+                    let shutdown = services.shutdown_requested.clone();
+                    tokio::select! {
+                        biased;
+                        _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                        result = this.core.deliver_captures(&server, &services) => result,
+                    }
                 })?
                 .receive()
                 .await

@@ -213,6 +213,14 @@ impl RuntimeHandle {
     }
 
     pub fn start_with(profile: Profile, startup: Startup) -> std::io::Result<(Self, Reply<()>)> {
+        Self::start_with_limits(profile, startup, queue::ShutdownLimits::default())
+    }
+
+    pub(crate) fn start_with_limits(
+        profile: Profile,
+        startup: Startup,
+        shutdown_limits: queue::ShutdownLimits,
+    ) -> std::io::Result<(Self, Reply<()>)> {
         let (sender, receiver) = mpsc::channel(QUEUE_CAPACITY);
         let (background_database, background_receiver) = mpsc::channel(8);
         let (service_sender, service_receiver) = mpsc::channel(SERVICE_CAPACITY);
@@ -308,12 +316,13 @@ impl RuntimeHandle {
                         Ok(Some((lease, services))) => {
                             state_tx.send_replace(RuntimeState::Ready);
                             let _ = ready_tx.send(Ok(()));
-                            let result = queue::run(
+                            let result = queue::run_with_limits(
                                 receiver,
                                 background_receiver,
                                 service_receiver,
                                 services,
                                 &state_tx,
+                                shutdown_limits,
                             )
                             .await;
                             drop(lease);
@@ -498,4 +507,152 @@ where
         }),
         Reply(rx),
     )
+}
+
+#[cfg(test)]
+mod shutdown_tests {
+    use std::sync::atomic::AtomicBool;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn hung_service_job_aborts_after_grace_while_accepted_db_writes_persist() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = Profile {
+            database: dir.path().join("library.sqlite"),
+        };
+        let (runtime, ready) = RuntimeHandle::start_with_limits(
+            profile.clone(),
+            Startup::default(),
+            queue::ShutdownLimits {
+                service_grace: Duration::from_millis(80),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let (started_tx, started_rx) = oneshot::channel();
+        let _hung = runtime
+            .service(move |_| async move {
+                let _ = started_tx.send(());
+                futures::future::pending::<Result<()>>().await
+            })
+            .unwrap();
+        started_rx.await.unwrap();
+
+        let note_reply = runtime
+            .create_note("Must persist past hung service".into())
+            .unwrap();
+
+        let shutdown_result = tokio::time::timeout(Duration::from_secs(3), runtime.shutdown())
+            .await
+            .expect("shutdown must not hang on an unresponsive service job");
+        assert!(
+            shutdown_result.is_err(),
+            "aborted hung service job must surface a drain timeout error"
+        );
+        note_reply
+            .receive()
+            .await
+            .expect("accepted DB write must finish before shutdown closes");
+
+        let (reopened, reopened_ready) = RuntimeHandle::start(profile).unwrap();
+        reopened_ready.receive().await.unwrap();
+        let library = reopened
+            .library(Default::default(), CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(library.items.len(), 1);
+        assert_eq!(
+            library.items[0].title.as_ref(),
+            "Must persist past hung service"
+        );
+        reopened.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn hung_shutdown_phase_participant_emits_delayed_then_caps_and_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = Profile {
+            database: dir.path().join("library.sqlite"),
+        };
+        let (runtime, ready) = RuntimeHandle::start_with_limits(
+            profile.clone(),
+            Startup::default(),
+            queue::ShutdownLimits {
+                phase_budget_override: Some(Duration::from_millis(50)),
+                phase_cap_extension_override: Some(Duration::from_millis(80)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        runtime
+            .register_shutdown(
+                ShutdownPhase::ApplicationState,
+                Box::new(|| Box::pin(futures::future::pending::<Result<()>>())),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let stop_services_ran = Arc::new(AtomicBool::new(false));
+        let stop_flag = stop_services_ran.clone();
+        runtime
+            .register_shutdown(
+                ShutdownPhase::StopServices,
+                Box::new(move || {
+                    Box::pin(async move {
+                        stop_flag.store(true, Ordering::SeqCst);
+                        Ok(())
+                    })
+                }),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let mut state_rx = runtime.state();
+        let observed_delayed = Arc::new(AtomicBool::new(false));
+        let delayed_flag = observed_delayed.clone();
+        let observer = tokio::spawn(async move {
+            loop {
+                if matches!(
+                    *state_rx.borrow_and_update(),
+                    RuntimeState::Delayed(ShutdownPhase::ApplicationState)
+                ) {
+                    delayed_flag.store(true, Ordering::SeqCst);
+                }
+                if matches!(*state_rx.borrow(), RuntimeState::Closed(_)) {
+                    break;
+                }
+                if state_rx.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let shutdown_result = tokio::time::timeout(Duration::from_secs(3), runtime.shutdown())
+            .await
+            .expect("shutdown must cap hung phase participants instead of stalling forever");
+        let _ = observer.await;
+        assert!(shutdown_result.is_err());
+        assert!(observed_delayed.load(Ordering::SeqCst));
+        assert!(
+            stop_services_ran.load(Ordering::SeqCst),
+            "later shutdown phases must still run after an earlier phase hits its hard cap"
+        );
+
+        let (reopened, reopened_ready) = RuntimeHandle::start(profile).unwrap();
+        reopened_ready
+            .receive()
+            .await
+            .expect("profile lease must be released after capped shutdown");
+        reopened.shutdown().await.unwrap();
+    }
 }

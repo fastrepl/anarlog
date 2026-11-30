@@ -44,6 +44,12 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                             }
                         }
                     }
+                    Err(
+                        desktop_runtime::ServiceError::Closed
+                        | desktop_runtime::ServiceError::Cancelled,
+                    ) => {
+                        break;
+                    }
                     Err(error) => tracing::warn!(%error, "enterprise capture delivery failed"),
                 }
             }
