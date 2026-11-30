@@ -631,3 +631,97 @@ test("sync activity records later background successes without duplicating uncha
   assert.equal(controller.getActivity().length, initialCount + 1);
   controller.suspend();
 });
+
+test("JWT-rotation remount during recovered enrollment commits and consumes once with the refreshed token", async () => {
+  let saved = null;
+  let enrollCalls = 0;
+  let resolveEnrollment;
+  const claimedTokens = [];
+  const consumedTokens = [];
+  const bootstrappedTokens = [];
+
+  const controller = new MobileSyncController(
+    dependencies({
+      readRecoveryKey: async () => saved,
+      saveRecoveryKey: async (_accountUserId, recoveryKey) => {
+        saved = recoveryKey;
+      },
+      deleteRecoveryKey: async () => {
+        saved = null;
+      },
+      enrollDevice: async () => {
+        enrollCalls += 1;
+        return await new Promise((resolve) => {
+          resolveEnrollment = resolve;
+        });
+      },
+      claimIdentity: async (activeSession) => {
+        claimedTokens.push(activeSession.accessToken);
+      },
+      bootstrap: async (activeSession) => {
+        bootstrappedTokens.push(activeSession.accessToken);
+        return "configured";
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+
+  controller.activate(session);
+  await waitFor(() => resolveEnrollment !== undefined);
+
+  // Simulate an hourly JWT rotation remount (suspend + immediate activate)
+  // while the one-time enrollment recovery is in flight.
+  controller.suspend();
+  controller.activate({ ...session, accessToken: "refreshed-token" });
+
+  resolveEnrollment({
+    status: "recovered",
+    recoveryKey: "one-time-recovered-key",
+    completeEnrollment: async (activeSession) => {
+      consumedTokens.push(activeSession?.accessToken);
+    },
+  });
+
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+  assert.equal(enrollCalls, 1);
+  assert.equal(saved, "one-time-recovered-key");
+  assert.deepEqual(claimedTokens, ["refreshed-token"]);
+  assert.deepEqual(consumedTokens, ["refreshed-token"]);
+  assert.deepEqual(bootstrappedTokens, ["refreshed-token"]);
+  controller.suspend();
+});
+
+test("updating the access token in place rotates native credentials without re-running enrollment", async () => {
+  let enrollCalls = 0;
+  const bootstrappedTokens = [];
+  const controller = new MobileSyncController(
+    dependencies({
+      enrollDevice: async () => {
+        enrollCalls += 1;
+        return { status: "first_device" };
+      },
+      bootstrap: async (activeSession) => {
+        bootstrappedTokens.push(activeSession.accessToken);
+        return "configured";
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+
+  controller.activate(session);
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+
+  controller.updateAccessToken({ ...session, accessToken: "rotated-token" });
+  await waitFor(() => bootstrappedTokens.includes("rotated-token"));
+
+  assert.equal(controller.getSnapshot().phase, "ready");
+  assert.equal(enrollCalls, 0);
+  assert.deepEqual(bootstrappedTokens, ["access-token", "rotated-token"]);
+  controller.suspend();
+});

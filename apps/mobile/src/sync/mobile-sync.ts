@@ -134,11 +134,11 @@ const controller = new MobileSyncController({
     return {
       status: "recovered",
       recoveryKey,
-      completeEnrollment: async () => {
+      completeEnrollment: async (activeSession = session) => {
         if (!device.fingerprint) return;
         await consumeDeviceEnrollment({
-          apiUrl: session.apiUrl,
-          accessToken: session.accessToken,
+          apiUrl: activeSession.apiUrl,
+          accessToken: activeSession.accessToken,
           requestId: enrollment.requestId,
           publicKey,
           fingerprint: device.fingerprint,
@@ -198,6 +198,20 @@ export function activateMobileSync({
   accountUserId: string;
 }): () => void {
   return controller.activate({
+    apiUrl: env.apiUrl,
+    accessToken,
+    accountUserId,
+  });
+}
+
+export function refreshMobileSyncSession({
+  accessToken,
+  accountUserId,
+}: {
+  accessToken: string;
+  accountUserId: string;
+}): void {
+  controller.updateAccessToken({
     apiUrl: env.apiUrl,
     accessToken,
     accountUserId,

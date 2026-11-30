@@ -7,7 +7,9 @@ const root = new URL("../", import.meta.url);
 const fixture = (globalThis.recorderResumeFixture = {
   duration: 0,
   starts: 0,
+  stops: 0,
   captureStarts: [],
+  clearedPending: [],
   published: [],
   liveCaptures: [],
   markedComplete: [],
@@ -16,9 +18,24 @@ const fixture = (globalThis.recorderResumeFixture = {
   cleanups: [],
   liveResources: new Set(),
   hasWords: true,
+  operationalErrors: [],
+  throwOnOperationalError: true,
+  preparing: null,
+  recordingCaptureStart: null,
+  startingLiveActivity: null,
+  liveActivityEnds: 0,
+  failNextAppend: false,
+  failNextCatalog: false,
+  lastMachineState: null,
 });
 const mocks = {
-  react: `export const useCallback = f => f; export const useRef = current => ({current}); export const useState = value => [value, () => {}];`,
+  react: `export const useCallback = f => f;
+    export const useRef = current => ({current});
+    export const useState = value => [value, next => {
+      if (next && typeof next === 'object' && 'phase' in next) {
+        globalThis.recorderResumeFixture.lastMachineState = next;
+      }
+    }];`,
   "react-native": `export const Platform = {OS: 'ios'}; export const PermissionsAndroid = {}; export const Alert = {alert() {}}; export const AppState = {currentState: 'active', addEventListener: () => ({remove() {}})};`,
   "expo-audio": `const f = globalThis.recorderResumeFixture;
     export const getRecordingPermissionsAsync = async () => ({granted: true});
@@ -26,7 +43,7 @@ const mocks = {
     export async function setAudioModeAsync() {}
     export function useAudioStream({onBuffer}) {
       f.send = (bytes = 3200) => onBuffer({data: new ArrayBuffer(bytes), sampleRate: 16000, channels: 1});
-      return {stream: {async start() {f.starts++;}, stop() {}, addListener: () => ({remove() {}})}};
+      return {stream: {async start() {f.starts++;}, stop() {f.stops++;}, addListener: () => ({remove() {}})}};
     }`,
   "@/audio/session-wav-writer": `export class SessionWavWriter {}`,
   "@/audio/prepare-session-recording": `export class RecordingResumeError extends Error {}
@@ -35,18 +52,41 @@ const mocks = {
       if (f.preparing) await f.preparing;
       const writer = {
         file: {name: 'audio-' + f.starts + '.wav', exists: true},
+        closed: false,
         previousDurationMs: f.duration,
         previousSizeBytes: f.duration > 0 ? 44 + f.duration * 32 : 0,
         durationMs: f.duration,
-        append(buffer) {this.durationMs += buffer.byteLength / 32;},
-        finalize() {},
-        closeAndDiscardEmpty() {this.file.exists = false;},
+        append(buffer) {
+          if (f.failNextAppend) {
+            f.failNextAppend = false;
+            throw new Error('disk full');
+          }
+          this.durationMs += buffer.byteLength / 32;
+        },
+        finalize() { this.closed = true; },
+        close() { this.closed = true; },
+        closeAndDiscardEmpty() { this.closed = true; this.file.exists = false; },
       };
       f.writer = writer;
       return {writer, startedAtMs: 1000};
     }`,
-  "@/data/audio-catalog": `export async function recordSessionCaptureStart(id, capture) {globalThis.recorderResumeFixture.captureStarts.push({id, capture});} export async function clearPendingCapture() {}
-    export async function catalogSessionAudio(id, file) {const f = globalThis.recorderResumeFixture; f.duration = f.writer.durationMs; f.published.push({...file, duration: f.duration});}`,
+  "@/data/audio-catalog": `export async function recordSessionCaptureStart(id, capture) {
+      const f = globalThis.recorderResumeFixture;
+      if (f.recordingCaptureStart) await f.recordingCaptureStart;
+      f.captureStarts.push({id, capture});
+    }
+    export async function clearPendingCapture(id) {
+      globalThis.recorderResumeFixture.clearedPending.push(id);
+    }
+    export async function catalogSessionAudio(id, file) {
+      const f = globalThis.recorderResumeFixture;
+      if (f.failNextCatalog) {
+        f.failNextCatalog = false;
+        throw new Error('catalog failed');
+      }
+      f.duration = f.writer.durationMs;
+      f.published.push({...file, duration: f.duration});
+    }`,
   "@/data/live-transcription": `export class SessionLiveTranscription {
     constructor(id, rate, channels, update, capture) {const f = globalThis.recorderResumeFixture; this.hasWords = f.hasWords; f.liveCaptures.push(capture); f.liveResources.add(this);}
     sendAudio() {} async stop() {const f = globalThis.recorderResumeFixture; f.liveResources.delete(this); return !f.fallback;}
@@ -55,10 +95,20 @@ const mocks = {
     export async function transcribeSession(id) {globalThis.recorderResumeFixture.batch.push({id, active: isMobileSessionCaptureActive(id)});}`,
   "@/data/summarize": `export function generateSummaryAfterTranscription(id) {globalThis.recorderResumeFixture.summaries.push(id);}`,
   "@/lib/analytics": `export function captureAnalytics() {}`,
-  "@/lib/error-reporting": `export function captureOperationalError(error) {throw error;}`,
+  "@/lib/error-reporting": `export function captureOperationalError(error, context) {
+      const f = globalThis.recorderResumeFixture;
+      f.operationalErrors.push({error, context});
+      if (f.throwOnOperationalError) throw error;
+    }`,
   "@/lib/ids": `let seq = 0; export const id = () => 'cont-' + (++seq);`,
   "@/lib/use-mount-effect": `export function useMountEffect(f) {const cleanup = f(); if (cleanup) globalThis.recorderResumeFixture.cleanups.push(cleanup);}`,
-  "@/live-activity/meeting-recording-activity": `export async function startMeetingRecordingActivity() {} export async function endMeetingRecordingActivity() {}`,
+  "@/live-activity/meeting-recording-activity": `export async function startMeetingRecordingActivity() {
+      const f = globalThis.recorderResumeFixture;
+      if (f.startingLiveActivity) await f.startingLiveActivity;
+    }
+    export async function endMeetingRecordingActivity() {
+      globalThis.recorderResumeFixture.liveActivityEnds += 1;
+    }`,
 };
 registerHooks({
   resolve(specifier, context, next) {
@@ -140,9 +190,11 @@ test("leaving during resume preparation closes the copied audio without starting
   await new Promise(setImmediate);
   for (const cleanup of fixture.cleanups) cleanup();
   prepared();
+  fixture.preparing = null;
   await start;
   await new Promise(setImmediate);
   assert.equal(fixture.starts, starts);
+  assert.equal(fixture.writer.closed, true);
   assert.equal(fixture.writer.file.exists, false);
   assert.equal(getMobileCaptureActive(), false);
 });
@@ -156,4 +208,93 @@ test("stopping an empty resume closes transcription without replacing the saved 
   assert.equal(fixture.liveResources.size, 0);
   assert.equal(fixture.published.length, published);
   assert.equal(getMobileCaptureActive(), false);
+});
+
+test("save_error during startup is not overwritten to recording and releases captureActive", async () => {
+  fixture.cleanups = [];
+  fixture.throwOnOperationalError = false;
+  fixture.duration = 0;
+  let finishLiveActivity;
+  fixture.startingLiveActivity = new Promise((resolve) => {
+    finishLiveActivity = resolve;
+  });
+  try {
+    const recorder = useSessionRecorder("startup-write-error", false);
+    const startPromise = recorder.start();
+    await new Promise(setImmediate);
+    assert.equal(getMobileCaptureActive(), true);
+
+    fixture.failNextAppend = true;
+    fixture.send();
+    assert.equal(fixture.lastMachineState.phase, "save_error");
+    assert.equal(fixture.lastMachineState.failure, "save_failed");
+    assert.equal(getMobileCaptureActive(), false);
+
+    finishLiveActivity();
+    fixture.startingLiveActivity = null;
+    await startPromise;
+
+    assert.equal(fixture.lastMachineState.phase, "save_error");
+    assert.equal(fixture.lastMachineState.failure, "save_failed");
+    assert.equal(getMobileCaptureActive(), false);
+
+    assert.equal(await recorder.retry(), "saved");
+    assert.equal(fixture.lastMachineState.phase, "saved");
+    assert.equal(getMobileCaptureActive(), false);
+  } finally {
+    fixture.startingLiveActivity = null;
+    fixture.failNextAppend = false;
+    fixture.throwOnOperationalError = true;
+  }
+});
+
+test("unmounting during recordSessionCaptureStart closes SessionWavWriter and clears pending capture", async () => {
+  fixture.cleanups = [];
+  fixture.duration = 0;
+  fixture.clearedPending = [];
+  let finishCaptureStart;
+  fixture.recordingCaptureStart = new Promise((resolve) => {
+    finishCaptureStart = resolve;
+  });
+  try {
+    const recorder = useSessionRecorder("unmount-during-capture-start", false);
+    const startsBefore = fixture.starts;
+    const startPromise = recorder.start();
+    await new Promise(setImmediate);
+
+    for (const cleanup of fixture.cleanups) cleanup();
+    finishCaptureStart();
+    fixture.recordingCaptureStart = null;
+    await startPromise;
+    await new Promise(setImmediate);
+
+    assert.equal(fixture.starts, startsBefore);
+    assert.equal(fixture.writer.closed, true);
+    assert.equal(fixture.writer.file.exists, false);
+    assert.ok(fixture.clearedPending.includes("unmount-during-capture-start"));
+    assert.equal(getMobileCaptureActive(), false);
+  } finally {
+    fixture.recordingCaptureStart = null;
+  }
+});
+
+test("save_error during stop releases captureActive so auth and Pro gates stay reachable", async () => {
+  fixture.cleanups = [];
+  fixture.throwOnOperationalError = false;
+  fixture.duration = 0;
+  try {
+    const recorder = useSessionRecorder("stop-save-error", false);
+    await recorder.start();
+    assert.equal(getMobileCaptureActive(), true);
+    fixture.send();
+    fixture.failNextCatalog = true;
+
+    assert.equal(await recorder.stop(), "failed");
+    assert.equal(fixture.lastMachineState.phase, "save_error");
+    assert.equal(fixture.lastMachineState.failure, "save_failed");
+    assert.equal(getMobileCaptureActive(), false);
+  } finally {
+    fixture.failNextCatalog = false;
+    fixture.throwOnOperationalError = true;
+  }
 });

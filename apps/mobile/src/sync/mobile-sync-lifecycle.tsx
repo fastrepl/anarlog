@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { AppState } from "react-native";
 
 import { activateMobileAttachmentUploads } from "@/attachment-sync/upload-runner";
@@ -21,15 +22,21 @@ export function MobileSyncLifecycle({
   accountUserId: string;
   syncEnabled: boolean;
 }) {
+  const accessTokenRef = useRef(accessToken);
+  accessTokenRef.current = accessToken;
+
   useMountEffect(() => {
     const deactivate = syncEnabled
-      ? activateMobileSync({ accessToken, accountUserId })
+      ? activateMobileSync({
+          accessToken: accessTokenRef.current,
+          accountUserId,
+        })
       : () => {};
     const background = syncEnabled
       ? activateMobileBackgroundSync()
       : { refresh: () => {}, stop: () => {} };
     const uploads = activateMobileAttachmentUploads({
-      accessToken,
+      getAccessToken: () => accessTokenRef.current,
       onActivity: background.refresh,
     });
     let transcriptionRetryTimer: ReturnType<typeof setInterval> | undefined;
