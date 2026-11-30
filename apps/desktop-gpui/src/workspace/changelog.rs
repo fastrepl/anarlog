@@ -5,15 +5,19 @@ use std::{ops::Range, sync::Arc};
 
 use futures::future::BoxFuture;
 use gpui::{
-    AnyElement, Context, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveText, Render,
-    SharedString, StrikethroughStyle, StyledText, UnderlineStyle, WeakEntity, Window, div,
+    AnyElement, App, ClipboardItem, Context, FocusHandle, Focusable, FontStyle, FontWeight,
+    HighlightStyle, Hsla, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Render, SharedString, StrikethroughStyle, StyledText, UnderlineStyle, WeakEntity, Window, div,
     prelude::*, px, rgb, rgba,
 };
 
 use super::shell::WorkspaceView;
 use crate::{
-    chat::markdown::{self, Block, Inline},
-    ui::theme::{Theme, monospace_font, radius, theme},
+    chat::markdown::{self, Block, CODE_PAD, Inline},
+    ui::{
+        selectable_text::{self, CodePillStyle, SelectionRender, TextSelection, code_pill_style},
+        theme::{Theme, monospace_font, radius, theme},
+    },
 };
 
 /// The newest `packages/changelog/content/desktop/<version>.md`, bundled by `build.rs`.
@@ -168,6 +172,8 @@ pub struct ChangelogView {
     content: Content,
     workspace: WeakEntity<WorkspaceView>,
     sidebar_expanded: bool,
+    focus: FocusHandle,
+    selection: TextSelection,
 }
 
 impl ChangelogView {
@@ -188,6 +194,7 @@ impl ChangelogView {
                         raw.filter(|raw| !body(raw).is_empty())
                             .map(|raw| Arc::new(pieces(body(&raw)))),
                     );
+                    this.selection.clear();
                     cx.notify();
                 });
             })
@@ -199,11 +206,41 @@ impl ChangelogView {
             content,
             workspace,
             sidebar_expanded: true,
+            focus: cx.focus_handle(),
+            selection: TextSelection::new().with_strip_pad(CODE_PAD),
         }
     }
 
     pub fn set_sidebar_expanded(&mut self, expanded: bool) {
         self.sidebar_expanded = expanded;
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if modifiers.secondary(cx) && !modifiers.alt && !modifiers.shift {
+            match key {
+                "c" => {
+                    if let Some(text) = self.selection.selected_text() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                "a" => {
+                    if self.selection.select_all() {
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if key == "escape" && !modifiers.modified() && self.selection.clear() {
+            cx.stop_propagation();
+            cx.notify();
+        }
     }
 
     #[cfg(test)]
@@ -215,10 +252,18 @@ impl ChangelogView {
     }
 }
 
+impl Focusable for ChangelogView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
 struct Palette {
     colors: Theme,
     dark: bool,
     mono: SharedString,
+    selection: SelectionRender,
+    code_pill: CodePillStyle,
 }
 
 impl Palette {
@@ -241,15 +286,47 @@ impl Palette {
     }
 }
 
-fn styled(inline: &Inline, id: String, base: Hsla, palette: &Palette) -> AnyElement {
+fn plain_text(text: &str, id: String, palette: &Palette) -> AnyElement {
+    let shared = SharedString::from(text.to_owned());
+    selectable_text::element(
+        SharedString::from(id),
+        shared.clone(),
+        StyledText::new(shared),
+        Some(&palette.selection),
+        Vec::new(),
+        None,
+        Vec::new(),
+    )
+}
+
+struct StyledRuns {
+    highlights: Vec<(Range<usize>, HighlightStyle)>,
+    mono: Vec<(Range<usize>, SharedString)>,
+}
+
+fn styled_runs(
+    inline: &Inline,
+    dark: bool,
+    strong: Hsla,
+    link: Hsla,
+    mono_family: &SharedString,
+) -> StyledRuns {
     let highlights = inline
         .spans
         .iter()
-        .map(|span| {
+        .flat_map(|span| {
+            // Keep inline-code padding in the proportional sans font so monospace shaping never
+            // inflates thin spaces into full character cells.
+            let pad = if span.code {
+                CODE_PAD.len().min(span.range.len() / 2)
+            } else {
+                0
+            };
+            let (start, end) = (span.range.start, span.range.end);
             let mut style = HighlightStyle::default();
             if span.bold {
                 style.font_weight = Some(FontWeight::SEMIBOLD);
-                style.color = Some(palette.strong());
+                style.color = Some(strong);
             }
             if span.italic {
                 style.font_style = Some(FontStyle::Italic);
@@ -261,17 +338,17 @@ fn styled(inline: &Inline, id: String, base: Hsla, palette: &Palette) -> AnyElem
                 });
             }
             if span.code {
-                style.color = Some(if palette.dark {
+                style.color = Some(if dark {
                     rgb(0xe7e5e4).into()
                 } else {
                     gpui::black()
                 });
             }
             if span.link.is_some() {
-                style.color = Some(palette.link());
+                style.color = Some(link);
                 style.underline = Some(UnderlineStyle {
                     thickness: px(1.),
-                    color: Some(if palette.dark {
+                    color: Some(if dark {
                         rgba(0x2b7fff80).into()
                     } else {
                         rgba(0x51a2ff66).into()
@@ -279,31 +356,64 @@ fn styled(inline: &Inline, id: String, base: Hsla, palette: &Palette) -> AnyElem
                     wavy: false,
                 });
             }
-            (span.range.clone(), style)
+            if pad > 0 {
+                vec![
+                    (start..start + pad, HighlightStyle::default()),
+                    (start + pad..end - pad, style),
+                    (end - pad..end, HighlightStyle::default()),
+                ]
+            } else {
+                vec![(span.range.clone(), style)]
+            }
         })
         .collect::<Vec<_>>();
     let mono = inline
         .spans
         .iter()
         .filter(|span| span.code)
-        .map(|span| (span.range.clone(), palette.mono.clone()))
+        .map(|span| {
+            let pad = CODE_PAD.len().min(span.range.len() / 2);
+            (
+                span.range.start + pad..span.range.end - pad,
+                mono_family.clone(),
+            )
+        })
         .collect::<Vec<_>>();
-    let text = StyledText::new(SharedString::from(inline.text.clone()))
-        .with_highlights(highlights)
-        .with_font_family_overrides(mono);
-    let links: Vec<(Range<usize>, String)> = inline
+    StyledRuns { highlights, mono }
+}
+
+fn styled(inline: &Inline, id: String, base: Hsla, palette: &Palette) -> AnyElement {
+    let StyledRuns { highlights, mono } = styled_runs(
+        inline,
+        palette.dark,
+        palette.strong(),
+        palette.link(),
+        &palette.mono,
+    );
+    let code_ranges: Vec<Range<usize>> = inline
         .spans
         .iter()
-        .filter_map(|span| Some((span.range.clone(), span.link.clone()?)))
+        .filter(|span| span.code)
+        .map(|span| span.range.clone())
         .collect();
-    let element = if links.is_empty() {
-        text.into_any_element()
-    } else {
-        let ranges = links.iter().map(|(range, _)| range.clone()).collect();
-        InteractiveText::new(SharedString::from(id), text)
-            .on_click(ranges, move |index, _, cx| cx.open_url(&links[index].1))
-            .into_any_element()
-    };
+    let links: Vec<(Range<usize>, SharedString)> = inline
+        .spans
+        .iter()
+        .filter_map(|span| Some((span.range.clone(), SharedString::from(span.link.clone()?))))
+        .collect();
+    let shared = SharedString::from(inline.text.clone());
+    let text = StyledText::new(shared.clone())
+        .with_highlights(highlights)
+        .with_font_family_overrides(mono);
+    let element = selectable_text::element(
+        SharedString::from(id),
+        shared,
+        text,
+        Some(&palette.selection),
+        code_ranges,
+        Some(palette.code_pill),
+        links,
+    );
     div().text_color(base).child(element).into_any_element()
 }
 
@@ -393,7 +503,7 @@ fn block(item: &Block, id: &str, palette: &Palette) -> AnyElement {
             .border_color(palette.colors.border)
             .font_family(palette.mono.clone())
             .text_size(px(13.6))
-            .child(code.clone())
+            .child(plain_text(code, format!("{id}-code"), palette))
             .into_any_element(),
         Block::Rule => div().h(px(1.)).bg(palette.colors.border).into_any_element(),
         Block::Table { header, rows } => div()
@@ -489,7 +599,7 @@ fn banner(
                     .mb_1()
                     .text_sm()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.to_owned()),
+                    .child(plain_text(title, format!("{id}-title"), palette)),
             )
         })
         .child(div().text_sm().child(blocks(content, id, palette)))
@@ -497,11 +607,19 @@ fn banner(
 
 impl Render for ChangelogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if matches!(self.content, Content::Ready(Some(_))) {
+            self.selection.prepare_render();
+        } else {
+            self.selection.clear_all();
+        }
         let colors = theme(window);
+        let dark = crate::ui::theme::is_dark(window);
         let palette = Palette {
             colors,
-            dark: crate::ui::theme::is_dark(window),
+            dark,
             mono: monospace_font(cx),
+            selection: self.selection.render(),
+            code_pill: code_pill_style(&colors, dark),
         };
         let gutter = if cfg!(target_os = "macos") {
             f32::from(crate::zoom::window_controls_gutter(cx))
@@ -549,6 +667,36 @@ impl Render for ChangelogView {
             .flex()
             .flex_col()
             .text_base()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key_down))
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button != Some(MouseButton::Left) {
+                    if this.selection.finish_drag() {
+                        cx.notify();
+                    }
+                } else if this.selection.drag(event.position) {
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| {
+                    let dragged = this.selection.finish_drag();
+                    if !dragged && let Some(url) = this.selection.take_clicked_link(event.position)
+                    {
+                        cx.open_url(&url);
+                    }
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.selection.finish_drag();
+                    this.selection.clear_pending_click();
+                    cx.notify();
+                }),
+            )
             .child(
                 div().flex_shrink_0().pr_1().pl_3().child(
                     div()
@@ -619,6 +767,18 @@ impl Render for ChangelogView {
                         .overflow_y_scroll()
                         .px_3()
                         .pb_4()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                this.focus.focus(window, cx);
+                                this.selection.press(
+                                    event.position,
+                                    event.click_count,
+                                    event.modifiers.shift,
+                                );
+                                cx.notify();
+                            }),
+                        )
                         .child(body),
                 ),
             )
@@ -692,5 +852,243 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(found.read_with(cx, |view, _| view.loaded()), Some(true));
         assert_eq!(missing.read_with(cx, |view, _| view.loaded()), Some(false));
+    }
+
+    fn open_changelog<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        markdown: &'static str,
+    ) -> (gpui::Entity<ChangelogView>, &'a mut gpui::VisualTestContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let fetch: Fetch = Arc::new(move |_| Box::pin(async move { Some(markdown.to_owned()) }));
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            ChangelogView::new("9.9.9".into(), fetch, WeakEntity::new_invalid(), cx)
+        });
+        cx.simulate_resize(gpui::size(px(720.), px(480.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (view, cx)
+    }
+
+    #[gpui::test]
+    fn changelog_inline_code_paints_pill_without_widening_pad_and_copies_raw_code(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = open_changelog(
+            cx,
+            "---\ndate: \"2026-11-30\"\n---\n\n- Upgrade to **Soniox 6** (`stt-rt-v6` live) and (`managed_settings.json`).\n",
+        );
+        let painted = view.read_with(cx, |view, _| {
+            view.selection
+                .current_painted()
+                .borrow()
+                .iter()
+                .find(|painted| painted.text.contains("stt-rt-v6"))
+                .cloned()
+                .expect("painted bullet containing inline code")
+        });
+
+        let code_start = painted.text.find("stt-rt-v6").unwrap();
+        let code_end = code_start + "stt-rt-v6".len();
+        let pad_start = code_start - CODE_PAD.len();
+        let pad_end = code_end + CODE_PAD.len();
+
+        // Monospace font override applies only to the inner code text, keeping CODE_PAD in its
+        // own proportional-font runs so monospace cells never inflate surrounding whitespace.
+        let blocks = markdown::parse(
+            "- Upgrade to **Soniox 6** (`stt-rt-v6` live) and (`managed_settings.json`).\n",
+        );
+        let Block::List { items, .. } = &blocks[0] else {
+            panic!("expected bullet list");
+        };
+        let Block::Paragraph(inline) = &items[0].blocks[0] else {
+            panic!("expected bullet paragraph");
+        };
+        let mono_family = SharedString::from("Mono");
+        let StyledRuns { highlights, mono } = styled_runs(
+            inline,
+            false,
+            rgb(0x374151).into(),
+            rgb(0x155dfc).into(),
+            &mono_family,
+        );
+        assert_eq!(
+            mono.iter()
+                .map(|(range, _)| &inline.text[range.clone()])
+                .collect::<Vec<_>>(),
+            vec!["stt-rt-v6", "managed_settings.json"]
+        );
+        assert!(
+            highlights
+                .iter()
+                .any(|(range, _)| *range == (pad_start..code_start))
+        );
+        assert!(
+            highlights
+                .iter()
+                .any(|(range, _)| *range == (code_start..code_end))
+        );
+        assert!(
+            highlights
+                .iter()
+                .any(|(range, _)| *range == (code_end..pad_end))
+        );
+        assert!(
+            mono.iter()
+                .all(|(range, _)| !range.contains(&pad_start) && !range.contains(&code_end))
+        );
+
+        let pill_range = pad_start..pad_end;
+        let expected_pill_rect =
+            selectable_text::code_pill_rects(&painted.layout, std::slice::from_ref(&pill_range))[0];
+        assert_eq!(painted.code_pills.len(), 2);
+        assert_eq!(painted.code_pills[0].0, expected_pill_rect);
+        assert!(painted.code_pills[0].0.size.width > px(0.));
+        assert!(painted.code_pills[0].0.size.height > px(0.));
+
+        assert_ne!(
+            code_pill_style(&Theme::light(), false).background,
+            Theme::light().background
+        );
+        assert_ne!(
+            code_pill_style(&Theme::dark(), true).background,
+            Theme::dark().background
+        );
+
+        // Dragging across `(` + inline code + `)` copies raw code with no synthetic padding.
+        let file_start = painted.text.find("managed_settings.json").unwrap() - CODE_PAD.len() - 1;
+        let file_end = painted.text.find("managed_settings.json").unwrap()
+            + "managed_settings.json".len()
+            + CODE_PAD.len()
+            + 1;
+        let span_rect =
+            selectable_text::layout_byte_rects(&painted.layout, file_start..file_end, false)[0];
+        let drag_start = gpui::point(span_rect.left() + px(0.5), span_rect.center().y);
+        let drag_end = gpui::point(span_rect.right() - px(0.5), span_rect.center().y);
+        cx.simulate_mouse_down(drag_start, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(drag_end, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(drag_end, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("copied inline code");
+        assert_eq!(copied, "(managed_settings.json)");
+        assert!(!copied.contains(CODE_PAD));
+    }
+
+    #[gpui::test]
+    fn changelog_drag_selection_copies_across_blocks_while_plain_link_click_opens_url(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (view, cx) = open_changelog(
+            cx,
+            "---\ndate: \"2026-11-30\"\n---\n\n## Release highlights\n\nRead the [release guide](https://anarlog.so/docs) for details.\n\n```\ncargo test\n```\n\n<banner title=\"Heads up\" variant=\"info\">Restart after updating.</banner>\n",
+        );
+        let painted = view.read_with(cx, |view, _| {
+            view.selection.current_painted().borrow().clone()
+        });
+        let heading = painted
+            .iter()
+            .find(|p| p.text.as_ref() == "Release highlights")
+            .expect("heading painted");
+        let paragraph = painted
+            .iter()
+            .find(|p| p.text.contains("release guide"))
+            .expect("paragraph painted");
+
+        // Cross-block drag starting on the heading and ending inside the link copies text
+        // without opening the link.
+        let link_start = paragraph.text.find("release guide").unwrap();
+        let link_end = link_start + "release guide".len();
+        let heading_rect =
+            selectable_text::layout_byte_rects(&heading.layout, 0..heading.text.len(), false)[0];
+        let link_rect =
+            selectable_text::layout_byte_rects(&paragraph.layout, link_start..link_end, false)[0];
+        let start = gpui::point(heading_rect.left() + px(1.), heading_rect.center().y);
+        let end = gpui::point(link_rect.right() - px(1.), link_rect.center().y);
+
+        cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(end, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(end, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(cx.opened_url(), None);
+
+        cx.simulate_keystrokes("secondary-c");
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("copied cross-block selection");
+        assert_eq!(copied, "Release highlights\nRead the release guide");
+
+        // Dragging within the link itself selects text and does not open the URL.
+        let link_left = gpui::point(link_rect.left() + px(1.), link_rect.center().y);
+        let link_right = gpui::point(link_rect.right() - px(1.), link_rect.center().y);
+        cx.simulate_mouse_down(link_left, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(link_right, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(link_right, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(cx.opened_url(), None);
+
+        // Double-clicking a word inside the link selects the word without opening the URL.
+        let word_pt = selectable_text::layout_byte_rects(
+            &paragraph.layout,
+            link_start..link_start + "release".len(),
+            false,
+        )[0]
+        .center();
+        cx.simulate_event(MouseDownEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(word_pt, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(cx.opened_url(), None);
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("release".into())
+        );
+
+        // Triple-clicking selects the entire paragraph block without opening the URL.
+        cx.simulate_event(MouseDownEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 3,
+            first_mouse: false,
+        });
+        cx.simulate_mouse_up(word_pt, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(cx.opened_url(), None);
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("Read the release guide for details.".into())
+        );
+
+        // Plain click on the link without dragging opens the URL.
+        let link_center = link_rect.center();
+        cx.simulate_mouse_down(link_center, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(link_center, MouseButton::Left, gpui::Modifiers::none());
+        assert_eq!(cx.opened_url().as_deref(), Some("https://anarlog.so/docs"));
+
+        // Select-all copies every block including code blocks and banners; Escape clears it.
+        cx.simulate_keystrokes("secondary-a");
+        cx.simulate_keystrokes("secondary-c");
+        let all = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .expect("copied full changelog");
+        assert!(all.contains("Release highlights"), "{all}");
+        assert!(all.contains("cargo test"), "{all}");
+        assert!(all.contains("Heads up"), "{all}");
+        assert!(all.contains("Restart after updating."), "{all}");
+
+        cx.simulate_keystrokes("escape");
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.selection.state(),
+                &selectable_text::SelectionState::Idle
+            );
+        });
     }
 }
