@@ -61,7 +61,8 @@ registerHooks({
   },
 });
 
-const { SessionLiveTranscription } = await import("./live-transcription.ts");
+const { SessionLiveTranscription, markSessionAudioTranscribed } =
+  await import("./live-transcription.ts");
 
 function session(claims) {
   return {
@@ -423,5 +424,122 @@ test("resumed live transcription retains earlier words and aligns new words with
   assert.equal(
     rows[1].ended_at_ms,
     6000 + JSON.parse(rows[1].words_json)[0].end_ms,
+  );
+});
+
+test("a cleanly finalized silent resumed live stream completes without replacing prior edits or requiring batch fallback", async (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    db.close();
+  });
+  for (const migration of [
+    "20260710223922_canonical_data_model.sql",
+    "20260815100000_transcript_content_revision.sql",
+    "20260815100100_transcript_live_deltas.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${migration}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  db.exec(`INSERT INTO sessions (id) VALUES ('note-a');
+    INSERT INTO session_attachments (id, session_id, source_type, source_id, metadata_json)
+      VALUES ('session-audio:note-a', 'note-a', 'session_audio', 'primary', '{"transcript_status":"processing"}');
+    INSERT INTO app_settings (id, value_json)
+      VALUES ('mobile_transcription_continuation:note-a', '{"filename":"audio-resume-1.wav","offsetBytes":3244,"offsetMs":100}');
+    INSERT INTO transcripts (id, session_id, words_json, started_at_ms)
+      VALUES ('edited', 'note-a', '[{"text":"Corrected"}]', 1000);`);
+  fixture.db = db;
+
+  // Native provider: clean finalize with 0 words on resume completes cleanly.
+  providerSession();
+  const nativeLive = new SessionLiveTranscription(
+    "note-a",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-native" },
+  );
+  await settle();
+  nativeLive.sendAudio(new ArrayBuffer(3200));
+  assert.equal(await nativeLive.stop(), true);
+  assert.equal(nativeLive.hasWords, false);
+  assert.equal(nativeLive.transcriptId, "cont-native");
+
+  // Native provider: failed finalize with 0 words on resume falls back to batch.
+  fixture.finalizeFailed = true;
+  const failedLive = new SessionLiveTranscription(
+    "note-a",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-failed" },
+  );
+  await settle();
+  assert.equal(await failedLive.stop(), false);
+  fixture.finalizeFailed = false;
+
+  // Hosted WebSocket: clean finalize with 0 words on resume completes cleanly.
+  fixture.provider = null;
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+  const hostedLive = new SessionLiveTranscription(
+    "note-a",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-hosted" },
+  );
+  await settle();
+  const socket = fixture.sockets.at(-1);
+  socket.open();
+  hostedLive.sendAudio(new ArrayBuffer(3200));
+  const stopPromise = hostedLive.stop();
+  await settle();
+  socket.onmessage?.({ data: JSON.stringify({ type: "Metadata" }) });
+  assert.equal(await stopPromise, true);
+  assert.equal(hostedLive.hasWords, false);
+
+  await markSessionAudioTranscribed("note-a", { scheduleSummary: false });
+  const rows = db
+    .prepare("SELECT id, words_json FROM transcripts WHERE deleted_at IS NULL")
+    .all()
+    .map((row) => ({ ...row }));
+  assert.deepEqual(rows, [
+    { id: "edited", words_json: '[{"text":"Corrected"}]' },
+  ]);
+  assert.equal(
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:note-a'",
+        )
+        .get().metadata_json,
+    ).transcript_status,
+    "complete",
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:note-a'",
+      )
+      .get(),
+    undefined,
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_auto_summary_pending:note-a'",
+      )
+      .get(),
+    undefined,
   );
 });

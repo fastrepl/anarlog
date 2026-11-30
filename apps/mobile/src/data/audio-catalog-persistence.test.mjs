@@ -6,7 +6,7 @@ import { after, test } from "node:test";
 
 const db = new DatabaseSync(":memory:");
 globalThis.audioCatalogPersistence = db;
-globalThis.recoveryFileSize = 3244;
+globalThis.recoveryFiles = new Map();
 globalThis.recoveryTranscribed = [];
 const mocks = {
   "@/db": `export function useLiveQuery() {} export async function execute(sql, params) { return globalThis.audioCatalogPersistence.prepare(sql).all(...params); } export async function executeTransaction(statements) {
@@ -14,14 +14,69 @@ const mocks = {
     try { const result = statements.map(({sql, params}) => db.prepare(sql).run(...params).changes); db.exec('COMMIT'); return result; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }`,
-  "expo-file-system": `export const Paths = {document: '/fixture'}; export const FileMode = {ReadOnly: 0, ReadWrite: 1}; export class File {
-    constructor(...parts) { this.path = parts.join('/'); }
-    get exists() {return this.path === globalThis.recoveryFilePath;}
-    delete() {globalThis.recoveryFilePath = null;}
-    get size() {return globalThis.recoveryFileSize;}
-    open() {return {offset: 0, readBytes() {return globalThis.recoveryHeader;}, writeBytes(bytes) {globalThis.recoveryHeader = bytes;}, close() {}};}
+  "expo-file-system": `export const Paths = {document: '/fixture'}; export const FileMode = {ReadOnly: 'r', ReadWrite: 'rw'};
+  export class Directory { constructor(...parts) { this.path = parts.map(p => typeof p === 'string' ? p : p.path).join('/'); } create() {} }
+  export class File {
+    constructor(...parts) {
+      this.name = String(parts.at(-1));
+      this.path = parts.map(p => typeof p === 'string' ? p : p.path).join('/');
+    }
+    get exists() { return globalThis.recoveryFiles.has(this.path); }
+    get size() { return globalThis.recoveryFiles.get(this.path)?.length ?? 0; }
+    create(options) {
+      if (!options?.overwrite && this.exists) throw new Error('File exists: ' + this.path);
+      globalThis.recoveryFiles.set(this.path, new Uint8Array(0));
+    }
+    delete() { globalThis.recoveryFiles.delete(this.path); }
+    async copy(target) {
+      const bytes = globalThis.recoveryFiles.get(this.path);
+      if (!bytes) throw new Error('Missing file: ' + this.path);
+      globalThis.recoveryFiles.set(target.path, bytes.slice());
+    }
+    async move(target, options) {
+      const bytes = globalThis.recoveryFiles.get(this.path);
+      if (!bytes) throw new Error('Missing file: ' + this.path);
+      if (!options?.overwrite && globalThis.recoveryFiles.has(target.path)) throw new Error('Target exists');
+      globalThis.recoveryFiles.set(target.path, bytes);
+      globalThis.recoveryFiles.delete(this.path);
+      this.path = target.path;
+      this.name = target.name;
+    }
+    open() {
+      const path = this.path;
+      if (!globalThis.recoveryFiles.has(path)) throw new Error('Missing file: ' + path);
+      return {
+        offset: 0,
+        readBytes(length) {
+          const bytes = globalThis.recoveryFiles.get(path) ?? new Uint8Array(0);
+          const slice = bytes.slice(this.offset, this.offset + length);
+          this.offset += slice.length;
+          return slice;
+        },
+        writeBytes(chunk) {
+          const current = globalThis.recoveryFiles.get(path) ?? new Uint8Array(0);
+          const next = new Uint8Array(Math.max(current.length, this.offset + chunk.length));
+          next.set(current);
+          next.set(chunk, this.offset);
+          globalThis.recoveryFiles.set(path, next);
+          this.offset += chunk.length;
+        },
+        close() {},
+      };
+    }
   }`,
-  "./file-sha256": `export async function hashFileSha256() { return {sha256: 'a'.repeat(64), sizeBytes: 44}; }`,
+  "./file-sha256": `export async function hashFileSha256(file) {
+    const handle = file.open();
+    let size = 0;
+    try {
+      while (true) {
+        const chunk = handle.readBytes(65536);
+        if (!chunk.length) break;
+        size += chunk.length;
+      }
+    } finally { handle.close(); }
+    return {sha256: 'a'.repeat(64), sizeBytes: size || 44};
+  }`,
   "@/attachment-sync/upload-runner": `export function requestMobileAttachmentUploads() {}`,
   "@/attachment-sync/upload-store": `export function requeueMobileAttachmentUpload() {}`,
   "@/lib/ids": `export {randomUUID as id} from 'node:crypto'; export const nowIso = () => new Date().toISOString();`,
@@ -81,10 +136,25 @@ after(() => {
   delete globalThis.audioCatalogPersistence;
 });
 
+function putFixtureWav(path, header, pcmBytes) {
+  const bytes = new Uint8Array(header.length + pcmBytes.length);
+  bytes.set(header, 0);
+  bytes.set(pcmBytes, header.length);
+  globalThis.recoveryFiles.set(path, bytes);
+  return bytes;
+}
+
 test("recording recovery preserves the durable capture time while imports ignore stale recording metadata", async () => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
   db.exec("INSERT INTO sessions (id) VALUES ('recorded'), ('imported')");
-  for (const sessionId of ["recorded", "imported"])
+  for (const sessionId of ["recorded", "imported"]) {
     await recordSessionCaptureStart(sessionId);
+    putFixtureWav(
+      `/fixture/sessions/${sessionId}/audio.wav`,
+      wavHeader(0, 16000, 1),
+      new Uint8Array(0),
+    );
+  }
   const capture = db
     .prepare(
       "SELECT json_extract(metadata_json, '$.mobile_capture_started_at_ms') AS time FROM sessions WHERE id = 'recorded'",
@@ -121,7 +191,13 @@ test("recording recovery preserves the durable capture time while imports ignore
 });
 
 test("resumed audio publication keeps the original timeline and clears its recovery marker atomically", async () => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
   db.exec("INSERT INTO sessions (id) VALUES ('resumed')");
+  putFixtureWav(
+    "/fixture/sessions/resumed/audio-resume-abc.wav",
+    wavHeader(3200, 16000, 1),
+    new Uint8Array(3200),
+  );
   await recordSessionCaptureStart("resumed", {
     filename: "audio-resume-abc.wav",
     startedAtMs: 123456,
@@ -161,6 +237,11 @@ test("startup recovers appended audio even when the session already has a saved 
   const { recoverInterruptedRecordings } =
     await import("../audio/recover-recordings.ts");
   db.exec("INSERT INTO sessions (id) VALUES ('interrupted')");
+  putFixtureWav(
+    "/fixture/sessions/interrupted/audio.wav",
+    wavHeader(1600, 16000, 1),
+    new Uint8Array(1600),
+  );
   await catalogSessionAudio("interrupted", {
     source: "recording",
     filename: "audio.wav",
@@ -173,11 +254,14 @@ test("startup recovers appended audio even when the session already has a saved 
     filename: "audio-resume-abc.wav",
     startedAtMs: 123456,
     previousSizeBytes: 1644,
+    previousDurationMs: 50,
+    continuationTranscriptId: "live-partial-1",
   });
-  globalThis.recoveryFilePath =
-    "/fixture/sessions/interrupted/audio-resume-abc.wav";
-  globalThis.recoveryFileSize = 3244;
-  globalThis.recoveryHeader = wavHeader(1600, 16000, 1);
+  putFixtureWav(
+    "/fixture/sessions/interrupted/audio-resume-abc.wav",
+    wavHeader(1600, 16000, 1),
+    new Uint8Array(3200),
+  );
   assert.equal(await recoverInterruptedRecordings(null), 1);
   const saved = db
     .prepare(
@@ -196,17 +280,36 @@ test("startup recovers appended audio even when the session already has a saved 
       .get(),
     undefined,
   );
-  assert.equal(
-    new DataView(globalThis.recoveryHeader.buffer).getUint32(40, true),
-    3200,
+  const continuation = JSON.parse(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:interrupted'",
+      )
+      .get().value_json,
   );
+  assert.deepEqual(continuation, {
+    filename: "audio-resume-abc.wav",
+    offsetBytes: 1644,
+    offsetMs: 50,
+    replaceTranscriptId: "live-partial-1",
+  });
+  const repaired = globalThis.recoveryFiles.get(
+    "/fixture/sessions/interrupted/audio-resume-abc.wav",
+  );
+  assert.equal(new DataView(repaired.buffer).getUint32(40, true), 3200);
 });
 
 test("a crash before resumed PCM arrives preserves the original transcript and catalog", async () => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
   const { recoverInterruptedRecordings } =
     await import("../audio/recover-recordings.ts");
   db.exec(
     "INSERT INTO sessions (id) VALUES ('empty-resume'); INSERT INTO transcripts (id, session_id, words_json) VALUES ('edited', 'empty-resume', '[{\"text\":\"Corrected\"}]');",
+  );
+  putFixtureWav(
+    "/fixture/sessions/empty-resume/audio.wav",
+    wavHeader(3200, 16000, 1),
+    new Uint8Array(3200),
   );
   await catalogSessionAudio("empty-resume", {
     source: "recording",
@@ -221,9 +324,11 @@ test("a crash before resumed PCM arrives preserves the original transcript and c
     startedAtMs: 123456,
     previousSizeBytes: 3244,
   });
-  globalThis.recoveryFilePath =
-    "/fixture/sessions/empty-resume/audio-resume-abc.wav";
-  globalThis.recoveryFileSize = 3244;
+  putFixtureWav(
+    "/fixture/sessions/empty-resume/audio-resume-abc.wav",
+    wavHeader(3200, 16000, 1),
+    new Uint8Array(3200),
+  );
   assert.equal(await recoverInterruptedRecordings(null), 0);
   const audio = db
     .prepare(
@@ -248,7 +353,12 @@ test("a crash before resumed PCM arrives preserves the original transcript and c
       .get(),
     undefined,
   );
-  assert.equal(globalThis.recoveryFilePath, null);
+  assert.equal(
+    globalThis.recoveryFiles.has(
+      "/fixture/sessions/empty-resume/audio-resume-abc.wav",
+    ),
+    false,
+  );
 });
 
 test("a partial-frame crash during resumed recording discards the unchanged copy and preserves edited transcripts", async () => {
@@ -257,6 +367,11 @@ test("a partial-frame crash during resumed recording discards the unchanged copy
     await import("../audio/recover-recordings.ts");
   db.exec(
     "INSERT INTO sessions (id) VALUES ('partial-resume'); INSERT INTO transcripts (id, session_id, words_json) VALUES ('edited-partial', 'partial-resume', '[{\"text\":\"Corrected\"}]');",
+  );
+  putFixtureWav(
+    "/fixture/sessions/partial-resume/audio.wav",
+    wavHeader(3200, 16000, 1),
+    new Uint8Array(3200),
   );
   await catalogSessionAudio("partial-resume", {
     source: "recording",
@@ -271,10 +386,11 @@ test("a partial-frame crash during resumed recording discards the unchanged copy
     startedAtMs: 123456,
     previousSizeBytes: 3244,
   });
-  globalThis.recoveryFilePath =
-    "/fixture/sessions/partial-resume/audio-resume-def.wav";
-  globalThis.recoveryFileSize = 3245;
-  globalThis.recoveryHeader = wavHeader(3200, 16000, 1);
+  putFixtureWav(
+    "/fixture/sessions/partial-resume/audio-resume-def.wav",
+    wavHeader(3200, 16000, 1),
+    new Uint8Array(3201),
+  );
   globalThis.recoveryTranscribed = [];
   assert.equal(await recoverInterruptedRecordings(null), 0);
   assert.deepEqual(globalThis.recoveryTranscribed, []);
@@ -301,5 +417,75 @@ test("a partial-frame crash during resumed recording discards the unchanged copy
       .get(),
     undefined,
   );
-  assert.equal(globalThis.recoveryFilePath, null);
+  assert.equal(
+    globalThis.recoveryFiles.has(
+      "/fixture/sessions/partial-resume/audio-resume-def.wav",
+    ),
+    false,
+  );
+});
+
+test("recovering appended frames plus a trailing partial byte trims the file so a later resume succeeds", async () => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const { recoverInterruptedRecordings } =
+    await import("../audio/recover-recordings.ts");
+  const { SessionWavWriter } = await import("../audio/session-wav-writer.ts");
+  db.exec("INSERT INTO sessions (id) VALUES ('trailing-byte')");
+  const originalPcm = new Uint8Array(3200).fill(1);
+  putFixtureWav(
+    "/fixture/sessions/trailing-byte/audio.wav",
+    wavHeader(3200, 16000, 1),
+    originalPcm,
+  );
+  await catalogSessionAudio("trailing-byte", {
+    source: "recording",
+    filename: "audio.wav",
+    contentType: "audio/wav",
+  });
+  await recordSessionCaptureStart("trailing-byte", {
+    filename: "audio-resume-123.wav",
+    startedAtMs: 5000,
+    previousSizeBytes: 3244,
+    previousDurationMs: 100,
+  });
+  const interruptedPcm = new Uint8Array(3203);
+  interruptedPcm.set(originalPcm, 0);
+  interruptedPcm.set([0x11, 0x22, 0xff], 3200);
+  putFixtureWav(
+    "/fixture/sessions/trailing-byte/audio-resume-123.wav",
+    wavHeader(3200, 16000, 1),
+    interruptedPcm,
+  );
+
+  assert.equal(await recoverInterruptedRecordings(null), 1);
+
+  const recoveredPath = "/fixture/sessions/trailing-byte/audio-resume-123.wav";
+  const recovered = globalThis.recoveryFiles.get(recoveredPath);
+  assert.equal(recovered.length, 3246);
+  assert.equal(new DataView(recovered.buffer).getUint32(4, true), 3238);
+  assert.equal(new DataView(recovered.buffer).getUint32(40, true), 3202);
+  assert.deepEqual(recovered.slice(44, 3244), originalPcm);
+  assert.deepEqual(recovered.slice(3244, 3246), new Uint8Array([0x11, 0x22]));
+  assert.equal(
+    db
+      .prepare(
+        "SELECT size_bytes FROM session_attachments WHERE session_id = 'trailing-byte'",
+      )
+      .get().size_bytes,
+    3246,
+  );
+
+  const nextResume = await SessionWavWriter.open(
+    "trailing-byte",
+    "audio-resume-123.wav",
+  );
+  assert.equal(nextResume.previousSizeBytes, 3246);
+  nextResume.append(new Uint8Array([0x33, 0x44]).buffer, 16000, 1);
+  const finalized = nextResume.finalize();
+  const nextBytes = globalThis.recoveryFiles.get(finalized.path);
+  assert.equal(nextBytes.length, 3248);
+  assert.deepEqual(
+    nextBytes.slice(3244, 3248),
+    new Uint8Array([0x11, 0x22, 0x33, 0x44]),
+  );
 });

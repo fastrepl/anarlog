@@ -6,7 +6,9 @@ import { executeTransaction, useLiveQuery } from "@/db";
 import { id, nowIso } from "@/lib/ids";
 
 import {
+  clearTranscriptionContinuationStatement,
   mapSessionAudioRows,
+  PENDING_TRANSCRIPTION_CONTINUATION_PREFIX,
   type SessionAudio,
   type SessionAudioRow,
 } from "./audio-catalog-model";
@@ -64,6 +66,8 @@ export async function recordSessionCaptureStart(
     filename: string;
     startedAtMs: number;
     previousSizeBytes?: number;
+    previousDurationMs?: number;
+    continuationTranscriptId?: string;
   } = { filename: "audio.wav", startedAtMs: Date.now() },
 ) {
   await executeTransaction([
@@ -101,6 +105,11 @@ export async function catalogSessionAudio(
     filename: string;
     contentType: string;
     signal?: AbortSignal;
+    continuation?: {
+      offsetBytes: number;
+      offsetMs: number;
+      replaceTranscriptId?: string;
+    };
   },
 ): Promise<void> {
   const attachmentId = `session-audio:${sessionId}`;
@@ -118,6 +127,26 @@ export async function catalogSessionAudio(
     },
     file.signal,
   );
+  const continuationStatement =
+    file.source === "recording" &&
+    file.continuation &&
+    file.continuation.offsetBytes > 44
+      ? {
+          sql: "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+          params: [
+            `${PENDING_TRANSCRIPTION_CONTINUATION_PREFIX}${sessionId}`,
+            JSON.stringify({
+              filename: file.filename,
+              offsetBytes: file.continuation.offsetBytes,
+              offsetMs: Math.round(file.continuation.offsetMs),
+              ...(file.continuation.replaceTranscriptId
+                ? { replaceTranscriptId: file.continuation.replaceTranscriptId }
+                : {}),
+            }),
+            now,
+          ],
+        }
+      : clearTranscriptionContinuationStatement(sessionId);
 
   await executeTransaction([
     {
@@ -155,6 +184,7 @@ export async function catalogSessionAudio(
       `,
       params: [transferJobId, attachmentId, attachmentId],
     },
+    continuationStatement,
     ...(file.source === "recording"
       ? [pendingCaptureClearStatement(sessionId)]
       : []),

@@ -36,6 +36,7 @@ import { generateSummaryAfterTranscription } from "@/data/summarize";
 import { transcribeSession } from "@/data/transcribe";
 import { captureAnalytics } from "@/lib/analytics";
 import { captureOperationalError } from "@/lib/error-reporting";
+import { id } from "@/lib/ids";
 import { useMountEffect } from "@/lib/use-mount-effect";
 import {
   endMeetingRecordingActivity,
@@ -89,6 +90,7 @@ export function useSessionRecorder(
   const reportedFailureRef = useRef<string | null>(null);
   const durationRef = useRef(0);
   const captureStartedAtRef = useRef(0);
+  const continuationTranscriptIdRef = useRef<string | null>(null);
   const captureRegisteredRef = useRef(false);
   const stopRef = useRef<() => Promise<StopResult>>(async () => "noop");
 
@@ -168,6 +170,9 @@ export function useSessionRecorder(
             captureStartedAtRef.current + writer.previousDurationMs,
           ),
           resuming: writer.previousDurationMs > 0,
+          ...(continuationTranscriptIdRef.current
+            ? { transcriptId: continuationTranscriptIdRef.current }
+            : {}),
         },
       );
       liveRef.current?.sendAudio(buffer.data);
@@ -262,6 +267,9 @@ export function useSessionRecorder(
       const prepared = await prepareSessionRecording(sessionId);
       writerRef.current = prepared.writer;
       captureStartedAtRef.current = prepared.startedAtMs;
+      const continuationTranscriptId =
+        prepared.writer.previousDurationMs > 0 ? id() : null;
+      continuationTranscriptIdRef.current = continuationTranscriptId;
       if (!isCurrent()) {
         phaseRef.current = "recording";
         return;
@@ -270,6 +278,8 @@ export function useSessionRecorder(
         filename: prepared.writer.file.name,
         startedAtMs: prepared.startedAtMs,
         previousSizeBytes: prepared.writer.previousSizeBytes,
+        previousDurationMs: Math.round(prepared.writer.previousDurationMs),
+        ...(continuationTranscriptId ? { continuationTranscriptId } : {}),
       });
       if (!isCurrent()) {
         phaseRef.current = "recording";
@@ -308,6 +318,7 @@ export function useSessionRecorder(
         });
       }
       writerRef.current = null;
+      continuationTranscriptIdRef.current = null;
       void liveRef.current?.stop();
       liveRef.current = null;
       await endMeetingRecordingActivity(sessionId).catch((activityError) => {
@@ -428,23 +439,38 @@ export function useSessionRecorder(
         writer.closeAndDiscardEmpty();
         await clearPendingCapture(sessionId);
         writerRef.current = null;
+        continuationTranscriptIdRef.current = null;
         liveRef.current = null;
         unregisterCapture();
         setPhase("saved");
         return "saved";
       }
       writer.finalize();
+      const continuation =
+        writer.previousSizeBytes > 0
+          ? {
+              offsetBytes: writer.previousSizeBytes,
+              offsetMs: Math.round(writer.previousDurationMs),
+              ...(continuationTranscriptIdRef.current
+                ? { replaceTranscriptId: continuationTranscriptIdRef.current }
+                : {}),
+            }
+          : undefined;
       await catalogSessionAudio(sessionId, {
         source: "recording",
         filename: writer.file.name,
         contentType: "audio/wav",
+        ...(continuation ? { continuation } : {}),
       });
       const liveComplete = await (live?.stop() ?? Promise.resolve(false));
+      const hasNewWords = live?.hasWords ?? true;
       let transcriptionMode = liveComplete ? "live" : "batch_fallback";
       if (liveComplete) {
-        await markSessionAudioTranscribed(sessionId)
+        await markSessionAudioTranscribed(sessionId, {
+          scheduleSummary: hasNewWords,
+        })
           .then(() => {
-            generateSummaryAfterTranscription(sessionId);
+            if (hasNewWords) generateSummaryAfterTranscription(sessionId);
           })
           .catch((error) => {
             transcriptionMode = "batch_fallback";
@@ -466,6 +492,7 @@ export function useSessionRecorder(
         captureAnalytics("session_completed", properties);
       }
       writerRef.current = null;
+      continuationTranscriptIdRef.current = null;
       liveRef.current = null;
       unregisterCapture();
       if (transcriptionMode === "batch_fallback")

@@ -1,17 +1,27 @@
 import { File, FileMode, Paths } from "expo-file-system";
 
 import { isMobileSessionCaptureActive } from "@/audio/capture-lifecycle";
-import { recoverableWav, WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
+import {
+  recoverableWav,
+  WAV_HEADER_BYTES,
+  wavHeader,
+  type RecoverableWav,
+} from "@/audio/pcm-wav";
 import { catalogSessionAudio, clearPendingCapture } from "@/data/audio-catalog";
 import { transcribeSession } from "@/data/transcribe";
 import { execute } from "@/db";
 import { captureAnalytics } from "@/lib/analytics";
 import { captureOperationalError } from "@/lib/error-reporting";
+import { id } from "@/lib/ids";
 import { clearStaleMeetingRecordingActivities } from "@/live-activity/meeting-recording-activity";
+
+const COPY_CHUNK_BYTES = 64 * 1024;
 
 const RECOVERY_CANDIDATES_SQL = `
 SELECT session.id, json_extract(pending.value_json, '$.filename') AS pending_filename,
-  json_extract(pending.value_json, '$.previousSizeBytes') AS previous_size_bytes
+  json_extract(pending.value_json, '$.previousSizeBytes') AS previous_size_bytes,
+  json_extract(pending.value_json, '$.previousDurationMs') AS previous_duration_ms,
+  json_extract(pending.value_json, '$.continuationTranscriptId') AS continuation_transcript_id
 FROM sessions AS session
 LEFT JOIN app_settings AS pending ON pending.id = 'mobile_capture_pending:' || session.id
 WHERE session.deleted_at IS NULL
@@ -42,42 +52,98 @@ void clearStaleMeetingRecordingActivities().catch((error) => {
   });
 });
 
-function repairInterruptedWav(
+async function repairInterruptedWav(
+  sessionId: string,
+  filename: string,
   file: File,
   previousSizeBytes: number,
-): "repaired" | "unchanged" | "invalid" {
+): Promise<
+  | { status: "repaired"; format: RecoverableWav }
+  | { status: "unchanged" | "invalid" }
+> {
   if (
     !file.exists ||
     file.size < WAV_HEADER_BYTES + 2 ||
     (previousSizeBytes > 0 && file.size <= previousSizeBytes)
   ) {
-    return "unchanged";
+    return { status: "unchanged" };
   }
 
-  const handle = file.open(FileMode.ReadWrite);
+  let format: RecoverableWav | null;
+  const reader = file.open(FileMode.ReadOnly);
   try {
-    handle.offset = 0;
-    const format = recoverableWav(
-      handle.readBytes(WAV_HEADER_BYTES),
-      file.size,
-    );
-    if (!format) return "invalid";
-    // Compare complete PCM frames, not raw file size, so a partial-frame
-    // crash on a resumed WAV does not re-transcribe unchanged audio.
-    if (
-      previousSizeBytes > 0 &&
-      WAV_HEADER_BYTES + format.dataBytes <= previousSizeBytes
-    ) {
-      return "unchanged";
-    }
-
-    handle.offset = 0;
-    handle.writeBytes(
-      wavHeader(format.dataBytes, format.sampleRate, format.channels),
-    );
-    return "repaired";
+    reader.offset = 0;
+    format = recoverableWav(reader.readBytes(WAV_HEADER_BYTES), file.size);
   } finally {
-    handle.close();
+    reader.close();
+  }
+  if (!format) return { status: "invalid" };
+  // Compare complete PCM frames, not raw file size, so a partial-frame
+  // crash on a resumed WAV does not re-transcribe unchanged audio.
+  if (
+    previousSizeBytes > 0 &&
+    WAV_HEADER_BYTES + format.dataBytes <= previousSizeBytes
+  ) {
+    return { status: "unchanged" };
+  }
+
+  const header = wavHeader(
+    format.dataBytes,
+    format.sampleRate,
+    format.channels,
+  );
+  const expectedSizeBytes = WAV_HEADER_BYTES + format.dataBytes;
+  if (file.size === expectedSizeBytes) {
+    const handle = file.open(FileMode.ReadWrite);
+    try {
+      handle.offset = 0;
+      handle.writeBytes(header);
+    } finally {
+      handle.close();
+    }
+    return { status: "repaired", format };
+  }
+
+  // Expo FileSystem has no truncate API, so copy the exact frame-aligned prefix
+  // into a sibling file and replace the interrupted WAV so later resumes succeed.
+  const trimmed = new File(
+    Paths.document,
+    "sessions",
+    sessionId,
+    `${filename}.repair-${id()}.tmp`,
+  );
+  try {
+    trimmed.create({ overwrite: true });
+    const src = file.open(FileMode.ReadOnly);
+    const dst = trimmed.open(FileMode.ReadWrite);
+    try {
+      dst.writeBytes(header);
+      src.offset = WAV_HEADER_BYTES;
+      let remaining = format.dataBytes;
+      while (remaining > 0) {
+        const chunk = src.readBytes(Math.min(COPY_CHUNK_BYTES, remaining));
+        if (chunk.byteLength === 0) {
+          throw new Error("Unexpected EOF while trimming interrupted WAV");
+        }
+        dst.writeBytes(chunk);
+        remaining -= chunk.byteLength;
+      }
+    } finally {
+      try {
+        dst.close();
+      } finally {
+        src.close();
+      }
+    }
+    await trimmed.move(file, { overwrite: true });
+    return { status: "repaired", format };
+  } catch (error) {
+    if (trimmed.exists) {
+      try {
+        trimmed.delete();
+      } catch {}
+    }
+    throw error;
   }
 }
 
@@ -88,6 +154,8 @@ export async function recoverInterruptedRecordings(
     id: string;
     pending_filename: string | null;
     previous_size_bytes: number | null;
+    previous_duration_ms: number | null;
+    continuation_transcript_id: string | null;
   }>(RECOVERY_CANDIDATES_SQL, [accountUserId, accountUserId]);
   const recoveredSessionIds: string[] = [];
 
@@ -106,18 +174,43 @@ export async function recoverInterruptedRecordings(
         ? session.previous_size_bytes
         : 0;
     try {
-      const result = repairInterruptedWav(file, previousSizeBytes);
-      if (result !== "repaired") {
-        if (result === "unchanged" && session.pending_filename) {
+      const result = await repairInterruptedWav(
+        session.id,
+        filename,
+        file,
+        previousSizeBytes,
+      );
+      if (result.status !== "repaired") {
+        if (result.status === "unchanged" && session.pending_filename) {
           if (file.exists) file.delete();
           await clearPendingCapture(session.id);
         }
         continue;
       }
+      const continuation =
+        previousSizeBytes > WAV_HEADER_BYTES
+          ? {
+              offsetBytes: previousSizeBytes,
+              offsetMs:
+                typeof session.previous_duration_ms === "number" &&
+                Number.isFinite(session.previous_duration_ms) &&
+                session.previous_duration_ms >= 0
+                  ? Math.round(session.previous_duration_ms)
+                  : Math.round(
+                      ((previousSizeBytes - WAV_HEADER_BYTES) * 1_000) /
+                        (result.format.sampleRate * result.format.channels * 2),
+                    ),
+              ...(typeof session.continuation_transcript_id === "string" &&
+              session.continuation_transcript_id !== ""
+                ? { replaceTranscriptId: session.continuation_transcript_id }
+                : {}),
+            }
+          : undefined;
       await catalogSessionAudio(session.id, {
         source: "recording",
         filename,
         contentType: "audio/wav",
+        ...(continuation ? { continuation } : {}),
       });
       recoveredSessionIds.push(session.id);
     } catch (error) {

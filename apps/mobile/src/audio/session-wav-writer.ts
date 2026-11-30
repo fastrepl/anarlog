@@ -13,22 +13,50 @@ export class SessionWavWriter {
   readonly file: File;
 
   private handle: FileHandle | null;
-  private dataBytes = 0;
-  private sampleRate = 16_000;
-  private channels = 1;
-  private initialized = false;
+  private dataBytes: number;
+  private sampleRate: number;
+  private channels: number;
+  private initialized: boolean;
   private finalized = false;
-  private checkpointDataBytes = 0;
+  private checkpointDataBytes: number;
   readonly previousDurationMs: number;
-  private initialDataBytes = 0;
+  private readonly initialDataBytes: number;
 
-  constructor(sessionId: string, previousFilename?: string) {
+  private constructor(init: {
+    file: File;
+    handle: FileHandle;
+    dataBytes: number;
+    sampleRate: number;
+    channels: number;
+    initialized: boolean;
+  }) {
+    this.file = init.file;
+    this.handle = init.handle;
+    this.dataBytes =
+      this.initialDataBytes =
+      this.checkpointDataBytes =
+        init.dataBytes;
+    this.sampleRate = init.sampleRate;
+    this.channels = init.channels;
+    this.initialized = init.initialized;
+    this.previousDurationMs = this.durationMs;
+  }
+
+  static async open(
+    sessionId: string,
+    previousFilename?: string,
+  ): Promise<SessionWavWriter> {
     const directory = new Directory(Paths.document, "sessions", sessionId);
     directory.create({ intermediates: true, idempotent: true });
-    this.file = new File(
+    const file = new File(
       directory,
       previousFilename ? `audio-resume-${id()}.wav` : "audio.wav",
     );
+    let dataBytes = 0;
+    let sampleRate = 16_000;
+    let channels = 1;
+    let initialized = false;
+
     if (previousFilename) {
       const previous = new File(directory, previousFilename);
       const reader = previous.open(FileMode.ReadOnly);
@@ -52,32 +80,56 @@ export class SessionWavWriter {
         reader.close();
       }
       // Keep the cataloged file immutable while uploads or playback may read it.
-      previous.copy(this.file);
-      this.dataBytes =
-        this.initialDataBytes =
-        this.checkpointDataBytes =
-          format.dataBytes;
-      this.sampleRate = format.sampleRate;
-      this.channels = format.channels;
-      this.initialized = true;
+      try {
+        await previous.copy(file);
+        if (!file.exists || file.size !== WAV_HEADER_BYTES + format.dataBytes) {
+          throw new Error("Failed to copy saved recording for resume.");
+        }
+      } catch (error) {
+        if (file.exists) {
+          try {
+            file.delete();
+          } catch {}
+        }
+        throw error;
+      }
+      dataBytes = format.dataBytes;
+      sampleRate = format.sampleRate;
+      channels = format.channels;
+      initialized = true;
+    } else {
+      if (file.exists && file.size <= WAV_HEADER_BYTES) {
+        file.delete();
+      }
+      file.create();
     }
-    if (this.file.exists && this.file.size <= WAV_HEADER_BYTES) {
-      this.file.delete();
-    }
-    if (!previousFilename) this.file.create();
+
+    let handle: FileHandle | null = null;
     try {
-      this.handle = this.file.open(FileMode.ReadWrite);
+      handle = file.open(FileMode.ReadWrite);
+      if (previousFilename) {
+        handle.offset = WAV_HEADER_BYTES + dataBytes;
+      }
     } catch (error) {
-      if (previousFilename && this.file.exists) {
+      try {
+        handle?.close();
+      } catch {}
+      if (previousFilename && file.exists) {
         try {
-          this.file.delete();
+          file.delete();
         } catch {}
       }
       throw error;
     }
-    if (previousFilename)
-      this.handle.offset = WAV_HEADER_BYTES + this.dataBytes;
-    this.previousDurationMs = this.durationMs;
+
+    return new SessionWavWriter({
+      file,
+      handle,
+      dataBytes,
+      sampleRate,
+      channels,
+      initialized,
+    });
   }
 
   append(buffer: ArrayBuffer, sampleRate: number, channels: number) {

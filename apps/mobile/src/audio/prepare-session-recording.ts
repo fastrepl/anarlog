@@ -55,7 +55,7 @@ export async function prepareSessionRecording(sessionId: string) {
       "This recording has no capture time and cannot be resumed.",
     );
   try {
-    const writer = new SessionWavWriter(
+    const writer = await SessionWavWriter.open(
       sessionId,
       audio?.relative_path ?? undefined,
     );

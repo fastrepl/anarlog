@@ -7,11 +7,15 @@ const root = new URL("../", import.meta.url);
 const fixture = (globalThis.recorderResumeFixture = {
   duration: 0,
   starts: 0,
+  captureStarts: [],
   published: [],
   liveCaptures: [],
+  markedComplete: [],
+  summaries: [],
   batch: [],
   cleanups: [],
   liveResources: new Set(),
+  hasWords: true,
 });
 const mocks = {
   react: `export const useCallback = f => f; export const useRef = current => ({current}); export const useState = value => [value, () => {}];`,
@@ -29,22 +33,30 @@ const mocks = {
     export async function prepareSessionRecording() {
       const f = globalThis.recorderResumeFixture;
       if (f.preparing) await f.preparing;
-      const writer = {file: {name: 'audio-' + f.starts + '.wav', exists: true}, previousDurationMs: f.duration, durationMs: f.duration,
-        append(buffer) {this.durationMs += buffer.byteLength / 32;}, finalize() {}, closeAndDiscardEmpty() {this.file.exists = false;}};
+      const writer = {
+        file: {name: 'audio-' + f.starts + '.wav', exists: true},
+        previousDurationMs: f.duration,
+        previousSizeBytes: f.duration > 0 ? 44 + f.duration * 32 : 0,
+        durationMs: f.duration,
+        append(buffer) {this.durationMs += buffer.byteLength / 32;},
+        finalize() {},
+        closeAndDiscardEmpty() {this.file.exists = false;},
+      };
       f.writer = writer;
       return {writer, startedAtMs: 1000};
     }`,
-  "@/data/audio-catalog": `export async function recordSessionCaptureStart() {} export async function clearPendingCapture() {}
+  "@/data/audio-catalog": `export async function recordSessionCaptureStart(id, capture) {globalThis.recorderResumeFixture.captureStarts.push({id, capture});} export async function clearPendingCapture() {}
     export async function catalogSessionAudio(id, file) {const f = globalThis.recorderResumeFixture; f.duration = f.writer.durationMs; f.published.push({...file, duration: f.duration});}`,
   "@/data/live-transcription": `export class SessionLiveTranscription {
-    constructor(id, rate, channels, update, capture) {const f = globalThis.recorderResumeFixture; f.liveCaptures.push(capture); f.liveResources.add(this);}
+    constructor(id, rate, channels, update, capture) {const f = globalThis.recorderResumeFixture; this.hasWords = f.hasWords; f.liveCaptures.push(capture); f.liveResources.add(this);}
     sendAudio() {} async stop() {const f = globalThis.recorderResumeFixture; f.liveResources.delete(this); return !f.fallback;}
-  } export async function markSessionAudioTranscribed() {}`,
+  } export async function markSessionAudioTranscribed(id, options) {globalThis.recorderResumeFixture.markedComplete.push({id, options});}`,
   "@/data/transcribe": `import {isMobileSessionCaptureActive} from '${new URL("./capture-lifecycle.ts", import.meta.url).href}';
     export async function transcribeSession(id) {globalThis.recorderResumeFixture.batch.push({id, active: isMobileSessionCaptureActive(id)});}`,
-  "@/data/summarize": `export function generateSummaryAfterTranscription() {}`,
+  "@/data/summarize": `export function generateSummaryAfterTranscription(id) {globalThis.recorderResumeFixture.summaries.push(id);}`,
   "@/lib/analytics": `export function captureAnalytics() {}`,
   "@/lib/error-reporting": `export function captureOperationalError(error) {throw error;}`,
+  "@/lib/ids": `let seq = 0; export const id = () => 'cont-' + (++seq);`,
   "@/lib/use-mount-effect": `export function useMountEffect(f) {const cleanup = f(); if (cleanup) globalThis.recorderResumeFixture.cleanups.push(cleanup);}`,
   "@/live-activity/meeting-recording-activity": `export async function startMeetingRecordingActivity() {} export async function endMeetingRecordingActivity() {}`,
 };
@@ -80,10 +92,40 @@ test("a saved recorder resumes the same note and starts fallback only after capt
   );
   assert.deepEqual(fixture.liveCaptures, [
     { startedAtMs: 1000, resuming: false },
-    { startedAtMs: 1100, resuming: true },
+    { startedAtMs: 1100, resuming: true, transcriptId: "cont-1" },
   ]);
+  assert.deepEqual(fixture.published[1].continuation, {
+    offsetBytes: 3244,
+    offsetMs: 100,
+    replaceTranscriptId: "cont-1",
+  });
+  assert.deepEqual(fixture.captureStarts[1].capture, {
+    filename: "audio-1.wav",
+    startedAtMs: 1000,
+    previousSizeBytes: 3244,
+    previousDurationMs: 100,
+    continuationTranscriptId: "cont-1",
+  });
   assert.deepEqual(fixture.batch, [{ id: "same-note", active: false }]);
   assert.equal(getMobileCaptureActive(), false);
+});
+
+test("a cleanly finalized silent resumed recording marks audio complete without batch replacement or summary churn", async () => {
+  fixture.fallback = false;
+  fixture.hasWords = false;
+  const batchCount = fixture.batch.length;
+  const summaryCount = fixture.summaries.length;
+  const recorder = useSessionRecorder("silent-resume", false);
+  await recorder.start();
+  fixture.send();
+  assert.equal(await recorder.stop(), "saved");
+  assert.equal(fixture.batch.length, batchCount);
+  assert.equal(fixture.summaries.length, summaryCount);
+  assert.deepEqual(fixture.markedComplete.at(-1), {
+    id: "silent-resume",
+    options: { scheduleSummary: false },
+  });
+  fixture.hasWords = true;
 });
 
 test("leaving during resume preparation closes the copied audio without starting the microphone", async () => {
