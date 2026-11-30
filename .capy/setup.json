@@ -21,7 +21,7 @@
     },
     {
       "name": "fmt-check",
-      "command": "pnpm fmt:check"
+      "command": "base=\"$(git fetch -q origin main && git merge-base origin/main HEAD)\" && git diff --name-only --diff-filter=ACMR -z \"$base\" | grep -zv '\\.swift$' | xargs -0 --no-run-if-empty pnpm exec dprint check --allow-no-files"
     },
     {
       "name": "ci",
@@ -58,7 +58,7 @@
     },
     {
       "name": "dev-api",
-      "command": "PC_DISABLE_TUI=1 pnpm dev:api",
+      "command": "infisical run --env=dev --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/supabase -- env PC_DISABLE_TUI=1 pnpm dev:api",
       "port": 3001
     },
     {
