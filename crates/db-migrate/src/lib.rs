@@ -692,4 +692,117 @@ mod tests {
                 .unwrap();
         assert_eq!(recorded, vec![10, 20, 30]);
     }
+
+    #[tokio::test]
+    async fn concurrent_interleave_between_committed_steps_invalidates_cached_plan() {
+        let temp = TempDbPath::new("interleave-plan-invalidation");
+        let db_a = open_local_db(&temp.0).await;
+        let db_path = temp.0.clone();
+
+        let (trigger_tx, trigger_rx) = std::sync::mpsc::sync_channel::<()>(0);
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<()>(0);
+        let interleaver = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let db_b = open_local_db(&db_path).await;
+                trigger_rx.recv().unwrap();
+                migrate(&db_b, schema_of(&[STEP_ONE, STEP_TWO_ADDITIVE]))
+                    .await
+                    .unwrap();
+                done_tx.send(()).unwrap();
+            });
+        });
+
+        let mut trigger_tx = Some(trigger_tx);
+        migrate_with_progress(
+            &db_a,
+            schema_of(&[STEP_ONE, STEP_TWO_ADDITIVE, STEP_THREE_ADDITIVE]),
+            move |progress| {
+                if progress.completed == 1
+                    && let Some(tx) = trigger_tx.take()
+                {
+                    tx.send(()).unwrap();
+                    done_rx.recv().unwrap();
+                }
+            },
+        )
+        .await
+        .unwrap();
+
+        interleaver.join().unwrap();
+        let recorded: Vec<i64> =
+            sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(db_a.pool())
+                .await
+                .unwrap();
+        assert_eq!(recorded, vec![10, 20, 30]);
+
+        // Also verify a dirty claim injected by another connection between steps
+        // invalidates the cached plan and stops the run with `Dirty(30)`.
+        let temp_dirty = TempDbPath::new("interleave-dirty-invalidation");
+        let db_c = open_local_db(&temp_dirty.0).await;
+        let dirty_path = temp_dirty.0.clone();
+
+        let (dirty_trigger_tx, dirty_trigger_rx) = std::sync::mpsc::sync_channel::<()>(0);
+        let (dirty_done_tx, dirty_done_rx) = std::sync::mpsc::sync_channel::<()>(0);
+        let dirty_writer = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let db_d = open_local_db(&dirty_path).await;
+                dirty_trigger_rx.recv().unwrap();
+                let step_three_checksum = sqlx::migrate::Migration::new(
+                    30,
+                    std::borrow::Cow::Borrowed("three"),
+                    sqlx::migrate::MigrationType::Simple,
+                    sqlx::SqlSafeStr::into_sql_str(STEP_THREE_ADDITIVE.sql),
+                    false,
+                )
+                .checksum;
+                sqlx::query(
+                    "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+                     VALUES (30, 'three', FALSE, ?1, -1)",
+                )
+                .bind(&*step_three_checksum)
+                .execute(db_d.pool())
+                .await
+                .unwrap();
+                dirty_done_tx.send(()).unwrap();
+            });
+        });
+
+        let mut dirty_trigger_tx = Some(dirty_trigger_tx);
+        let err = migrate_with_progress(
+            &db_c,
+            schema_of(&[STEP_ONE, STEP_TWO_ADDITIVE, STEP_THREE_ADDITIVE]),
+            move |progress| {
+                if progress.completed == 1
+                    && let Some(tx) = dirty_trigger_tx.take()
+                {
+                    tx.send(()).unwrap();
+                    dirty_done_rx.recv().unwrap();
+                }
+            },
+        )
+        .await
+        .unwrap_err();
+        dirty_writer.join().unwrap();
+
+        assert!(matches!(
+            err,
+            MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::Dirty(30))
+        ));
+        let t_two_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 't_two'",
+        )
+        .fetch_one(db_c.pool())
+        .await
+        .unwrap();
+        assert_eq!(t_two_count, 0);
+    }
 }

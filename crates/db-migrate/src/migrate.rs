@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use anlg_db_core::Db;
@@ -25,6 +25,12 @@ struct ResolvedMigration {
     scope: MigrationScope,
     breaking: bool,
     transaction_mode: TransactionMode,
+}
+
+struct ResolvedManifest {
+    migrations: Vec<ResolvedMigration>,
+    known_versions: HashSet<i64>,
+    max_known_version: i64,
 }
 
 struct MigrationLock<'conn> {
@@ -206,7 +212,8 @@ enum StepOutcome {
 
 enum LockedStepAction<'m> {
     CommittedTransactional {
-        has_more: bool,
+        remaining: VecDeque<&'m ResolvedMigration>,
+        data_version: i64,
     },
     ClaimedNoTransaction {
         step: &'m ResolvedMigration,
@@ -215,24 +222,31 @@ enum LockedStepAction<'m> {
     },
 }
 
-struct MigrationSession<'db, F> {
+struct ValidatedPlan<'m> {
+    pending: VecDeque<&'m ResolvedMigration>,
+    data_version: i64,
+}
+
+struct MigrationSession<'db, 'm, F> {
     db: &'db Db,
     conn: PoolConnection<Sqlite>,
     progress: ProgressTracker<F>,
+    plan: Option<ValidatedPlan<'m>>,
 }
 
-impl<'db, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, F> {
+impl<'db, 'm, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, 'm, F> {
     fn new(db: &'db Db, conn: PoolConnection<Sqlite>, on_progress: F) -> Self {
         Self {
             db,
             conn,
             progress: ProgressTracker::new(on_progress),
+            plan: None,
         }
     }
 
-    async fn run(mut self, migrations: &[ResolvedMigration]) -> Result<(), MigrateError> {
+    async fn run(mut self, manifest: &'m ResolvedManifest) -> Result<(), MigrateError> {
         loop {
-            match self.run_next_step(migrations).await? {
+            match self.run_next_step(manifest).await? {
                 StepOutcome::Done => return Ok(()),
                 StepOutcome::Continue => {}
             }
@@ -241,18 +255,32 @@ impl<'db, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, F> {
 
     async fn run_next_step(
         &mut self,
-        migrations: &[ResolvedMigration],
+        manifest: &'m ResolvedManifest,
     ) -> Result<StepOutcome, MigrateError> {
         let mut lock = MigrationLock::acquire(&mut self.conn).await?;
 
-        let pending = match validate_and_collect_pending(lock.conn(), migrations).await {
-            Ok(pending) => pending,
-            Err(validation_error) => {
-                return Err(rollback_lock(lock, validation_error).await);
-            }
+        let current_data_version = match read_data_version(lock.conn()).await {
+            Ok(version) => version,
+            Err(err) => return Err(rollback_lock(lock, err.into()).await),
         };
 
-        let Some(&step) = pending.first() else {
+        // Reuse the validated pending queue across consecutive transactional
+        // commits while `PRAGMA data_version` confirms no other connection has
+        // modified the database since our last commit. Any external write or
+        // `-- no-transaction` lock yield triggers a full history re-validation.
+        let (mut pending, data_version) = match self.plan.take() {
+            Some(plan) if plan.data_version == current_data_version => {
+                (plan.pending, plan.data_version)
+            }
+            _ => match validate_and_collect_pending(lock.conn(), manifest).await {
+                Ok(pending) => (pending, current_data_version),
+                Err(validation_error) => {
+                    return Err(rollback_lock(lock, validation_error).await);
+                }
+            },
+        };
+
+        let Some(step) = pending.pop_front() else {
             return match lock.commit().await {
                 Ok(()) => Ok(StepOutcome::Done),
                 Err(commit_err) => {
@@ -261,8 +289,8 @@ impl<'db, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, F> {
             };
         };
 
-        let has_more = pending.len() > 1;
-        self.progress.init_total(pending.len());
+        let has_more = !pending.is_empty();
+        self.progress.init_total(pending.len() + 1);
         self.progress.before_step();
 
         let action = match step.transaction_mode {
@@ -274,7 +302,10 @@ impl<'db, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, F> {
                     Ok(()) => {
                         alter_window.assert_settled();
                         match lock.commit().await {
-                            Ok(()) => LockedStepAction::CommittedTransactional { has_more },
+                            Ok(()) => LockedStepAction::CommittedTransactional {
+                                remaining: pending,
+                                data_version,
+                            },
                             Err(commit_err) => {
                                 let migration_error = SqlxMigrateError::ExecuteMigration(
                                     commit_err,
@@ -334,7 +365,17 @@ impl<'db, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, F> {
         };
 
         match action {
-            LockedStepAction::CommittedTransactional { has_more } => {
+            LockedStepAction::CommittedTransactional {
+                remaining,
+                data_version,
+            } => {
+                let has_more = !remaining.is_empty();
+                if has_more {
+                    self.plan = Some(ValidatedPlan {
+                        pending: remaining,
+                        data_version,
+                    });
+                }
                 self.progress.after_step();
                 Ok(if has_more {
                     StepOutcome::Continue
@@ -364,16 +405,22 @@ pub(crate) async fn run_migrations(
     schema: DbSchema,
     on_progress: impl FnMut(crate::MigrationProgress) + Send,
 ) -> Result<(), MigrateError> {
-    let migrations = resolve_migrations(schema)?;
+    let manifest = resolve_migrations(schema)?;
     let conn = db.pool().acquire().await?;
     let session = MigrationSession::new(db, conn, on_progress);
-    session.run(&migrations).await
+    session.run(&manifest).await
+}
+
+async fn read_data_version(conn: &mut SqliteConnection) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar("PRAGMA data_version")
+        .fetch_one(&mut *conn)
+        .await
 }
 
 async fn validate_and_collect_pending<'m>(
     conn: &mut SqliteConnection,
-    migrations: &'m [ResolvedMigration],
-) -> Result<Vec<&'m ResolvedMigration>, MigrateError> {
+    manifest: &'m ResolvedManifest,
+) -> Result<VecDeque<&'m ResolvedMigration>, MigrateError> {
     <SqliteConnection as Migrate>::ensure_migrations_table(conn, MIGRATIONS_TABLE).await?;
     let min_supported_version = ensure_schema_compat_table(conn).await?;
 
@@ -385,17 +432,17 @@ async fn validate_and_collect_pending<'m>(
 
     let applied_migrations =
         <SqliteConnection as Migrate>::list_applied_migrations(conn, MIGRATIONS_TABLE).await?;
-    let max_known_version = migrations
-        .iter()
-        .map(|step| step.migration.version)
-        .max()
-        .unwrap_or(0);
+    let max_known_version = manifest.max_known_version;
     let max_applied_version = applied_migrations
         .iter()
         .map(|migration| migration.version)
         .max()
         .unwrap_or(0);
-    validate_applied_migrations(&applied_migrations, migrations, max_known_version)?;
+    validate_applied_migrations(
+        &applied_migrations,
+        &manifest.known_versions,
+        max_known_version,
+    )?;
 
     // A database written by a newer build is fine to keep using as long as
     // none of its extra migrations were marked "-- breaking"; the compat
@@ -413,7 +460,7 @@ async fn validate_and_collect_pending<'m>(
         .collect();
 
     if max_applied_version > max_known_version
-        && let Some(step) = migrations.iter().find(|step| {
+        && let Some(step) = manifest.migrations.iter().find(|step| {
             !step.migration.migration_type.is_down_migration()
                 && !applied_by_version.contains_key(&step.migration.version)
         })
@@ -424,8 +471,8 @@ async fn validate_and_collect_pending<'m>(
         });
     }
 
-    let mut pending = Vec::new();
-    for step in migrations {
+    let mut pending = VecDeque::new();
+    for step in &manifest.migrations {
         if step.migration.migration_type.is_down_migration() {
             continue;
         }
@@ -435,7 +482,7 @@ async fn validate_and_collect_pending<'m>(
                     return Err(SqlxMigrateError::VersionMismatch(step.migration.version).into());
                 }
             }
-            None => pending.push(step),
+            None => pending.push_back(step),
         }
     }
 
@@ -746,16 +793,11 @@ WHERE version = ?1 AND success = FALSE
 
 fn validate_applied_migrations(
     applied_migrations: &[AppliedMigration],
-    migrations: &[ResolvedMigration],
+    known_versions: &HashSet<i64>,
     max_known_version: i64,
 ) -> Result<(), SqlxMigrateError> {
-    let versions: HashSet<_> = migrations
-        .iter()
-        .map(|step| step.migration.version)
-        .collect();
-
     for applied_migration in applied_migrations {
-        if versions.contains(&applied_migration.version) {
+        if known_versions.contains(&applied_migration.version) {
             continue;
         }
         // Versions above everything this build knows come from a newer build
@@ -834,8 +876,8 @@ async fn raise_min_supported_version(
     Ok(())
 }
 
-fn resolve_migrations(schema: DbSchema) -> Result<Vec<ResolvedMigration>, MigrateError> {
-    let mut seen_versions = HashMap::new();
+fn resolve_migrations(schema: DbSchema) -> Result<ResolvedManifest, MigrateError> {
+    let mut seen_versions = HashMap::with_capacity(schema.steps.len());
     let mut migrations = Vec::with_capacity(schema.steps.len());
 
     for step in schema.steps {
@@ -876,7 +918,16 @@ fn resolve_migrations(schema: DbSchema) -> Result<Vec<ResolvedMigration>, Migrat
     }
 
     migrations.sort_by_key(|step| step.migration.version);
-    Ok(migrations)
+    let max_known_version = migrations
+        .last()
+        .map(|step| step.migration.version)
+        .unwrap_or(0);
+    let known_versions = seen_versions.into_keys().collect();
+    Ok(ResolvedManifest {
+        migrations,
+        known_versions,
+        max_known_version,
+    })
 }
 
 fn validate_step(schema: DbSchema, step: &MigrationStep) -> Result<(), MigrateError> {
