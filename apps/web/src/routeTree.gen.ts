@@ -28,6 +28,7 @@ import { Route as BlogSlugRouteImport } from './routes/blog/$slug'
 import { Route as ChangelogIndexRouteImport } from './routes/changelog/index'
 import { Route as ChangelogVersionRouteImport } from './routes/changelog/$version'
 import { Route as EnterpriseIndexRouteImport } from './routes/enterprise/index'
+import { Route as EuIndexRouteImport } from './routes/eu/index'
 import { Route as InviteCodeRouteImport } from './routes/invite/$code'
 import { Route as OauthCallbackRouteImport } from './routes/oauth/callback'
 import { Route as OauthConsentRouteImport } from './routes/oauth/consent'
@@ -156,6 +157,11 @@ const ChangelogVersionRoute = ChangelogVersionRouteImport.update({
 const EnterpriseIndexRoute = EnterpriseIndexRouteImport.update({
   id: '/enterprise/',
   path: '/enterprise/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const EuIndexRoute = EuIndexRouteImport.update({
+  id: '/eu/',
+  path: '/eu/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InviteCodeRoute = InviteCodeRouteImport.update({
@@ -363,6 +369,7 @@ export interface FileRoutesByFullPath {
   '/blog/': typeof BlogIndexRoute
   '/changelog/': typeof ChangelogIndexRoute
   '/enterprise/': typeof EnterpriseIndexRoute
+  '/eu/': typeof EuIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/yc/': typeof YcIndexRoute
   '/app/account': typeof ViewAppAccountRoute
@@ -417,6 +424,7 @@ export interface FileRoutesByTo {
   '/blog': typeof BlogIndexRoute
   '/changelog': typeof ChangelogIndexRoute
   '/enterprise': typeof EnterpriseIndexRoute
+  '/eu': typeof EuIndexRoute
   '/pricing': typeof PricingIndexRoute
   '/yc': typeof YcIndexRoute
   '/app/account': typeof ViewAppAccountRoute
@@ -474,6 +482,7 @@ export interface FileRoutesById {
   '/blog/': typeof BlogIndexRoute
   '/changelog/': typeof ChangelogIndexRoute
   '/enterprise/': typeof EnterpriseIndexRoute
+  '/eu/': typeof EuIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/yc/': typeof YcIndexRoute
   '/_view/app/account': typeof ViewAppAccountRoute
@@ -531,6 +540,7 @@ export interface FileRouteTypes {
     | '/blog/'
     | '/changelog/'
     | '/enterprise/'
+    | '/eu/'
     | '/pricing/'
     | '/yc/'
     | '/app/account'
@@ -585,6 +595,7 @@ export interface FileRouteTypes {
     | '/blog'
     | '/changelog'
     | '/enterprise'
+    | '/eu'
     | '/pricing'
     | '/yc'
     | '/app/account'
@@ -641,6 +652,7 @@ export interface FileRouteTypes {
     | '/blog/'
     | '/changelog/'
     | '/enterprise/'
+    | '/eu/'
     | '/pricing/'
     | '/yc/'
     | '/_view/app/account'
@@ -697,6 +709,7 @@ export interface RootRouteChildren {
   BlogIndexRoute: typeof BlogIndexRoute
   ChangelogIndexRoute: typeof ChangelogIndexRoute
   EnterpriseIndexRoute: typeof EnterpriseIndexRoute
+  EuIndexRoute: typeof EuIndexRoute
   PricingIndexRoute: typeof PricingIndexRoute
   YcIndexRoute: typeof YcIndexRoute
   ApiCronJobRoute: typeof ApiCronJobRoute
@@ -846,6 +859,13 @@ declare module '@tanstack/react-router' {
       path: '/enterprise'
       fullPath: '/enterprise/'
       preLoaderRoute: typeof EnterpriseIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/eu/': {
+      id: '/eu/'
+      path: '/eu'
+      fullPath: '/eu/'
+      preLoaderRoute: typeof EuIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/invite/$code': {
@@ -1174,6 +1194,7 @@ const rootRouteChildren: RootRouteChildren = {
   BlogIndexRoute: BlogIndexRoute,
   ChangelogIndexRoute: ChangelogIndexRoute,
   EnterpriseIndexRoute: EnterpriseIndexRoute,
+  EuIndexRoute: EuIndexRoute,
   PricingIndexRoute: PricingIndexRoute,
   YcIndexRoute: YcIndexRoute,
   ApiCronJobRoute: ApiCronJobRoute,

@@ -1,4 +1,4 @@
-> **Note:** The team is now building **[char](https://char.com)**. The **anarlog** community application remains open-source, MIT-licensed, and maintained as the local-first meeting notetaker in this repo. Source-visible enterprise components are commercially licensed.
+> **Dual-product note:** **anarlog** is actively developed and commercially supported as Fastrepl's open-source, local-first meeting notetaker (MIT community client + commercially licensed Enterprise controls and customer-hosted capture). **[char](https://char.com)** is Fastrepl's separate AI todo notepad product.
 
 <div align="center">
 
@@ -14,6 +14,10 @@
 
 <p>
     <a href="https://anarlog.so">Website</a>
+    &nbsp;•&nbsp;
+    <a href="https://anarlog.so/eu">EU &amp; GDPR</a>
+    &nbsp;•&nbsp;
+    <a href="https://anarlog.so/security">Security</a>
     &nbsp;•&nbsp;
     <a href="https://docs.anarlog.so">Docs</a>
     &nbsp;•&nbsp;
@@ -127,9 +131,9 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for backend setup, process controls, val
 
 **anarlog** started as **Hyprnote**, then briefly used the **char** name.
 
-We later split the work into two projects. **[char](https://char.com)** is the team's current productivity app. **anarlog** is this open-source, local-first meeting notetaker.
+We later split the work into two products: **[char](https://char.com)** is Fastrepl's agentic todo notepad, and **anarlog** is Fastrepl's open-source, local-first meeting notetaker.
 
-This repository is not the current char codebase, and anarlog is not being retired. Its community application stays MIT-licensed, forkable, buildable from source, and built for local notes you control.
+This repository is actively maintained and commercially supported for teams and enterprises (see [Enterprise](https://anarlog.so/enterprise) and [EU & GDPR](https://anarlog.so/eu)). Its community application stays MIT-licensed, forkable, buildable from source, and built for local notes you control.
 
 If you came here from Granola, welcome. If you came here from Hyprnote, welcome back.
 

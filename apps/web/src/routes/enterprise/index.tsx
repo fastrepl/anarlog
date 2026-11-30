@@ -60,8 +60,8 @@ const pillarRows = [
       image: "/images/enterprise/admin.webp",
     },
     {
-      title: "Self-host the whole stack",
-      body: "Run the Anarlog server on infrastructure you control for regulated environments.",
+      title: "Own your data plane",
+      body: "Keep notes local, route AI to your EU provider or VPC gateway, and self-host enterprise capture today — with self-hosted sync forthcoming.",
       image: "/images/enterprise/self-host.webp",
     },
   ],
@@ -92,14 +92,24 @@ function EnterprisePage() {
             </p>
             <div className="mt-8 flex flex-col items-center gap-3">
               <BookFounderCall location="hero" page="enterprise" />
-              <EnterpriseCtaLink
-                to="/security/"
-                cta="security"
-                location="hero"
-                page="enterprise"
-              >
-                Read the security page
-              </EnterpriseCtaLink>
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+                <EnterpriseCtaLink
+                  to="/security/"
+                  cta="security"
+                  location="hero"
+                  page="enterprise"
+                >
+                  Read the security page
+                </EnterpriseCtaLink>
+                <EnterpriseCtaLink
+                  to="/eu/"
+                  cta="eu"
+                  location="hero"
+                  page="enterprise"
+                >
+                  Evaluating in Europe? Read our EU &amp; GDPR guide
+                </EnterpriseCtaLink>
+              </div>
             </div>
             <p className="mt-3 text-xs text-[#756b5d]">
               30 minutes, directly with the founder. No SDR queue.

@@ -36,6 +36,7 @@ const footerGroups = [
     title: "Legal",
     links: [
       { label: "Security", to: "/security/" },
+      { label: "EU & GDPR", to: "/eu/" },
       { label: "Privacy", to: "/privacy/" },
       { label: "Terms", to: "/terms/" },
     ],
