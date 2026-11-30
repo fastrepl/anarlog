@@ -5,8 +5,8 @@ use std::f32::consts::TAU;
 use std::time::Duration;
 
 use gpui::{
-    Animation, AnimationExt, ElementId, Hsla, LineCap, PaintQuad, PathBuilder, PathStyle,
-    StrokeOptions, canvas, div, fill, point, prelude::*, px, size,
+    Animation, AnimationExt, ElementId, Hsla, LineCap, PathBuilder, PathStyle, StrokeOptions,
+    canvas, div, point, prelude::*, px, size,
 };
 
 use crate::ui::theme::radius;
@@ -122,19 +122,16 @@ pub fn dancing_sticks(
                     for (index, stick) in sticks.iter().enumerate() {
                         let phase = ((time - stick.delay) / stick.duration).rem_euclid(1.);
                         let length = height * scale * stick.max_scale * stick_scale(phase);
-                        window.paint_quad(PaintQuad {
-                            corner_radii: radius::FULL.into(),
-                            ..fill(
-                                gpui::Bounds::new(
-                                    point(
-                                        left + px(index as f32 * (stick_width + gap)),
-                                        middle - px(length / 2.),
-                                    ),
-                                    size(px(stick_width), px(length)),
+                        window.paint_quad(radius::pill_fill(
+                            gpui::Bounds::new(
+                                point(
+                                    left + px(index as f32 * (stick_width + gap)),
+                                    middle - px(length / 2.),
                                 ),
-                                color,
-                            )
-                        });
+                                size(px(stick_width), px(length)),
+                            ),
+                            color,
+                        ));
                     }
                 },
             )
@@ -233,19 +230,16 @@ pub fn dancing_bars(id: impl Into<ElementId>, amplitude: f32, color: Hsla) -> im
                             let drive = 0.4 + normalized * 0.9;
                             let height =
                                 (20. * drive * envelope * (0.4 + wave * 0.6)).clamp(4., 20.) as f32;
-                            window.paint_quad(PaintQuad {
-                                corner_radii: radius::FULL.into(),
-                                ..fill(
-                                    gpui::Bounds::new(
-                                        point(
-                                            left + px(index as f32 * 5.),
-                                            bounds.center().y - px(height / 2.),
-                                        ),
-                                        size(px(3.), px(height)),
+                            window.paint_quad(radius::pill_fill(
+                                gpui::Bounds::new(
+                                    point(
+                                        left + px(index as f32 * 5.),
+                                        bounds.center().y - px(height / 2.),
                                     ),
-                                    color,
-                                )
-                            });
+                                    size(px(3.), px(height)),
+                                ),
+                                color,
+                            ));
                         }
                     },
                 )

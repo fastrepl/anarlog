@@ -22,7 +22,7 @@ use futures::{
 };
 use gpui::{
     App, AppContext, Bounds, Context, Entity, EventEmitter, ExternalPaths, Global, IntoElement,
-    PaintQuad, SharedString, Window, canvas, div, fill, point, prelude::*, px, rgba, size, svg,
+    SharedString, Window, canvas, div, point, prelude::*, px, rgba, size, svg,
 };
 use owhisper_interface::batch::Response;
 use serde_json::{Value, json};
@@ -1666,16 +1666,13 @@ fn drop_overlay(colors: Theme) -> impl IntoElement {
                     while y < height {
                         let mut x = offset(width) + step / 2.;
                         while x < width {
-                            window.paint_quad(PaintQuad {
-                                corner_radii: radius::FULL.into(),
-                                ..fill(
-                                    Bounds::new(
-                                        bounds.origin + point(px(x - 1.), px(y - 1.)),
-                                        size(px(2.), px(2.)),
-                                    ),
-                                    rgba(0x71717a57),
-                                )
-                            });
+                            window.paint_quad(radius::pill_fill(
+                                Bounds::new(
+                                    bounds.origin + point(px(x - 1.), px(y - 1.)),
+                                    size(px(2.), px(2.)),
+                                ),
+                                rgba(0x71717a57),
+                            ));
                             x += step;
                         }
                         y += step;

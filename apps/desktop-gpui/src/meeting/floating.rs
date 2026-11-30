@@ -9,8 +9,7 @@ use anlg_transcript::{ChannelProfile, SegmentKey, SpeakerLabeler};
 use desktop_runtime::SessionId;
 use gpui::{
     Context, Entity, EventEmitter, FontWeight, Hsla, MouseButton, Render, ScrollEvent,
-    SharedString, Size, Subscription, Window, canvas, div, fill, point, prelude::*, px, rgb, size,
-    svg,
+    SharedString, Size, Subscription, Window, canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 
 use super::live::{CaptureMode, LiveMeeting, LiveState};
@@ -531,19 +530,16 @@ pub(crate) fn hover_handle(color: Hsla) -> impl IntoElement {
             while y <= HANDLE_HEIGHT {
                 let mut x = DOT / 2.;
                 while px(x) <= bounds.size.width {
-                    window.paint_quad(gpui::PaintQuad {
-                        corner_radii: radius::FULL.into(),
-                        ..fill(
-                            gpui::Bounds::new(
-                                point(
-                                    bounds.left() + px(x - DOT / 2.),
-                                    bounds.top() + px(y - DOT / 2.),
-                                ),
-                                size(px(DOT), px(DOT)),
+                    window.paint_quad(radius::pill_fill(
+                        gpui::Bounds::new(
+                            point(
+                                bounds.left() + px(x - DOT / 2.),
+                                bounds.top() + px(y - DOT / 2.),
                             ),
-                            color,
-                        )
-                    });
+                            size(px(DOT), px(DOT)),
+                        ),
+                        color,
+                    ));
                     x += 5.;
                 }
                 y += 7.;

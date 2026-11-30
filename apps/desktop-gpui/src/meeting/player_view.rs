@@ -8,7 +8,7 @@ use std::time::Duration;
 use desktop_runtime::{RuntimeHandle, SessionId};
 use gpui::{
     Bounds, Context, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point,
-    Render, Task, Window, canvas, div, fill, point, prelude::*, px, rgb, size, svg,
+    Render, Task, Window, canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 
 use super::playback::{Command, Playback, RATES, Snapshot, State};
@@ -322,23 +322,17 @@ impl Render for PlayerView {
                             size(px(BAR_WIDTH), px(height)),
                         );
                         let color = if left < cursor { *played } else { *wave };
-                        window.paint_quad(gpui::PaintQuad {
-                            corner_radii: radius::FULL.into(),
-                            ..fill(bar_bounds, rgb(color))
-                        });
+                        window.paint_quad(radius::pill_fill(bar_bounds, rgb(color)));
                     }
                 }
                 if duration > 0. {
-                    window.paint_quad(gpui::PaintQuad {
-                        corner_radii: radius::FULL.into(),
-                        ..fill(
-                            Bounds::new(
-                                point(cursor - px(1.), bounds.top()),
-                                size(px(2.), px(HEIGHT)),
-                            ),
-                            rgb(0x737373),
-                        )
-                    });
+                    window.paint_quad(radius::pill_fill(
+                        Bounds::new(
+                            point(cursor - px(1.), bounds.top()),
+                            size(px(2.), px(HEIGHT)),
+                        ),
+                        rgb(0x737373),
+                    ));
                 }
             },
         )

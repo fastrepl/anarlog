@@ -457,7 +457,7 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
     let bounds = hitbox.bounds;
     window.paint_quad(quad(
         bounds,
-        radius::MD,
+        radius::clamped_quad_radii(radius::MD, bounds.size),
         if hovered {
             colors.accent
         } else {
@@ -479,9 +479,10 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
             } else {
                 (colors.card, colors.border)
             };
+            let checkbox = square(x, 20.);
             window.paint_quad(quad(
-                square(x, 20.),
-                radius::SM,
+                checkbox,
+                radius::clamped_quad_radii(radius::SM, checkbox.size),
                 fill,
                 px(2.),
                 border,

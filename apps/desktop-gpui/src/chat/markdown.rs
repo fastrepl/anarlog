@@ -628,7 +628,7 @@ fn render_block(block: &Block, style: &Style, id: &str) -> AnyElement {
                     .child(table_controls(id, header, rows, style)),
             )
             .child(
-                table(header, rows, style, id)
+                table(header, rows, style, id, radius::MD)
                     .overflow_hidden()
                     .rounded(radius::MD)
                     .border_1()
@@ -639,10 +639,25 @@ fn render_block(block: &Block, style: &Style, id: &str) -> AnyElement {
     }
 }
 
+/// Minimum content width required to fit all table columns without clipping.
+pub fn table_min_width(header: &[Inline], rows: &[Vec<Inline>]) -> f32 {
+    column_widths(header, rows)
+        .into_iter()
+        .map(|(minimum, _)| minimum)
+        .sum()
+}
+
 /// The table's rows: a muted header, then bordered body rows.
-pub fn table(header: &[Inline], rows: &[Vec<Inline>], style: &Style, id: &str) -> gpui::Div {
+pub fn table(
+    header: &[Inline],
+    rows: &[Vec<Inline>],
+    style: &Style,
+    id: &str,
+    corner_radius: Pixels,
+) -> gpui::Div {
     let colors = &style.colors;
     let widths = column_widths(header, rows);
+    let header_radius = (corner_radius - px(1.)).max(px(0.));
     let row = |cells: &[Inline], key: &str, head: bool| {
         div()
             .flex()
@@ -660,7 +675,15 @@ pub fn table(header: &[Inline], rows: &[Vec<Inline>], style: &Style, id: &str) -
     div()
         .flex()
         .flex_col()
-        .child(row(header, "h", true).bg(colors.muted.opacity(0.8)))
+        .child(
+            row(header, "h", true)
+                .bg(colors.muted.opacity(0.8))
+                .when_else(
+                    rows.is_empty(),
+                    |view| view.rounded(header_radius),
+                    |view| view.rounded_t(header_radius),
+                ),
+        )
         .children(rows.iter().enumerate().map(|(index, cells)| {
             row(cells, &index.to_string(), false)
                 .border_t_1()
@@ -1314,6 +1337,7 @@ mod tests {
         let widths = column_widths(header, rows);
         assert_eq!(widths[0], (4. * 8. + 32., 4.));
         assert!(widths[1].1 > widths[0].1);
+        assert_eq!(table_min_width(header, rows), widths[0].0 + widths[1].0);
     }
 
     #[test]
