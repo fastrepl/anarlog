@@ -43,6 +43,11 @@ pub struct SessionParams {
     /// clock sample for callers that do not set it.
     #[serde(default)]
     pub capture_started_at_ms: Option<u64>,
+    /// Keep any existing playback archive even when this attempt uses `retain_audio == Some(false)`:
+    /// the recorder writes only recovery chunks for the new attempt and suppresses both the
+    /// session-wide `.delete-audio-on-stop` marker and stop-time archive unlink.
+    #[serde(default)]
+    pub preserve_existing_archive: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -188,6 +193,7 @@ mod tests {
             self_human_id: None,
             speaker_assignments: vec![],
             capture_started_at_ms: None,
+            preserve_existing_archive: false,
         }
     }
 

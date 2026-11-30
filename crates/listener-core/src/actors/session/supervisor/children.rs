@@ -107,6 +107,7 @@ pub(super) async fn spawn_recorder(
             runtime: ctx.runtime.clone(),
             app_dir: ctx.app_dir.clone(),
             retain_audio: ctx.params.retain_audio.unwrap_or(true),
+            preserve_existing_archive: ctx.params.preserve_existing_archive,
             capture_started_at: ctx.params.capture_started_at_ms.unwrap_or_else(|| {
                 ctx.started_at_system
                     .duration_since(std::time::UNIX_EPOCH)

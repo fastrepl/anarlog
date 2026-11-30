@@ -584,20 +584,28 @@ impl ChunkedSink {
         capture_started_at: u64,
         offset_ms: u64,
         retain_audio: bool,
+        preserve_existing_archive: bool,
         config: PersistConfig,
     ) -> Result<Self, ActorProcessingErr> {
         std::fs::create_dir_all(session_dir)?;
         recover_partial_chunks(session_dir)?;
-        if retain_audio && session_dir.join(DELETE_ON_STOP).exists() {
-            // Earlier zero-retention audio stays until its transcript is recovered.
-            if has_pending_recovery_audio(session_dir)? {
-                std::fs::remove_file(session_dir.join(DELETE_ON_STOP))?;
-            } else {
-                delete_capture_audio(session_dir)?;
+        let stop_marker = session_dir.join(DELETE_ON_STOP);
+        if stop_marker.exists() {
+            if preserve_existing_archive {
+                // An earlier retained recording owns the shared archive; clear any stale stop
+                // marker without unlinking the archive so startup cleanup cannot delete it.
+                std::fs::remove_file(&stop_marker)?;
+            } else if retain_audio {
+                // Earlier zero-retention audio stays until its transcript is recovered.
+                if has_pending_recovery_audio(session_dir)? {
+                    std::fs::remove_file(&stop_marker)?;
+                } else {
+                    delete_capture_audio(session_dir)?;
+                }
             }
         }
-        if !retain_audio {
-            File::create(session_dir.join(DELETE_ON_STOP))?.sync_all()?;
+        if !retain_audio && !preserve_existing_archive {
+            File::create(&stop_marker)?.sync_all()?;
         }
         let mut recovered_audio = false;
         // Keep the existing interrupted-WAV recovery path for older recordings.
@@ -1162,6 +1170,7 @@ mod tests {
             capture_started_at,
             offset_ms,
             retain_audio,
+            false,
             test_config(),
         )
     }
@@ -1172,7 +1181,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
         config.sync = counted_retained_sync;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, false, config).unwrap();
         write_one_chunk(&mut sink);
         sink.barrier().unwrap();
 
@@ -1187,7 +1196,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
         config.sync = counted_barrier_sync;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, false, config).unwrap();
         for _ in 0..61 {
             sink.write(
                 &vec![0.1; SAMPLE_RATE as usize],
@@ -1222,7 +1231,7 @@ mod tests {
         let mut config = test_config();
         config.sync = slow_sync;
         config.finish_deadline = Duration::from_secs(2);
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let started = Instant::now();
         write_one_chunk(&mut sink);
         assert!(started.elapsed() < Duration::from_millis(500));
@@ -1245,7 +1254,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
         config.sync = fail_first_three_syncs;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         write_one_chunk(&mut sink);
         let samples = vec![0.1; SAMPLE_RATE as usize];
         for _ in 0..3 {
@@ -1275,7 +1284,7 @@ mod tests {
                 StorageHealth::DiskOk => "DiskOk",
             });
         });
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let samples = vec![0.1; SAMPLE_RATE as usize];
         for _ in 0..61 {
             sink.write(&samples, &samples).unwrap();
@@ -1292,7 +1301,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
         config.sync = storage_full_sync;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let buffered = Arc::clone(&sink.buffered);
         let samples = vec![0.1; SAMPLE_RATE as usize];
         let mut write_error = None;
@@ -1333,7 +1342,7 @@ mod tests {
                 StorageHealth::DiskOk => "DiskOk",
             });
         });
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, false, config).unwrap();
         let samples = vec![0.1; SAMPLE_RATE as usize];
         sink.write(&samples, &samples).unwrap();
         for _ in 0..100 {
@@ -1376,7 +1385,7 @@ mod tests {
         let mut config = test_config();
         config.check = check_overflow_outage;
         config.buffer_limit_bytes = 256 * 1024;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let samples = vec![0.1; SAMPLE_RATE as usize];
         let mut write_error = None;
         for _ in 0..600 {

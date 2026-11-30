@@ -458,6 +458,8 @@ impl Render for LocalSettingsView {
             .when(self.load_state == LoadState::Foreground, |view| {
                 view.child(
                     div()
+                        .id("local-settings-loading")
+                        .a11y_status("Loading…", false)
                         .text_sm()
                         .text_color(colors.muted_foreground)
                         .child("Loading…"),
@@ -486,12 +488,16 @@ impl Render for LocalSettingsView {
                             .gap_1()
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("row-title-{}", row.id)))
+                                    .a11y_text(row.title.to_string())
                                     .text_sm()
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .child(row.title.to_string()),
                             )
                             .child(
                                 div()
+                                    .id(SharedString::from(format!("row-detail-{}", row.id)))
+                                    .a11y_text(row.detail.to_string())
                                     .text_xs()
                                     .text_color(colors.muted_foreground)
                                     .child(row.detail.to_string()),
@@ -684,18 +690,18 @@ mod tests {
     use desktop_runtime::{Result, ServiceError};
     use futures::channel::oneshot;
     use futures::future::BoxFuture;
-    use gpui::{AppContext, TestAppContext};
+    use gpui::{Role, px};
 
-    use super::{LoadState, LocalSettingsView};
+    use super::LocalSettingsView;
     use crate::platform::permissions::NOT_REQUESTED;
     use crate::product::services::{
         Mutation, Outcome, Panel, ProductServices, Request, Row, Scope, Surface,
     };
+    use crate::ui::a11y::TestA11yWindow;
 
     struct StubProductServices {
         response: Mutex<Result<Panel>>,
         gate: Mutex<Option<oneshot::Receiver<()>>>,
-        loads: AtomicUsize,
     }
 
     impl StubProductServices {
@@ -703,7 +709,6 @@ mod tests {
             Self {
                 response: Mutex::new(Ok(panel)),
                 gate: Mutex::new(None),
-                loads: AtomicUsize::new(0),
             }
         }
 
@@ -720,7 +725,6 @@ mod tests {
 
     impl ProductServices for StubProductServices {
         fn load(&self, _: Surface, _: Request) -> BoxFuture<'static, Result<Panel>> {
-            self.loads.fetch_add(1, Ordering::SeqCst);
             let gate = self.gate.lock().unwrap().take();
             let result = self.response.lock().unwrap().clone();
             Box::pin(async move {
@@ -756,6 +760,32 @@ mod tests {
         }
     }
 
+    fn open_observed_view(
+        services: Arc<StubProductServices>,
+        surface: Surface,
+    ) -> (TestA11yWindow<LocalSettingsView>, Arc<AtomicUsize>) {
+        let notifications = Arc::new(AtomicUsize::new(0));
+        let observed = notifications.clone();
+        let window = TestA11yWindow::open(
+            gpui::size(px(640.), px(480.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            move |_, cx| {
+                let entity = cx.entity();
+                cx.observe(&entity, move |_, _, _| {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                })
+                .detach();
+                LocalSettingsView::new(services, surface, Scope::default(), cx)
+            },
+        );
+        window.platform.dispatcher.run_until_parked();
+        (window, notifications)
+    }
+
+    fn tree_has_text(tree: &crate::ui::a11y::test_tree::Tree, text: &str) -> bool {
+        tree.all().iter().any(|node| node.value() == Some(text))
+    }
+
     #[test]
     fn a_denied_permission_opens_system_settings_instead_of_a_prompt_that_cannot_show() {
         let denied = "Microphone access denied in System Settings";
@@ -774,87 +804,71 @@ mod tests {
         );
     }
 
-    #[gpui::test]
-    fn idle_polling_skips_redraws_until_changed_and_manual_refresh_clears_loading(
-        cx: &mut TestAppContext,
-    ) {
+    #[test]
+    fn idle_polling_skips_redraws_until_changed_and_manual_refresh_clears_loading() {
         let services = Arc::new(StubProductServices::new(sample_panel("Installed")));
-        let view = cx.new(|cx| {
-            LocalSettingsView::new(services.clone(), Surface::Models, Scope::default(), cx)
-        });
-        let notifications = Arc::new(AtomicUsize::new(0));
-        let observed = notifications.clone();
-        let _subscription = cx.update(|cx| {
-            cx.observe(&view, move |_, _| {
-                observed.fetch_add(1, Ordering::SeqCst);
-            })
-        });
+        let (window, notifications) = open_observed_view(services.clone(), Surface::Models);
 
-        cx.run_until_parked();
-        assert_eq!(services.loads.load(Ordering::SeqCst), 1);
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.load_state, LoadState::Idle);
-            assert_eq!(view.panel, Some(sample_panel("Installed")));
-        });
+        let initial_tree = window.draw_tree();
+        assert!(tree_has_text(&initial_tree, "Installed"));
+        assert!(initial_tree.try_find(Role::Status, "Loading…").is_none());
         notifications.store(0, Ordering::SeqCst);
 
-        // An in-flight background poll neither displays the loading state nor notifies at start,
-        // and skips notifying on completion when the panel is unchanged.
+        // An in-flight background poll neither shows the loading indicator nor triggers redraws
+        // while pending or after completing with an unchanged panel.
         let release_poll = services.block_next_load();
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        assert_eq!(services.loads.load(Ordering::SeqCst), 2);
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.load_state, LoadState::Background);
-        });
+        let during_poll = window.draw_tree();
+        assert!(during_poll.try_find(Role::Status, "Loading…").is_none());
         release_poll.send(()).unwrap();
-        cx.run_until_parked();
+        window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.load_state, LoadState::Idle);
-        });
 
-        // A second idle poll also produces zero redraws.
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        assert_eq!(services.loads.load(Ordering::SeqCst), 3);
+        // A second unchanged poll also triggers zero redraws.
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
 
         // When the panel changes on a later poll, the view updates and notifies once.
         services.set_panel(sample_panel("Downloading 42%"));
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        assert_eq!(services.loads.load(Ordering::SeqCst), 4);
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.panel, Some(sample_panel("Downloading 42%")));
-            assert_eq!(view.load_state, LoadState::Idle);
-        });
+        let updated_tree = window.draw_tree();
+        assert!(tree_has_text(&updated_tree, "Downloading 42%"));
+        assert!(updated_tree.try_find(Role::Status, "Loading…").is_none());
 
-        // A manual foreground refresh shows loading at start and still notifies on completion to
-        // clear the loading indicator even when the returned panel is identical.
+        // A manual foreground refresh shows the loading indicator immediately and notifies again
+        // on completion to clear it even when the returned panel is identical.
         notifications.store(0, Ordering::SeqCst);
         let release_refresh = services.block_next_load();
-        view.update(cx, |view, cx| view.reload(cx));
-        cx.run_until_parked();
-        assert_eq!(services.loads.load(Ordering::SeqCst), 5);
+        window.press(updated_tree.find(Role::Button, "Refresh").id);
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.load_state, LoadState::Foreground);
-        });
+        let loading_tree = window.draw_tree();
+        assert!(loading_tree.try_find(Role::Status, "Loading…").is_some());
         release_refresh.send(()).unwrap();
-        cx.run_until_parked();
+        window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 2);
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.load_state, LoadState::Idle);
-        });
+        let cleared_tree = window.draw_tree();
+        assert!(cleared_tree.try_find(Role::Status, "Loading…").is_none());
+        assert!(tree_has_text(&cleared_tree, "Downloading 42%"));
 
-        view.update(cx, |view, _| view.suspend());
+        window.update_view(|view, _, _| view.suspend());
     }
 
-    #[gpui::test]
-    fn permissions_idle_polling_skips_redraws_until_a_grant_changes(cx: &mut TestAppContext) {
+    #[test]
+    fn permissions_idle_polling_skips_redraws_until_a_grant_changes() {
         let make_panel = |detail: &str| Panel {
             scope: Scope::default(),
             status: "".into(),
@@ -868,31 +882,41 @@ mod tests {
             permissions_ready: detail == super::super::PERMISSION_ALLOWED,
         };
         let services = Arc::new(StubProductServices::new(make_panel(NOT_REQUESTED)));
-        let view = cx.new(|cx| {
-            LocalSettingsView::new(services.clone(), Surface::Permissions, Scope::default(), cx)
-        });
-        let notifications = Arc::new(AtomicUsize::new(0));
-        let observed = notifications.clone();
-        let _subscription = cx.update(|cx| {
-            cx.observe(&view, move |_, _| {
-                observed.fetch_add(1, Ordering::SeqCst);
-            })
-        });
+        let (window, notifications) = open_observed_view(services.clone(), Surface::Permissions);
 
-        cx.run_until_parked();
+        let initial_tree = window.draw_tree();
+        assert_eq!(
+            initial_tree
+                .find(Role::Button, "Microphone, Request access")
+                .raw()
+                .description(),
+            Some("Not granted")
+        );
         notifications.store(0, Ordering::SeqCst);
 
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        assert_eq!(services.loads.load(Ordering::SeqCst), 2);
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
 
         services.set_panel(make_panel(super::super::PERMISSION_ALLOWED));
-        cx.executor().advance_clock(Duration::from_secs(1));
-        cx.run_until_parked();
-        assert_eq!(services.loads.load(Ordering::SeqCst), 3);
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(1));
+        window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
+        let granted_tree = window.draw_tree();
+        assert_eq!(
+            granted_tree
+                .find(Role::Button, "Microphone, Open System Settings")
+                .raw()
+                .description(),
+            Some("Granted")
+        );
 
-        view.update(cx, |view, _| view.suspend());
+        window.update_view(|view, _, _| view.suspend());
     }
 }

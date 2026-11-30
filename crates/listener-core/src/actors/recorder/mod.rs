@@ -31,6 +31,7 @@ pub struct RecArgs {
     pub runtime: Arc<dyn crate::ListenerRuntime>,
     pub app_dir: PathBuf,
     pub retain_audio: bool,
+    pub preserve_existing_archive: bool,
     pub capture_started_at: u64,
     pub offset_ms: u64,
     pub session_id: String,
@@ -134,6 +135,7 @@ impl Actor for RecorderActor {
                 args.capture_started_at,
                 args.offset_ms,
                 args.retain_audio,
+                args.preserve_existing_archive,
                 persist_config,
             )?;
             Ok::<_, ActorProcessingErr>((sink, writer_permit, writer_path))

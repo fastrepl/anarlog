@@ -333,6 +333,7 @@ impl ProviderServices {
             self_human_id: connection.self_human_id,
             speaker_assignments: Vec::new(),
             capture_started_at_ms: None,
+            preserve_existing_archive: false,
         };
         params.transcription_mode = params.effective_transcription_mode();
         Ok(CaptureConfig {

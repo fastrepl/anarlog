@@ -559,6 +559,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
             self_human_id: None,
             speaker_assignments: Vec::new(),
             capture_started_at_ms: None,
+            preserve_existing_archive: false,
         },
         provider: "deepgram".into(),
         retention: Retention::Forever,
@@ -635,12 +636,13 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        allow_legacy_pre_start: false,
     };
     let inherited = marker["inheritedCaptures"]
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(super::recovery::parse_target)
+        .filter_map(super::recovery::parse_inherited_target)
         .collect::<Vec<_>>();
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
         .await
@@ -669,6 +671,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
             self_human_id: None,
             speaker_assignments: Vec::new(),
             capture_started_at_ms: None,
+            preserve_existing_archive: false,
         },
         provider: "deepgram".into(),
         retention: Retention::Forever,
@@ -740,12 +743,13 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        allow_legacy_pre_start: false,
     };
     let targets = marker["inheritedCaptures"]
         .as_array()
         .unwrap()
         .iter()
-        .filter_map(super::recovery::parse_target)
+        .filter_map(super::recovery::parse_inherited_target)
         .collect::<Vec<_>>();
     super::capture::release_attempt_chunks(&directory, &primary, &targets, i64::MAX, true)
         .await
@@ -947,6 +951,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        allow_legacy_pre_start: false,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: a.into(),
@@ -957,6 +962,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        allow_legacy_pre_start: true,
     }];
     // The earlier chunk must resolve to the inherited attempt, not the backdated retry.
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
@@ -994,6 +1000,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        allow_legacy_pre_start: false,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: uuid::Uuid::new_v4().to_string().into(),
@@ -1004,6 +1011,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        allow_legacy_pre_start: true,
     }];
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
         .await
@@ -1245,6 +1253,483 @@ async fn startup_recovery_keeps_retained_archive_when_primary_retry_was_dont_sav
     assert!(!inherited_chunk.exists());
     assert!(audio.exists());
     assert!(!stop.exists());
+
+    // Even when zero recovery chunks remain on disk and a legacy `.delete-audio-on-stop` marker
+    // is present, startup cleanup must consult the pending marker's retained inherited target
+    // before it can delete the archive.
+    std::fs::write(&stop, b"").unwrap();
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": fixture.transcript,
+                "retainAudio": false,
+                "startedAt": primary_started,
+                "inheritedCaptures": [{
+                    "transcriptId": inherited,
+                    "startedAt": inherited_started,
+                    "createdAt": "2026-11-26T00:00:00Z",
+                    "ownerUserId": "",
+                    "memo": "",
+                    "retainAudio": true,
+                    "provider": "deepgram",
+                    "model": "nova-3",
+                }],
+            }),
+        )
+        .await;
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        fixture.providers(&server.url).recovery_resolver(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reports.len(), 1);
+    reports[0].result.as_ref().unwrap();
+    assert!(audio.exists());
+    assert!(!stop.exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn discarding_retry_preserves_legacy_pre_start_window_for_promoted_target_on_relaunch() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let legacy_started: i64 = 10_000;
+    let retry_started: i64 = 20_000;
+    let legacy_id: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let retry_id: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    // Legacy chunk stamped 100ms before the legacy attempt's marker timestamp.
+    let legacy_chunk = chunks.join("9900-0-1000-0.mp3");
+    let retry_chunk = chunks.join(format!("{retry_started}-0-1000-0.mp3"));
+    silent_chunk(&legacy_chunk);
+    silent_chunk(&retry_chunk);
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": retry_id,
+                "retainAudio": true,
+                "startedAt": retry_started,
+                "inheritedCaptures": [{
+                    "transcriptId": legacy_id,
+                    "startedAt": legacy_started,
+                    "createdAt": "2026-11-26T00:00:00Z",
+                    "ownerUserId": "",
+                    "memo": "",
+                    "retainAudio": true,
+                    "provider": "deepgram",
+                    "model": "nova-3",
+                }],
+            }),
+        )
+        .await;
+
+    super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        retry_id,
+        true,
+        Activities::default(),
+    )
+    .await
+    .unwrap();
+    assert!(!retry_chunk.exists());
+    assert!(legacy_chunk.exists());
+
+    // On relaunch, the promoted legacy target must keep its 5-second pre-start window so the
+    // 9,900 ms chunk is recovered instead of unlinked as stale.
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        fixture.providers(&server.url).recovery_resolver(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reports.len(), 1);
+    reports[0].result.as_ref().unwrap();
+    assert!(!legacy_chunk.exists());
+    let recovered = fixture
+        .store
+        .snapshot(legacy_id.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(
+        recovered
+            .words
+            .iter()
+            .any(|word| word.text.trim() == "résumé")
+    );
+    assert!(
+        fixture
+            .sql("SELECT id FROM app_settings WHERE id = ?", vec![json!(key)],)
+            .await
+            .is_empty()
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn discarding_an_inherited_target_after_retry_removes_only_its_chunks_and_preserves_archive()
+{
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let audio = directory.join("audio.mp3");
+    std::fs::write(&audio, b"retained archive").unwrap();
+    let (a, b): (Arc<str>, Arc<str>) = (
+        uuid::Uuid::new_v4().to_string().into(),
+        uuid::Uuid::new_v4().to_string().into(),
+    );
+    let (a_started, b_started) = (10_000_i64, 20_000_i64);
+    fixture
+        .sql(
+            "INSERT INTO transcripts (id, session_id, started_at_ms, source) VALUES (?, ?, ?, 'live_capture'), (?, ?, ?, 'live_capture')",
+            vec![
+                json!(a),
+                json!(fixture.session),
+                json!(a_started),
+                json!(b),
+                json!(fixture.session),
+                json!(b_started),
+            ],
+        )
+        .await;
+    let a_chunk = chunks.join(format!("{a_started}-0-1000-0.mp3"));
+    let b_chunk = chunks.join(format!("{b_started}-0-1000-0.mp3"));
+    silent_chunk(&a_chunk);
+    silent_chunk(&b_chunk);
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": b,
+                "retainAudio": true,
+                "startedAt": b_started,
+                "inheritedCaptures": [{
+                    "transcriptId": a,
+                    "startedAt": a_started,
+                    "createdAt": "2026-11-26T00:00:00Z",
+                    "ownerUserId": "",
+                    "memo": "",
+                    "retainAudio": false,
+                    "provider": "deepgram",
+                    "model": "nova-3",
+                }],
+            }),
+        )
+        .await;
+
+    // A stale discard targeting an unknown transcript is still rejected.
+    let stale: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let err = super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        stale,
+        false,
+        Activities::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.to_string().contains("left untouched"));
+    assert!(a_chunk.exists());
+    assert!(b_chunk.exists());
+
+    // Discarding inherited attempt A removes only A's chunk and entry while keeping B and the
+    // retained archive intact.
+    super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        a.clone(),
+        false,
+        Activities::default(),
+    )
+    .await
+    .unwrap();
+    assert!(!a_chunk.exists());
+    assert!(b_chunk.exists());
+    assert!(audio.exists());
+    let marker: Value = serde_json::from_str(
+        fixture
+            .sql(
+                "SELECT value_json FROM app_settings WHERE id = ?",
+                vec![json!(key)],
+            )
+            .await[0]["value_json"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(marker["transcriptId"], json!(b.as_ref()));
+    assert!(marker.get("inheritedCaptures").is_none());
+    let a_row = fixture
+        .sql(
+            "SELECT ended_at_ms FROM transcripts WHERE id = ?",
+            vec![json!(a)],
+        )
+        .await;
+    assert!(a_row[0]["ended_at_ms"].as_i64().is_some());
+
+    // When a healthy retry B has already ended with no remaining chunks, discarding its sole
+    // inherited attempt removes that attempt's chunks, preserves the retained archive, and
+    // finalizes the pending marker.
+    std::fs::remove_file(&b_chunk).unwrap();
+    fixture
+        .sql(
+            "UPDATE transcripts SET ended_at_ms = ? WHERE id = ?",
+            vec![json!(b_started + 1_000), json!(b)],
+        )
+        .await;
+    let c: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let c_started = 15_000_i64;
+    let c_chunk = chunks.join(format!("{c_started}-0-1000-0.mp3"));
+    silent_chunk(&c_chunk);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": b,
+                "retainAudio": true,
+                "startedAt": b_started,
+                "inheritedCaptures": [{
+                    "transcriptId": c,
+                    "startedAt": c_started,
+                    "createdAt": "2026-11-26T00:00:00Z",
+                    "ownerUserId": "",
+                    "memo": "",
+                    "retainAudio": false,
+                    "provider": "deepgram",
+                    "model": "nova-3",
+                }],
+            }),
+        )
+        .await;
+    super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        c.clone(),
+        false,
+        Activities::default(),
+    )
+    .await
+    .unwrap();
+    assert!(!c_chunk.exists());
+    assert!(audio.exists());
+    assert!(
+        fixture
+            .sql("SELECT id FROM app_settings WHERE id = ?", vec![json!(key)],)
+            .await
+            .is_empty()
+    );
+    let repeat_err = super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        c,
+        false,
+        Activities::default(),
+    )
+    .await
+    .unwrap_err();
+    assert!(repeat_err.to_string().contains("left untouched"));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inherited_repair() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let inherited_started: i64 = 1_764_149_100_000;
+    let inherited: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    fixture
+        .sql(
+            "INSERT INTO transcripts (id, session_id, started_at_ms, source) VALUES (?, ?, ?, 'live_capture')",
+            vec![json!(inherited), json!(fixture.session), json!(inherited_started)],
+        )
+        .await;
+    let inherited_chunk = chunks.join(format!("{inherited_started}-0-1000-0.mp3"));
+    silent_chunk(&inherited_chunk);
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": inherited,
+                "retainAudio": true,
+                "startedAt": inherited_started,
+                "createdAt": "2026-11-26T00:00:00Z",
+                "ownerUserId": "",
+                "memo": "",
+                "provider": "deepgram",
+                "model": "nova-3",
+            }),
+        )
+        .await;
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let entered_tx = Arc::new(std::sync::Mutex::new(Some(entered_tx)));
+    let services = fixture.providers(&server.url);
+    let start = services.start_resolver();
+    let slow_recovery: super::recovery::RecoveryResolver = Arc::new(move |_, _| {
+        if let Some(tx) = entered_tx.lock().unwrap().take() {
+            let _ = tx.send(());
+        }
+        Box::pin(futures::future::pending())
+    });
+    let capture = super::capture::CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(anlg_audio_mock::MockAudio::new(1)),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        Arc::new(move |session| {
+            let start = start.clone();
+            let slow_recovery = slow_recovery.clone();
+            Box::pin(async move {
+                let mut config = start(session).await?;
+                config.recovery = Some(slow_recovery);
+                Ok(config)
+            })
+        }),
+    )
+    .unwrap();
+    capture
+        .start(fixture.session.clone())
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    // Wait until both the live retry has persisted words and background inherited repair is
+    // actively blocked inside the slow request.
+    tokio::time::timeout(std::time::Duration::from_secs(40), async {
+        entered_rx.await.unwrap();
+        loop {
+            let loaded = fixture
+                .store
+                .load(fixture.session.clone(), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            if loaded
+                .transcripts
+                .iter()
+                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Stop must finalize to Idle promptly without waiting for the hanging inherited request.
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        capture.stop().unwrap().await.unwrap().unwrap();
+        loop {
+            let update = capture.take_update(0);
+            assert_ne!(
+                update.phase,
+                super::capture::Phase::Failed,
+                "{:?}",
+                update.error
+            );
+            if update.phase == super::capture::Phase::Idle {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("healthy retry stop must not block on slow inherited chunk repair");
+
+    // The capture worker stays responsive immediately after stop, and inherited state stays intact.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        capture.devices().unwrap(),
+    )
+    .await
+    .expect("capture worker should not remain blocked after stop")
+    .unwrap()
+    .unwrap();
+    assert!(inherited_chunk.exists());
+    let marker: Value = serde_json::from_str(
+        fixture
+            .sql(
+                "SELECT value_json FROM app_settings WHERE id = ?",
+                vec![json!(key)],
+            )
+            .await[0]["value_json"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let current = marker["transcriptId"].as_str().unwrap();
+    assert_ne!(current, inherited.as_ref());
+    let transcript = fixture
+        .sql(
+            "SELECT ended_at_ms, words_json FROM transcripts WHERE id = ?",
+            vec![json!(current)],
+        )
+        .await;
+    assert_eq!(transcript.len(), 1);
+    assert!(transcript[0]["ended_at_ms"].as_i64().is_some());
+    assert!(
+        transcript[0]["words_json"]
+            .as_str()
+            .unwrap()
+            .contains("résumé")
+    );
+    drop(capture);
     fixture.close().await;
 }
 
@@ -1404,14 +1889,15 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
     fixture.setting("current_stt_model", json!("nova-3")).await;
     fixture.setting("spoken_languages", json!("[\"en\"]")).await;
     fixture
-        .setting("ai_provider:stt:deepgram", json!({"base_url":server.url}))
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
         .await;
 
     let directory =
         super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
     let chunks = directory.join("audio-recovery");
     std::fs::create_dir_all(&chunks).unwrap();
-    // 130 inherited chunks that all fail repair, sorting before the current capture's chunk.
+    // 130 inherited chunks that all fail repair, sorting before the current capture's chunk so
+    // they fill the recorder's entire 128-chunk first page.
     let inherited_started: i64 = 1_764_149_100_000;
     let inherited: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     fixture
@@ -1420,12 +1906,15 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
             vec![json!(inherited), json!(fixture.session), json!(inherited_started)],
         )
         .await;
+    let mut inherited_paths = Vec::with_capacity(130);
     for index in 0..130 {
         let start = index * 1_000;
-        silent_chunk(&chunks.join(format!(
+        let path = chunks.join(format!(
             "{inherited_started}-{start}-{}-{start}.mp3",
             start + 1_000
-        )));
+        ));
+        silent_chunk(&path);
+        inherited_paths.push(path);
     }
     let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
     fixture
@@ -1448,8 +1937,24 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
 
     let services = fixture.providers(&server.url);
     let start = services.start_resolver();
-    let recovery: super::recovery::RecoveryResolver =
-        Arc::new(|_, _| Box::pin(async { Err(super::model::failure("no words")) }));
+    let batch_recovery = services.recovery_resolver();
+    let inherited_prefix = format!("{inherited_started}-");
+    let recovery: super::recovery::RecoveryResolver = Arc::new(move |session, path| {
+        let batch_recovery = batch_recovery.clone();
+        let inherited_prefix = inherited_prefix.clone();
+        Box::pin(async move {
+            if path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&inherited_prefix))
+            {
+                return Err(super::model::failure("inherited chunk failed"));
+            }
+            batch_recovery(session, path).await
+        })
+    });
+    // Use Batch mode so the retry cannot bypass batch repair via live WebSocket words: it must
+    // paginate past all 130 inherited chunks to transcribe its own chunk on Stop.
     let capture = super::capture::CaptureService::spawn(
         fixture.runtime.clone(),
         Arc::new(anlg_audio_mock::MockAudio::new(1)),
@@ -1459,6 +1964,7 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
             let recovery = recovery.clone();
             Box::pin(async move {
                 let mut config = start(session).await?;
+                config.params.transcription_mode = anlg_listener_core::TranscriptionMode::Batch;
                 config.recovery = Some(recovery);
                 Ok(config)
             })
@@ -1471,22 +1977,15 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
         .await
         .unwrap()
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(40), async {
-        loop {
-            let loaded = fixture
-                .store
-                .load(fixture.session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            if loaded
-                .transcripts
-                .iter()
-                .any(|t| t.words.iter().any(|w| w.text.trim() == "résumé"))
-            {
-                break;
-            }
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while capture.take_update(0).phase != super::capture::Phase::Listening {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while capture.take_update(0).amplitude == (0, 0) {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
     })
@@ -1510,9 +2009,22 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
     })
     .await
     .unwrap();
-    // The current capture finalizes even though a full page of inherited chunks failed.
+    // The current batch capture transcribed its chunk beyond page 1 and finalized cleanly,
+    // while every failed inherited chunk remained on disk.
     let update = capture.take_update(0);
     assert_eq!(update.phase, super::capture::Phase::Idle);
+    assert!(inherited_paths.iter().all(|path| path.exists()));
+    let remaining_current_chunks: Vec<_> = std::fs::read_dir(&chunks)
+        .unwrap()
+        .filter_map(std::result::Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| !name.starts_with(&format!("{inherited_started}-")))
+        })
+        .collect();
+    assert!(remaining_current_chunks.is_empty());
     let marker: Value = serde_json::from_str(
         fixture
             .sql(
@@ -1528,12 +2040,18 @@ async fn retry_stop_advances_past_a_full_page_of_failed_inherited_chunks() {
     assert_ne!(current, inherited.as_ref());
     let transcript = fixture
         .sql(
-            "SELECT ended_at_ms FROM transcripts WHERE id = ?",
+            "SELECT ended_at_ms, words_json FROM transcripts WHERE id = ?",
             vec![json!(current)],
         )
         .await;
     assert_eq!(transcript.len(), 1);
     assert!(transcript[0]["ended_at_ms"].as_i64().is_some());
+    assert!(
+        transcript[0]["words_json"]
+            .as_str()
+            .unwrap()
+            .contains("recovered")
+    );
     drop(capture);
     fixture.close().await;
 }
@@ -1603,6 +2121,9 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
         .await
         .unwrap()
         .unwrap();
+    // The recorder must not create `.delete-audio-on-stop` even while the "Don't save" retry is
+    // actively recording over an earlier retained archive.
+    assert!(!directory.join(".delete-audio-on-stop").exists());
     tokio::time::timeout(std::time::Duration::from_secs(40), async {
         loop {
             let loaded = fixture
@@ -4751,6 +5272,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
                         self_human_id: None,
                         speaker_assignments: Vec::new(),
                         capture_started_at_ms: None,
+                        preserve_existing_archive: false,
                     },
                     provider: "fixture".into(),
                     retention: Retention::Forever,
@@ -5241,6 +5763,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        allow_legacy_pre_start: false,
     };
     let inherited = vec![
         super::recovery::CaptureTarget {
@@ -5252,6 +5775,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             created_at: None,
             owner_user_id: String::new(),
             retained: true,
+            allow_legacy_pre_start: true,
         },
         super::recovery::CaptureTarget {
             transcript: "newer".into(),
@@ -5262,6 +5786,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             created_at: None,
             owner_user_id: String::new(),
             retained: true,
+            allow_legacy_pre_start: true,
         },
     ];
     let target = super::recovery::resolve_chunk_target(&chunk, &primary, &inherited).unwrap();

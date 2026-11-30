@@ -1116,6 +1116,7 @@ mod tests {
                         runtime: runtime.clone(),
                         app_dir: dir.path().into(),
                         retain_audio: true,
+                        preserve_existing_archive: false,
                         capture_started_at: 1,
                         offset_ms: 0,
                         session_id: "partial-audio".into(),

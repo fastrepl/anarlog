@@ -2712,6 +2712,7 @@ mod tests {
                         self_human_id: None,
                         speaker_assignments: Vec::new(),
                         capture_started_at_ms: None,
+                        preserve_existing_archive: false,
                     },
                     provider: "fixture".into(),
                     retention: crate::meeting::model::Retention::Forever,
