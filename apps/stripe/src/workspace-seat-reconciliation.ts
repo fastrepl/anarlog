@@ -85,6 +85,98 @@ function isStripeResourceMissingError(error: unknown) {
   return candidate.code === "resource_missing" || candidate.statusCode === 404;
 }
 
+function isStripeCheckoutSessionTransitionError(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as {
+    type?: unknown;
+    rawType?: unknown;
+    statusCode?: unknown;
+  };
+  return (
+    candidate.statusCode === 400 ||
+    candidate.type === "StripeInvalidRequestError" ||
+    candidate.type === "invalid_request_error" ||
+    candidate.rawType === "invalid_request_error"
+  );
+}
+
+async function inspectWorkspaceSubscriptions(
+  customerId: string,
+  stripe: Pick<Stripe, "subscriptions">,
+) {
+  const active: Stripe.Subscription[] = [];
+  let hasSubscriptions = false;
+  let hasIncompleteSubscription = false;
+  let startingAfter: string | undefined;
+  for (;;) {
+    const page = await stripe.subscriptions.list({
+      customer: customerId,
+      status: "all",
+      limit: 100,
+      ...(startingAfter ? { starting_after: startingAfter } : {}),
+    });
+    hasSubscriptions ||= page.data.length > 0;
+    hasIncompleteSubscription ||= page.data.some(
+      (subscription) => subscription.status === "incomplete",
+    );
+    active.push(
+      ...page.data.filter((subscription) =>
+        ["active", "trialing", "past_due", "unpaid"].includes(
+          subscription.status,
+        ),
+      ),
+    );
+    if (active.length > 1 || !page.has_more) break;
+    const last = page.data.at(-1)?.id;
+    if (!last || last === startingAfter)
+      throw new Error("Invalid subscription pagination");
+    startingAfter = last;
+  }
+  return { active, hasSubscriptions, hasIncompleteSubscription };
+}
+
+async function expireOpenCheckoutSessions(
+  customerId: string,
+  stripe: Pick<Stripe, "checkout">,
+): Promise<"all_expired" | "concurrent_transition"> {
+  const openSessionIds: string[] = [];
+  let startingAfter: string | undefined;
+  for (;;) {
+    const page = await stripe.checkout.sessions.list({
+      customer: customerId,
+      status: "open",
+      limit: 100,
+      ...(startingAfter ? { starting_after: startingAfter } : {}),
+    });
+    for (const session of page.data) {
+      openSessionIds.push(session.id);
+    }
+    if (!page.has_more) break;
+    const last = page.data.at(-1)?.id;
+    if (!last || last === startingAfter)
+      throw new Error("Invalid checkout session pagination");
+    startingAfter = last;
+  }
+
+  let hadConcurrentTransition = false;
+  for (const sessionId of openSessionIds) {
+    try {
+      const expired = await stripe.checkout.sessions.expire(sessionId);
+      if (expired.status !== "expired") {
+        hadConcurrentTransition = true;
+      }
+    } catch (error) {
+      if (isStripeCheckoutSessionTransitionError(error)) {
+        hadConcurrentTransition = true;
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  return hadConcurrentTransition ? "concurrent_transition" : "all_expired";
+}
+
 function invoiceWaitRetryDelaySeconds(elapsedSeconds: number) {
   for (const step of INVOICE_WAIT_BACKOFF_SECONDS) {
     if (elapsedSeconds < step.maxElapsedSeconds) {
@@ -96,7 +188,7 @@ function invoiceWaitRetryDelaySeconds(elapsedSeconds: number) {
 
 export async function reconcileWorkspaceSeatEvent(
   event: WorkspaceSeatEvent,
-  stripe: Pick<Stripe, "customers" | "subscriptions">,
+  stripe: Pick<Stripe, "customers" | "subscriptions" | "checkout">,
   now: () => number = () => Math.floor(Date.now() / 1000),
 ): Promise<WorkspaceSeatReconciliationOutcome> {
   let customer: Stripe.Customer | Stripe.DeletedCustomer;
@@ -129,46 +221,52 @@ export async function reconcileWorkspaceSeatEvent(
     };
   }
 
-  const active: Stripe.Subscription[] = [];
-  let hasSubscriptions = false;
-  let hasIncompleteSubscription = false;
-  let startingAfter: string | undefined;
-  for (;;) {
-    const page = await stripe.subscriptions.list({
-      customer: event.customer_id,
-      status: "all",
-      limit: 100,
-      ...(startingAfter ? { starting_after: startingAfter } : {}),
-    });
-    hasSubscriptions ||= page.data.length > 0;
-    hasIncompleteSubscription ||= page.data.some(
-      (subscription) => subscription.status === "incomplete",
-    );
-    active.push(
-      ...page.data.filter((subscription) =>
-        ["active", "trialing", "past_due", "unpaid"].includes(
-          subscription.status,
-        ),
-      ),
-    );
-    if (active.length > 1 || !page.has_more) break;
-    const last = page.data.at(-1)?.id;
-    if (!last || last === startingAfter)
-      throw new Error("Invalid subscription pagination");
-    startingAfter = last;
-  }
+  const { active, hasSubscriptions, hasIncompleteSubscription } =
+    await inspectWorkspaceSubscriptions(event.customer_id, stripe);
 
-  if (!hasSubscriptions) {
+  if (active.length === 0 && !hasIncompleteSubscription) {
     if (event.quantity === 0 || event.workspace_deleted) {
+      // Close any payable Checkout session before retiring a deleted
+      // workspace's queue events, and re-check subscriptions in case a session
+      // completed concurrently so the created subscription gets reconciled to 0.
+      const checkoutSweep = await expireOpenCheckoutSessions(
+        event.customer_id,
+        stripe,
+      );
+      if (checkoutSweep === "concurrent_transition") {
+        return {
+          state: "deferred",
+          reason: "waiting_for_subscription",
+          retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+        };
+      }
+      const rechecked = await inspectWorkspaceSubscriptions(
+        event.customer_id,
+        stripe,
+      );
+      if (rechecked.active.length > 0 || rechecked.hasIncompleteSubscription) {
+        return {
+          state: "deferred",
+          reason: "waiting_for_subscription",
+          retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+        };
+      }
       return {
         state: "superseded_noop",
         reason: "deleted_workspace_without_active_subscription",
       };
     }
+    if (!hasSubscriptions) {
+      return {
+        state: "deferred",
+        reason: "waiting_for_subscription",
+        retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+      };
+    }
     return {
-      state: "deferred",
-      reason: "waiting_for_subscription",
-      retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+      state: "quarantined_failed",
+      reason: "no_active_subscription",
+      message: "Expected exactly one current workspace subscription",
     };
   }
   if (active.length === 0 && hasIncompleteSubscription) {
@@ -176,19 +274,6 @@ export async function reconcileWorkspaceSeatEvent(
       state: "deferred",
       reason: "waiting_for_subscription",
       retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
-    };
-  }
-  if (active.length === 0) {
-    if (event.quantity === 0) {
-      return {
-        state: "superseded_noop",
-        reason: "deleted_workspace_without_active_subscription",
-      };
-    }
-    return {
-      state: "quarantined_failed",
-      reason: "no_active_subscription",
-      message: "Expected exactly one current workspace subscription",
     };
   }
   if (active.length > 1) {

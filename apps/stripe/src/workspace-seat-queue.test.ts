@@ -206,7 +206,15 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
           return subscription;
         },
       },
-    } as unknown as Pick<Stripe, "customers" | "subscriptions">;
+      checkout: {
+        sessions: {
+          list: async () => ({ data: [], has_more: false }),
+          expire: async () => {
+            throw new Error("must not expire checkout sessions");
+          },
+        },
+      },
+    } as unknown as Pick<Stripe, "customers" | "subscriptions" | "checkout">;
 
     let currentTime = 1_750_001_000;
     const runOnce = () =>
@@ -287,16 +295,147 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         await db.query<{
           quantity: number;
           attempts: number;
+          occurred_at: Date;
           processed_at: Date | null;
         }>(
-          "SELECT quantity, attempts, processed_at FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          "SELECT quantity, attempts, occurred_at, processed_at FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
           [workspace],
         )
       ).rows;
-      expect(rows).toHaveLength(2);
-      expect(rows.map((r) => r.quantity)).toEqual([2, 2]);
-      expect(rows.map((r) => r.attempts)).toEqual([1, 0]);
-      expect(rows.every((r) => r.processed_at !== null)).toBe(true);
+      expect(rows).toHaveLength(1);
+      expect(rows[0].quantity).toBe(2);
+      expect(rows[0].attempts).toBe(1);
+      expect(rows[0].occurred_at).toEqual(new Date(1_750_003_000_000));
+      expect(rows[0].processed_at).not.toBeNull();
+    } finally {
+      await db.close();
+    }
+  });
+
+  test("pre-renewal seat removal reconciles at period start before a pending post-renewal addition", async () => {
+    const { db, pool: localPool } = await createPgliteSeatQueuePool();
+    const workspace = crypto.randomUUID();
+    const errors: unknown[] = [];
+    const updates: Array<{
+      id: string;
+      params: Stripe.SubscriptionUpdateParams;
+    }> = [];
+    const subscription = {
+      id: "sub_team",
+      status: "active",
+      start_date: 1_750_000_000,
+      schedule: null,
+      metadata: {},
+      items: {
+        data: [
+          {
+            id: "si_team",
+            quantity: 3,
+            current_period_start: 1_750_003_000,
+            current_period_end: 1_750_006_000,
+            price: {
+              recurring: {
+                interval: "month",
+                interval_count: 1,
+                usage_type: "licensed",
+              },
+            },
+          },
+        ],
+      },
+    } as unknown as Stripe.Subscription;
+    const stripeApi = {
+      customers: {
+        retrieve: async () =>
+          ({
+            id: "cus_team",
+            metadata: { workspace_id: workspace },
+          }) as unknown as Stripe.Customer,
+      },
+      subscriptions: {
+        list: async () => ({ data: [subscription], has_more: false }),
+        update: async (id: string, params: Stripe.SubscriptionUpdateParams) => {
+          updates.push({ id, params });
+          subscription.items.data[0].quantity = params.items![0].quantity!;
+          Object.assign(subscription.metadata, params.metadata);
+          return subscription;
+        },
+      },
+      checkout: {
+        sessions: {
+          list: async () => ({ data: [], has_more: false }),
+          expire: async () => {
+            throw new Error("must not expire checkout sessions");
+          },
+        },
+      },
+    } as unknown as Pick<Stripe, "customers" | "subscriptions" | "checkout">;
+
+    const runOnce = () =>
+      processWorkspaceSeatEvent(
+        localPool,
+        (event) =>
+          reconcileWorkspaceSeatEvent(event, stripeApi, () => 1_750_004_500),
+        (error) => errors.push(error),
+      );
+
+    try {
+      await db.query(
+        "INSERT INTO public.workspaces (id, kind, stripe_customer_id, seat_limit) VALUES ($1, 'shared', 'cus_team', 3)",
+        [workspace],
+      );
+      // Current live membership already reflects the post-renewal addition back to 3 seats.
+      await db.query(
+        `INSERT INTO public.workspace_memberships (workspace_id, user_id, deleted_at)
+         VALUES ($1, $2, NULL), ($1, $3, NULL), ($1, $4, NULL)`,
+        [
+          workspace,
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+        ],
+      );
+      await db.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+         VALUES ($1, 'cus_team', 4, to_timestamp($2)),
+                ($1, 'cus_team', 2, to_timestamp($3)),
+                ($1, 'cus_team', 3, to_timestamp($4))`,
+        [workspace, 1_750_000_200, 1_750_000_500, 1_750_004_000],
+      );
+
+      while (await runOnce()) {
+        // Drain every event for the workspace in queue order.
+      }
+
+      expect(
+        updates.map((update) => ({
+          quantity: update.params.items?.[0]?.quantity,
+          proration_date: update.params.proration_date,
+        })),
+      ).toEqual([
+        { quantity: 2, proration_date: 1_750_003_000 },
+        { quantity: 3, proration_date: 1_750_004_000 },
+      ]);
+      expect(subscription.items.data[0].quantity).toBe(3);
+      expect(errors).toHaveLength(2);
+      expect(
+        errors.every((error) => error instanceof WorkspaceSeatQuarantineError),
+      ).toBe(true);
+
+      const rows = (
+        await db.query<{
+          quantity: number;
+          processed: boolean;
+        }>(
+          "SELECT quantity, processed_at IS NOT NULL AS processed FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          [workspace],
+        )
+      ).rows;
+      expect(rows).toEqual([
+        { quantity: 4, processed: true },
+        { quantity: 2, processed: true },
+        { quantity: 3, processed: true },
+      ]);
     } finally {
       await db.close();
     }
@@ -413,10 +552,12 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
     }
   });
 
-  test("abandoned checkout events on a soft-deleted workspace resolve as superseded_noop without blocking deletion", async () => {
+  test("abandoned checkout events on a soft-deleted workspace expire open checkout sessions before resolving as superseded_noop", async () => {
     const { db, pool: localPool } = await createPgliteSeatQueuePool();
     const workspace = crypto.randomUUID();
     const errors: unknown[] = [];
+    const expiredSessions: string[] = [];
+    let openSessions = [{ id: "cs_open_abandoned", status: "open" }];
     const stripeApi = {
       customers: {
         retrieve: async () =>
@@ -431,7 +572,17 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
           throw new Error("must not update Stripe without a subscription");
         },
       },
-    } as unknown as Pick<Stripe, "customers" | "subscriptions">;
+      checkout: {
+        sessions: {
+          list: async () => ({ data: openSessions, has_more: false }),
+          expire: async (id: string) => {
+            expiredSessions.push(id);
+            openSessions = openSessions.filter((session) => session.id !== id);
+            return { id, status: "expired" };
+          },
+        },
+      },
+    } as unknown as Pick<Stripe, "customers" | "subscriptions" | "checkout">;
 
     const runOnce = () =>
       processWorkspaceSeatEvent(
@@ -452,6 +603,7 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
       );
 
       expect(await runOnce()).toBe(true);
+      expect(expiredSessions).toEqual(["cs_open_abandoned"]);
       expect(await runOnce()).toBe(true);
       expect(await runOnce()).toBe(false);
       expect(errors).toHaveLength(0);
@@ -469,6 +621,138 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
       expect(rows).toEqual([
         { quantity: 2, attempts: 0, processed: true },
         { quantity: 0, attempts: 0, processed: true },
+      ]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  test("checkout completing concurrently during deleted-workspace session expiry defers and reconciles the created subscription to zero", async () => {
+    const { db, pool: localPool } = await createPgliteSeatQueuePool();
+    const workspace = crypto.randomUUID();
+    const errors: unknown[] = [];
+    const updates: Array<{
+      id: string;
+      params: Stripe.SubscriptionUpdateParams;
+    }> = [];
+    const subscriptions: Stripe.Subscription[] = [];
+    let openSessions = [{ id: "cs_open_race", status: "open" }];
+    const stripeApi = {
+      customers: {
+        retrieve: async () =>
+          ({
+            id: "cus_race",
+            metadata: { workspace_id: workspace },
+          }) as unknown as Stripe.Customer,
+      },
+      subscriptions: {
+        list: async () => ({ data: subscriptions, has_more: false }),
+        update: async (id: string, params: Stripe.SubscriptionUpdateParams) => {
+          updates.push({ id, params });
+          subscriptions[0].items.data[0].quantity = params.items![0].quantity!;
+          Object.assign(subscriptions[0].metadata, params.metadata);
+          return subscriptions[0];
+        },
+      },
+      checkout: {
+        sessions: {
+          list: async () => ({ data: openSessions, has_more: false }),
+          expire: async (id: string) => {
+            // Simulate checkout completing right before expire runs.
+            openSessions = openSessions.filter((session) => session.id !== id);
+            subscriptions.push({
+              id: "sub_race",
+              status: "active",
+              start_date: 1_750_001_000,
+              schedule: null,
+              metadata: {},
+              items: {
+                data: [
+                  {
+                    id: "si_race",
+                    quantity: 2,
+                    current_period_start: 1_750_001_000,
+                    current_period_end: 1_750_004_000,
+                    price: {
+                      recurring: {
+                        interval: "month",
+                        interval_count: 1,
+                        usage_type: "licensed",
+                      },
+                    },
+                  },
+                ],
+              },
+            } as unknown as Stripe.Subscription);
+            throw Object.assign(
+              new Error(
+                "This Checkout Session cannot be expired because its status is 'complete'",
+              ),
+              {
+                type: "StripeInvalidRequestError",
+                rawType: "invalid_request_error",
+                statusCode: 400,
+              },
+            );
+          },
+        },
+      },
+    } as unknown as Pick<Stripe, "customers" | "subscriptions" | "checkout">;
+
+    const runOnce = () =>
+      processWorkspaceSeatEvent(
+        localPool,
+        (event) =>
+          reconcileWorkspaceSeatEvent(event, stripeApi, () => 1_750_001_500),
+        (error) => errors.push(error),
+      );
+
+    try {
+      await db.query(
+        "INSERT INTO public.workspaces (id, kind, stripe_customer_id, deleted_at) VALUES ($1, 'shared', 'cus_race', to_timestamp($2))",
+        [workspace, 1_750_000_800],
+      );
+      await db.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+         VALUES ($1, 'cus_race', 2, to_timestamp($2)),
+                ($1, 'cus_race', 0, to_timestamp($3))`,
+        [workspace, 1_750_000_500, 1_750_000_800],
+      );
+
+      // First attempt hits concurrent completion during expire and defers instead of discarding.
+      expect(await runOnce()).toBe(true);
+      expect(updates).toHaveLength(0);
+      expect(errors).toHaveLength(0);
+
+      const deferredRows = (
+        await db.query<{ quantity: number; processed: boolean }>(
+          "SELECT quantity, processed_at IS NOT NULL AS processed FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          [workspace],
+        )
+      ).rows;
+      expect(deferredRows).toEqual([
+        { quantity: 2, processed: false },
+        { quantity: 0, processed: false },
+      ]);
+
+      // Retry sees the newly created subscription and reconciles it to 0 seats.
+      await db.query(
+        "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1 AND processed_at IS NULL",
+        [workspace],
+      );
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(false);
+      expect(errors).toHaveLength(0);
+      expect(subscriptions[0].items.data[0].quantity).toBe(0);
+      expect(
+        updates.map((update) => ({
+          id: update.id,
+          quantity: update.params.items?.[0]?.quantity,
+          proration_date: update.params.proration_date,
+        })),
+      ).toEqual([
+        { id: "sub_race", quantity: 0, proration_date: 1_750_001_000 },
       ]);
     } finally {
       await db.close();

@@ -50,6 +50,11 @@ function fixture() {
     params: Stripe.SubscriptionUpdateParams;
     options: Stripe.RequestOptions;
   }> = [];
+  const expiredSessionIds: string[] = [];
+  let openSessions: Array<{
+    id: string;
+    status: "open" | "complete" | "expired";
+  }> = [];
   let failAfterUpdate = false;
   const api = {
     customers: { retrieve: async () => customer },
@@ -68,11 +73,27 @@ function fixture() {
         return subscription;
       },
     },
-  } as unknown as Pick<Stripe, "customers" | "subscriptions">;
+    checkout: {
+      sessions: {
+        list: async () => ({ data: openSessions, has_more: false }),
+        expire: async (id: string) => {
+          expiredSessionIds.push(id);
+          openSessions = openSessions.filter((session) => session.id !== id);
+          return { id, status: "expired" };
+        },
+      },
+    },
+  } as unknown as Pick<Stripe, "customers" | "subscriptions" | "checkout">;
   return {
     subscription,
     customer,
     updates,
+    expiredSessionIds,
+    setOpenSessions: (
+      sessions: Array<{ id: string; status: "open" | "complete" | "expired" }>,
+    ) => {
+      openSessions = sessions;
+    },
     api,
     failAfterUpdate: () => {
       failAfterUpdate = true;
@@ -145,9 +166,10 @@ describe("membership-driven Team billing", () => {
     expect(f.updates).toHaveLength(0);
   });
 
-  test("soft-deleting a workspace with a canceled subscription resolves as superseded_noop without throwing", async () => {
+  test("soft-deleting a workspace with a canceled subscription expires open checkout sessions before resolving as superseded_noop", async () => {
     const f = fixture();
     f.subscription.status = "canceled";
+    f.setOpenSessions([{ id: "cs_recheckout", status: "open" }]);
     expect(
       await reconcileWorkspaceSeatEvent(
         { ...event, quantity: 0 },
@@ -157,6 +179,31 @@ describe("membership-driven Team billing", () => {
     ).toEqual({
       state: "superseded_noop",
       reason: "deleted_workspace_without_active_subscription",
+    });
+    expect(f.expiredSessionIds).toEqual(["cs_recheckout"]);
+    expect(f.updates).toHaveLength(0);
+  });
+
+  test("deleted workspace defers if a subscription appears between the initial scan and checkout session sweep", async () => {
+    const f = fixture();
+    let listCalls = 0;
+    f.api.subscriptions.list = (async () => {
+      listCalls++;
+      return {
+        data: listCalls === 1 ? [] : [f.subscription],
+        has_more: false,
+      };
+    }) as unknown as typeof f.api.subscriptions.list;
+    expect(
+      await reconcileWorkspaceSeatEvent(
+        { ...event, quantity: 0, workspace_deleted: true },
+        f.api,
+        inPeriodNow,
+      ),
+    ).toEqual({
+      state: "deferred",
+      reason: "waiting_for_subscription",
+      retryDelaySeconds: 60,
     });
     expect(f.updates).toHaveLength(0);
   });

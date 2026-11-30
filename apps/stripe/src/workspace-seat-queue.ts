@@ -60,60 +60,79 @@ export async function processWorkspaceSeatEvent(
               [event.id, outcome.retryDelaySeconds],
             );
             break;
-          case "quarantined_failed":
-            // Resolve terminal mismatches so later seat changes for the
-            // workspace are not head-of-line blocked forever.
-            await client.query(
-              "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, processed_at = now() WHERE id = $1",
-              [event.id],
-            );
-            if (outcome.followUpReconciliation) {
+          case "quarantined_failed": {
+            let reanchoredInPlace = false;
+            if (
+              outcome.followUpReconciliation &&
+              outcome.followUpReconciliation.occurredAt.getTime() >
+                event.occurred_at.getTime()
+            ) {
               // Lock the workspace row using the same lock as membership triggers
-              // so a concurrent membership update cannot commit a newer event
-              // with a lower id than this current-period reconciliation row.
-              await client.query(
-                "SELECT 1 FROM public.workspaces WHERE id = $1 FOR UPDATE",
-                [event.workspace_id],
-              );
-              await client.query(
-                `INSERT INTO private.workspace_seat_billing_events (
-                   workspace_id,
-                   customer_id,
-                   quantity,
-                   occurred_at,
-                   next_attempt_at
-                 )
-                 SELECT
-                   workspace.id,
-                   workspace.stripe_customer_id,
-                   usage.used_seats,
-                   $3::timestamptz,
-                   CASE
-                     WHEN $4::integer > 0
-                       THEN clock_timestamp() + make_interval(secs => $4::integer)
-                     ELSE now()
-                   END
-                 FROM public.workspaces AS workspace
-                 CROSS JOIN LATERAL private.workspace_seat_usage(workspace.id) AS usage
-                 WHERE workspace.id = $1
-                   AND workspace.kind = 'shared'
-                   AND workspace.stripe_customer_id = $2
-                   AND NOT EXISTS (
+              // so a concurrent membership update cannot commit another pre-period
+              // event while we decide whether this row carries the boundary count.
+              const boundaryCheck = await client.query<{
+                matches_workspace: boolean;
+                has_later_pre_period_event: boolean;
+              }>(
+                `SELECT
+                   workspace.kind = 'shared'
+                     AND workspace.stripe_customer_id = $2 AS matches_workspace,
+                   EXISTS (
                      SELECT 1
-                     FROM private.workspace_seat_billing_events AS pending
-                     WHERE pending.workspace_id = workspace.id
-                       AND pending.processed_at IS NULL
-                   )`,
+                     FROM private.workspace_seat_billing_events AS later
+                     WHERE later.workspace_id = $1
+                       AND later.id > $3
+                       AND later.processed_at IS NULL
+                       AND later.occurred_at < $4::timestamptz
+                   ) AS has_later_pre_period_event
+                 FROM public.workspaces AS workspace
+                 WHERE workspace.id = $1
+                 FOR UPDATE`,
                 [
                   event.workspace_id,
                   event.customer_id,
+                  event.id,
                   outcome.followUpReconciliation.occurredAt.toISOString(),
-                  outcome.followUpReconciliation.retryDelaySeconds,
                 ],
+              );
+              const boundary = boundaryCheck.rows[0];
+              if (
+                boundary?.matches_workspace &&
+                !boundary.has_later_pre_period_event
+              ) {
+                // Re-anchor this row in place so it keeps its lower id ahead of
+                // any pending post-period events and preserves the exact seat
+                // count in effect at the period boundary.
+                await client.query(
+                  `UPDATE private.workspace_seat_billing_events
+                   SET attempts = attempts + 1,
+                       occurred_at = $2::timestamptz,
+                       next_attempt_at = CASE
+                         WHEN $3::integer > 0
+                           THEN clock_timestamp() + make_interval(secs => $3::integer)
+                         ELSE now()
+                       END
+                   WHERE id = $1`,
+                  [
+                    event.id,
+                    outcome.followUpReconciliation.occurredAt.toISOString(),
+                    outcome.followUpReconciliation.retryDelaySeconds,
+                  ],
+                );
+                reanchoredInPlace = true;
+              }
+            }
+            if (!reanchoredInPlace) {
+              // Resolve terminal mismatches so later seat changes for the
+              // workspace are not head-of-line blocked forever.
+              await client.query(
+                "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, processed_at = now() WHERE id = $1",
+                [event.id],
               );
             }
             reportError(new WorkspaceSeatQuarantineError(outcome), event);
             break;
+          }
           default: {
             const exhaustive: never = outcome;
             throw new Error(`Unhandled workspace seat outcome: ${exhaustive}`);
