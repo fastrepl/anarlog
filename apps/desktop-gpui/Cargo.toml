@@ -84,7 +84,7 @@ serde_qs = "1"
 sha2 = "0.11"
 specta = "2.0.0-rc.22"
 sqlx = { version = "=0.9.0-alpha.1", default-features = false }
-swift-rs = { git = "https://github.com/Brendonovich/swift-rs", rev = "41a1605" }
+swift-rs = "1.0.9"
 sys-locale = "0.3.2"
 sysinfo = "0.38"
 tempfile = "3"
@@ -101,24 +101,6 @@ wiremock = "0.6"
 [profile.dev.package."*"]
 opt-level = 1
 debug = false
-
-# swift-rs compiles Swift in release mode when a crate has no debuginfo, and Swift 6.4 release
-# builds keep its C helpers local, which fails the link. The shipping workspace builds these
-# members with debuginfo, so Swift takes the debug configuration there too.
-[profile.dev.package.notification-macos]
-debug = "line-tables-only"
-
-[profile.dev.package.transcribe-soniqo]
-debug = "line-tables-only"
-
-[profile.dev.package.transcribe-speechanalyzer]
-debug = "line-tables-only"
-
-[profile.dev.package.tcc]
-debug = "line-tables-only"
-
-[profile.dev.package.dictation-ui-macos]
-debug = "line-tables-only"
 
 [dependencies]
 anlg-agent-access = { workspace = true }
