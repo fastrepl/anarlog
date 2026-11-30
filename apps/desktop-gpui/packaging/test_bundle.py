@@ -315,6 +315,25 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             self.assertEqual(sig, artifact.with_name(artifact.name + ".sig"))
             self.assertEqual(sig.read_text(), "sig-body\n")
 
+    def test_linux_appimage_bundles_libthai_and_libkeyutils_while_excluding_host_libs(
+        self,
+    ):
+        for bundled in ("libthai.so.0", "libdatrie.so.1", "libkeyutils.so.1"):
+            self.assertFalse(
+                bundle.is_excluded_linux_lib(bundled),
+                f"Expected {bundled} to be bundled in Linux AppImage",
+            )
+        for host_only in (
+            "libc.so.6",
+            "libwayland-client.so.0",
+            "libpipewire-0.3.so.0",
+            "libEGL.so.1",
+        ):
+            self.assertTrue(
+                bundle.is_excluded_linux_lib(host_only),
+                f"Expected {host_only} to remain excluded from Linux AppImage",
+            )
+
 
 class VerifyLinuxAppImageTests(unittest.TestCase):
     def test_host_arch_extract_verifies_appimage_and_preserves_artifact_mode(self):
