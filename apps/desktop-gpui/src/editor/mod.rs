@@ -26,7 +26,7 @@ pub use attachments::{
     AttachmentBackupStatus, AttachmentCloudBackup, AttachmentPreview, AttachmentPreviewError,
     AttachmentService,
 };
-pub use pane::EditorPane;
+pub use pane::{EditorPane, EditorReadOnlyLocks, EditorReadOnlyReason};
 
 #[cfg(test)]
 mod pane_tests;

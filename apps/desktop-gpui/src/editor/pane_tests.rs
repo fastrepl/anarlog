@@ -4207,3 +4207,159 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
         );
     });
 }
+
+#[gpui::test]
+fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Initial note")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let doc_id = editor.read_with(cx, |e, _| e.init.document.id.clone());
+
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
+
+    // Acquire multiple independent lock reasons; legacy set_read_only(false) clears only
+    // ExternalReadOnly and never strips sibling owners.
+    editor.update(cx, |e, cx| {
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WindowClosing, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
+        e.set_read_only(true, cx);
+        e.set_read_only(false, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_read_only());
+        assert!(!e.has_read_only_reason(super::EditorReadOnlyReason::ExternalReadOnly));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WritersPaused));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WindowClosing));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::BriefGenerating));
+    });
+
+    // replace_content must refuse writes while WritersPaused/WindowClosing is held, even when
+    // BriefGenerating is also present.
+    editor.update(cx, |e, cx| {
+        e.replace_content(
+            r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Blocked write"}]}]}"#,
+            cx,
+        );
+    });
+    assert_eq!(texts(&editor, cx), ["Initial note"]);
+    assert!(!editor.read_with(cx, |e, _| e.is_dirty()));
+
+    // Releasing each owner preserves every remaining sibling lock until the last one releases.
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_read_only());
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WritersPaused));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WindowClosing));
+    });
+
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WindowClosing, cx);
+    });
+    assert!(editor.read_with(cx, |e, _| e.is_read_only()));
+
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+    });
+    assert!(!editor.read_with(cx, |e, _| e.is_read_only()));
+
+    // Pending IME composition publishes only when the last read-only lock owner releases.
+    editor.update_in(cx, |e, window, cx| {
+        let end = e.model.as_ref().unwrap().document.edge_caret(true);
+        e.model
+            .as_mut()
+            .unwrap()
+            .select(super::model::Selection::caret(end));
+        gpui::EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
+        gpui::EntityInputHandler::unmark_text(e, window, cx);
+    });
+    cx.run_until_parked();
+    assert!(editor.read_with(cx, |e, _| e.journal.as_ref().unwrap().is_clean()));
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
+    });
+    cx.run_until_parked();
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_read_only());
+        assert!(
+            e.journal.as_ref().unwrap().is_clean(),
+            "releasing one lock while a sibling lock remains must not publish pending IME edits"
+        );
+    });
+    let before_unlock_seq =
+        editor.read_with(cx, |e, _| e.saved_snapshot().map_or(0, |(seq, _)| seq));
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            !e.is_dirty()
+                && e.saved_snapshot().is_some_and(|(seq, snapshot)| {
+                    seq > before_unlock_seq && snapshot.body.contains("Initial note 漢")
+                })
+        })
+    });
+
+    // Remote deletion locks the editor against any sibling unlock or set_read_only(false).
+    let delete_id = doc_id.clone();
+    block_on(
+        runtime
+            .submit(move |services| async move {
+                sqlx::query("DELETE FROM session_documents WHERE id = ?")
+                    .bind(delete_id.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })?;
+                Ok(())
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            e.has_read_only_reason(super::EditorReadOnlyReason::RemotelyDeleted)
+        })
+    });
+    editor.update(cx, |e, cx| {
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::RemotelyDeleted, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(e.is_read_only());
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::RemotelyDeleted));
+    });
+
+    // Restoring the remotely deleted document clears RemotelyDeleted while preserving sibling locks.
+    let mut restored = editor.read_with(cx, |e, _| e.init.document.clone());
+    restored.observed_seq = Some(1_000_000);
+    restored.updated_at = "2099-01-01T00:00:00.000Z".into();
+    editor.update(cx, |e, cx| {
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+        e.remote_revision(restored, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(!e.has_read_only_reason(super::EditorReadOnlyReason::RemotelyDeleted));
+        assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WritersPaused));
+        assert!(e.is_read_only());
+    });
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
+    });
+    editor.read_with(cx, |e, _| {
+        assert!(!e.is_read_only());
+        assert!(e.read_only_locks().is_empty());
+    });
+}

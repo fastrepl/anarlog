@@ -20,7 +20,7 @@ use super::{NoteView, icon};
 use crate::ui::a11y::Accessible;
 use crate::{
     application::toasts,
-    editor::{EditorPane, holds::NoteHolds},
+    editor::{EditorPane, EditorReadOnlyReason, holds::NoteHolds},
     meeting::{
         ai::{AiServices, StreamObserver, Structured},
         ai_view::AiViewServices,
@@ -137,17 +137,103 @@ impl Brief {
     }
 }
 
-/// A brief streaming into one session's memo.
+/// Explicit lifecycle for a pre-meeting brief streaming into a session's memo.
+#[derive(Default)]
 pub(super) struct BriefJob {
-    pub(super) session: SessionId,
-    pub(super) editor: Entity<EditorPane>,
+    next_generation: u64,
+    phase: BriefPhase,
+}
+
+#[derive(Default)]
+enum BriefPhase {
+    #[default]
+    Idle,
+    Generating(ActiveBrief),
+}
+
+struct ActiveBrief {
+    generation: u64,
+    session: SessionId,
+    editor: Entity<EditorPane>,
     cancellation: CancellationToken,
     last_written_body: Option<String>,
 }
 
-impl Drop for BriefJob {
+impl Drop for ActiveBrief {
     fn drop(&mut self) {
         self.cancellation.cancel();
+    }
+}
+
+impl BriefJob {
+    fn is_generating(&self) -> bool {
+        matches!(self.phase, BriefPhase::Generating(_))
+    }
+
+    pub(super) fn session(&self) -> Option<&SessionId> {
+        match &self.phase {
+            BriefPhase::Idle => None,
+            BriefPhase::Generating(active) => Some(&active.session),
+        }
+    }
+
+    fn generating_for(&self, session: &SessionId) -> bool {
+        self.session() == Some(session)
+    }
+
+    fn start(
+        &mut self,
+        session: SessionId,
+        editor: Entity<EditorPane>,
+    ) -> (u64, CancellationToken) {
+        self.next_generation = self.next_generation.wrapping_add(1);
+        let generation = self.next_generation;
+        let cancellation = CancellationToken::new();
+        self.phase = BriefPhase::Generating(ActiveBrief {
+            generation,
+            session,
+            editor,
+            cancellation: cancellation.clone(),
+            last_written_body: None,
+        });
+        (generation, cancellation)
+    }
+
+    fn active_mut(&mut self, generation: u64) -> Option<&mut ActiveBrief> {
+        match &mut self.phase {
+            BriefPhase::Generating(active) if active.generation == generation => Some(active),
+            _ => None,
+        }
+    }
+
+    fn active_generation(&self) -> Option<u64> {
+        match &self.phase {
+            BriefPhase::Idle => None,
+            BriefPhase::Generating(active) => Some(active.generation),
+        }
+    }
+
+    fn take(&mut self) -> Option<ActiveBrief> {
+        match std::mem::take(&mut self.phase) {
+            BriefPhase::Idle => None,
+            BriefPhase::Generating(active) => Some(active),
+        }
+    }
+
+    fn take_if_generation(&mut self, generation: u64) -> Option<ActiveBrief> {
+        if self.active_generation() == Some(generation) {
+            self.take()
+        } else {
+            None
+        }
+    }
+
+    fn take_if_session_in(&mut self, ids: &[SessionId]) -> Option<ActiveBrief> {
+        if self.session().is_some_and(|session| ids.contains(session)) {
+            self.take()
+        } else {
+            None
+        }
     }
 }
 
@@ -1012,17 +1098,30 @@ impl NoteView {
     }
 
     pub(super) fn brief_generating(&self) -> bool {
-        self.brief_job
+        self.current
             .as_ref()
-            .is_some_and(|job| self.current.as_ref().map(|s| &s.summary.id) == Some(&job.session))
+            .is_some_and(|s| self.brief_job.generating_for(&s.summary.id))
+    }
+
+    fn is_brief_editor_blocked(&self, editor: &Entity<EditorPane>, cx: &gpui::App) -> bool {
+        self.is_writers_paused_or_closing()
+            || editor
+                .read(cx)
+                .is_locked_by_other_than(EditorReadOnlyReason::BriefGenerating, cx)
     }
 
     /// Shipping's `useCreatePreMeetingBrief` `available`.
     fn brief_available(&self, cx: &gpui::App) -> bool {
         let pro = crate::product::account::is_pro(cx);
         self.mode == SessionMode::Inactive
-            && self.brief_job.is_none()
+            && !self.brief_job.is_generating()
+            && !self.is_writers_paused_or_closing()
             && !self.session_id().is_some_and(|id| NoteHolds::held(cx, id))
+            && !self.memo_editor().is_some_and(|editor| {
+                editor
+                    .read(cx)
+                    .is_locked_by_other_than(EditorReadOnlyReason::BriefGenerating, cx)
+            })
             && self
                 .model
                 .is_some_and(|model| model.configured && !(model.hosted && !pro))
@@ -1074,9 +1173,19 @@ impl NoteView {
         )
     }
 
+    /// Stops any active brief without writing to SQLite (for writer pause / window close)
+    /// and releases only [`EditorReadOnlyReason::BriefGenerating`].
+    pub(super) fn abort_brief(&mut self, cx: &mut Context<Self>) {
+        if let Some(job) = self.brief_job.take() {
+            job.cancellation.cancel();
+            brief_editor(&job.editor, false, cx);
+            cx.notify();
+        }
+    }
+
     /// Cancels a streaming brief for any session in `ids` so it stops mutating a deleted or held
-    /// memo, rolling back a partial brief only when no newer draft is dirty in another window and
-    /// the editor still holds what the brief last wrote.
+    /// memo, rolling back a partial brief only when writes are not blocked, no newer draft is
+    /// dirty in another window, and the editor still holds what the brief last wrote.
     pub(super) fn cancel_brief(
         &mut self,
         ids: &[SessionId],
@@ -1084,17 +1193,21 @@ impl NoteView {
         cx: &mut Context<Self>,
     ) -> Option<crate::editor::persistence::Flush> {
         let mut rollback = None;
-        if self
-            .brief_job
-            .as_ref()
-            .is_some_and(|job| ids.contains(&job.session))
-            && let Some(job) = self.brief_job.take()
-        {
+        if let Some(job) = self.brief_job.take_if_session_in(ids) {
             job.cancellation.cancel();
             let superseded = dirty_memos
                 .iter()
                 .any(|(id, editor)| id == &job.session && editor != &job.editor);
-            if !superseded && let Some(written) = job.last_written_body.as_deref() {
+            let write_blocked = self.is_writers_paused_or_closing()
+                || job
+                    .editor
+                    .read(cx)
+                    .read_only_locks()
+                    .has_any_except(EditorReadOnlyReason::BriefGenerating);
+            if !superseded
+                && !write_blocked
+                && let Some(written) = job.last_written_body.as_deref()
+            {
                 rollback = job.editor.update(cx, |editor, cx| {
                     (editor.document_body().as_deref() == Some(written)).then(|| {
                         editor.replace_content(EMPTY_MEMO_DOC, cx);
@@ -1121,11 +1234,24 @@ impl NoteView {
             let _ = self.cancel_brief(std::slice::from_ref(id), &[], cx);
             return;
         }
-        if let Some(job) = &mut self.brief_job
-            && Some(&job.session) == session.as_ref()
-            && &job.editor != editor
-        {
-            job.editor = editor.clone();
+        let Some(id) = session.as_ref() else {
+            return;
+        };
+        if !self.brief_job.generating_for(id) {
+            return;
+        }
+        if self.is_brief_editor_blocked(editor, cx) {
+            self.abort_brief(cx);
+            return;
+        }
+        let previous = match &mut self.brief_job.phase {
+            BriefPhase::Generating(job) if &job.editor != editor => {
+                Some(std::mem::replace(&mut job.editor, editor.clone()))
+            }
+            _ => None,
+        };
+        if let Some(previous) = previous {
+            brief_editor(&previous, false, cx);
             brief_editor(editor, true, cx);
         }
     }
@@ -1143,7 +1269,7 @@ impl NoteView {
         ) else {
             return;
         };
-        if NoteHolds::held(cx, &session) {
+        if NoteHolds::held(cx, &session) || self.is_brief_editor_blocked(&editor, cx) {
             return;
         }
         let notes: Vec<PastNote> = source_notes(&brief.notes).into_iter().cloned().collect();
@@ -1154,16 +1280,9 @@ impl NoteView {
             .event
             .clone()
             .unwrap_or_else(|| brief.fallback.clone());
-        let cancellation = CancellationToken::new();
+        let (generation, cancellation) = self.brief_job.start(session.clone(), editor.clone());
         let job_cancel = cancellation.clone();
-        let job_session = session.clone();
         brief_editor(&editor, true, cx);
-        self.brief_job = Some(BriefJob {
-            session: session.clone(),
-            editor,
-            cancellation: cancellation.clone(),
-            last_written_body: None,
-        });
         cx.notify();
         let (send, mut deltas) = futures::channel::mpsc::unbounded::<String>();
         let observe: StreamObserver = Arc::new(move |update| {
@@ -1209,7 +1328,7 @@ impl NoteView {
                 if this
                     .update(cx, |this, cx| {
                         if !job_cancel.is_cancelled() {
-                            this.show_brief(&shown, false, cx);
+                            this.show_brief_for_generation(generation, &shown, false, cx);
                         }
                     })
                     .is_err()
@@ -1223,10 +1342,31 @@ impl NoteView {
             };
             let _ = this.update(cx, |this, cx| {
                 if job_cancel.is_cancelled() {
+                    if let Some(job) = this.brief_job.take_if_generation(generation) {
+                        brief_editor(&job.editor, false, cx);
+                        cx.notify();
+                    }
+                    return;
+                }
+                let blocked = match &this.brief_job.phase {
+                    BriefPhase::Generating(job) if job.generation == generation => {
+                        NoteHolds::held(cx, &job.session)
+                            || this.is_brief_editor_blocked(&job.editor, cx)
+                    }
+                    _ => return,
+                };
+                if blocked {
+                    if let Some(job) = this.brief_job.take_if_generation(generation) {
+                        job.cancellation.cancel();
+                        brief_editor(&job.editor, false, cx);
+                    }
+                    cx.notify();
                     return;
                 }
                 match result {
-                    Ok(Some(markdown)) => this.show_brief(&markdown, true, cx),
+                    Ok(Some(markdown)) => {
+                        this.show_brief_for_generation(generation, &markdown, true, cx)
+                    }
                     Err(ServiceError::Cancelled) => {}
                     Ok(None) | Err(_) => toasts::show(
                         toasts::Toast::error(crate::i18n::t(ERROR, cx))
@@ -1234,12 +1374,7 @@ impl NoteView {
                         cx,
                     ),
                 }
-                if this
-                    .brief_job
-                    .as_ref()
-                    .is_some_and(|job| job.session == job_session)
-                    && let Some(job) = this.brief_job.take()
-                {
+                if let Some(job) = this.brief_job.take_if_generation(generation) {
                     brief_editor(&job.editor, false, cx);
                 }
                 cx.notify();
@@ -1248,14 +1383,45 @@ impl NoteView {
         .detach();
     }
 
-    /// Shipping's `applyBriefToEditor`: the brief replaces the memo; the last one saves now.
+    #[cfg(test)]
     fn show_brief(&mut self, markdown: &str, flush: bool, cx: &mut Context<Self>) {
-        let (Some(job), Some(body)) = (&mut self.brief_job, markdown_body(markdown)) else {
+        if let Some(generation) = self.brief_job.active_generation() {
+            self.show_brief_for_generation(generation, markdown, flush, cx);
+        }
+    }
+
+    /// Shipping's `applyBriefToEditor`: the brief replaces the memo; the last one saves now.
+    fn show_brief_for_generation(
+        &mut self,
+        generation: u64,
+        markdown: &str,
+        flush: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((session, editor, cancelled)) = (match &self.brief_job.phase {
+            BriefPhase::Generating(job) if job.generation == generation => Some((
+                job.session.clone(),
+                job.editor.clone(),
+                job.cancellation.is_cancelled(),
+            )),
+            _ => None,
+        }) else {
             return;
         };
-        if job.cancellation.is_cancelled() || NoteHolds::held(cx, &job.session) {
+        if cancelled || NoteHolds::held(cx, &session) || self.is_brief_editor_blocked(&editor, cx) {
+            if let Some(job) = self.brief_job.take_if_generation(generation) {
+                job.cancellation.cancel();
+                brief_editor(&job.editor, false, cx);
+                cx.notify();
+            }
             return;
         }
+        let Some(body) = markdown_body(markdown) else {
+            return;
+        };
+        let Some(job) = self.brief_job.active_mut(generation) else {
+            return;
+        };
         job.editor.update(cx, |editor, cx| {
             let Some(current) = editor.document_body() else {
                 return;
@@ -1364,8 +1530,8 @@ impl NoteView {
     }
 }
 
-/// While generating, the memo is read-only and says "Creating brief..." (shipping's
-/// `readOnly={isGenerating}` and placeholder).
+/// While generating, the memo is read-only under [`EditorReadOnlyReason::BriefGenerating`] and
+/// says "Creating brief..." (shipping's `readOnly={isGenerating}` and placeholder).
 fn brief_editor(editor: &Entity<EditorPane>, generating: bool, cx: &mut gpui::App) {
     editor.update(cx, |editor, cx| {
         editor.set_placeholder(Some(
@@ -1376,7 +1542,7 @@ fn brief_editor(editor: &Entity<EditorPane>, generating: bool, cx: &mut gpui::Ap
             }
             .into(),
         ));
-        editor.set_read_only(generating, cx);
+        editor.set_read_only_reason(EditorReadOnlyReason::BriefGenerating, generating, cx);
     });
 }
 
@@ -1822,6 +1988,195 @@ mod tests {
                 .contains("Send the price sheet")
         );
         drop((memo, reloaded, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn brief_job_blocked_by_pause_or_close_does_not_write_or_clear_unrelated_locks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        use futures::executor::block_on;
+
+        use crate::contracts::{EditorInit, LaneContext};
+        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
+
+        struct GatedBriefProvider {
+            senders: Mutex<Vec<futures::channel::mpsc::UnboundedSender<Result<ProviderEvent>>>>,
+        }
+
+        impl ProviderAdapter for GatedBriefProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
+            > {
+                let (tx, rx) = futures::channel::mpsc::unbounded();
+                self.senders.lock().unwrap().push(tx);
+                Box::pin(async move { Ok(rx.boxed()) })
+            }
+        }
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("brief-lock.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(
+            runtime
+                .create_note("Pricing sync".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+
+        let provider = Arc::new(GatedBriefProvider {
+            senders: Mutex::new(Vec::new()),
+        });
+        let provider_handle = provider.clone();
+        let approvals = crate::meeting::tools::Approvals::default();
+        let ai_services = AiViewServices {
+            ai: Arc::new(
+                AiServices::new(
+                    runtime.clone(),
+                    Arc::new(move |_| {
+                        let provider = provider_handle.clone();
+                        Box::pin(async move { Ok(provider as Arc<dyn ProviderAdapter>) })
+                    }),
+                    crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            ),
+            context: crate::meeting::context::resolver(runtime.clone()),
+            approvals,
+        };
+        cx.update(|cx| cx.set_global(ai_services));
+
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let init = EditorInit {
+            session_id: session.clone(),
+            document: open.note.clone().unwrap(),
+            return_focus: cx.update(|_, cx| cx.focus_handle()),
+        };
+        let runtime_clone = runtime.clone();
+        let memo = cx.update(|window, cx| {
+            cx.new(|cx| {
+                EditorPane::new(
+                    LaneContext {
+                        runtime: runtime_clone,
+                    },
+                    init,
+                    window,
+                    cx,
+                )
+            })
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if memo.read_with(cx, |editor, _| editor.is_pristine()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // 1. Lock the memo with WindowClosing while a brief is streaming; finishing the stream
+        // must NOT write into the memo or strip WindowClosing.
+        note.update(cx, |note, cx| {
+            note.show(open, cx);
+            note.set_content(&session, memo.clone().into(), cx);
+            note.start_test_brief(cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if !provider.senders.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(memo.read_with(cx, |e, _| {
+            e.has_read_only_reason(EditorReadOnlyReason::BriefGenerating)
+        }));
+
+        memo.update(cx, |e, cx| {
+            e.lock_read_only(EditorReadOnlyReason::WindowClosing, cx);
+        });
+        let tx = provider.senders.lock().unwrap().remove(0);
+        let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+            r#"{"opener": "Should not write while closing", "bullets": ["One", "Two", "Three"]}"#
+                .to_owned(),
+        )));
+        drop(tx);
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if note.read_with(cx, |note, _| !note.brief_generating()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            memo.read_with(cx, |e, _| e.is_pristine() && !e.is_dirty()),
+            "brief blocked by WindowClosing must not write into the memo"
+        );
+        memo.read_with(cx, |e, _| {
+            assert!(e.is_read_only());
+            assert!(
+                e.has_read_only_reason(EditorReadOnlyReason::WindowClosing),
+                "brief completion must preserve WindowClosing"
+            );
+            assert!(
+                !e.has_read_only_reason(EditorReadOnlyReason::BriefGenerating),
+                "brief completion must release BriefGenerating"
+            );
+        });
+
+        // 2. Pausing writers via `flush_summaries(true)` aborts an active brief without writing
+        // and preserves `WritersPaused` on the memo.
+        memo.update(cx, |e, cx| {
+            e.unlock_read_only(EditorReadOnlyReason::WindowClosing, cx);
+        });
+        note.update(cx, |note, cx| note.start_test_brief(cx));
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if !provider.senders.lock().unwrap().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        memo.update(cx, |e, cx| {
+            e.lock_read_only(EditorReadOnlyReason::WritersPaused, cx);
+        });
+        note.update(cx, |note, cx| {
+            let _ = note.flush_summaries(true, cx);
+        });
+        assert!(note.read_with(cx, |note, cx| !note.brief_generating()
+            && !note.brief_available(cx)));
+        let tx = provider.senders.lock().unwrap().remove(0);
+        let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+            r#"{"opener": "Should not write while paused", "bullets": ["One", "Two", "Three"]}"#
+                .to_owned(),
+        )));
+        drop(tx);
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(memo.read_with(cx, |e, _| e.is_pristine() && !e.is_dirty()));
+        memo.read_with(cx, |e, _| {
+            assert!(e.is_read_only());
+            assert!(e.has_read_only_reason(EditorReadOnlyReason::WritersPaused));
+            assert!(!e.has_read_only_reason(EditorReadOnlyReason::BriefGenerating));
+        });
+
+        drop((memo, note));
         block_on(runtime.shutdown()).unwrap();
     }
 }

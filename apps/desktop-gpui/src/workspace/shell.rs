@@ -567,8 +567,26 @@ impl WorkspaceView {
                 })
                 .detach();
             }
-            OpenNote::Delete(ids) => self.delete_notes(ids, false, cx),
-            OpenNote::DeleteSelected(ids) => self.request_delete_selected(ids.clone(), cx),
+            OpenNote::Delete(ids) => {
+                if self.any_session_versions_busy(ids, cx) {
+                    self.set_status(
+                        "Finish resolving or restoring this note before deleting it.".into(),
+                        cx,
+                    );
+                    return;
+                }
+                self.delete_notes(ids, false, cx);
+            }
+            OpenNote::DeleteSelected(ids) => {
+                if self.any_session_versions_busy(ids, cx) {
+                    self.set_status(
+                        "Finish resolving or restoring this note before deleting it.".into(),
+                        cx,
+                    );
+                    return;
+                }
+                self.request_delete_selected(ids.clone(), cx);
+            }
             OpenNote::Move {
                 ids,
                 folder,
@@ -791,13 +809,32 @@ impl WorkspaceView {
 
     pub fn invalidate(&mut self, route: &Route, cx: &mut Context<Self>) {
         if let Route::Session(id) = route
-            && (self.dirty.contains(id) || self.note.read(cx).has_unsaved_title(cx))
+            && (self.dirty.contains(id)
+                || self.note.read(cx).has_unsaved_title(cx)
+                || (self.note.read(cx).session_id() == Some(id)
+                    && self.note.read(cx).is_versions_busy()))
         {
             self.set_status("The note was removed remotely. Unsaved local work is retained; resolve it before leaving.".into(), cx);
             return;
         }
         self.navigation.invalidate(route);
         self.sync_route(cx);
+    }
+
+    fn any_session_versions_busy(&self, ids: &[SessionId], cx: &App) -> bool {
+        let note = self.note.read(cx);
+        if note.is_versions_busy() && note.session_id().is_some_and(|id| ids.contains(id)) {
+            return true;
+        }
+        cx.windows().into_iter().any(|window| {
+            window
+                .downcast::<crate::note_window::NoteWindow>()
+                .and_then(|window| window.read(cx).ok().map(|view| view.note()))
+                .is_some_and(|note| {
+                    let note = note.read(cx);
+                    note.is_versions_busy() && note.session_id().is_some_and(|id| ids.contains(id))
+                })
+        })
     }
 
     /// Saves edits that wait on a debounce (the open template), for the quit flush.
@@ -818,8 +855,8 @@ impl WorkspaceView {
     }
 
     /// Whether the workspace can flush and close once the caller flushes `mounted_editor` and
-    /// open summary editors. Recording, note creation, unsaved titles, and dirty memos outside
-    /// `mounted_editor` still block.
+    /// open summary editors. Recording, note creation, unsaved titles, in-flight version
+    /// operations, and dirty memos outside `mounted_editor` still block.
     pub fn can_flush_to_close(
         &mut self,
         mounted_editor: Option<&SessionId>,
@@ -834,6 +871,7 @@ impl WorkspaceView {
         }
         let note = self.note.read(cx);
         if self.creating
+            || note.is_busy()
             || note.has_unsaved_title(cx)
             || self.dirty.iter().any(|id| mounted_editor != Some(id))
         {
@@ -850,6 +888,7 @@ impl WorkspaceView {
     fn can_navigate(&mut self, cx: &mut Context<Self>) -> bool {
         let note = self.note.read(cx);
         if self.creating
+            || note.is_busy()
             || note.has_unsaved_title(cx)
             || note.has_unsaved_summary(cx)
             || !self.dirty.is_empty()
@@ -904,6 +943,13 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
+        if self.note.read(cx).is_versions_busy() {
+            self.set_status(
+                "Finish resolving or restoring this note before changing tabs.".into(),
+                cx,
+            );
+            return;
+        }
         if self.note.read(cx).has_unsaved_title(cx) {
             self.pending = Some(intent);
             self.note.update(cx, |note, cx| note.rename(cx));

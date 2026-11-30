@@ -60,6 +60,91 @@ pub enum EditorBackend {
     External,
 }
 
+/// Independent owners that can hold an [`EditorPane`] read-only.
+///
+/// Each owner acquires and releases only its own reason so overlapping lifecycles
+/// (writer pause, window close, summary generation, brief streaming, shared read-only,
+/// and remote deletion) never clobber one another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum EditorReadOnlyReason {
+    /// App-wide writer pause (`pause_writers`, update, storage move, or quit drain).
+    WritersPaused = 1 << 0,
+    /// Standalone note window is flushing before closing.
+    WindowClosing = 1 << 1,
+    /// Summary generation or summary pause holds a summary editor read-only.
+    SummaryGenerating = 1 << 2,
+    /// Pre-meeting brief is streaming into the memo editor.
+    BriefGenerating = 1 << 3,
+    /// Shared-note / external backend read-only state (viewer permission or conflict).
+    SharedReadOnly = 1 << 4,
+    /// Document was deleted remotely; local content is retained read-only.
+    RemotelyDeleted = 1 << 5,
+    /// Legacy/external caller toggling read-only via `set_read_only(bool)`.
+    ExternalReadOnly = 1 << 6,
+}
+
+impl EditorReadOnlyReason {
+    pub const ALL: [Self; 7] = [
+        Self::WritersPaused,
+        Self::WindowClosing,
+        Self::SummaryGenerating,
+        Self::BriefGenerating,
+        Self::SharedReadOnly,
+        Self::RemotelyDeleted,
+        Self::ExternalReadOnly,
+    ];
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditorReadOnlyLocks(u8);
+
+impl EditorReadOnlyLocks {
+    pub const fn empty() -> Self {
+        Self(0)
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub const fn contains(self, reason: EditorReadOnlyReason) -> bool {
+        (self.0 & (reason as u8)) != 0
+    }
+
+    pub fn insert(&mut self, reason: EditorReadOnlyReason) -> bool {
+        let bit = reason as u8;
+        let changed = (self.0 & bit) == 0;
+        self.0 |= bit;
+        changed
+    }
+
+    pub fn remove(&mut self, reason: EditorReadOnlyReason) -> bool {
+        let bit = reason as u8;
+        let changed = (self.0 & bit) != 0;
+        self.0 &= !bit;
+        changed
+    }
+
+    pub fn set(&mut self, reason: EditorReadOnlyReason, locked: bool) -> bool {
+        if locked {
+            self.insert(reason)
+        } else {
+            self.remove(reason)
+        }
+    }
+
+    pub const fn has_any_except(self, reason: EditorReadOnlyReason) -> bool {
+        (self.0 & !(reason as u8)) != 0
+    }
+
+    pub fn reasons(self) -> impl Iterator<Item = EditorReadOnlyReason> {
+        EditorReadOnlyReason::ALL
+            .into_iter()
+            .filter(move |&reason| self.contains(reason))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) enum PendingWatchUpdate {
     Revision(DocumentSnapshot),
@@ -161,10 +246,11 @@ pub struct EditorPane {
     external_mention_provider: bool,
     mention_cancel: Option<CancellationToken>,
     focused: bool,
-    /// Whether edits are refused: while `locked`, remotely deleted, or while a deletion holds the note.
+    /// Derived read-only flag: true whenever any lock reason is active, the document was
+    /// remotely deleted, or a deletion holds the note.
     pub(super) read_only: bool,
-    /// Set by `set_read_only`, for a quit, a closing window or a brief being written.
-    locked: bool,
+    /// Independent read-only lock owners currently holding this editor.
+    read_only_locks: EditorReadOnlyLocks,
     dragging: bool,
     drag_mode: EditorDragMode,
     drag_position: Option<Point<Pixels>>,
@@ -464,7 +550,11 @@ impl EditorPane {
             focused: false,
             caret,
             read_only,
-            locked: read_only,
+            read_only_locks: {
+                let mut locks = EditorReadOnlyLocks::empty();
+                locks.set(EditorReadOnlyReason::SharedReadOnly, read_only);
+                locks
+            },
             dragging: false,
             drag_mode: EditorDragMode::Character,
             drag_position: None,
@@ -739,6 +829,8 @@ impl EditorPane {
                                         dirty: false,
                                         observed_seq,
                                     });
+                                this.read_only_locks
+                                    .insert(EditorReadOnlyReason::RemotelyDeleted);
                                 this.read_only = true;
                                 model.read_only = true;
                                 this.model = Some(model);
@@ -827,7 +919,7 @@ impl EditorPane {
             focused: true,
             caret,
             read_only,
-            locked: false,
+            read_only_locks: EditorReadOnlyLocks::empty(),
             dragging: false,
             drag_mode: EditorDragMode::Character,
             drag_position: None,
@@ -2155,8 +2247,16 @@ impl EditorPane {
 
     /// Shipping's `replaceContent` for text streamed into the document (the pre-meeting
     /// brief): the whole document becomes `body` (TipTap JSON) and autosaves, even while the
-    /// editor is read-only for the user.
+    /// editor is read-only for the user under [`EditorReadOnlyReason::BriefGenerating`], unless
+    /// another read-only lock owner (such as writer pause, window closing, or remote deletion)
+    /// blocks writes.
     pub fn replace_content(&mut self, body: &str, cx: &mut Context<Self>) {
+        if self
+            .read_only_locks()
+            .has_any_except(EditorReadOnlyReason::BriefGenerating)
+        {
+            return;
+        }
         let Some(model) = &mut self.model else {
             return;
         };
@@ -2257,13 +2357,12 @@ impl EditorPane {
         document.ensure_image_trailing_paragraphs();
         let list_count = document.root.children.render_blocks();
         let mut model = EditorModel::new(document);
-        model.read_only = read_only;
         model.allow_underline = false;
         self.list_count = list_count;
         self.list.reset(self.list_rows());
         self.model = Some(model);
-        self.locked = read_only;
-        self.read_only = read_only;
+        self.read_only_locks
+            .set(EditorReadOnlyReason::SharedReadOnly, read_only);
         self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
         self.external_emitted_revision = 0;
         self.pending_composition_publish = false;
@@ -2271,8 +2370,7 @@ impl EditorPane {
         self.layouts.clear();
         self.spell_menu = None;
         self.invalidate_spellcheck();
-        self.placeholder = (!read_only).then(|| "Start writing...".into());
-        cx.notify();
+        self.apply_read_only(cx);
     }
 
     pub fn mark_external_clean(&mut self, revision: u64, cx: &mut Context<Self>) {
@@ -2399,9 +2497,54 @@ impl EditorPane {
         ids
     }
 
+    /// Legacy read-only toggle mapped to an owner-specific reason so it never clears
+    /// unrelated lock owners (such as `BriefGenerating`, `WritersPaused`, `WindowClosing`,
+    /// or `RemotelyDeleted`).
     pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
-        self.locked = read_only;
+        let reason = match self.backend {
+            EditorBackend::LocalJournal => EditorReadOnlyReason::ExternalReadOnly,
+            EditorBackend::External => EditorReadOnlyReason::SharedReadOnly,
+        };
+        self.set_read_only_reason(reason, read_only, cx);
+    }
+
+    pub fn lock_read_only(&mut self, reason: EditorReadOnlyReason, cx: &mut Context<Self>) {
+        self.set_read_only_reason(reason, true, cx);
+    }
+
+    pub fn unlock_read_only(&mut self, reason: EditorReadOnlyReason, cx: &mut Context<Self>) {
+        self.set_read_only_reason(reason, false, cx);
+    }
+
+    pub fn set_read_only_reason(
+        &mut self,
+        reason: EditorReadOnlyReason,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.read_only_locks.set(reason, locked);
         self.apply_read_only(cx);
+    }
+
+    pub fn read_only_locks(&self) -> EditorReadOnlyLocks {
+        let mut locks = self.read_only_locks;
+        locks.set(
+            EditorReadOnlyReason::RemotelyDeleted,
+            self.is_remotely_deleted(),
+        );
+        locks
+    }
+
+    pub fn has_read_only_reason(&self, reason: EditorReadOnlyReason) -> bool {
+        self.read_only_locks().contains(reason)
+    }
+
+    /// True if any read-only owner other than `allowed` holds this editor (including remote
+    /// deletion and active [`NoteHolds`]).
+    pub fn is_locked_by_other_than(&self, allowed: EditorReadOnlyReason, cx: &gpui::App) -> bool {
+        self.read_only_locks().has_any_except(allowed)
+            || (self.backend == EditorBackend::LocalJournal
+                && NoteHolds::held(cx, &self.init.session_id))
     }
 
     #[cfg(test)]
@@ -2438,13 +2581,15 @@ impl EditorPane {
     }
 
     fn apply_read_only(&mut self, cx: &mut Context<Self>) {
+        self.read_only_locks.set(
+            EditorReadOnlyReason::RemotelyDeleted,
+            self.is_remotely_deleted(),
+        );
         self.read_only = match self.backend {
             EditorBackend::LocalJournal => {
-                self.locked
-                    || self.is_remotely_deleted()
-                    || NoteHolds::held(cx, &self.init.session_id)
+                !self.read_only_locks.is_empty() || NoteHolds::held(cx, &self.init.session_id)
             }
-            EditorBackend::External => self.locked,
+            EditorBackend::External => !self.read_only_locks.is_empty(),
         };
         if let Some(model) = &mut self.model {
             model.read_only = self.read_only;
