@@ -263,26 +263,40 @@ jobs:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
-          response=$(
-            curl --fail --silent --show-error --get \
-              --header "Authorization: Bearer $INFISICAL_TOKEN" \
-              --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
-              --data-urlencode "environment=prod" \
-              --data-urlencode "secretPath=/anarlog/github" \
-              --data-urlencode "expandSecretReferences=false" \
-              "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
-          )
-          if ! SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
-            echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
-            exit 1
-          fi
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/github" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           export SENTRY_AUTH_TOKEN
 
-          sentry-cli debug-files upload \
-            --org fastrepl \
-            --project anarlog \
-            --include-sources \
-            "$DSYM_PATH"
+          for attempt in 1 2 3; do
+            if sentry-cli debug-files upload \
+              --org fastrepl \
+              --project anarlog \
+              --include-sources \
+              "$DSYM_PATH"; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
       - id: find-dmg
         run: |
           shopt -s nullglob
@@ -423,26 +437,40 @@ jobs:
           binary="apps/desktop-gpui/target/$TARGET/release/desktop-gpui"
           sentry-cli debug-files check "$binary"
 
-          response=$(
-            curl --fail --silent --show-error --get \
-              --header "Authorization: Bearer $INFISICAL_TOKEN" \
-              --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
-              --data-urlencode "environment=prod" \
-              --data-urlencode "secretPath=/anarlog/github" \
-              --data-urlencode "expandSecretReferences=false" \
-              "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
-          )
-          if ! SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
-            echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
-            exit 1
-          fi
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/github" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           export SENTRY_AUTH_TOKEN
 
-          sentry-cli debug-files upload \
-            --org fastrepl \
-            --project anarlog \
-            --include-sources \
-            "$binary"
+          for attempt in 1 2 3; do
+            if sentry-cli debug-files upload \
+              --org fastrepl \
+              --project anarlog \
+              --include-sources \
+              "$binary"; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
       - env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -653,6 +681,22 @@ jobs:
         with:
           ref: ${{ needs.compute-version.outputs.candidate_sha }}
           persist-credentials: false
+      - shell: pwsh
+        run: |
+          choco install nsis --no-progress -y
+          $makensis = @(
+            "C:\Program Files (x86)\NSIS\makensis.exe",
+            "C:\Program Files\NSIS\makensis.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $makensis) {
+            $cmd = Get-Command makensis -ErrorAction SilentlyContinue
+            if ($cmd) { $makensis = $cmd.Source }
+          }
+          if (-not $makensis) {
+            throw "NSIS installed but makensis.exe was not found"
+          }
+          "MAKENSIS=$makensis" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          & $makensis /VERSION
       - uses: $/.github/actions/rust_install
         with:
           platform: windows
@@ -725,27 +769,41 @@ jobs:
             sentry-cli debug-files check "$pdb"
           done
 
-          response=$(
-            curl --fail --silent --show-error --get \
-              --header "Authorization: Bearer $INFISICAL_TOKEN" \
-              --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
-              --data-urlencode "environment=prod" \
-              --data-urlencode "secretPath=/anarlog/github" \
-              --data-urlencode "expandSecretReferences=false" \
-              "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
-          )
-          if ! SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
-            echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
-            exit 1
-          fi
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/github" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           export SENTRY_AUTH_TOKEN
 
-          sentry-cli debug-files upload \
-            --org fastrepl \
-            --project anarlog \
-            --include-sources \
-            "$release_dir/desktop-gpui.exe" \
-            "${pdbs[@]}"
+          for attempt in 1 2 3; do
+            if sentry-cli debug-files upload \
+              --org fastrepl \
+              --project anarlog \
+              --include-sources \
+              "$release_dir/desktop-gpui.exe" \
+              "${pdbs[@]}"; then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
       - if: ${{ inputs.channel != 'staging' }}
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
         with:

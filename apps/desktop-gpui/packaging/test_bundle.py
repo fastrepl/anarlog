@@ -315,6 +315,79 @@ class ConfigAndGeneratorTests(unittest.TestCase):
             self.assertEqual(sig, artifact.with_name(artifact.name + ".sig"))
             self.assertEqual(sig.read_text(), "sig-body\n")
 
+    def test_bundle_linux_shared_libs_copies_libthai_transitive_and_libkeyutils_while_skipping_host_libs(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sys_lib = root / "syslib"
+            sys_lib.mkdir()
+            appdir = root / "Anarlog.AppDir"
+            exe = appdir / "usr/bin/anarlog"
+            exe.parent.mkdir(parents=True)
+            exe.write_bytes(b"elf")
+
+            libs = {}
+            for name in (
+                "libpango-1.0.so.0",
+                "libthai.so.0",
+                "libdatrie.so.1",
+                "libkrb5.so.3",
+                "libkeyutils.so.1",
+                "libc.so.6",
+                "libwayland-client.so.0",
+                "libpipewire-0.3.so.0",
+                "libEGL.so.1",
+            ):
+                path = sys_lib / name
+                path.write_bytes(name.encode())
+                libs[name] = path
+
+            deps = {
+                exe.name: [
+                    "libpango-1.0.so.0",
+                    "libkrb5.so.3",
+                    "libc.so.6",
+                    "libwayland-client.so.0",
+                    "libpipewire-0.3.so.0",
+                    "libEGL.so.1",
+                ],
+                "libpango-1.0.so.0": ["libthai.so.0", "libc.so.6"],
+                "libthai.so.0": ["libdatrie.so.1", "libc.so.6"],
+                "libdatrie.so.1": ["libc.so.6"],
+                "libkrb5.so.3": ["libkeyutils.so.1", "libc.so.6"],
+                "libkeyutils.so.1": ["libc.so.6"],
+            }
+
+            def fake_run(cmd, capture_output=False, text=False, check=False):
+                target_name = Path(cmd[1]).name
+                lines = [
+                    f"\t{dep} => {libs[dep]} (0x00007f0000000000)"
+                    for dep in deps.get(target_name, [])
+                ]
+                return mock.Mock(returncode=0, stdout="\n".join(lines) + "\n")
+
+            def fake_which(name):
+                return "/usr/bin/ldd" if name == "ldd" else None
+
+            with (
+                mock.patch.object(bundle.shutil, "which", side_effect=fake_which),
+                mock.patch.object(bundle.subprocess, "run", side_effect=fake_run),
+            ):
+                bundle.bundle_linux_shared_libs(appdir, [exe])
+
+            bundled = {p.name for p in (appdir / "usr/lib").iterdir()}
+            self.assertEqual(
+                bundled,
+                {
+                    "libpango-1.0.so.0",
+                    "libthai.so.0",
+                    "libdatrie.so.1",
+                    "libkrb5.so.3",
+                    "libkeyutils.so.1",
+                },
+            )
+
 
 class VerifyLinuxAppImageTests(unittest.TestCase):
     def test_host_arch_extract_verifies_appimage_and_preserves_artifact_mode(self):
