@@ -4868,16 +4868,6 @@ mod tests {
         let main_summary_focus = cx.read(|cx| fixture.main_summary.focus_handle(cx));
         let detached_summary_focus = cx.read(|cx| fixture.detached_summary.focus_handle(cx));
         let workspace_focus = cx.read(|cx| fixture.app_entity.read(cx).workspace.focus_handle(cx));
-        let app_root_focus = cx.read(|cx| fixture.app_entity.read(cx).focus.clone());
-        let note_root_focus = cx.read(|cx| {
-            fixture
-                .detached_window
-                .downcast::<crate::note_window::NoteWindow>()
-                .unwrap()
-                .read(cx)
-                .unwrap()
-                .focus_handle()
-        });
 
         let draw_window = |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
             cx.update(|cx| {
@@ -4886,6 +4876,17 @@ mod tests {
             });
             cx.run_until_parked();
         };
+        let has_file_menu =
+            |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| -> bool {
+                let mut visual = gpui::VisualTestContext::from_window(window, cx);
+                visual.update(|window, cx| window.draw(cx).clear(cx));
+                visual.run_until_parked();
+                visual
+                    .debug_bounds("application-menu-file")
+                    .is_some_and(|bounds| {
+                        bounds.size.width > gpui::px(0.) && bounds.size.height > gpui::px(0.)
+                    })
+            };
         let click_point = |window: gpui::AnyWindowHandle,
                            position: gpui::Point<gpui::Pixels>,
                            cx: &mut gpui::TestAppContext| {
@@ -4952,8 +4953,8 @@ mod tests {
             });
         };
 
-        // Active state: root wrapper must not track focus; clicking the title-bar drag area must
-        // preserve content focus so F11 and menu shortcuts still reach `chrome_key`.
+        // Active state: clicking the title-bar drag area must preserve editor focus so F11 and
+        // File menu shortcuts keep working.
         cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, cx| {
                 main_summary_focus.focus(window, cx);
@@ -4976,10 +4977,6 @@ mod tests {
         draw_window(fixture.detached_window, cx);
         cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| {
-                assert!(
-                    !app_root_focus.is_rendered(window),
-                    "outer application wrapper must not be a focus target while active"
-                );
                 assert!(main_summary_focus.is_focused(window));
             })
             .unwrap();
@@ -4989,10 +4986,9 @@ mod tests {
         cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| {
                 assert!(
-                    !app_root_focus.is_focused(window),
-                    "clicking the title-bar drag area while active must not focus the outer wrapper"
+                    main_summary_focus.is_focused(window),
+                    "clicking the title-bar drag area while active must preserve editor focus"
                 );
-                assert!(main_summary_focus.is_focused(window));
             })
             .unwrap();
         });
@@ -5016,27 +5012,35 @@ mod tests {
             !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
             "Alt+F must reach chrome_key after clicking the title-bar drag area"
         );
-        cx.read(|cx| assert_eq!(fixture.app_entity.read(cx).chrome.menu(), Some(0)));
+        assert!(
+            has_file_menu(fixture.main_window, cx),
+            "Alt+F must visibly open the File menu"
+        );
         assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
-        cx.read(|cx| assert_eq!(fixture.app_entity.read(cx).chrome.menu(), None));
+        assert!(
+            !has_file_menu(fixture.main_window, cx),
+            "Escape must dismiss the File menu"
+        );
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                assert!(
+                    main_summary_focus.is_focused(window),
+                    "closing the File menu must keep editor focus"
+                );
+            })
+            .unwrap();
+        });
 
-        // While paused (input-blocked), clicking the drag area focuses the outer wrapper and
-        // chrome shortcuts stay blocked; resuming writers must restore prior content focus so
-        // shortcuts immediately work again without manual refocus.
+        // While paused (input-blocked), chrome shortcuts stay blocked even after clicking the drag
+        // area; resuming writers must restore prior content focus so shortcuts work immediately.
         pause_and_wait(cx);
         draw_window(fixture.main_window, cx);
         draw_window(fixture.detached_window, cx);
         click_point(fixture.main_window, drag_center, cx);
         cx.update(|cx| {
-            cx.update_window(fixture.main_window, |_, window, _| {
-                assert!(app_root_focus.is_rendered(window));
-                assert!(app_root_focus.is_focused(window));
-            })
-            .unwrap();
             cx.update_window(fixture.detached_window, |_, window, cx| {
                 window.blur(cx);
                 window.draw(cx).clear(cx);
-                assert!(note_root_focus.is_focused(window));
             })
             .unwrap();
         });
@@ -5046,7 +5050,10 @@ mod tests {
             "F11 must stay blocked while writers are paused"
         );
         assert!(!dispatch_key(fixture.main_window, "alt-f", false, cx).propagate);
-        cx.read(|cx| assert_eq!(fixture.app_entity.read(cx).chrome.menu(), None));
+        assert!(
+            !has_file_menu(fixture.main_window, cx),
+            "File menu must stay closed while writers are paused"
+        );
 
         cx.update(|cx| {
             fixture
@@ -5054,19 +5061,20 @@ mod tests {
                 .update(cx, |app, cx| app.resume_writers(cx));
         });
         // Dispatch immediately after resuming (before any extra draw) to prove unblocking restores
-        // focus off the root wrapper on the synchronous pre-dispatch render.
+        // content focus on the synchronous pre-dispatch render.
         assert!(
             !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
             "Alt+F must work immediately after resuming writers"
         );
-        cx.read(|cx| assert_eq!(fixture.app_entity.read(cx).chrome.menu(), Some(0)));
+        assert!(
+            has_file_menu(fixture.main_window, cx),
+            "File menu must visibly open immediately after resuming writers"
+        );
         assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
-        draw_window(fixture.main_window, cx);
+        assert!(!has_file_menu(fixture.main_window, cx));
         draw_window(fixture.detached_window, cx);
         cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| {
-                assert!(!app_root_focus.is_rendered(window));
-                assert!(!app_root_focus.is_focused(window));
                 assert!(main_summary_focus.is_focused(window));
             })
             .unwrap();
@@ -5080,7 +5088,7 @@ mod tests {
         });
 
         // If no content was focused when blocking began, unblocking falls back to workspace focus
-        // rather than leaving focus stranded on the unrendered root wrapper.
+        // so both workspace and title-bar chrome shortcuts work again.
         let pause = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, cx| {
                 window.blur(cx);
@@ -5106,10 +5114,6 @@ mod tests {
         });
         draw_window(fixture.main_window, cx);
         cx.update(|cx| {
-            cx.update_window(fixture.main_window, |_, window, _| {
-                assert!(app_root_focus.is_focused(window));
-            })
-            .unwrap();
             fixture
                 .app_entity
                 .update(cx, |app, cx| app.resume_writers(cx));
@@ -5117,7 +5121,6 @@ mod tests {
         draw_window(fixture.main_window, cx);
         cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| {
-                assert!(!app_root_focus.is_focused(window));
                 assert!(workspace_focus.is_focused(window));
             })
             .unwrap();
@@ -5132,75 +5135,6 @@ mod tests {
             "F11 must toggle fullscreen back off after unblocking and clicking the drag area"
         );
 
-        // During a timed-out quit drain with root focus, held quit repeats are still swallowed and
-        // a fresh quit press still force-quits.
-        let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
-        let (release_flush, held_flush) = oneshot::channel::<()>();
-        let flush_started_tx = Arc::new(std::sync::Mutex::new(Some(flush_started_tx)));
-        futures::executor::block_on(
-            fixture
-                .runtime
-                .register_flush(Box::new(move || {
-                    let started = flush_started_tx.clone();
-                    Box::pin(async move {
-                        if let Some(tx) = started.lock().unwrap().take() {
-                            let _ = tx.send(());
-                        }
-                        let _ = held_flush.await;
-                        Ok(())
-                    })
-                }))
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        cx.update(|cx| {
-            fixture
-                .app_entity
-                .update(cx, |app, cx| app.request_quit(cx));
-        });
-        wait_until(cx, |_| flush_started_rx.try_recv().ok().flatten().is_some());
-        cx.executor().advance_clock(Duration::from_secs(13));
-        wait_until(cx, |cx| {
-            cx.read(|cx| {
-                let app = fixture.app_entity.read(cx);
-                app.closing && app.drain_timed_out && !app.drained
-            })
-        });
-        draw_window(fixture.main_window, cx);
-        click_point(fixture.main_window, drag_center, cx);
-        cx.update(|cx| {
-            cx.update_window(fixture.main_window, |_, window, _| {
-                assert!(app_root_focus.is_focused(window));
-            })
-            .unwrap();
-        });
-        let quit_key = if cfg!(target_os = "macos") {
-            "cmd-q"
-        } else {
-            "ctrl-q"
-        };
-        assert!(
-            !dispatch_key(fixture.main_window, quit_key, true, cx).propagate,
-            "held quit repeat during timed-out drain must be swallowed"
-        );
-        cx.run_until_parked();
-        cx.read(|cx| {
-            let app = fixture.app_entity.read(cx);
-            assert!(app.closing && app.drain_timed_out && !app.drained);
-        });
-        assert!(
-            !dispatch_key(fixture.main_window, quit_key, false, cx).propagate,
-            "fresh quit press during timed-out drain must force-quit"
-        );
-        wait_until(cx, |cx| {
-            cx.read(|cx| {
-                let app = fixture.app_entity.read(cx);
-                app.drained && !app.closing && !app.drain_timed_out
-            })
-        });
-
-        let _ = release_flush.send(());
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 }

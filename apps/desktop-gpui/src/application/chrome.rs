@@ -19,13 +19,6 @@ pub(super) struct Chrome {
     return_focus: Option<FocusHandle>,
 }
 
-#[cfg(test)]
-impl Chrome {
-    pub(super) fn menu(&self) -> Option<usize> {
-        self.menu
-    }
-}
-
 #[derive(Clone, Copy)]
 enum Command {
     NewNote,
@@ -420,6 +413,9 @@ impl ApplicationView {
                     .child(
                         div()
                             .id("application-menu-popup")
+                            .debug_selector(move || {
+                                format!("application-menu-{}", MENUS[menu].0.to_ascii_lowercase())
+                            })
                             .a11y_group(gpui::Role::Menu, menu_title.text)
                             .a11y_language(menu_title.locale)
                             .w(px(224.))

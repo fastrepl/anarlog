@@ -82,6 +82,7 @@ pub struct ApplicationView {
     window: gpui::AnyWindowHandle,
     focus: gpui::FocusHandle,
     restore_focus: Option<gpui::FocusHandle>,
+    gate_active: bool,
     #[cfg(test)]
     force_window_chrome: bool,
     notifications: notifications::Notifications,
@@ -217,7 +218,7 @@ impl ApplicationView {
                 } else if this.product.is_none()
                     && !this.instruction.read(cx).is_active()
                     && !startup::is_active(cx)
-                    && lock::gate(window, cx).is_none()
+                    && !lock::is_gated(cx)
                 {
                     cx.focus_view(&this.workspace, window);
                     cx.notify();
@@ -622,6 +623,7 @@ impl ApplicationView {
             window: window.window_handle(),
             focus: cx.focus_handle(),
             restore_focus: None,
+            gate_active: false,
             #[cfg(test)]
             force_window_chrome: false,
             notifications: notifications::Notifications::default(),
@@ -2194,6 +2196,8 @@ impl Render for ApplicationView {
         let lock_gate = (!startup_active).then(|| lock::gate(window, cx)).flatten();
         let instruction_active =
             !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
+        let gate_active = startup_active || lock_gate.is_some() || instruction_active;
+        let gate_cleared = std::mem::replace(&mut self.gate_active, gate_active) && !gate_active;
         if input_blocked {
             if self.restore_focus.is_none()
                 && let Some(focused) = window.focused(cx)
@@ -2218,15 +2222,22 @@ impl Render for ApplicationView {
                         restore.filter(|handle| handle != &self.focus && handle.is_rendered(window))
                 {
                     previous.focus(window, cx);
-                } else if !startup_active
-                    && lock_gate.is_none()
-                    && !instruction_active
-                    && self.product.is_none()
-                {
+                } else if !gate_active && self.product.is_none() {
                     self.workspace.focus_handle(cx).focus(window, cx);
                 } else {
                     window.blur(cx);
                 }
+            } else if lock_gate.is_some() {
+                if window.focused(cx).is_some() {
+                    window.blur(cx);
+                }
+            } else if gate_cleared
+                && self.product.is_none()
+                && window
+                    .focused(cx)
+                    .is_none_or(|focused| !focused.is_rendered(window))
+            {
+                self.workspace.focus_handle(cx).focus(window, cx);
             }
         }
         let body = if let Some(gate) = startup::gate(window, cx) {

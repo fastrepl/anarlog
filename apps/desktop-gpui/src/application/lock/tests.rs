@@ -212,3 +212,265 @@ fn a_failed_locked_notes_read_is_never_applied_as_rows(cx: &mut TestAppContext) 
     assert_eq!(*results.borrow(), [false]);
     block_on(runtime.shutdown()).unwrap();
 }
+
+#[gpui::test]
+fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut TestAppContext) {
+    use std::time::{Duration, Instant};
+
+    use desktop_runtime::{Profile, RuntimeState, ServiceError};
+    use futures::executor::block_on;
+    use gpui::Focusable;
+    use serde_json::json;
+
+    crate::platform::os::go_headless();
+    cx.executor().allow_parking();
+
+    let profile = tempfile::tempdir().unwrap();
+    let (runtime, ready) = crate::runtime_bridge::start(Profile {
+        database: profile.path().join("library.sqlite"),
+    })
+    .unwrap();
+    let mut state = runtime.state();
+    while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
+        block_on(state.changed()).unwrap();
+    }
+    let created = block_on(runtime.create_note("Locked note".into()).unwrap().receive()).unwrap();
+    let session_id = created.summary.id;
+    let summary_sid = session_id.0.clone();
+    let summary_body = json!({
+        "type": "doc",
+        "content": [
+            {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": "Locked note"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "Private summary"}]}
+        ]
+    })
+    .to_string();
+    block_on(
+        runtime
+            .submit(move |services| async move {
+                sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
+                    .bind(crate::product::onboarding::NEEDED_KEY)
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                sqlx::query(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('lock_app', 'true')
+                     ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json",
+                )
+                .execute(services.db.pool())
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET locked = 1 WHERE id = ?".into(),
+                        vec![json!(summary_sid.clone())],
+                    )
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                         VALUES ('locked-summary', ?, 'summary', '', 'prosemirror_json', ?, 0)"
+                            .into(),
+                        vec![json!(summary_sid), json!(summary_body)],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+
+    let auth = FakeAuth::default();
+    cx.update(|cx| {
+        crate::ui::theme::UiFonts::init(cx);
+        cx.set_global(device_auth::Installed(Arc::new(auth.clone())));
+    });
+    let root_path = profile.path().to_path_buf();
+    let rt = runtime.clone();
+    let window = cx.add_window(|window, cx| {
+        crate::application::ApplicationView::new(
+            rt,
+            ready,
+            crate::launch::Storage {
+                channel: None,
+                root: root_path.clone(),
+                database_dir: root_path.clone(),
+                pointer: Some(root_path.join("storage.json")),
+            },
+            window,
+            cx,
+        )
+    });
+    let main_window: gpui::AnyWindowHandle = window.into();
+    let app_entity = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+    fn wait_until(cx: &mut TestAppContext, mut pred: impl FnMut(&mut TestAppContext) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !pred(cx) {
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for app lock test condition"
+            );
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    wait_until(cx, |cx| {
+        cx.read(|cx| app_locked(cx) && note_lock_known(cx) && app_entity.read(cx).native_ready())
+            && auth.prompts() == 1
+    });
+    auth.answer(true, cx);
+    cx.read(|cx| {
+        assert!(!app_locked(cx));
+        assert_eq!(note_access(&session_id, cx), NoteAccess::Locked);
+    });
+
+    // Open and reveal the locked note, then focus its summary editor.
+    cx.update(|cx| {
+        app_entity.update(cx, |app, cx| {
+            app.workspace().update(cx, |workspace, cx| {
+                workspace.open_route(
+                    crate::workspace::navigation::Route::Session(session_id.clone()),
+                    false,
+                    cx,
+                );
+            });
+        });
+    });
+    let revealed = cx.update(|cx| reveal_note(session_id.clone(), cx));
+    auth.answer(true, cx);
+    assert!(block_on(revealed));
+    cx.read(|cx| assert_eq!(note_access(&session_id, cx), NoteAccess::Open));
+
+    wait_until(cx, |cx| {
+        let _ = cx
+            .update(|cx| cx.update_window(main_window, |_, window, cx| window.draw(cx).clear(cx)));
+        cx.read(|cx| {
+            app_entity
+                .read(cx)
+                .workspace()
+                .read(cx)
+                .note()
+                .read(cx)
+                .summary_editors()
+                .first()
+                .is_some_and(|editor| editor.read(cx).is_loaded())
+        })
+    });
+
+    let summary_focus = cx.read(|cx| {
+        app_entity
+            .read(cx)
+            .workspace()
+            .read(cx)
+            .note()
+            .read(cx)
+            .summary_editors()[0]
+            .focus_handle(cx)
+    });
+    let workspace_focus = cx.read(|cx| app_entity.read(cx).workspace().focus_handle(cx));
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, cx| {
+            summary_focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+            assert!(summary_focus.is_focused(window));
+            assert!(summary_focus.is_rendered(window));
+        })
+        .unwrap();
+    });
+    cx.run_until_parked();
+
+    let sidebar_shortcut = if cfg!(target_os = "macos") {
+        "cmd-\\"
+    } else {
+        "ctrl-\\"
+    };
+    let dispatch_shortcut = |cx: &mut TestAppContext| -> gpui::DispatchEventResult {
+        let keystroke = gpui::Keystroke::parse(sidebar_shortcut).unwrap();
+        cx.update(|cx| {
+            cx.update_window(main_window, |_, window, cx| {
+                window.dispatch_event(
+                    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                        keystroke,
+                        is_held: false,
+                        prefer_character_input: false,
+                    }),
+                    cx,
+                )
+            })
+            .unwrap()
+        })
+    };
+    let sidebar_expanded = |cx: &mut TestAppContext| {
+        cx.read(|cx| app_entity.read(cx).workspace().read(cx).sidebar_expanded())
+    };
+    let sidebar_before = sidebar_expanded(cx);
+
+    // Hiding the main window locks the app and revokes the note reveal. While the lock screen is
+    // visible, the hidden workspace must not take focus or handle shortcuts.
+    cx.update(main_hidden);
+    cx.read(|cx| {
+        assert!(app_locked(cx));
+        assert_eq!(note_access(&session_id, cx), NoteAccess::Locked);
+    });
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, _| {
+            assert!(
+                !workspace_focus.is_focused(window),
+                "hidden workspace must not be focused while app lock screen is visible"
+            );
+            assert!(!workspace_focus.is_rendered(window));
+        })
+        .unwrap();
+    });
+    let _ = dispatch_shortcut(cx);
+    assert_eq!(
+        sidebar_expanded(cx),
+        sidebar_before,
+        "workspace shortcuts must not act while app lock screen is visible"
+    );
+
+    // Reopening and authenticating for the app only leaves the note behind its note lock screen.
+    // Workspace shortcuts must work immediately without requiring a manual click to refocus.
+    cx.update(main_shown);
+    assert_eq!(auth.prompts(), 1);
+    auth.answer(true, cx);
+    cx.read(|cx| {
+        assert!(!app_locked(cx));
+        assert_eq!(note_access(&session_id, cx), NoteAccess::Locked);
+    });
+    assert!(
+        !dispatch_shortcut(cx).propagate,
+        "workspace shortcut must be handled immediately after unlocking the app over a locked note"
+    );
+    assert_ne!(
+        sidebar_expanded(cx),
+        sidebar_before,
+        "sidebar shortcut must toggle the workspace immediately after app unlock"
+    );
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, _| {
+            assert!(
+                !summary_focus.is_rendered(window),
+                "locked note editor must remain hidden behind its note lock screen"
+            );
+        })
+        .unwrap();
+    });
+
+    let _ = block_on(runtime.shutdown());
+}

@@ -277,11 +277,6 @@ impl NoteWindow {
         self.editor.clone()
     }
 
-    #[cfg(test)]
-    pub(crate) fn focus_handle(&self) -> FocusHandle {
-        self.focus.clone()
-    }
-
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
             return;
