@@ -40,7 +40,10 @@ const mocks = {
       }
       get size() {
         const f = globalThis.transcriptionRetryFixture;
-        return f.files.size > 0 ? (f.files.get(this.path)?.length ?? 0) : 1024;
+        if (f.files.size === 0) return 1024;
+        const entry = f.files.get(this.path);
+        if (!entry) return 0;
+        return entry instanceof Uint8Array ? entry.length : entry.size;
       }
       create(options) {
         const f = globalThis.transcriptionRetryFixture;
@@ -55,7 +58,13 @@ const mocks = {
         return {
           offset: 0,
           readBytes(length) {
-            const bytes = f.files.get(path) ?? new Uint8Array(0);
+            const entry = f.files.get(path);
+            if (entry && !(entry instanceof Uint8Array)) {
+              const slice = entry.read(this.offset, length);
+              this.offset += slice.length;
+              return slice;
+            }
+            const bytes = entry ?? new Uint8Array(0);
             const slice = bytes.slice(this.offset, this.offset + length);
             this.offset += slice.length;
             return slice;
@@ -329,4 +338,257 @@ test("resumed batch transcription slices only appended audio, preserves edited t
     JSON.parse(replacedRows[0].words_json).map((word) => word.text),
     ["Full", "replacement"],
   );
+});
+
+test("silent batch continuation completes without overwriting prior transcripts while malformed responses and transport errors stay retryable", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    fixture.requestError = null;
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  const combined = new Uint8Array(44 + 3200 + 3200);
+  combined.set(wavHeader(6400, 16000, 1), 0);
+  fixture.files.set(
+    "/synthetic/sessions/silent-batch/audio-resume-silent.wav",
+    combined,
+  );
+  fixture.db = db;
+  fixture.uploaded = [];
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('silent-batch');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES (
+      'session-audio:silent-batch', 'silent-batch', 'audio-resume-silent.wav',
+      'audio-resume-silent.wav', 'audio/wav', 6444, 'session_audio', 'primary',
+      '{"transcript_status":"processing","capture_started_at_ms":1000}'
+    );
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+      VALUES ('session-audio:silent-batch', 'silent-batch', 'audio-resume-silent.wav', 'present');
+    INSERT INTO transcripts (id, session_id, source, started_at_ms, words_json)
+      VALUES ('prior-edited', 'silent-batch', 'live_capture', 1000, '[{"text":"Keep me","start_ms":0,"end_ms":500}]');
+    INSERT INTO app_settings (id, value_json)
+      VALUES (
+        'mobile_transcription_continuation:silent-batch',
+        '{"filename":"audio-resume-silent.wav","offsetBytes":3244,"offsetMs":100}'
+      );
+  `);
+
+  const statusOf = () =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:silent-batch'",
+        )
+        .get().metadata_json,
+    ).transcript_status;
+
+  // Malformed HTTP 200 JSON (missing text / invalid results) must fail and keep continuation pending.
+  for (const malformed of [
+    JSON.stringify({}),
+    JSON.stringify({ results: {} }),
+    JSON.stringify({ results: { channels: [{ alternatives: [{}] }] } }),
+  ]) {
+    fixture.responseBody = malformed;
+    await transcribeSession("silent-batch");
+    assert.equal(statusOf(), "processing");
+    assert.ok(
+      db
+        .prepare(
+          "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:silent-batch'",
+        )
+        .get(),
+    );
+  }
+
+  // Transport errors must also keep continuation pending for retry.
+  fixture.requestError = new Error("network down");
+  await transcribeSession("silent-batch");
+  assert.equal(statusOf(), "processing");
+  fixture.requestError = null;
+
+  // Validated HTTP 200 no-speech response marks continuation complete without touching prior transcripts.
+  const summariesBefore = fixture.summaries.length;
+  fixture.responseBody = JSON.stringify({ text: "" });
+  await transcribeSession("silent-batch");
+  assert.equal(statusOf(), "complete");
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:silent-batch'",
+      )
+      .get(),
+    undefined,
+  );
+  const rows = db
+    .prepare(
+      "SELECT id, words_json FROM transcripts WHERE session_id = 'silent-batch' AND deleted_at IS NULL",
+    )
+    .all()
+    .map((row) => ({ ...row }));
+  assert.deepEqual(rows, [
+    {
+      id: "prior-edited",
+      words_json: '[{"text":"Keep me","start_ms":0,"end_ms":500}]',
+    },
+  ]);
+  assert.equal(fixture.summaries.length, summariesBefore);
+
+  // Also verify Deepgram/native batch response schema with validated 0 words completes cleanly.
+  db.exec(`
+    UPDATE session_attachments
+    SET metadata_json = json_set(metadata_json, '$.transcript_status', 'processing')
+    WHERE id = 'session-audio:silent-batch';
+    INSERT INTO app_settings (id, value_json)
+      VALUES (
+        'mobile_transcription_continuation:silent-batch',
+        '{"filename":"audio-resume-silent.wav","offsetBytes":3244,"offsetMs":100}'
+      );
+  `);
+  fixture.provider = {
+    provider: "deepgram",
+    model: "nova-3",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ error: "unexpected" });
+  await transcribeSession("silent-batch");
+  assert.equal(statusOf(), "processing");
+
+  fixture.responseBody = JSON.stringify({
+    results: { channels: [{ alternatives: [{ transcript: "", words: [] }] }] },
+  });
+  await transcribeSession("silent-batch");
+  assert.equal(statusOf(), "complete");
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:silent-batch'",
+      )
+      .get(),
+    undefined,
+  );
+});
+
+test("retryPendingTranscriptions checks continuation slice size instead of combined WAV size", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const { MAX_TRANSCRIPTION_AUDIO_BYTES } =
+    await import("./transcription-response.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    fixture.requestError = null;
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+
+  const combinedSize = MAX_TRANSCRIPTION_AUDIO_BYTES + 6400;
+  const validOffsetBytes = MAX_TRANSCRIPTION_AUDIO_BYTES;
+  const appendedPcm = new Uint8Array(6400).fill(5);
+  const header = wavHeader(combinedSize - 44, 16000, 1);
+  fixture.files.set("/synthetic/sessions/valid-slice/audio-resume-large.wav", {
+    size: combinedSize,
+    read(offset, length) {
+      if (offset < 44) return header.slice(offset, offset + length);
+      const start = Math.max(0, offset - validOffsetBytes);
+      return appendedPcm.slice(start, start + length);
+    },
+  });
+  fixture.files.set(
+    "/synthetic/sessions/oversized-slice/audio-resume-huge.wav",
+    {
+      size: combinedSize,
+      read(offset, length) {
+        return offset < 44
+          ? header.slice(offset, offset + length)
+          : new Uint8Array(Math.min(length, combinedSize - offset));
+      },
+    },
+  );
+
+  fixture.db = db;
+  fixture.uploaded = [];
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Auto retried slice" });
+
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('valid-slice'), ('oversized-slice'), ('oversized-full');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES
+      ('session-audio:valid-slice', 'valid-slice', 'audio-resume-large.wav', 'audio-resume-large.wav', 'audio/wav', ${combinedSize}, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}'),
+      ('session-audio:oversized-slice', 'oversized-slice', 'audio-resume-huge.wav', 'audio-resume-huge.wav', 'audio/wav', ${combinedSize}, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}'),
+      ('session-audio:oversized-full', 'oversized-full', 'audio.wav', 'audio.wav', 'audio/wav', ${combinedSize}, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}');
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability) VALUES
+      ('session-audio:valid-slice', 'valid-slice', 'audio-resume-large.wav', 'present'),
+      ('session-audio:oversized-slice', 'oversized-slice', 'audio-resume-huge.wav', 'present'),
+      ('session-audio:oversized-full', 'oversized-full', 'audio.wav', 'present');
+    INSERT INTO app_settings (id, value_json) VALUES
+      ('mobile_transcription_continuation:valid-slice', '{"filename":"audio-resume-large.wav","offsetBytes":${validOffsetBytes},"offsetMs":16000000}'),
+      ('mobile_transcription_continuation:oversized-slice', '{"filename":"audio-resume-huge.wav","offsetBytes":3244,"offsetMs":100}');
+  `);
+
+  await retryPendingTranscriptions();
+
+  assert.equal(fixture.uploaded.length, 1);
+  assert.equal(fixture.uploaded[0].bytes.length, 44 + appendedPcm.length);
+  assert.deepEqual(fixture.uploaded[0].bytes.slice(44), appendedPcm);
+  const statuses = Object.fromEntries(
+    db
+      .prepare(
+        "SELECT session_id, json_extract(metadata_json, '$.transcript_status') AS status FROM session_attachments",
+      )
+      .all()
+      .map((row) => [row.session_id, row.status]),
+  );
+  assert.deepEqual(statuses, {
+    "valid-slice": "complete",
+    "oversized-slice": "processing",
+    "oversized-full": "processing",
+  });
 });

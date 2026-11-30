@@ -6,6 +6,7 @@ import {
   type FileHandle,
 } from "expo-file-system";
 
+import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { recoverableWav, WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
 import { id } from "@/lib/ids";
 
@@ -58,45 +59,57 @@ export class SessionWavWriter {
     let initialized = false;
 
     if (previousFilename) {
-      const previous = new File(directory, previousFilename);
-      const reader = previous.open(FileMode.ReadOnly);
-      let format;
+      const releasePreviousReader = retainSessionAudioReader(
+        sessionId,
+        previousFilename,
+      );
       try {
-        format = recoverableWav(
-          reader.readBytes(WAV_HEADER_BYTES),
-          previous.size,
-        );
-        if (
-          !format ||
-          format.sampleRate !== 16_000 ||
-          format.channels !== 1 ||
-          format.dataBytes + WAV_HEADER_BYTES !== previous.size
-        ) {
-          throw new Error(
-            "Resume requires a 16 kHz mono WAV recording from mobile.",
+        const previous = new File(directory, previousFilename);
+        const reader = previous.open(FileMode.ReadOnly);
+        let format;
+        try {
+          format = recoverableWav(
+            reader.readBytes(WAV_HEADER_BYTES),
+            previous.size,
           );
+          if (
+            !format ||
+            format.sampleRate !== 16_000 ||
+            format.channels !== 1 ||
+            format.dataBytes + WAV_HEADER_BYTES !== previous.size
+          ) {
+            throw new Error(
+              "Resume requires a 16 kHz mono WAV recording from mobile.",
+            );
+          }
+        } finally {
+          reader.close();
         }
+        // Keep the cataloged file immutable while uploads or playback may read it;
+        // catalog publication tracks it for retirement once its last reader releases.
+        try {
+          await previous.copy(file);
+          if (
+            !file.exists ||
+            file.size !== WAV_HEADER_BYTES + format.dataBytes
+          ) {
+            throw new Error("Failed to copy saved recording for resume.");
+          }
+        } catch (error) {
+          if (file.exists) {
+            try {
+              file.delete();
+            } catch {}
+          }
+          throw error;
+        }
+        dataBytes = format.dataBytes;
+        sampleRate = format.sampleRate;
+        channels = format.channels;
+        initialized = true;
       } finally {
-        reader.close();
+        releasePreviousReader();
       }
-      // Keep the cataloged file immutable while uploads or playback may read it.
-      try {
-        await previous.copy(file);
-        if (!file.exists || file.size !== WAV_HEADER_BYTES + format.dataBytes) {
-          throw new Error("Failed to copy saved recording for resume.");
-        }
-      } catch (error) {
-        if (file.exists) {
-          try {
-            file.delete();
-          } catch {}
-        }
-        throw error;
-      }
-      dataBytes = format.dataBytes;
-      sampleRate = format.sampleRate;
-      channels = format.channels;
-      initialized = true;
     } else {
       if (file.exists && file.size <= WAV_HEADER_BYTES) {
         file.delete();

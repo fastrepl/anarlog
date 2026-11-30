@@ -2,6 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { Pressable, StyleSheet, Text } from "react-native";
 
+import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useMountEffect } from "@/lib/use-mount-effect";
@@ -19,10 +20,14 @@ function formatSeconds(seconds: number): string {
 }
 
 export function AudioChip({
+  sessionId,
+  relativePath,
   uri,
   filename,
   sizeBytes,
 }: {
+  sessionId?: string;
+  relativePath?: string;
   uri: string;
   filename: string;
   sizeBytes: number;
@@ -31,6 +36,11 @@ export function AudioChip({
   const Colors = useColors();
   const player = useAudioPlayer(uri);
   const status = useAudioPlayerStatus(player);
+
+  useMountEffect(() => {
+    if (!sessionId || !relativePath) return;
+    return retainSessionAudioReader(sessionId, relativePath);
+  });
 
   useMountEffect(() => {
     let lastError: string | null = null;

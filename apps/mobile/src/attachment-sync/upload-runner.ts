@@ -4,6 +4,11 @@ import {
 } from "@anlg/supabase/attachment-backups";
 import { uploadPrivateAttachment } from "@anlg/supabase/storage";
 
+import { retainSessionAudioReader } from "@/audio/audio-file-readers";
+import {
+  retireAllSupersededSessionAudio,
+  retireSupersededSessionAudio,
+} from "@/data/session-audio-retirement";
 import {
   cleanupAttachmentUploadCache,
   describeAttachmentUpload,
@@ -85,6 +90,7 @@ export function activateMobileAttachmentUploads(input: {
       if (!initialized) {
         await dependencies.store.resetInterrupted();
         initialized = true;
+        void retireAllSupersededSessionAudio().catch(() => {});
       }
       const processed = await runMobileAttachmentUploadPass(
         dependencies,
@@ -158,10 +164,21 @@ export async function runMobileAttachmentUploadPass(
     const job = await dependencies.store.claimNext();
     if (!job) break;
     onJobClaimed?.();
+    const isSessionAudio =
+      job.attachmentId === `session-audio:${job.sessionId}`;
+    const releaseReader =
+      isSessionAudio && job.localRelativePath
+        ? retainSessionAudioReader(job.sessionId, job.localRelativePath)
+        : null;
     try {
       await runMobileAttachmentUpload(dependencies, job, signal);
     } catch (error) {
       await persistFailure(dependencies.store, job, error, signal?.aborted);
+    } finally {
+      releaseReader?.();
+      if (isSessionAudio) {
+        void retireSupersededSessionAudio(job.sessionId).catch(() => {});
+      }
     }
     processed += 1;
   }

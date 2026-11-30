@@ -3,6 +3,7 @@ import { fetch } from "expo/fetch";
 import { useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 
+import { retainSessionAudioReader } from "@/audio/audio-file-readers";
 import { isMobileSessionCaptureActive } from "@/audio/capture-lifecycle";
 import { recoverableWav, WAV_HEADER_BYTES, wavHeader } from "@/audio/pcm-wav";
 import { ProRequiredError } from "@/auth/billing";
@@ -127,10 +128,23 @@ FROM session_attachments AS attachment
 JOIN attachment_local_state AS local_state
   ON local_state.attachment_id = attachment.id
  AND local_state.availability = 'present'
+LEFT JOIN app_settings AS continuation
+  ON continuation.id = '${PENDING_TRANSCRIPTION_CONTINUATION_PREFIX}' || attachment.session_id
 WHERE attachment.source_type = 'session_audio'
   AND attachment.deleted_at IS NULL
   AND attachment.size_bytes > 0
-  AND attachment.size_bytes <= ?
+  AND (
+    attachment.size_bytes <= ?
+    OR (
+      json_valid(continuation.value_json)
+      AND json_extract(continuation.value_json, '$.filename') = local_state.relative_path
+      AND typeof(json_extract(continuation.value_json, '$.offsetBytes')) = 'integer'
+      AND json_extract(continuation.value_json, '$.offsetBytes') > ${WAV_HEADER_BYTES}
+      AND typeof(json_extract(continuation.value_json, '$.offsetMs')) IN ('integer', 'real')
+      AND json_extract(continuation.value_json, '$.offsetMs') >= 0
+      AND attachment.size_bytes - json_extract(continuation.value_json, '$.offsetBytes') + ${WAV_HEADER_BYTES} <= ?
+    )
+  )
   AND COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete'
 ORDER BY attachment.updated_at, attachment.id
 LIMIT 8
@@ -585,36 +599,39 @@ async function runTranscription(
   let temporarySlice: File | null = null;
   let sizeBytes = Math.max(audio.size_bytes, file.size);
   let transcriptStartedAtMs = startedAtMs;
-
-  if (continuation) {
-    const sliced = sliceContinuationWav(sessionId, file, continuation);
-    if ("empty" in sliced) {
-      const now = nowIso();
-      await executeTransaction([
-        {
-          sql: MARK_COMPLETE_SQL,
-          params: [now, `session-audio:${sessionId}`, sessionId] as unknown[],
-        },
-        clearTranscriptionContinuationStatement(sessionId),
-      ]).catch((error) => {
-        throw withTranscriptionStage(error, "persist");
-      });
-      return;
-    }
-    uploadFile = sliced.file;
-    temporarySlice = sliced.file;
-    sizeBytes = sliced.sizeBytes;
-    transcriptStartedAtMs = Math.round(startedAtMs + sliced.offsetMs);
-  } else if (sizeBytes > MAX_TRANSCRIPTION_AUDIO_BYTES) {
-    throw transcriptionFailure("Audio file is too large", "load_audio", {
-      code: "audio_too_large",
-    });
-  }
-
   let provider: ProviderConfig & { apiKey: string };
   let preferences: Preferences;
   let response: { status: number; body: string };
+  const releaseReader = retainSessionAudioReader(
+    sessionId,
+    audio.local_relative_path,
+  );
   try {
+    if (continuation) {
+      const sliced = sliceContinuationWav(sessionId, file, continuation);
+      if ("empty" in sliced) {
+        const now = nowIso();
+        await executeTransaction([
+          {
+            sql: MARK_COMPLETE_SQL,
+            params: [now, `session-audio:${sessionId}`, sessionId] as unknown[],
+          },
+          clearTranscriptionContinuationStatement(sessionId),
+        ]).catch((error) => {
+          throw withTranscriptionStage(error, "persist");
+        });
+        return;
+      }
+      uploadFile = sliced.file;
+      temporarySlice = sliced.file;
+      sizeBytes = sliced.sizeBytes;
+      transcriptStartedAtMs = Math.round(startedAtMs + sliced.offsetMs);
+    } else if (sizeBytes > MAX_TRANSCRIPTION_AUDIO_BYTES) {
+      throw transcriptionFailure("Audio file is too large", "load_audio", {
+        code: "audio_too_large",
+      });
+    }
+
     const selected = await resolveProvider("stt");
     const model = batchTranscriptionModel(selected.provider, selected.model);
     if (!model)
@@ -640,6 +657,7 @@ async function runTranscription(
       throw withTranscriptionStage(error, "request");
     });
   } finally {
+    releaseReader();
     if (temporarySlice?.exists) {
       try {
         temporarySlice.delete();
@@ -672,6 +690,22 @@ async function runTranscription(
   const { words, hints } = mapBatchResponse(payload, provider.provider);
   payload = null;
   if (words.length === 0) {
+    if (continuation) {
+      // Validated no-speech continuation: preserve prior transcripts and clear
+      // the continuation marker so silence in an appended segment does not
+      // permanently block future resumes.
+      const now = nowIso();
+      await executeTransaction([
+        {
+          sql: MARK_COMPLETE_SQL,
+          params: [now, `session-audio:${sessionId}`, sessionId] as unknown[],
+        },
+        clearTranscriptionContinuationStatement(sessionId),
+      ]).catch((error) => {
+        throw withTranscriptionStage(error, "persist");
+      });
+      return;
+    }
     // Never mark complete on an empty result — transcript_status stays
     // 'processing' so the tap-to-retry affordance remains reachable.
     throw transcriptionFailure("STT returned no words", "response", {
@@ -808,7 +842,7 @@ export function retryPendingTranscriptions(): Promise<void> {
 
   const pass = execute<{ session_id: string }>(
     PENDING_TRANSCRIPTION_RETRY_SQL,
-    [MAX_TRANSCRIPTION_AUDIO_BYTES],
+    [MAX_TRANSCRIPTION_AUDIO_BYTES, MAX_TRANSCRIPTION_AUDIO_BYTES],
   )
     .then((rows) =>
       Promise.all(

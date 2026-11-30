@@ -13,6 +13,13 @@ import {
   type SessionAudioRow,
 } from "./audio-catalog-model";
 import { hashFileSha256 } from "./file-sha256";
+import {
+  completeSupersededUnstartedUploadJobsStatement,
+  recordRetiredSessionAudioFilenameStatement,
+  recordSupersededSessionAudioStatement,
+  removeRetiredSessionAudioFilenamesStatements,
+  retireSupersededSessionAudio,
+} from "./session-audio-retirement";
 
 export type { SessionAudio } from "./audio-catalog-model";
 
@@ -105,6 +112,7 @@ export async function catalogSessionAudio(
     filename: string;
     contentType: string;
     signal?: AbortSignal;
+    retireFilename?: string;
     continuation?: {
       offsetBytes: number;
       offsetMs: number;
@@ -149,6 +157,21 @@ export async function catalogSessionAudio(
       : clearTranscriptionContinuationStatement(sessionId);
 
   await executeTransaction([
+    recordSupersededSessionAudioStatement(sessionId, file.filename, now),
+    ...(file.retireFilename && file.retireFilename !== file.filename
+      ? [
+          recordRetiredSessionAudioFilenameStatement(
+            sessionId,
+            file.retireFilename,
+            now,
+          ),
+        ]
+      : []),
+    ...removeRetiredSessionAudioFilenamesStatements(
+      sessionId,
+      [file.filename],
+      now,
+    ),
     {
       sql: ATTACHMENT_UPSERT_SQL,
       params: [
@@ -168,6 +191,12 @@ export async function catalogSessionAudio(
       sql: LOCAL_STATE_UPSERT_SQL,
       params: [attachmentId, sessionId, file.filename, now, attachmentId],
     },
+    completeSupersededUnstartedUploadJobsStatement(
+      attachmentId,
+      verified.sha256,
+      verified.sizeBytes,
+      now,
+    ),
     {
       sql: `
         INSERT OR IGNORE INTO attachment_transfer_jobs (
@@ -189,6 +218,7 @@ export async function catalogSessionAudio(
       ? [pendingCaptureClearStatement(sessionId)]
       : []),
   ]);
+  await retireSupersededSessionAudio(sessionId).catch(() => {});
   requestMobileAttachmentUploads();
 }
 

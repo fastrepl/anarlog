@@ -492,16 +492,57 @@ export function normalizeTranscriptionResponse(
   provider: string,
   payload: unknown,
 ): unknown {
-  if (provider === "anarlog" || provider === "deepgram") return payload;
-  if (!payload || typeof payload !== "object")
+  if (!payload || typeof payload !== "object" || Array.isArray(payload))
     throw new Error("Invalid transcription response");
   const data = payload as {
     text?: unknown;
     words?: unknown;
     results?: unknown;
   };
-  if (data.results && typeof data.results === "object") return payload;
+  if (
+    data.results &&
+    typeof data.results === "object" &&
+    !Array.isArray(data.results)
+  ) {
+    const results = data.results as { channels?: unknown };
+    if (!Array.isArray(results.channels))
+      throw new Error("Invalid transcription response");
+    for (const channel of results.channels) {
+      if (
+        !channel ||
+        typeof channel !== "object" ||
+        Array.isArray(channel) ||
+        !Array.isArray((channel as { alternatives?: unknown }).alternatives)
+      ) {
+        throw new Error("Invalid transcription response");
+      }
+      for (const alternative of (channel as { alternatives: unknown[] })
+        .alternatives) {
+        if (
+          !alternative ||
+          typeof alternative !== "object" ||
+          Array.isArray(alternative)
+        ) {
+          throw new Error("Invalid transcription response");
+        }
+        const alt = alternative as { transcript?: unknown; words?: unknown };
+        if (
+          (alt.transcript !== undefined &&
+            typeof alt.transcript !== "string") ||
+          (alt.words !== undefined && !Array.isArray(alt.words)) ||
+          (alt.transcript === undefined && alt.words === undefined)
+        ) {
+          throw new Error("Invalid transcription response");
+        }
+      }
+    }
+    return payload;
+  }
+  if (provider === "anarlog" || provider === "deepgram")
+    throw new Error("Invalid transcription response");
   if (typeof data.text !== "string")
+    throw new Error("Invalid transcription response");
+  if (data.words !== undefined && !Array.isArray(data.words))
     throw new Error("Invalid transcription response");
   return {
     results: {

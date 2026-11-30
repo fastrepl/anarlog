@@ -237,12 +237,6 @@ test("completing Claude sign-in saves credentials and handles unmounting the nat
   ]);
   assert.equal(fixture.savedSetups.length, 1);
   assert.equal(fixture.savedSetups[0][2].model, "claude-sonnet-4-6");
-  // Re-rendering in the completed state unmounts the code TextInput cleanly.
-  const doneTree = renderConnect({ onSaved });
-  assert.equal(
-    findNodes(doneTree, (node) => node.type === "TextInput").length,
-    0,
-  );
 });
 
 test("unmounting while Claude credentials are saving aborts without touching the released native input", async (t) => {

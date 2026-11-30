@@ -8,10 +8,14 @@ const db = new DatabaseSync(":memory:");
 globalThis.audioCatalogPersistence = db;
 globalThis.recoveryFiles = new Map();
 globalThis.recoveryTranscribed = [];
+globalThis.failWriteMatcher = null;
+globalThis.failHashMatcher = null;
+globalThis.allowOperationalErrors = false;
+globalThis.operationalErrors = [];
 const mocks = {
-  "@/db": `export function useLiveQuery() {} export async function execute(sql, params) { return globalThis.audioCatalogPersistence.prepare(sql).all(...params); } export async function executeTransaction(statements) {
+  "@/db": `export function useLiveQuery() {} export async function execute(sql, params = []) { return globalThis.audioCatalogPersistence.prepare(sql).all(...params); } export async function executeTransaction(statements) {
     const db = globalThis.audioCatalogPersistence; db.exec('BEGIN');
-    try { const result = statements.map(({sql, params}) => db.prepare(sql).run(...params).changes); db.exec('COMMIT'); return result; }
+    try { const result = statements.map(({sql, params = []}) => db.prepare(sql).run(...params).changes); db.exec('COMMIT'); return result; }
     catch (error) { db.exec('ROLLBACK'); throw error; }
   }`,
   "expo-file-system": `export const Paths = {document: '/fixture'}; export const FileMode = {ReadOnly: 'r', ReadWrite: 'rw'};
@@ -46,6 +50,7 @@ const mocks = {
       const path = this.path;
       if (!globalThis.recoveryFiles.has(path)) throw new Error('Missing file: ' + path);
       return {
+        path,
         offset: 0,
         readBytes(length) {
           const bytes = globalThis.recoveryFiles.get(path) ?? new Uint8Array(0);
@@ -54,6 +59,7 @@ const mocks = {
           return slice;
         },
         writeBytes(chunk) {
+          if (globalThis.failWriteMatcher?.(path)) throw new Error('Simulated write failure: ' + path);
           const current = globalThis.recoveryFiles.get(path) ?? new Uint8Array(0);
           const next = new Uint8Array(Math.max(current.length, this.offset + chunk.length));
           next.set(current);
@@ -67,6 +73,10 @@ const mocks = {
   }`,
   "./file-sha256": `export async function hashFileSha256(file) {
     const handle = file.open();
+    if (globalThis.failHashMatcher?.(handle.path)) {
+      handle.close();
+      throw new Error('Simulated publication failure: ' + handle.path);
+    }
     let size = 0;
     try {
       while (true) {
@@ -82,7 +92,13 @@ const mocks = {
   "@/lib/ids": `export {randomUUID as id} from 'node:crypto'; export const nowIso = () => new Date().toISOString();`,
   "@/data/transcribe": `export async function transcribeSession(id) { globalThis.recoveryTranscribed.push(id); }`,
   "@/lib/analytics": `export function captureAnalytics() {}`,
-  "@/lib/error-reporting": `export function captureOperationalError(error) {throw error;}`,
+  "@/lib/error-reporting": `export function captureOperationalError(error) {
+    if (globalThis.allowOperationalErrors) {
+      globalThis.operationalErrors.push(error);
+      return;
+    }
+    throw error;
+  }`,
   "@/live-activity/meeting-recording-activity": `export async function clearStaleMeetingRecordingActivities() {}`,
 };
 const hooks = registerHooks({
@@ -97,9 +113,22 @@ const hooks = registerHooks({
         url: new URL("./audio-catalog-model.ts", import.meta.url).href,
         shortCircuit: true,
       };
+    if (
+      specifier === "./session-audio-retirement" ||
+      specifier === "@/data/session-audio-retirement"
+    )
+      return {
+        url: new URL("./session-audio-retirement.ts", import.meta.url).href,
+        shortCircuit: true,
+      };
     if (specifier === "@/data/audio-catalog")
       return {
         url: new URL("./audio-catalog.ts", import.meta.url).href,
+        shortCircuit: true,
+      };
+    if (specifier === "@/audio/audio-file-readers")
+      return {
+        url: new URL("../audio/audio-file-readers.ts", import.meta.url).href,
         shortCircuit: true,
       };
     if (specifier === "@/audio/pcm-wav")
@@ -459,7 +488,14 @@ test("recovering appended frames plus a trailing partial byte trims the file so 
 
   assert.equal(await recoverInterruptedRecordings(null), 1);
 
-  const recoveredPath = "/fixture/sessions/trailing-byte/audio-resume-123.wav";
+  const saved = db
+    .prepare(
+      "SELECT relative_path, size_bytes FROM session_attachments WHERE session_id = 'trailing-byte'",
+    )
+    .get();
+  assert.match(saved.relative_path, /^audio-recovered-[0-9a-f-]+\.wav$/);
+  assert.equal(saved.size_bytes, 3246);
+  const recoveredPath = `/fixture/sessions/trailing-byte/${saved.relative_path}`;
   const recovered = globalThis.recoveryFiles.get(recoveredPath);
   assert.equal(recovered.length, 3246);
   assert.equal(new DataView(recovered.buffer).getUint32(4, true), 3238);
@@ -467,17 +503,24 @@ test("recovering appended frames plus a trailing partial byte trims the file so 
   assert.deepEqual(recovered.slice(44, 3244), originalPcm);
   assert.deepEqual(recovered.slice(3244, 3246), new Uint8Array([0x11, 0x22]));
   assert.equal(
+    globalThis.recoveryFiles.has(
+      "/fixture/sessions/trailing-byte/audio-resume-123.wav",
+    ),
+    false,
+    "superseded interrupted source WAV should be unlinked after catalog publication",
+  );
+  const continuation = JSON.parse(
     db
       .prepare(
-        "SELECT size_bytes FROM session_attachments WHERE session_id = 'trailing-byte'",
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:trailing-byte'",
       )
-      .get().size_bytes,
-    3246,
+      .get().value_json,
   );
+  assert.equal(continuation.filename, saved.relative_path);
 
   const nextResume = await SessionWavWriter.open(
     "trailing-byte",
-    "audio-resume-123.wav",
+    saved.relative_path,
   );
   assert.equal(nextResume.previousSizeBytes, 3246);
   nextResume.append(new Uint8Array([0x33, 0x44]).buffer, 16000, 1);
@@ -487,5 +530,249 @@ test("recovering appended frames plus a trailing partial byte trims the file so 
   assert.deepEqual(
     nextBytes.slice(3244, 3248),
     new Uint8Array([0x11, 0x22, 0x33, 0x44]),
+  );
+});
+
+test("interrupted recovery copy failure or pre-publication failure keeps the pending source WAV intact for retry", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const { recoverInterruptedRecordings } =
+    await import("../audio/recover-recordings.ts");
+  t.after(() => {
+    globalThis.failWriteMatcher = null;
+    globalThis.failHashMatcher = null;
+    globalThis.allowOperationalErrors = false;
+    globalThis.operationalErrors = [];
+  });
+
+  db.exec(
+    "INSERT INTO sessions (id, workspace_id) VALUES ('recovery-failure', 'workspace-1')",
+  );
+  const originalPcm = new Uint8Array(3200).fill(7);
+  putFixtureWav(
+    "/fixture/sessions/recovery-failure/audio.wav",
+    wavHeader(3200, 16000, 1),
+    originalPcm,
+  );
+  await catalogSessionAudio("recovery-failure", {
+    source: "recording",
+    filename: "audio.wav",
+    contentType: "audio/wav",
+  });
+  await recordSessionCaptureStart("recovery-failure", {
+    filename: "audio-resume-deadbeef.wav",
+    startedAtMs: 7000,
+    previousSizeBytes: 3244,
+    previousDurationMs: 100,
+  });
+  const interruptedPcm = new Uint8Array(3203);
+  interruptedPcm.set(originalPcm, 0);
+  interruptedPcm.set([0x44, 0x55, 0xff], 3200);
+  const pendingPath =
+    "/fixture/sessions/recovery-failure/audio-resume-deadbeef.wav";
+  const pendingSnapshot = putFixtureWav(
+    pendingPath,
+    wavHeader(3200, 16000, 1),
+    interruptedPcm,
+  ).slice();
+
+  globalThis.allowOperationalErrors = true;
+  globalThis.operationalErrors = [];
+
+  // 1. Writing the frame-aligned recovered file fails mid-copy.
+  globalThis.failWriteMatcher = (path) => path.includes("audio-recovered-");
+  assert.equal(await recoverInterruptedRecordings(null), 0);
+  assert.equal(globalThis.operationalErrors.length, 1);
+  assert.deepEqual(globalThis.recoveryFiles.get(pendingPath), pendingSnapshot);
+  assert.ok(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_capture_pending:recovery-failure'",
+      )
+      .get(),
+    "pending recovery marker must survive copy failure",
+  );
+  assert.equal(
+    [...globalThis.recoveryFiles.keys()].some((path) =>
+      path.startsWith("/fixture/sessions/recovery-failure/audio-recovered-"),
+    ),
+    false,
+    "failed recovered output should be cleaned up",
+  );
+
+  // 2. Copy succeeds, but publication fails before the catalog transaction commits.
+  globalThis.failWriteMatcher = null;
+  globalThis.failHashMatcher = (path) => path.includes("audio-recovered-");
+  assert.equal(await recoverInterruptedRecordings(null), 0);
+  assert.equal(globalThis.operationalErrors.length, 2);
+  assert.deepEqual(globalThis.recoveryFiles.get(pendingPath), pendingSnapshot);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT relative_path FROM session_attachments WHERE session_id = 'recovery-failure'",
+      )
+      .get().relative_path,
+    "audio.wav",
+  );
+  assert.ok(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_capture_pending:recovery-failure'",
+      )
+      .get(),
+    "pending recovery marker must survive interruption before catalog publication",
+  );
+  assert.equal(
+    [...globalThis.recoveryFiles.keys()].some((path) =>
+      path.startsWith("/fixture/sessions/recovery-failure/audio-recovered-"),
+    ),
+    false,
+    "uncataloged recovered output should be cleaned up on publication failure",
+  );
+
+  // 3. Subsequent startup recovery succeeds from the preserved pending source WAV.
+  globalThis.failHashMatcher = null;
+  globalThis.allowOperationalErrors = false;
+  assert.equal(await recoverInterruptedRecordings(null), 1);
+  const saved = db
+    .prepare(
+      "SELECT relative_path, size_bytes FROM session_attachments WHERE session_id = 'recovery-failure'",
+    )
+    .get();
+  assert.match(saved.relative_path, /^audio-recovered-[0-9a-f-]+\.wav$/);
+  assert.equal(saved.size_bytes, 3246);
+  assert.deepEqual(
+    globalThis.recoveryFiles
+      .get(`/fixture/sessions/recovery-failure/${saved.relative_path}`)
+      .slice(3244, 3246),
+    new Uint8Array([0x44, 0x55]),
+  );
+  assert.equal(globalThis.recoveryFiles.has(pendingPath), false);
+});
+
+test("superseded resumed WAVs are retired when unused and retained while an upload or playback reader holds them", async () => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const { retainSessionAudioReader } =
+    await import("../audio/audio-file-readers.ts");
+  const { retireSupersededSessionAudio } =
+    await import("./session-audio-retirement.ts");
+
+  db.exec(
+    "INSERT INTO sessions (id, workspace_id) VALUES ('retire-test', 'workspace-1')",
+  );
+  const v1Path = "/fixture/sessions/retire-test/audio.wav";
+  const v2Path = "/fixture/sessions/retire-test/audio-resume-1.wav";
+  const v3Path = "/fixture/sessions/retire-test/audio-resume-2.wav";
+  putFixtureWav(
+    v1Path,
+    wavHeader(3200, 16000, 1),
+    new Uint8Array(3200).fill(1),
+  );
+  await catalogSessionAudio("retire-test", {
+    source: "recording",
+    filename: "audio.wav",
+    contentType: "audio/wav",
+  });
+
+  // Unused superseded WAV is retired immediately after catalog swap.
+  putFixtureWav(
+    v2Path,
+    wavHeader(6400, 16000, 1),
+    new Uint8Array(6400).fill(2),
+  );
+  await catalogSessionAudio("retire-test", {
+    source: "recording",
+    filename: "audio-resume-1.wav",
+    contentType: "audio/wav",
+  });
+  assert.equal(globalThis.recoveryFiles.has(v1Path), false);
+  assert.equal(globalThis.recoveryFiles.has(v2Path), true);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_retired_session_audio:retire-test'",
+      )
+      .get(),
+    undefined,
+  );
+
+  // Hold both an active upload job and an active playback reader on v2 before v3 swaps it.
+  const startedUpload = db
+    .prepare(
+      `UPDATE attachment_transfer_jobs
+       SET phase = 'preparing'
+       WHERE attachment_id = 'session-audio:retire-test'
+         AND expected_size_bytes = 6444
+         AND phase <> 'completed'`,
+    )
+    .run();
+  assert.equal(startedUpload.changes, 1);
+  const releasePlayback = retainSessionAudioReader(
+    "retire-test",
+    "audio-resume-1.wav",
+  );
+  putFixtureWav(
+    v3Path,
+    wavHeader(9600, 16000, 1),
+    new Uint8Array(9600).fill(3),
+  );
+  await catalogSessionAudio("retire-test", {
+    source: "recording",
+    filename: "audio-resume-2.wav",
+    contentType: "audio/wav",
+  });
+  assert.equal(
+    db
+      .prepare(
+        "SELECT relative_path FROM session_attachments WHERE session_id = 'retire-test'",
+      )
+      .get().relative_path,
+    "audio-resume-2.wav",
+  );
+  assert.equal(
+    globalThis.recoveryFiles.has(v2Path),
+    true,
+    "superseded WAV must remain on disk while active upload and playback readers reference it",
+  );
+
+  // Releasing playback alone still retains v2 while the active upload job is running.
+  releasePlayback();
+  await retireSupersededSessionAudio("retire-test");
+  assert.equal(
+    globalThis.recoveryFiles.has(v2Path),
+    true,
+    "superseded WAV must remain on disk while active upload job is still in progress",
+  );
+
+  // Re-acquire playback reader, then complete the upload job: playback alone still retains v2.
+  const releasePlayback2 = retainSessionAudioReader(
+    "retire-test",
+    "audio-resume-1.wav",
+  );
+  db.exec(`
+    UPDATE attachment_transfer_jobs
+    SET phase = 'completed'
+    WHERE attachment_id = 'session-audio:retire-test'
+      AND expected_size_bytes = 6444
+  `);
+  await retireSupersededSessionAudio("retire-test");
+  assert.equal(
+    globalThis.recoveryFiles.has(v2Path),
+    true,
+    "superseded WAV must remain on disk while playback reader holds it",
+  );
+
+  // Releasing the last playback reader retires v2 automatically.
+  releasePlayback2();
+  await new Promise(setImmediate);
+  await retireSupersededSessionAudio("retire-test");
+  assert.equal(globalThis.recoveryFiles.has(v2Path), false);
+  assert.equal(globalThis.recoveryFiles.has(v3Path), true);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_retired_session_audio:retire-test'",
+      )
+      .get(),
+    undefined,
   );
 });

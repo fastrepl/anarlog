@@ -12,6 +12,11 @@ registerHooks({
         url: `data:text/javascript,${encodeURIComponent("export {randomUUID as id} from 'node:crypto';")}`,
         shortCircuit: true,
       };
+    if (specifier === "@/audio/audio-file-readers")
+      return {
+        url: new URL("./audio-file-readers.ts", import.meta.url).href,
+        shortCircuit: true,
+      };
     if (specifier === "@/audio/pcm-wav")
       return {
         url: new URL("./pcm-wav.ts", import.meta.url).href,
@@ -58,6 +63,7 @@ registerHooks({
   },
 });
 const { SessionWavWriter } = await import("./session-wav-writer.ts");
+const { hasActiveSessionAudioReader } = await import("./audio-file-readers.ts");
 
 test("elapsed recording time comes from captured PCM and matches the finalized WAV", async () => {
   for (const [sampleRate, channels] of [
@@ -148,6 +154,11 @@ test("resuming awaits an asynchronous file copy before opening or seeking the de
   await new Promise(setImmediate);
   assert.ok(destination, "copy should have started");
   assert.equal(
+    hasActiveSessionAudioReader("deferred-copy", saved.name),
+    true,
+    "previous WAV must stay protected as an active reader while copy is in flight",
+  );
+  assert.equal(
     globalThis.wavWriterOpened.some((entry) => entry.path === destination.path),
     false,
     "destination must not be opened before copy resolves",
@@ -155,6 +166,11 @@ test("resuming awaits an asynchronous file copy before opening or seeking the de
 
   finishCopy();
   const resumed = await opening;
+  assert.equal(
+    hasActiveSessionAudioReader("deferred-copy", saved.name),
+    false,
+    "copy reader must release once open completes",
+  );
   assert.equal(
     globalThis.wavWriterOpened.some(
       (entry) => entry.path === destination.path && entry.exists,

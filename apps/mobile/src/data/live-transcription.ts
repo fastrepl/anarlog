@@ -154,10 +154,9 @@ export class SessionLiveTranscription {
   private trialEnd: number | null = null;
   private trialTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribeAuth: (() => void) | null = null;
-  private terminalResolve: (() => void) | null = null;
-  private terminalPromise = new Promise<void>((resolve) => {
-    this.terminalResolve = resolve;
-  });
+  private finalizeResolve:
+    | ((outcome: "acknowledged" | "closed" | "timeout") => void)
+    | null = null;
 
   constructor(
     sessionId: string,
@@ -318,7 +317,7 @@ export class SessionLiveTranscription {
       };
       socket.onclose = () => {
         this.clearKeepAlive();
-        this.terminalResolve?.();
+        this.finalizeResolve?.("closed");
         if (!this.stopping && this.status !== "fallback") {
           this.fail(
             new Error("Live transcription socket closed unexpectedly"),
@@ -381,7 +380,7 @@ export class SessionLiveTranscription {
         continue;
       }
       if (event.type === "terminal") {
-        this.terminalResolve?.();
+        this.finalizeResolve?.("acknowledged");
         continue;
       }
       if (event.type === "partial") {
@@ -558,20 +557,29 @@ export class SessionLiveTranscription {
         socket?.readyState === WebSocket.OPEN &&
         this.status === "live"
       ) {
-        socket.send(JSON.stringify({ type: "Finalize" }));
-        let timer: ReturnType<typeof setTimeout>;
-        await Promise.race([
-          this.terminalPromise,
-          new Promise<void>((resolve) => {
-            timer = setTimeout(resolve, FINALIZE_TIMEOUT_MS);
-          }),
-        ]);
-        clearTimeout(timer!);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        let outcome: "acknowledged" | "closed" | "timeout";
+        try {
+          const finalizeWait = new Promise<
+            "acknowledged" | "closed" | "timeout"
+          >((resolve) => {
+            this.finalizeResolve = resolve;
+            timer = setTimeout(() => resolve("timeout"), FINALIZE_TIMEOUT_MS);
+          });
+          socket.send(JSON.stringify({ type: "Finalize" }));
+          outcome = await finalizeWait;
+        } finally {
+          clearTimeout(timer);
+          this.finalizeResolve = null;
+        }
         if (socket.readyState === WebSocket.OPEN) {
           socket.send(JSON.stringify({ type: "CloseStream" }));
           socket.close();
         }
-        finalized = this.status === "live";
+        // Only treat a wordless resumed stream as complete when the provider
+        // explicitly acknowledged finalization; timeouts and unacknowledged
+        // closes must fall back to batch transcription.
+        finalized = this.status === "live" && outcome === "acknowledged";
       } else {
         socket?.close();
       }

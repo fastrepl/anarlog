@@ -543,3 +543,50 @@ test("a cleanly finalized silent resumed live stream completes without replacing
     undefined,
   );
 });
+
+test("resumed hosted live stream falls back to batch on finalize timeout or unacknowledged socket close", async (t) => {
+  const now = Date.UTC(2026, 8, 6);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
+  fixture.provider = null;
+  fixture.session = session({
+    subscription_status: "active",
+    entitlements: ["hyprnote_pro"],
+  });
+
+  // 1. Open hosted socket receives only tentative text and never acknowledges Finalize before 3s timeout.
+  const timedOutLive = new SessionLiveTranscription(
+    "note-timeout",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-timeout" },
+  );
+  await settle();
+  const timeoutSocket = fixture.sockets.at(-1);
+  timeoutSocket.open();
+  timedOutLive.sendAudio(new ArrayBuffer(3200));
+  timeoutSocket.onmessage?.({ data: transcript("Tentative", false) });
+  const timeoutStop = timedOutLive.stop();
+  await settle();
+  t.mock.timers.tick(3000);
+  assert.equal(await timeoutStop, false);
+  assert.equal(timedOutLive.hasWords, false);
+
+  // 2. Open hosted socket closes during Finalize without emitting a terminal Metadata acknowledgment.
+  const closedLive = new SessionLiveTranscription(
+    "note-closed",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-closed" },
+  );
+  await settle();
+  const closedSocket = fixture.sockets.at(-1);
+  closedSocket.open();
+  closedLive.sendAudio(new ArrayBuffer(3200));
+  const closeStop = closedLive.stop();
+  await settle();
+  closedSocket.close();
+  assert.equal(await closeStop, false);
+  assert.equal(closedLive.hasWords, false);
+});

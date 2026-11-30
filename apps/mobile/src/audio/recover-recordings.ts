@@ -8,6 +8,7 @@ import {
   type RecoverableWav,
 } from "@/audio/pcm-wav";
 import { catalogSessionAudio, clearPendingCapture } from "@/data/audio-catalog";
+import { retireAllSupersededSessionAudio } from "@/data/session-audio-retirement";
 import { transcribeSession } from "@/data/transcribe";
 import { execute } from "@/db";
 import { captureAnalytics } from "@/lib/analytics";
@@ -54,11 +55,16 @@ void clearStaleMeetingRecordingActivities().catch((error) => {
 
 async function repairInterruptedWav(
   sessionId: string,
-  filename: string,
   file: File,
   previousSizeBytes: number,
 ): Promise<
-  | { status: "repaired"; format: RecoverableWav }
+  | {
+      status: "repaired";
+      format: RecoverableWav;
+      filename: string;
+      file: File;
+      replacedSource: boolean;
+    }
   | { status: "unchanged" | "invalid" }
 > {
   if (
@@ -101,21 +107,30 @@ async function repairInterruptedWav(
     } finally {
       handle.close();
     }
-    return { status: "repaired", format };
+    return {
+      status: "repaired",
+      format,
+      filename: file.name,
+      file,
+      replacedSource: false,
+    };
   }
 
-  // Expo FileSystem has no truncate API, so copy the exact frame-aligned prefix
-  // into a sibling file and replace the interrupted WAV so later resumes succeed.
-  const trimmed = new File(
+  // Write the frame-aligned WAV to a distinct final filename instead of
+  // overwriting the interrupted source in place: Expo's overwrite move removes
+  // the destination before moving on iOS, which can lose the recording if
+  // interrupted or if the move fails.
+  const repairedFilename = `audio-recovered-${id()}.wav`;
+  const repairedFile = new File(
     Paths.document,
     "sessions",
     sessionId,
-    `${filename}.repair-${id()}.tmp`,
+    repairedFilename,
   );
   try {
-    trimmed.create({ overwrite: true });
+    repairedFile.create({ overwrite: true });
     const src = file.open(FileMode.ReadOnly);
-    const dst = trimmed.open(FileMode.ReadWrite);
+    const dst = repairedFile.open(FileMode.ReadWrite);
     try {
       dst.writeBytes(header);
       src.offset = WAV_HEADER_BYTES;
@@ -135,12 +150,17 @@ async function repairInterruptedWav(
         src.close();
       }
     }
-    await trimmed.move(file, { overwrite: true });
-    return { status: "repaired", format };
+    return {
+      status: "repaired",
+      format,
+      filename: repairedFilename,
+      file: repairedFile,
+      replacedSource: true,
+    };
   } catch (error) {
-    if (trimmed.exists) {
+    if (repairedFile.exists) {
       try {
-        trimmed.delete();
+        repairedFile.delete();
       } catch {}
     }
     throw error;
@@ -173,10 +193,10 @@ export async function recoverInterruptedRecordings(
       session.previous_size_bytes > 0
         ? session.previous_size_bytes
         : 0;
+    let repairedOutput: File | null = null;
     try {
       const result = await repairInterruptedWav(
         session.id,
-        filename,
         file,
         previousSizeBytes,
       );
@@ -186,6 +206,9 @@ export async function recoverInterruptedRecordings(
           await clearPendingCapture(session.id);
         }
         continue;
+      }
+      if (result.replacedSource) {
+        repairedOutput = result.file;
       }
       const continuation =
         previousSizeBytes > WAV_HEADER_BYTES
@@ -208,12 +231,19 @@ export async function recoverInterruptedRecordings(
           : undefined;
       await catalogSessionAudio(session.id, {
         source: "recording",
-        filename,
+        filename: result.filename,
         contentType: "audio/wav",
         ...(continuation ? { continuation } : {}),
+        ...(result.replacedSource ? { retireFilename: filename } : {}),
       });
+      repairedOutput = null;
       recoveredSessionIds.push(session.id);
     } catch (error) {
+      if (repairedOutput?.exists) {
+        try {
+          repairedOutput.delete();
+        } catch {}
+      }
       captureOperationalError(error, {
         operation: "recording_recovery",
         level: "warning",
@@ -221,6 +251,14 @@ export async function recoverInterruptedRecordings(
       });
     }
   }
+
+  await retireAllSupersededSessionAudio().catch((error) => {
+    captureOperationalError(error, {
+      operation: "recording_recovery",
+      level: "warning",
+      tags: { stage: "retire_superseded" },
+    });
+  });
 
   if (recoveredSessionIds.length > 0) {
     captureAnalytics("recording_recovered", {

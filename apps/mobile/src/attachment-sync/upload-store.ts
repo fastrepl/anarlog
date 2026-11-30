@@ -14,6 +14,7 @@ export type MobileAttachmentUploadJob = {
   currentObjectKey: string;
   attachmentDeleted: boolean;
   localAvailability: "present" | "absent";
+  localRelativePath: string;
   attachmentVersionMatches: boolean;
 };
 
@@ -38,6 +39,7 @@ type JobRow = {
   current_object_key: string | null;
   attachment_deleted: number | boolean | null;
   local_availability: string | null;
+  local_relative_path: string | null;
   attachment_version_matches: number | boolean | null;
 };
 
@@ -207,6 +209,7 @@ export async function claimNextMobileAttachmentUpload(): Promise<
         attachment.cloud_object_key AS current_object_key,
         attachment.deleted_at IS NOT NULL AS attachment_deleted,
         COALESCE(local.availability, 'absent') AS local_availability,
+        COALESCE(local.relative_path, '') AS local_relative_path,
         (
           attachment.sha256 = job.expected_sha256
           AND attachment.size_bytes = job.expected_size_bytes
@@ -441,6 +444,7 @@ function parseJob(row: JobRow): MobileAttachmentUploadJob {
     attachmentDeleted: Boolean(row.attachment_deleted),
     localAvailability:
       row.local_availability === "present" ? "present" : "absent",
+    localRelativePath: row.local_relative_path ?? "",
     attachmentVersionMatches: Boolean(row.attachment_version_matches),
   };
 }
