@@ -1847,6 +1847,136 @@ async fn selective_discard_of_last_retained_target_marks_processing_archive_disc
 }
 
 #[tokio::test]
+async fn selective_discard_of_dont_save_attempt_preserves_processing_upload_status() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let audio = directory.join("audio.wav");
+    silent_chunk(&audio);
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        directory.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+
+    let dont_save_a: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let dont_save_retry: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let (a_started, retry_started) = (10_000_i64, 20_000_i64);
+    let a_partial = chunks.join(format!("{a_started}-0-0.part"));
+    let retry_chunk = chunks.join(format!("{retry_started}-0-1000-0.mp3"));
+    std::fs::write(&a_partial, b"corrupt-partial").unwrap();
+    silent_chunk(&retry_chunk);
+
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": dont_save_retry,
+                "retainAudio": false,
+                "preserveExistingArchive": true,
+                "startedAt": retry_started,
+                "exactChunkStamp": true,
+                "inheritedCaptures": [
+                    {
+                        "transcriptId": dont_save_a,
+                        "startedAt": a_started,
+                        "createdAt": "2026-11-26T00:00:00Z",
+                        "ownerUserId": "",
+                        "memo": "",
+                        "retainAudio": false,
+                        "exactChunkStamp": true,
+                        "provider": "deepgram",
+                        "model": "nova-3",
+                    },
+                ],
+            }),
+        )
+        .await;
+
+    let status = || async {
+        fixture
+            .sql(
+                "SELECT json_extract(metadata_json, '$.transcript_status') AS status
+                 FROM session_attachments
+                 WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                vec![json!(fixture.session)],
+            )
+            .await[0]["status"]
+            .clone()
+    };
+    assert_eq!(status().await, "processing");
+
+    // 1. Selectively discarding a "Don't save" attempt while preserving an unrelated untranscribed
+    // upload must not mark the upload `discarded`.
+    super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        dont_save_a,
+        false,
+        Activities::default(),
+    )
+    .await
+    .unwrap();
+    assert!(!a_partial.exists());
+    assert!(retry_chunk.exists());
+    assert!(audio.exists());
+    assert_eq!(status().await, "processing");
+
+    // 2. Recovering the remaining "Don't save" retry clears the marker while leaving the
+    // untranscribed upload in `processing` so age-based retention cannot expire it early.
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        fixture.providers(&server.url).recovery_resolver(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reports.len(), 1);
+    reports[0].result.as_ref().unwrap();
+    assert!(!retry_chunk.exists());
+    assert!(audio.exists());
+    assert_eq!(status().await, "processing");
+    assert!(
+        fixture
+            .sql("SELECT id FROM app_settings WHERE id = ?", vec![json!(key)])
+            .await
+            .is_empty()
+    );
+
+    let expired = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(7),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert!(expired.is_empty());
+    assert!(audio.exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn discarding_retry_preserves_legacy_pre_start_window_for_promoted_target_on_relaunch() {
     let fixture = Fixture::new().await;
     let server = provider_fixture().await;

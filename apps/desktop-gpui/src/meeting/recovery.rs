@@ -1064,7 +1064,9 @@ pub async fn discard(
         if marker.inherited.is_empty() {
             let keep_archive = retained || marker.preserve_existing_archive;
             discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
-            return finalize_marker(runtime, session, transcript, None, false, keep_archive).await;
+            // Only a discarded retained attempt may mark a `processing` primary attachment
+            // `discarded`; `preserve_existing_archive` alone can protect an untranscribed upload.
+            return finalize_marker(runtime, session, transcript, None, false, retained).await;
         }
         let mut remaining = marker.inherited.clone();
         // Sort oldest first before popping so we always promote the newest remaining target,
@@ -1098,7 +1100,7 @@ pub async fn discard(
             &session,
             replacement,
             Some(&marker.primary.transcript),
-            keep_archive && !remaining_retained,
+            retained && !remaining_retained,
         )
         .await;
     }
@@ -1142,7 +1144,7 @@ pub async fn discard(
             marker.primary.transcript,
             Some(transcript),
             false,
-            keep_archive,
+            retained || marker.retained,
         )
         .await;
     }
@@ -1159,7 +1161,7 @@ pub async fn discard(
         &session,
         replacement,
         Some(&transcript),
-        keep_archive && !remaining_retained,
+        retained && !remaining_retained,
     )
     .await
 }
