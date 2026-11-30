@@ -19,7 +19,6 @@ import {
   SharedNoteLiveClient,
   type SharedNoteWebEditInput,
   type SharedNoteWebEditResult,
-  titleFromDocument,
 } from "./shared-note-live.ts";
 import type { SharedNoteSnapshot } from "./shared-notes.ts";
 
@@ -317,25 +316,6 @@ test("parses control and ticket payloads strictly", () => {
       expiresInSeconds: 60,
     }).capability,
     "editor",
-  );
-});
-
-test("titleFromDocument reads the leading heading", () => {
-  assert.equal(
-    titleFromDocument(
-      {
-        type: "doc",
-        content: [
-          { type: "heading", content: [{ type: "text", text: " Hi " }] },
-        ],
-      },
-      "fallback",
-    ),
-    "Hi",
-  );
-  assert.equal(
-    titleFromDocument({ type: "doc", content: [{ type: "paragraph" }] }, "fb"),
-    "fb",
   );
 });
 
@@ -1697,13 +1677,56 @@ test("reconciles unstamped live docs with leading section headings while blockin
       await flush();
       assert.equal(attempts.length, 1, entry.name);
       assert.equal(attempts[0]?.baseRevision, 5, entry.name);
+      assert.equal(attempts[0]?.title, entry.title, entry.name);
+      assert.equal(durableSnapshot.title, entry.title, entry.name);
       assert.equal(flusher.getRevision(), 6, entry.name);
+      assert.equal(
+        durableSnapshot.body.content?.[0]?.type,
+        "heading",
+        entry.name,
+      );
+      assert.equal(
+        durableSnapshot.body.content?.[0]?.content?.[0]?.text,
+        entry.liveBlocks[0]?.text,
+        entry.name,
+      );
+
+      // Navigating away with another body edit below the section heading must also preserve the title.
+      appendParagraph(client, "Closing notes");
+      assert.equal(timers.length, 1, entry.name);
+      const drain = flusher.flushAndDestroy();
+      client.destroy();
+      await drain;
+      assert.equal(attempts.length, 2, entry.name);
+      assert.equal(attempts[1]?.baseRevision, 6, entry.name);
+      assert.equal(attempts[1]?.title, entry.title, entry.name);
+      assert.equal(durableSnapshot.contentRevision, 7, entry.name);
+      assert.equal(durableSnapshot.title, entry.title, entry.name);
+      assert.equal(flusher.getRevision(), 7, entry.name);
+      assert.equal(flusher.isDirty(), false, entry.name);
+      const savedBlocks = (
+        durableSnapshot.body.content as Array<{
+          type: string;
+          content: Array<{ text: string }>;
+        }>
+      ).map((node) => `${node.type}:${node.content[0]?.text}`);
+      assert.deepEqual(
+        savedBlocks,
+        [
+          `heading:${entry.liveBlocks[0]?.text}`,
+          `paragraph:${entry.liveBlocks[1]?.text}`,
+          "paragraph:Follow-up",
+          "paragraph:Closing notes",
+        ],
+        entry.name,
+      );
     } else {
       assert.equal(timers.length, 0, entry.name);
       flusher.flushNow();
       await flush();
       assert.equal(attempts.length, 0, entry.name);
       assert.equal(durableSnapshot.contentRevision, 5, entry.name);
+      assert.equal(durableSnapshot.title, entry.title, entry.name);
     }
 
     flusher.destroy();
@@ -1982,4 +2005,168 @@ test("reconciles and retries when a conflict retry loses another CAS race to an 
 
   flusher.destroy();
   client.destroy();
+});
+
+test("reconciles repeated CAS conflicts during flushAndDestroy using captured revision stamps and preserves title", async () => {
+  const relay = new FakeRelay(false);
+  const rev5Body = {
+    type: "doc" as const,
+    content: [
+      {
+        type: "heading" as const,
+        attrs: { level: 2 },
+        content: [{ type: "text" as const, text: "Decisions" }],
+      },
+      {
+        type: "paragraph" as const,
+        content: [{ type: "text" as const, text: "Initial" }],
+      },
+    ],
+  };
+  const rev5Snapshot: SharedNoteSnapshot = {
+    ...fakeSnapshot(5, rev5Body),
+    title: "Weekly planning",
+  };
+  relay.doc.transact(() => {
+    setFragmentBlocks(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+      { type: "heading", level: 2, text: "Decisions" },
+      { type: "paragraph", text: "Initial" },
+    ]);
+  });
+  recordLiveDocRevision(relay.doc, rev5Snapshot);
+
+  const client = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", { contentRevision: 5 }),
+    }),
+    seed: () => {},
+  });
+
+  const timers: Array<() => void> = [];
+  const calls: SharedNoteWebEditInput[] = [];
+  let durableSnapshot: SharedNoteSnapshot = rev5Snapshot;
+
+  const flusher = new SharedNoteFlushController({
+    client,
+    shareId: rev5Snapshot.shareId,
+    fallbackTitle: rev5Snapshot.title,
+    attachmentIds: [],
+    initialRevision: 5,
+    initialSnapshot: rev5Snapshot,
+    readBody: readRichBlocks,
+    save: async (input) => {
+      calls.push(input);
+      if (calls.length === 2) {
+        durableSnapshot = rev7Snapshot;
+      }
+      if (input.baseRevision !== durableSnapshot.contentRevision) {
+        return { status: "conflict" };
+      }
+      durableSnapshot = {
+        ...fakeSnapshot(input.baseRevision + 1, input.body),
+        title: input.title,
+      };
+      return { status: "ready", snapshot: durableSnapshot };
+    },
+    readCurrentSnapshot: async () => durableSnapshot,
+    setTimeoutFn: ((fn: () => void) => {
+      timers.push(fn);
+      return timers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  await flush();
+  assert.ok(client.isSynced());
+  assert.equal(flusher.isLiveDocReconciled(), true);
+  assert.equal(flusher.getRevision(), 5);
+
+  // Peers publish rev 6 and rev 7 into the live doc and stamp both before navigation away.
+  const rev6Snapshot: SharedNoteSnapshot = {
+    ...fakeSnapshot(6, {
+      type: "doc",
+      content: [
+        ...rev5Body.content,
+        { type: "paragraph", content: [{ type: "text", text: "Peer rev 6" }] },
+      ],
+    }),
+    title: "Weekly planning",
+  };
+  broadcastRelayUpdate(relay, () => {
+    relay.doc.transact(() => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [new Y.XmlText("Peer rev 6")]);
+      relay.doc
+        .getXmlFragment(NOTE_FRAGMENT_NAME)
+        .insert(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME).length, [
+          paragraph,
+        ]);
+    });
+    recordLiveDocRevision(relay.doc, rev6Snapshot);
+  });
+
+  const rev7Snapshot: SharedNoteSnapshot = {
+    ...fakeSnapshot(7, {
+      type: "doc",
+      content: [
+        ...rev6Snapshot.body.content!,
+        { type: "paragraph", content: [{ type: "text", text: "Peer rev 7" }] },
+      ],
+    }),
+    title: "Q3 planning",
+  };
+  broadcastRelayUpdate(relay, () => {
+    relay.doc.transact(() => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [new Y.XmlText("Peer rev 7")]);
+      relay.doc
+        .getXmlFragment(NOTE_FRAGMENT_NAME)
+        .insert(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME).length, [
+          paragraph,
+        ]);
+    });
+    recordLiveDocRevision(relay.doc, rev7Snapshot);
+  });
+
+  // Server currently sits at rev 6 when the user types and navigates away before debounce fires.
+  durableSnapshot = rev6Snapshot;
+  appendParagraph(client, "Final unmount note");
+  assert.equal(timers.length, 1);
+  assert.equal(flusher.getRevision(), 5);
+
+  // Teardown destroys the live Y.Doc immediately; saveCapturedDraft must reconcile both
+  // rev 6 and rev 7 from the captured frozen revision stamps and preserve the reconciled title.
+  const drain = flusher.flushAndDestroy();
+  client.destroy();
+  await drain;
+
+  assert.equal(calls.length, 3);
+  assert.equal(calls[0]?.baseRevision, 5);
+  assert.equal(calls[0]?.title, "Weekly planning");
+  assert.equal(calls[1]?.baseRevision, 6);
+  assert.equal(calls[1]?.title, "Weekly planning");
+  assert.equal(calls[2]?.baseRevision, 7);
+  assert.equal(calls[2]?.title, "Q3 planning");
+
+  assert.equal(flusher.hasConflict(), false);
+  assert.equal(flusher.isDirty(), false);
+  assert.equal(flusher.getRevision(), 8);
+  assert.equal(durableSnapshot.contentRevision, 8);
+  assert.equal(durableSnapshot.title, "Q3 planning");
+  const savedBlocks = (
+    durableSnapshot.body.content as Array<{
+      type: string;
+      content: Array<{ text: string }>;
+    }>
+  ).map((node) => `${node.type}:${node.content[0]?.text}`);
+  assert.deepEqual(savedBlocks, [
+    "heading:Decisions",
+    "paragraph:Initial",
+    "paragraph:Peer rev 6",
+    "paragraph:Peer rev 7",
+    "paragraph:Final unmount note",
+  ]);
 });

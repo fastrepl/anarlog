@@ -640,9 +640,7 @@ interface DraftSnapshot {
 
 interface CapturedDraft {
   doc: Y.Doc;
-  title: string;
   body: unknown;
-  signatureHash: string;
   bodyHash: string;
   recordedRevisions: ReadonlyMap<number, string>;
 }
@@ -891,8 +889,8 @@ export interface SharedNoteFlushControllerOptions {
 export class SharedNoteFlushController {
   private readonly client: SharedNoteLiveClient;
   private readonly shareId: string;
-  private readonly initialFallbackTitle: string;
-  private fallbackTitle: string;
+  private readonly initialTitle: string;
+  private currentTitle: string;
   private readonly attachmentIds: string[];
   private readonly initialRevision: number;
   private readonly initialSnapshot: Pick<
@@ -938,11 +936,11 @@ export class SharedNoteFlushController {
   constructor(options: SharedNoteFlushControllerOptions) {
     this.client = options.client;
     this.shareId = options.shareId;
-    this.initialFallbackTitle = options.fallbackTitle;
-    this.fallbackTitle = options.fallbackTitle;
     this.attachmentIds = [...options.attachmentIds];
     this.initialRevision = options.initialRevision;
     this.initialSnapshot = options.initialSnapshot ?? null;
+    this.initialTitle = this.initialSnapshot?.title ?? options.fallbackTitle;
+    this.currentTitle = this.initialTitle;
     this.initialSnapshotTarget = this.initialSnapshot
       ? snapshotTarget(this.initialSnapshot)
       : null;
@@ -1036,7 +1034,7 @@ export class SharedNoteFlushController {
       this.boundDoc = this.client.doc;
       this.boundDoc.on("update", this.onDocUpdate);
     }
-    this.fallbackTitle = this.initialFallbackTitle;
+    this.currentTitle = this.initialTitle;
     this.dirty = false;
     this.failedFlushes = 0;
     this.flushForbidden = false;
@@ -1114,9 +1112,7 @@ export class SharedNoteFlushController {
       const draft = this.readCurrentDraft();
       this.pendingUnmountDraft = {
         doc: this.client.doc,
-        title: draft.title,
         body: draft.body,
-        signatureHash: draft.signatureHash,
         bodyHash: draft.bodyHash,
         recordedRevisions: readLiveDocRevisions(this.client.doc),
       };
@@ -1188,12 +1184,22 @@ export class SharedNoteFlushController {
 
   private readCurrentDraft(): DraftSnapshot {
     const body = this.readBody(this.client.fragment);
-    const title = titleFromDocument(body, this.fallbackTitle);
+    const title = this.currentTitle;
     return {
       title,
       body,
       signatureHash: snapshotSignatureHash(title, body),
       bodyHash: editorBodyHash(body),
+    };
+  }
+
+  private capturedDraftContent(draft: CapturedDraft): {
+    signatureHash: string;
+    bodyHash: string;
+  } {
+    return {
+      signatureHash: snapshotSignatureHash(this.currentTitle, draft.body),
+      bodyHash: draft.bodyHash,
     };
   }
 
@@ -1336,7 +1342,7 @@ export class SharedNoteFlushController {
       return true;
     }
     const allowSeededBodyMatch =
-      target.title.trim() === this.fallbackTitle.trim();
+      target.title.trim() === this.currentTitle.trim();
     if (
       this.matchesTargetContent(
         current.signatureHash,
@@ -1365,15 +1371,15 @@ export class SharedNoteFlushController {
     target: ConflictTarget,
     draft: DraftSnapshot,
   ): void {
-    const allowSeededBodyMatch =
-      target.title.trim() === this.fallbackTitle.trim();
+    if (target.revision >= (this.draftBaseRevision ?? 0)) {
+      this.currentTitle = target.title;
+    }
     this.draftBaseRevision = Math.max(
       this.draftBaseRevision ?? 0,
       target.revision,
     );
-    if (target.title.trim().length > 0) {
-      this.fallbackTitle = target.title;
-    }
+    const allowSeededBodyMatch =
+      this.currentTitle.trim() === target.title.trim();
     if (
       this.latestSyncedBaseline !== null &&
       this.matchesTargetContent(
@@ -1384,15 +1390,19 @@ export class SharedNoteFlushController {
       )
     ) {
       this.latestSyncedBaseline = {
-        signatureHash: this.latestSyncedBaseline.signatureHash,
+        signatureHash: target.signatureHash,
         bodyHash: this.latestSyncedBaseline.bodyHash,
         fromRemoteAfterBase: false,
         boundRevision: target.revision,
       };
     }
+    const reconciledDraftSignature = snapshotSignatureHash(
+      this.currentTitle,
+      draft.body,
+    );
     if (
       this.matchesTargetContent(
-        draft.signatureHash,
+        reconciledDraftSignature,
         draft.bodyHash,
         target,
         allowSeededBodyMatch,
@@ -1663,23 +1673,19 @@ export class SharedNoteFlushController {
       remoteSnapshot.contentRevision > this.draftBaseRevision &&
       this.isRevisionIncorporated(revisions, target, current)
     ) {
-      const allowSeededBodyMatch =
-        target.title.trim() === this.fallbackTitle.trim();
       this.draftBaseRevision = remoteSnapshot.contentRevision;
-      if (target.title.trim().length > 0) {
-        this.fallbackTitle = target.title;
-      }
+      this.currentTitle = target.title;
       if (
         this.latestSyncedBaseline !== null &&
         this.matchesTargetContent(
           this.latestSyncedBaseline.signatureHash,
           this.latestSyncedBaseline.bodyHash,
           target,
-          allowSeededBodyMatch,
+          true,
         )
       ) {
         this.latestSyncedBaseline = {
-          signatureHash: this.latestSyncedBaseline.signatureHash,
+          signatureHash: target.signatureHash,
           bodyHash: this.latestSyncedBaseline.bodyHash,
           fromRemoteAfterBase: false,
           boundRevision: remoteSnapshot.contentRevision,
@@ -1702,7 +1708,7 @@ export class SharedNoteFlushController {
       // never overwrite newer edits with a stale pre-conflict body snapshot, and
       // mark already-captured queued edits as included in this request.
       const body = this.readBody(this.client.fragment);
-      const title = titleFromDocument(body, this.fallbackTitle);
+      const title = this.currentTitle;
       this.dirty = false;
       if (this.phase === "flush_queued") {
         this.phase = "flushing";
@@ -1769,6 +1775,9 @@ export class SharedNoteFlushController {
       result.status === "ready" &&
       (docStillActive || appliesToUnmountDrain)
     ) {
+      if (result.snapshot.contentRevision >= (this.draftBaseRevision ?? 0)) {
+        this.currentTitle = result.snapshot.title;
+      }
       this.draftBaseRevision = Math.max(
         this.draftBaseRevision ?? 0,
         result.snapshot.contentRevision,
@@ -1804,7 +1813,7 @@ export class SharedNoteFlushController {
         shareId: this.shareId,
         baseRevision: this.draftBaseRevision,
         mutationId: this.createMutationId(),
-        title: draft.title,
+        title: this.currentTitle,
         body: draft.body,
         attachmentIds: this.attachmentIds,
       });
@@ -1817,7 +1826,7 @@ export class SharedNoteFlushController {
     while (result.status === "conflict") {
       const resolution = await this.tryAdoptIncorporatedConflict(
         draft.doc,
-        () => draft,
+        () => this.capturedDraftContent(draft),
         draft.recordedRevisions,
       );
       if (resolution.kind === "blocked") {
@@ -1834,6 +1843,9 @@ export class SharedNoteFlushController {
       }
     }
     if (result.status === "ready") {
+      if (result.snapshot.contentRevision >= (this.draftBaseRevision ?? 0)) {
+        this.currentTitle = result.snapshot.title;
+      }
       this.draftBaseRevision = Math.max(
         this.draftBaseRevision ?? 0,
         result.snapshot.contentRevision,
@@ -1976,7 +1988,7 @@ export class SharedNoteFlushController {
               try {
                 const resolution = await this.tryAdoptIncorporatedConflict(
                   finalDraft.doc,
-                  () => finalDraft,
+                  () => this.capturedDraftContent(finalDraft),
                   finalDraft.recordedRevisions,
                 );
                 if (resolution.kind === "adopted") {
@@ -2092,22 +2104,4 @@ export class SharedNoteFlushController {
       return;
     }
   }
-}
-
-/** Extracts the note title from the leading heading, if present. */
-export function titleFromDocument(body: unknown, fallback: string): string {
-  if (typeof body !== "object" || body === null) return fallback;
-  const content = (body as { content?: unknown }).content;
-  if (!Array.isArray(content) || content.length === 0) return fallback;
-  const first = content[0] as { type?: unknown; content?: unknown };
-  if (first.type !== "heading" || !Array.isArray(first.content)) {
-    return fallback;
-  }
-  const text = first.content
-    .map((node: { text?: unknown }) =>
-      typeof node.text === "string" ? node.text : "",
-    )
-    .join("")
-    .trim();
-  return text.length > 0 ? text : fallback;
 }
