@@ -170,9 +170,7 @@ fn open_overlay_window(
         .and_then(|handle| Some((handle, handle.entity(cx).ok()?)))?;
     let subscription = cx.subscribe(&bar, |this, _, event, cx| match event {
         BarEvent::Finish => this.finish_now(cx),
-        BarEvent::ToggleExpanded => {
-            this.update_overlay(cx, |panel| panel.expanded = !panel.expanded);
-        }
+        BarEvent::ToggleExpanded => this.toggle_expanded(cx),
     });
     Some((handle, subscription))
 }
@@ -284,6 +282,10 @@ struct Run {
     access_epoch: u64,
     cancellation: CancellationToken,
     live_preview: bool,
+    /// The provider settings the preview was tried with, remembered when it has none.
+    preview_key: String,
+    /// The person expanded or collapsed the panel; preview availability no longer moves it.
+    toggled: bool,
     in_app: Option<InAppTarget>,
     started: Option<Started>,
     starting: Option<tokio::sync::oneshot::Receiver<bool>>,
@@ -304,6 +306,9 @@ pub struct Dictation {
     run: Option<Run>,
     overlay: OverlayState,
     timer: Option<Task<()>>,
+    /// Provider settings that had no live preview this session, so later dictations open as the
+    /// compact pill instead of expanding and collapsing again.
+    preview_unavailable: Option<String>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
     #[cfg(test)]
@@ -451,6 +456,7 @@ impl Dictation {
             run: None,
             overlay: OverlayState::Closed,
             timer: None,
+            preview_unavailable: None,
             _subscriptions: subscriptions,
             _tasks: tasks,
             #[cfg(test)]
@@ -1005,6 +1011,15 @@ impl Dictation {
         let owner = format!("system-dictation:{}", uuid::Uuid::new_v4());
         let live_preview = self.flag("dictation_live_preview");
         let microphone = self.text("microphone_device");
+        let (provider, model) = (
+            self.text("current_stt_provider"),
+            self.text("current_stt_model"),
+        );
+        let preview_key = format!("{provider}\n{model}");
+        let preview_unavailable = live_preview
+            && (provider.is_empty()
+                || model.is_empty()
+                || self.preview_unavailable.as_deref() == Some(preview_key.as_str()));
         let panel = Panel {
             owner: owner.clone(),
             phase: Phase::Starting,
@@ -1014,10 +1029,8 @@ impl Dictation {
                 microphone.clone()
             },
             preview_enabled: live_preview,
-            preview_unavailable: live_preview
-                && (self.text("current_stt_provider").is_empty()
-                    || self.text("current_stt_model").is_empty()),
-            expanded: live_preview,
+            preview_unavailable,
+            expanded: live_preview && !preview_unavailable,
             ..Panel::default()
         };
         self.update_status(cx, |status| status.error = None);
@@ -1152,6 +1165,8 @@ impl Dictation {
             access_epoch,
             cancellation,
             live_preview,
+            preview_key,
+            toggled: false,
             in_app,
             started: None,
             starting: Some(start_done_rx),
@@ -1179,10 +1194,9 @@ impl Dictation {
         match result {
             Ok(started) => {
                 let has_preview = started.preview;
-                self.update_overlay(cx, |panel| {
-                    panel.preview_unavailable =
-                        panel.preview_unavailable || (panel.preview_enabled && !has_preview);
-                });
+                if self.run.as_ref().is_some_and(|run| run.live_preview) {
+                    self.preview_known(has_preview, cx);
+                }
                 if let Some(run) = &mut self.run {
                     run.started = Some(started);
                 }
@@ -1227,6 +1241,10 @@ impl Dictation {
             return;
         }
         let live_preview = self.run.as_ref().is_some_and(|run| run.live_preview);
+        if live_preview && matches!(update, Update::PreviewUnavailable) {
+            self.update_overlay(cx, |panel| panel.partial.clear());
+            return self.preview_known(false, cx);
+        }
         self.update_overlay(cx, |panel| match update {
             Update::Amplitude(amplitude) => panel.amplitude = amplitude,
             _ if !live_preview => {}
@@ -1234,11 +1252,43 @@ impl Dictation {
                 panel.text = text;
                 panel.partial = partial;
             }
-            Update::PreviewUnavailable => {
-                panel.preview_unavailable = true;
-                panel.partial.clear();
+            Update::PreviewUnavailable => {}
+        });
+    }
+
+    /// Records whether this dictation has a live preview. Without one the panel stays the compact
+    /// pill, as with the preview off, and later dictations with the same provider settings start
+    /// that way; once a preview works again the panel expands.
+    fn preview_known(&mut self, available: bool, cx: &mut Context<Self>) {
+        let Some(run) = &self.run else {
+            return;
+        };
+        let (key, toggled) = (run.preview_key.clone(), run.toggled);
+        if available {
+            if self.preview_unavailable.as_ref() == Some(&key) {
+                self.preview_unavailable = None;
+            }
+        } else {
+            self.preview_unavailable = Some(key);
+        }
+        self.update_overlay(cx, |panel| {
+            panel.preview_unavailable = !available;
+            if toggled {
+                return;
+            }
+            if available {
+                panel.expanded = true;
+            } else if panel.text.is_empty() && panel.partial.is_empty() {
+                panel.expanded = false;
             }
         });
+    }
+
+    fn toggle_expanded(&mut self, cx: &mut Context<Self>) {
+        if let Some(run) = &mut self.run {
+            run.toggled = true;
+        }
+        self.update_overlay(cx, |panel| panel.expanded = !panel.expanded);
     }
 
     /// Releases a recording that opened after its dictation was abandoned.
@@ -2332,9 +2382,7 @@ mod tests {
             let bar = handle.entity(cx).ok()?;
             let subscription = cx.subscribe(&bar, |this, _, event, cx| match event {
                 BarEvent::Finish => this.finish_now(cx),
-                BarEvent::ToggleExpanded => {
-                    this.update_overlay(cx, |panel| panel.expanded = !panel.expanded);
-                }
+                BarEvent::ToggleExpanded => this.toggle_expanded(cx),
             });
             Some((handle, subscription))
         })
