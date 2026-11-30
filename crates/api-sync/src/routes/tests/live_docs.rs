@@ -148,17 +148,20 @@ impl Respond for AppendUpdate {
         assert_eq!(body["p_share_id"], SHARE_ID);
         let update = decode_hex(body["p_update_hex"].as_str().unwrap()).unwrap();
         let mut log = self.0.0.lock().unwrap();
-        let has_content = !log.updates.is_empty() || log.state.is_some();
+        let has_content = log
+            .updates
+            .iter()
+            .any(|(_, existing)| existing.as_slice() != Update::EMPTY_V1)
+            || log
+                .state
+                .as_deref()
+                .is_some_and(|state| !state.is_empty() && state != Update::EMPTY_V1);
         if body["p_require_empty"] == true && has_content {
             return ResponseTemplate::new(200)
                 .set_body_json(json!([{ "outcome": "not_empty", "seq": null }]));
         }
-        let seq = log
-            .updates
-            .last()
-            .map(|(seq, _)| *seq)
-            .unwrap_or(log.compacted_through)
-            + 1;
+        let max_update = log.updates.last().map(|(seq, _)| *seq).unwrap_or(0);
+        let seq = max_update.max(log.compacted_through) + 1;
         log.updates.push((seq, update));
         ResponseTemplate::new(200).set_body_json(json!([{ "outcome": "appended", "seq": seq }]))
     }
@@ -764,46 +767,156 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
     assert_eq!(ready_b["seedRequired"], false);
     assert_eq!(body_text(&doc_b), "real seed");
 
-    // Verify a legacy vacuous seq = 1 row already persisted in DB also avoids NotEmpty/Reset loops.
-    let legacy_server = MockServer::start().await;
-    let legacy_store = FakeStore::default();
-    legacy_store
-        .0
-        .lock()
-        .unwrap()
-        .updates
-        .push((1, Update::EMPTY_V1.to_vec()));
-    legacy_store.mount(&legacy_server).await;
-    mock_access(&legacy_server, "editor-a", "editor").await;
-    mock_access(&legacy_server, "editor-b", "editor").await;
-    let legacy_state = live_test_state(&legacy_server);
-    let legacy_base = serve(authed_router(legacy_state.clone(), "editor-a")).await;
-    let legacy_ticket_a = issue_ticket(authed_router(legacy_state.clone(), "editor-a")).await;
-    let legacy_ticket_b = issue_ticket(authed_router(legacy_state, "editor-b")).await;
+    // Verify a legacy vacuous live log (both uncompacted empty update row and
+    // compacted empty state) still requests snapshot seeding so reopening and
+    // editing preserves the saved note body instead of overwriting it blank,
+    // while still resetting a concurrent losing seeder.
+    for (label, seed_legacy_store, expected_seed_seq) in [
+        (
+            "vacuous_update_row",
+            (|log: &mut FakeLog| {
+                log.updates.push((1, Update::EMPTY_V1.to_vec()));
+            }) as fn(&mut FakeLog),
+            2i64,
+        ),
+        (
+            "vacuous_compacted_state",
+            (|log: &mut FakeLog| {
+                log.state = Some(Update::EMPTY_V1.to_vec());
+                log.compacted_through = 10;
+            }) as fn(&mut FakeLog),
+            11i64,
+        ),
+    ] {
+        let legacy_server = MockServer::start().await;
+        let legacy_store = FakeStore::default();
+        seed_legacy_store(&mut legacy_store.0.lock().unwrap());
+        legacy_store.mount(&legacy_server).await;
+        mock_access(&legacy_server, "editor-a", "editor").await;
+        mock_access(&legacy_server, "editor-b", "editor").await;
 
-    let legacy_doc_a = Doc::new();
-    let mut legacy_socket_a =
-        connect(&legacy_base, legacy_ticket_a["ticket"].as_str().unwrap()).await;
-    let legacy_ready_a = handshake(&mut legacy_socket_a, &legacy_doc_a).await;
-    assert_eq!(legacy_ready_a["seedRequired"], false);
-    legacy_socket_a
-        .send(update_frame(text_update(&legacy_doc_a, "recovered")))
+        let instance_a = live_test_state(&legacy_server);
+        let instance_b = live_test_state(&legacy_server);
+        let base_a = serve(authed_router(instance_a.clone(), "editor-a")).await;
+        let base_b = serve(authed_router(instance_b.clone(), "editor-b")).await;
+        let ticket_a = issue_ticket(authed_router(instance_a, "editor-a")).await;
+        let ticket_b = issue_ticket(authed_router(instance_b, "editor-b")).await;
+
+        // Both instances open the vacuous note before either seeds it.
+        let doc_a = Doc::new();
+        let mut socket_a = connect(&base_a, ticket_a["ticket"].as_str().unwrap()).await;
+        let ready_a = handshake(&mut socket_a, &doc_a).await;
+        assert_eq!(ready_a["seedRequired"], true, "{label}");
+
+        let doc_b = Doc::new();
+        let mut socket_b = connect(&base_b, ticket_b["ticket"].as_str().unwrap()).await;
+        let ready_b = handshake(&mut socket_b, &doc_b).await;
+        assert_eq!(ready_b["seedRequired"], true, "{label}");
+
+        // Editor A imports the saved snapshot body and edits on top of it.
+        socket_a
+            .send(update_frame(text_update(&doc_a, "saved paragraph")))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while legacy_store.seq() < expected_seed_seq {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
         .await
         .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while legacy_store.seq() < 2 {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-        }
-    })
-    .await
-    .unwrap();
-    assert_eq!(legacy_store.seq(), 2);
+        assert_eq!(legacy_store.seq(), expected_seed_seq, "{label}");
 
-    let legacy_doc_b = Doc::new();
-    let mut legacy_socket_b =
-        connect(&legacy_base, legacy_ticket_b["ticket"].as_str().unwrap()).await;
-    handshake(&mut legacy_socket_b, &legacy_doc_b).await;
-    assert_eq!(body_text(&legacy_doc_b), "recovered");
+        // Concurrent second seeder on instance B must be reset to Editor A's seed.
+        socket_b
+            .send(update_frame(text_update(&doc_b, "duplicate seed")))
+            .await
+            .unwrap();
+        let reset = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                match socket_b.next().await.unwrap().unwrap() {
+                    WsMessage::Text(text) => return serde_json::from_str::<Value>(&text).unwrap(),
+                    WsMessage::Binary(_) | WsMessage::Ping(_) | WsMessage::Pong(_) => continue,
+                    other => panic!("unexpected frame {other:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(reset["type"], "reset", "{label}");
+        let reset_doc_b = Doc::new();
+        match Message::decode_v1(&next_binary(&mut socket_b).await).unwrap() {
+            Message::Sync(SyncMessage::SyncStep2(update)) => reset_doc_b
+                .transact_mut()
+                .apply_update(Update::decode_v1(&update).unwrap())
+                .unwrap(),
+            other => panic!("unexpected message {other:?}"),
+        }
+        assert_eq!(body_text(&reset_doc_b), "saved paragraph", "{label}");
+
+        // Editor A follows up with a real edit; reopening on a fresh instance
+        // must preserve both the saved snapshot and the new edit.
+        socket_a
+            .send(update_frame(text_update(&doc_a, " + edit")))
+            .await
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while legacy_store.seq() < expected_seed_seq + 1 {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let reopened_state = live_test_state(&legacy_server);
+        let reopened_base = serve(authed_router(reopened_state.clone(), "editor-b")).await;
+        let reopened_ticket = issue_ticket(authed_router(reopened_state, "editor-b")).await;
+        let reopened_doc = Doc::new();
+        let mut reopened_socket =
+            connect(&reopened_base, reopened_ticket["ticket"].as_str().unwrap()).await;
+        let reopened_ready = handshake(&mut reopened_socket, &reopened_doc).await;
+        assert_eq!(reopened_ready["seedRequired"], false, "{label}");
+        assert_eq!(
+            body_text(&reopened_doc),
+            "saved paragraph + edit",
+            "{label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn bootstrap_with_full_update_page_and_missing_compaction_metadata_does_not_stall() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    let source = Doc::new();
+    for index in 0..256 {
+        let update = text_update(&source, &format!("{index},"));
+        let seq = index + 1;
+        store.0.lock().unwrap().updates.push((seq, update));
+    }
+    store.mount(&server).await;
+    Mock::given(method("GET"))
+        .and(path("/rest/v1/session_share_live_documents"))
+        .respond_with(ResponseTemplate::new(404))
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    mock_access(&server, "editor-1", "editor").await;
+
+    let state = live_test_state(&server);
+    let base = serve(authed_router(state.clone(), "editor-1")).await;
+    let ticket = issue_ticket(authed_router(state, "editor-1")).await;
+
+    let doc = Doc::new();
+    let mut socket = connect(&base, ticket["ticket"].as_str().unwrap()).await;
+    let ready = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        handshake(&mut socket, &doc),
+    )
+    .await
+    .expect("bootstrap must terminate when metadata returns 404 on a full page");
+    assert_eq!(ready["seedRequired"], false);
+    assert_eq!(body_text(&doc), body_text(&source));
 }
 
 #[tokio::test]

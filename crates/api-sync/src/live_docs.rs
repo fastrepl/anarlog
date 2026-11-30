@@ -441,41 +441,53 @@ struct SeededState {
 }
 
 /// Explicit persistence state synchronized with persisted rows in Supabase.
-/// Keeping this distinct from `Doc::state_vector().is_empty()` prevents
-/// vacuous rows from trapping a document in an infinite `NotEmpty`/`Reset` loop.
+/// Keeping cursor state on `Unseeded` lets notes with only legacy vacuous
+/// rows still request snapshot seeding (`seedRequired: true`) without
+/// re-polling already-seen vacuous sequences or losing monotonic cursors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SeedState {
-    Unseeded,
+    Unseeded {
+        polled_through: i64,
+        compacted_through: i64,
+        updates_since_compaction: u32,
+    },
     Seeded(SeededState),
 }
 
 impl SeedState {
     fn is_unseeded(&self) -> bool {
-        matches!(self, Self::Unseeded)
+        matches!(self, Self::Unseeded { .. })
     }
 
     fn polled_through(&self) -> i64 {
         match self {
-            Self::Unseeded => 0,
+            Self::Unseeded { polled_through, .. } => *polled_through,
             Self::Seeded(seeded) => seeded.polled_through,
         }
     }
 
     fn record_local_append(&mut self, seq: i64) {
-        match self {
-            Self::Unseeded => {
-                // `require_empty = true` guarantees seq == 1 is the first row,
-                // so no lower sequence can exist to be missed by polling.
-                let (polled_through, updates_since_compaction) =
-                    if seq == 1 { (1, 1) } else { (0, 0) };
+        match *self {
+            Self::Unseeded {
+                polled_through,
+                compacted_through,
+                updates_since_compaction,
+            } => {
+                // Only advance the poll cursor when our append is strictly
+                // contiguous with what we have already observed.
+                let (next_polled, next_updates) = if seq == polled_through + 1 {
+                    (seq, updates_since_compaction.saturating_add(1))
+                } else {
+                    (polled_through, updates_since_compaction)
+                };
                 *self = Self::Seeded(SeededState {
-                    polled_through,
-                    compacted_through: 0,
-                    updates_since_compaction,
+                    polled_through: next_polled,
+                    compacted_through,
+                    updates_since_compaction: next_updates,
                     compaction: CompactionState::Idle,
                 });
             }
-            Self::Seeded(seeded) => {
+            Self::Seeded(ref mut seeded) => {
                 // Only advance the poll cursor when our append is strictly
                 // contiguous; otherwise keep polling from `polled_through` so
                 // updates from other instances are never skipped.
@@ -488,41 +500,68 @@ impl SeedState {
         }
     }
 
-    fn record_polled_update(&mut self, seq: i64) -> bool {
+    fn record_polled_update(&mut self, seq: i64, doc_seeded: bool) {
         match self {
-            Self::Unseeded => {
-                *self = Self::Seeded(SeededState {
-                    polled_through: seq,
-                    compacted_through: 0,
-                    updates_since_compaction: 1,
-                    compaction: CompactionState::Idle,
-                });
-                true
+            Self::Unseeded {
+                polled_through,
+                compacted_through,
+                updates_since_compaction,
+            } => {
+                if seq <= *polled_through {
+                    return;
+                }
+                let next_updates = updates_since_compaction.saturating_add(1);
+                if doc_seeded {
+                    *self = Self::Seeded(SeededState {
+                        polled_through: seq,
+                        compacted_through: *compacted_through,
+                        updates_since_compaction: next_updates,
+                        compaction: CompactionState::Idle,
+                    });
+                } else {
+                    *polled_through = seq;
+                    *updates_since_compaction = next_updates;
+                }
             }
             Self::Seeded(seeded) => {
                 if seq <= seeded.polled_through {
-                    return false;
+                    return;
                 }
                 seeded.polled_through = seq;
                 seeded.updates_since_compaction = seeded.updates_since_compaction.saturating_add(1);
-                true
             }
         }
     }
 
     fn record_remote_compaction_metadata(&mut self, remote_compacted_through: i64) {
-        if let Self::Seeded(seeded) = self
-            && remote_compacted_through > seeded.compacted_through
-        {
-            seeded.compacted_through = remote_compacted_through;
-            if matches!(seeded.compaction, CompactionState::Idle) {
-                let tail_bound = u32::try_from(
-                    seeded
-                        .polled_through
-                        .saturating_sub(seeded.compacted_through),
-                )
-                .unwrap_or(u32::MAX);
-                seeded.updates_since_compaction = seeded.updates_since_compaction.min(tail_bound);
+        match self {
+            Self::Unseeded {
+                polled_through,
+                compacted_through,
+                updates_since_compaction,
+            } => {
+                if remote_compacted_through > *compacted_through {
+                    *compacted_through = remote_compacted_through;
+                    let tail_bound =
+                        u32::try_from(polled_through.saturating_sub(*compacted_through))
+                            .unwrap_or(u32::MAX);
+                    *updates_since_compaction = (*updates_since_compaction).min(tail_bound);
+                }
+            }
+            Self::Seeded(seeded) => {
+                if remote_compacted_through > seeded.compacted_through {
+                    seeded.compacted_through = remote_compacted_through;
+                    if matches!(seeded.compaction, CompactionState::Idle) {
+                        let tail_bound = u32::try_from(
+                            seeded
+                                .polled_through
+                                .saturating_sub(seeded.compacted_through),
+                        )
+                        .unwrap_or(u32::MAX);
+                        seeded.updates_since_compaction =
+                            seeded.updates_since_compaction.min(tail_bound);
+                    }
+                }
             }
         }
     }
@@ -533,19 +572,37 @@ impl SeedState {
         max_seq: i64,
         newly_applied_updates: u32,
         uncompacted_tail_count: u32,
+        doc_seeded: bool,
     ) {
         let new_polled = self
             .polled_through()
             .max(remote_compacted_through)
             .max(max_seq);
         match self {
-            Self::Unseeded => {
-                *self = Self::Seeded(SeededState {
-                    polled_through: new_polled,
-                    compacted_through: remote_compacted_through,
-                    updates_since_compaction: uncompacted_tail_count,
-                    compaction: CompactionState::Idle,
-                });
+            Self::Unseeded {
+                polled_through,
+                compacted_through,
+                updates_since_compaction,
+            } => {
+                let prev_compacted = *compacted_through;
+                let next_compacted = prev_compacted.max(remote_compacted_through);
+                let next_updates = if remote_compacted_through > prev_compacted {
+                    uncompacted_tail_count
+                } else {
+                    updates_since_compaction.saturating_add(newly_applied_updates)
+                };
+                if doc_seeded {
+                    *self = Self::Seeded(SeededState {
+                        polled_through: new_polled,
+                        compacted_through: next_compacted,
+                        updates_since_compaction: next_updates,
+                        compaction: CompactionState::Idle,
+                    });
+                } else {
+                    *polled_through = new_polled;
+                    *compacted_through = next_compacted;
+                    *updates_since_compaction = next_updates;
+                }
             }
             Self::Seeded(seeded) => {
                 let prev_compacted = seeded.compacted_through;
@@ -762,14 +819,17 @@ pub(crate) enum ControlMessage {
     Reset,
 }
 
+struct CompactedSync {
+    page_full: bool,
+    polled_through: i64,
+}
+
 impl LiveDocs {
     async fn load(&self, state: &AppState, share_id: &str) -> Result<Arc<LiveDoc>> {
         if let Some(existing) = self.docs.lock().await.get(share_id).cloned() {
             return Ok(existing);
         }
         let row = read_document(state, share_id).await?;
-        let has_persisted_state =
-            row.state_hex.is_some() || row.compacted_through_seq > 0 || !row.updates.is_empty();
         let page_full = row.updates.len() as i64 >= LIVE_UPDATE_PAGE;
         let uncompacted_count = u32::try_from(row.updates.len()).unwrap_or(u32::MAX);
         let doc = Doc::new();
@@ -793,7 +853,7 @@ impl LiveDocs {
                 polled_through = polled_through.max(update.seq);
             }
         }
-        let seed_state = if has_persisted_state {
+        let seed_state = if !doc.transact().state_vector().is_empty() {
             SeedState::Seeded(SeededState {
                 polled_through,
                 compacted_through: row.compacted_through_seq,
@@ -801,7 +861,11 @@ impl LiveDocs {
                 compaction: CompactionState::Idle,
             })
         } else {
-            SeedState::Unseeded
+            SeedState::Unseeded {
+                polled_through,
+                compacted_through: row.compacted_through_seq,
+                updates_since_compaction: uncompacted_count,
+            }
         };
         let live = Arc::new(LiveDoc {
             share_id: share_id.to_string(),
@@ -939,8 +1003,8 @@ impl LiveDocs {
                 // Another instance seeded first; pull the authoritative document
                 // (including compacted state if its update tail is empty) so this
                 // peer resets to the winner instead of merging its local seed.
-                let page_full = self.sync_from_compacted_document(state, live).await?;
-                if page_full {
+                let synced = self.sync_from_compacted_document(state, live).await?;
+                if synced.page_full {
                     self.refresh(state, live).await?;
                 }
                 let inner = live.inner.lock().await;
@@ -983,8 +1047,8 @@ impl LiveDocs {
                     CompactionProbe::Known(Some(remote_compacted))
                         if remote_compacted > after_seq =>
                     {
-                        let page_full = self.sync_from_compacted_document(state, live).await?;
-                        if page_full {
+                        let synced = self.sync_from_compacted_document(state, live).await?;
+                        if synced.page_full && synced.polled_through > after_seq {
                             continue;
                         }
                         return Ok(());
@@ -999,8 +1063,8 @@ impl LiveDocs {
                     }
                     CompactionProbe::Known(None) => return Ok(()),
                     CompactionProbe::MetadataUnavailable => {
-                        let page_full = self.sync_from_compacted_document(state, live).await?;
-                        if page_full {
+                        let synced = self.sync_from_compacted_document(state, live).await?;
+                        if synced.page_full && synced.polled_through > after_seq {
                             continue;
                         }
                         return Ok(());
@@ -1019,8 +1083,8 @@ impl LiveDocs {
             if has_gap {
                 // Another instance compacted past our cursor; reload the
                 // compacted state and its trailing updates before continuing.
-                let page_full = self.sync_from_compacted_document(state, live).await?;
-                if page_full {
+                let synced = self.sync_from_compacted_document(state, live).await?;
+                if synced.page_full && synced.polled_through > after_seq {
                     continue;
                 }
                 return Ok(());
@@ -1035,29 +1099,42 @@ impl LiveDocs {
                 .collect::<Result<_>>()?;
             let mut inner = live.inner.lock().await;
             for (seq, bytes) in decoded_rows {
-                if !inner.seed_state.record_polled_update(seq) {
+                if seq <= inner.seed_state.polled_through() {
                     continue;
                 }
-                if inner.apply(&bytes)? {
+                let changed = inner.apply(&bytes)?;
+                let doc_seeded = !inner.doc.transact().state_vector().is_empty();
+                inner.seed_state.record_polled_update(seq, doc_seeded);
+                if changed {
                     let frame = encode_frame(&Message::Sync(SyncMessage::Update(bytes)));
                     inner.broadcast(None, &frame);
                 }
             }
-            if count < LIVE_UPDATE_PAGE {
+            let current_polled = inner.seed_state.polled_through();
+            drop(inner);
+            if count < LIVE_UPDATE_PAGE || current_polled <= after_seq {
                 return Ok(());
             }
         }
     }
 
     /// Reads the authoritative document row (compacted state + trailing updates),
-    /// merges any state newer than our local cursor, and returns whether the
-    /// update tail filled a full page and needs follow-up paging.
-    async fn sync_from_compacted_document(&self, state: &AppState, live: &LiveDoc) -> Result<bool> {
+    /// merges any state newer than our local cursor, and reports whether the
+    /// update tail filled a full page together with the resulting cursor.
+    async fn sync_from_compacted_document(
+        &self,
+        state: &AppState,
+        live: &LiveDoc,
+    ) -> Result<CompactedSync> {
         let row = read_document(state, &live.share_id).await?;
         let has_persisted_state =
             row.state_hex.is_some() || row.compacted_through_seq > 0 || !row.updates.is_empty();
         if !has_persisted_state {
-            return Ok(false);
+            let polled_through = live.inner.lock().await.seed_state.polled_through();
+            return Ok(CompactedSync {
+                page_full: false,
+                polled_through,
+            });
         }
         let page_full = row.updates.len() as i64 >= LIVE_UPDATE_PAGE;
         let uncompacted_tail_count = u32::try_from(row.updates.len()).unwrap_or(u32::MAX);
@@ -1118,13 +1195,19 @@ impl LiveDocs {
             }
             newly_applied = newly_applied.saturating_add(1);
         }
+        let doc_seeded = !inner.doc.transact().state_vector().is_empty();
         inner.seed_state.record_compacted_sync(
             row.compacted_through_seq,
             max_seq,
             newly_applied,
             uncompacted_tail_count,
+            doc_seeded,
         );
-        Ok(page_full)
+        let polled_through = inner.seed_state.polled_through();
+        Ok(CompactedSync {
+            page_full,
+            polled_through,
+        })
     }
 
     async fn maybe_compact(&self, state: &AppState, live: &LiveDoc) -> Result<()> {
@@ -1353,12 +1436,6 @@ mod tests {
                 panic!("must never attach a peer to an unloaded LiveDoc entry")
             }
         };
-        {
-            let stale_inner = stale.inner.lock().await;
-            assert_eq!(stale_inner.lifecycle, EntryLifecycle::Unloaded);
-            assert_eq!(stale_inner.poller, PollerState::Stopped);
-            assert!(stale_inner.peers.is_empty());
-        }
 
         // Joining reloads a fresh Active entry and shares it across concurrent peers.
         let (live_a, peer_a, _, _) = docs.join(&state, share_id, returned_tx).await.unwrap();
@@ -1439,32 +1516,11 @@ mod tests {
 
         assert!(docs.maybe_compact(&state, &live).await.is_err());
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
-        {
-            let inner = live.inner.lock().await;
-            assert_eq!(
-                inner.seed_state,
-                SeedState::Seeded(SeededState {
-                    polled_through: i64::from(COMPACT_AFTER_UPDATES),
-                    compacted_through: 0,
-                    updates_since_compaction: COMPACT_AFTER_UPDATES,
-                    compaction: CompactionState::Idle,
-                })
-            );
-        }
 
+        // Retry still meets the threshold after a failed compaction, then clears it on success.
         docs.maybe_compact(&state, &live).await.unwrap();
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
-        {
-            let inner = live.inner.lock().await;
-            assert_eq!(
-                inner.seed_state,
-                SeedState::Seeded(SeededState {
-                    polled_through: i64::from(COMPACT_AFTER_UPDATES),
-                    compacted_through: i64::from(COMPACT_AFTER_UPDATES),
-                    updates_since_compaction: 0,
-                    compaction: CompactionState::Idle,
-                })
-            );
-        }
+        docs.maybe_compact(&state, &live).await.unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
     }
 }

@@ -16,7 +16,8 @@ pub(crate) async fn track_event_stream_session(
     request: Request,
     next: Next,
 ) -> Response {
-    if !proxy::is_event_stream_request(request.headers()) {
+    let (is_event_stream, request) = proxy::classify_event_stream_request(request).await;
+    if !is_event_stream {
         return next.run(request).await;
     }
     let permit = match gate.try_acquire() {

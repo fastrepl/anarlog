@@ -244,6 +244,51 @@ class IsolatedDrainTests(unittest.IsolatedAsyncioTestCase):
     async def test_request_failure_still_closes_traffic_and_removes_fixture(self):
         await self.exercise(traffic_error=True)
 
+    async def test_draining_direct_allows_only_fly_replay_503_for_new_llm_streams(self):
+        for headers, expected_errors, expected_replays in [
+            ({"fly-replay": "elsewhere=true"}, 0, 1),
+            ({}, 2, 0),
+        ]:
+            traffic = verify.Traffic("http://127.0.0.1:18080", "token", b"audio")
+            traffic.draining_direct = True
+
+            class StreamResponse:
+                status_code = 503
+
+                def __init__(self):
+                    self.headers = headers
+
+                async def __aenter__(self):
+                    return self
+
+                async def __aexit__(self, *args):
+                    traffic.closing = True
+                    return False
+
+                async def aiter_lines(self):
+                    if False:
+                        yield ""
+
+            client = MagicMock()
+            client.get = AsyncMock(return_value=MagicMock(status_code=200))
+            client.stream = MagicMock(return_value=StreamResponse())
+            context = AsyncMock()
+            context.__aenter__.return_value = client
+
+            real_sleep = asyncio.sleep
+
+            async def yield_sleep(_seconds):
+                await real_sleep(0)
+
+            with (
+                patch.object(verify.httpx, "AsyncClient", return_value=context),
+                patch.object(verify.asyncio, "sleep", side_effect=yield_sleep),
+            ):
+                await traffic.requests()
+
+            self.assertEqual(len(traffic.errors), expected_errors)
+            self.assertEqual(traffic.llm_replays, expected_replays)
+
 
 if __name__ == "__main__":
     unittest.main()

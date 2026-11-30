@@ -3,9 +3,9 @@ use std::{sync::Arc, time::Duration};
 use anlg_transcribe_proxy::{SessionGate, SessionPermit};
 use axum::{
     Router,
-    body::Body,
+    body::{Body, Bytes},
     extract::{Request, State},
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
@@ -157,6 +157,22 @@ impl ProxyAdmission {
     }
 }
 
+const MAX_STREAM_CLASSIFICATION_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+#[derive(Deserialize)]
+struct StreamRequestFlag {
+    #[serde(default)]
+    stream: Option<bool>,
+}
+
+fn is_completion_request(method: &Method, path: &str) -> bool {
+    method == Method::POST
+        && matches!(
+            path,
+            "/chat/completions" | "/llm" | "/llm/" | "/llm/chat/completions"
+        )
+}
+
 pub(crate) fn is_event_stream_request(headers: &HeaderMap) -> bool {
     headers
         .get_all(header::ACCEPT)
@@ -168,6 +184,73 @@ pub(crate) fn is_event_stream_request(headers: &HeaderMap) -> bool {
                 .map(|part| part.split(';').next().unwrap_or("").trim())
                 .any(|media| media.eq_ignore_ascii_case("text/event-stream"))
         })
+}
+
+/// Classifies whether a request opens an SSE stream either via `Accept: text/event-stream`
+/// or via a bounded inspection of JSON `"stream": true` on chat completion routes.
+/// Always returns the full, unmodified request body for downstream forwarding/extraction.
+pub(crate) async fn classify_event_stream_request(request: Request) -> (bool, Request) {
+    if is_event_stream_request(request.headers()) {
+        return (true, request);
+    }
+    if !is_completion_request(request.method(), request.uri().path()) {
+        return (false, request);
+    }
+    if request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<usize>().ok())
+        .is_some_and(|len| len > MAX_STREAM_CLASSIFICATION_BODY_BYTES)
+    {
+        return (false, request);
+    }
+
+    let (parts, body) = request.into_parts();
+    let mut stream = body.into_data_stream();
+    let mut buffered = Vec::new();
+    while let Some(next_chunk) = stream.next().await {
+        match next_chunk {
+            Ok(chunk) => {
+                if buffered.len().saturating_add(chunk.len()) > MAX_STREAM_CLASSIFICATION_BODY_BYTES
+                {
+                    let mut prefix = Vec::with_capacity(2);
+                    if !buffered.is_empty() {
+                        prefix.push(Ok(Bytes::from(buffered)));
+                    }
+                    prefix.push(Ok(chunk));
+                    return (
+                        false,
+                        Request::from_parts(
+                            parts,
+                            Body::from_stream(futures_util::stream::iter(prefix).chain(stream)),
+                        ),
+                    );
+                }
+                buffered.extend_from_slice(&chunk);
+            }
+            Err(error) => {
+                let mut prefix = Vec::with_capacity(2);
+                if !buffered.is_empty() {
+                    prefix.push(Ok(Bytes::from(buffered)));
+                }
+                prefix.push(Err(error));
+                return (
+                    false,
+                    Request::from_parts(
+                        parts,
+                        Body::from_stream(futures_util::stream::iter(prefix).chain(stream)),
+                    ),
+                );
+            }
+        }
+    }
+
+    let is_stream = serde_json::from_slice::<StreamRequestFlag>(&buffered)
+        .ok()
+        .and_then(|flag| flag.stream)
+        == Some(true);
+    (is_stream, Request::from_parts(parts, Body::from(buffered)))
 }
 
 pub(crate) fn draining_replay_response() -> Response {
@@ -198,8 +281,15 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request, _next: N
     let kind = ProxyRequestKind::from_headers(request.headers());
     let permit = match ProxyAdmission::admit(&proxy.gate, kind) {
         ProxyAdmission::Tracked(permit) => Some(permit),
-        ProxyAdmission::ResidualHttp => None,
         ProxyAdmission::RejectDraining => return draining_replay_response(),
+        ProxyAdmission::ResidualHttp => {
+            let (is_stream, restored_request) = classify_event_stream_request(request).await;
+            request = restored_request;
+            if is_stream {
+                return draining_replay_response();
+            }
+            None
+        }
     };
     let websocket = kind == ProxyRequestKind::WebSocketUpgrade;
     let upgrade = websocket.then(|| hyper::upgrade::on(&mut request));

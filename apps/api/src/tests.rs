@@ -1034,7 +1034,8 @@ async fn direct_llm_event_stream_tracks_session_gate_and_replays_when_draining()
     let token = token_with_entitlements(&[]);
     gate.begin_drain();
 
-    // New SSE completion requests are rejected with 503 + fly-replay during drain.
+    // New SSE completion requests are rejected with 503 + fly-replay during drain,
+    // whether signaled by Accept: text/event-stream or JSON `"stream": true`.
     let sse_rejected = app
         .clone()
         .oneshot(
@@ -1052,14 +1053,39 @@ async fn direct_llm_event_stream_tracks_session_gate_and_replays_when_draining()
     assert_eq!(sse_rejected.headers()[header::RETRY_AFTER], "2");
     assert_eq!(gate.active(), 0);
 
-    // Residual plain HTTP requests (without Accept: text/event-stream) are not
-    // rejected by the SSE drain guard so isolated continuity drains still pass.
+    let stream_flag_rejected = app
+        .clone()
+        .oneshot(
+            Request::post("/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-char-task", "chat")
+                .body(Body::from(
+                    r#"{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stream_flag_rejected.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        stream_flag_rejected.headers()["fly-replay"],
+        "elsewhere=true"
+    );
+    assert_eq!(stream_flag_rejected.headers()[header::RETRY_AFTER], "2");
+    assert_eq!(gate.active(), 0);
+
+    // Residual plain non-streaming HTTP requests are not rejected by the SSE
+    // drain guard so plain HTTP continuity during drain still passes.
     let plain_response = app
         .oneshot(
             Request::post("/llm/chat/completions")
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from("{}"))
+                .body(Body::from(r#"{"stream":false}"#))
                 .unwrap(),
         )
         .await
@@ -1067,17 +1093,22 @@ async fn direct_llm_event_stream_tracks_session_gate_and_replays_when_draining()
     assert_eq!(plain_response.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(gate.active(), 0);
 
-    // An active SSE stream opened before drain holds its SessionGate permit until
-    // the final chunk is consumed.
+    // An active streaming completion opened with JSON `"stream": true` (without
+    // an SSE Accept header) before drain holds its SessionGate permit until
+    // the final chunk is consumed and forwards the full request body intact.
     let active_gate = anlg_transcribe_proxy::SessionGate::new();
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<&'static str, std::io::Error>>(2);
     let rx = Arc::new(std::sync::Mutex::new(Some(rx)));
+    let expected_body =
+        r#"{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
     let stream_app = Router::new()
         .route(
-            "/llm/chat/completions",
-            axum::routing::post(move || {
+            "/chat/completions",
+            axum::routing::post(move |request: Request<Body>| {
                 let rx = rx.lock().unwrap().take().unwrap();
                 async move {
+                    let received = to_bytes(request.into_body(), 16 * 1024).await.unwrap();
+                    assert_eq!(received.as_ref(), expected_body.as_bytes());
                     Body::from_stream(futures_util::stream::unfold(rx, |mut rx| async {
                         rx.recv().await.map(|item| (item, rx))
                     }))
@@ -1091,9 +1122,9 @@ async fn direct_llm_event_stream_tracks_session_gate_and_replays_when_draining()
     tx.send(Ok("data: first\n\n")).await.unwrap();
     let response = stream_app
         .oneshot(
-            Request::post("/llm/chat/completions")
-                .header(header::ACCEPT, "text/event-stream")
-                .body(Body::empty())
+            Request::post("/chat/completions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(expected_body))
                 .unwrap(),
         )
         .await
