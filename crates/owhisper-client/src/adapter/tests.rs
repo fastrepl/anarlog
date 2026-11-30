@@ -593,3 +593,56 @@ fn openai_compatible_providers_keep_shared_duration_cap() {
         assert_eq!(limit.max_duration, Duration::from_secs(25 * 60));
     }
 }
+
+#[test]
+fn live_ws_scheme_follows_configured_base_url_scheme() {
+    let params = owhisper_interface::ListenParams::default();
+
+    let lan_http =
+        DeepgramAdapter::default().build_ws_url("http://192.168.1.2:8080/v1", &params, 1);
+    assert_eq!(lan_http.scheme(), "ws");
+    assert_eq!(lan_http.host_str(), Some("192.168.1.2"));
+    assert_eq!(lan_http.port(), Some(8080));
+
+    let lan_https =
+        DeepgramAdapter::default().build_ws_url("https://192.168.1.2:8443/v1", &params, 1);
+    assert_eq!(lan_https.scheme(), "wss");
+
+    let loopback_https =
+        DeepgramAdapter::default().build_ws_url("https://localhost:8443/v1", &params, 1);
+    assert_eq!(loopback_https.scheme(), "wss");
+
+    let flux_lan_http = DeepgramFluxAdapter.build_ws_url("http://192.168.1.2:8080/v1", &params, 1);
+    assert_eq!(flux_lan_http.scheme(), "ws");
+    assert_eq!(flux_lan_http.path(), "/v2/listen");
+
+    let flux_lan_https =
+        DeepgramFluxAdapter.build_ws_url("https://192.168.1.2:8443/v1", &params, 1);
+    assert_eq!(flux_lan_https.scheme(), "wss");
+
+    let parsed_lan_http: url::Url = "http://192.168.1.2:8080".parse().unwrap();
+    assert_eq!(
+        build_url_with_scheme(&parsed_lan_http, "default.example", "/ws", true).as_str(),
+        "ws://192.168.1.2:8080/ws"
+    );
+    assert_eq!(
+        build_url_with_scheme(&parsed_lan_http, "default.example", "/batch", false).as_str(),
+        "http://192.168.1.2:8080/batch"
+    );
+
+    let parsed_lan_https: url::Url = "https://192.168.1.2:8443".parse().unwrap();
+    assert_eq!(
+        build_url_with_scheme(&parsed_lan_https, "default.example", "/ws", true).as_str(),
+        "wss://192.168.1.2:8443/ws"
+    );
+    assert_eq!(
+        build_url_with_scheme(&parsed_lan_https, "default.example", "/batch", false).as_str(),
+        "https://192.168.1.2:8443/batch"
+    );
+
+    let parsed_ipv6_http: url::Url = "http://[fd00::1]:8080".parse().unwrap();
+    assert_eq!(
+        build_url_with_scheme(&parsed_ipv6_http, "default.example", "/ws", true).as_str(),
+        "ws://[fd00::1]:8080/ws"
+    );
+}

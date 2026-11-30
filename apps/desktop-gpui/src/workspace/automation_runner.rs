@@ -107,8 +107,11 @@ pub struct AutomationClient {
 impl AutomationClient {
     pub fn new(base: &str, access_token: Arc<str>, sender: Arc<str>) -> Result<Self> {
         let base = Url::parse(base).map_err(failure)?;
-        if base.scheme() != "https"
-            && !matches!(base.host_str(), Some("localhost" | "127.0.0.1" | "::1"))
+        if (base.scheme() != "https"
+            && !(base.scheme() == "http"
+                && crate::product::providers::is_private_network_url(&base)))
+            || !base.username().is_empty()
+            || base.password().is_some()
         {
             return Err(failure("Automation API requires HTTPS"));
         }
@@ -882,4 +885,46 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
         temporary.persist_noclobber(&path).map_err(failure)?;
     }
     Ok(path.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automation_client_accepts_https_and_local_network_http_only() {
+        for allowed in [
+            "https://api.anarlog.so",
+            "http://localhost:8787",
+            "http://127.0.0.1:8787",
+            "http://[::1]:8787",
+            "http://192.168.1.2:8787",
+            "http://10.0.0.5:8787",
+            "http://172.16.4.2:8787",
+            "http://169.254.10.20:8787",
+            "http://100.100.1.1:8787",
+            "http://studio.local:8787",
+            "http://[fd00::2]:8787",
+            "http://[fe80::1]:8787",
+            "http://[::ffff:192.168.1.2]:8787",
+        ] {
+            assert!(
+                AutomationClient::new(allowed, "tok".into(), "Sender".into()).is_ok(),
+                "expected allowed automation base URL: {allowed}"
+            );
+        }
+        for rejected in [
+            "http://api.anarlog.so",
+            "http://8.8.8.8:8787",
+            "http://172.32.0.1:8787",
+            "http://[2606:4700::1111]:8787",
+            "ftp://localhost:8787",
+            "https://user:pass@api.anarlog.so",
+        ] {
+            assert!(
+                AutomationClient::new(rejected, "tok".into(), "Sender".into()).is_err(),
+                "expected rejected automation base URL: {rejected}"
+            );
+        }
+    }
 }

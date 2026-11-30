@@ -13,6 +13,14 @@ pub struct ProviderInfo {
     pub built_in: bool,
 }
 
+impl ProviderInfo {
+    /// Providers whose settings card shows an API key input, including Custom
+    /// where the key is optional.
+    pub fn shows_api_key(&self) -> bool {
+        self.needs_api_key || self.id == "custom"
+    }
+}
+
 pub const STT: &[ProviderInfo] = &[
     ProviderInfo {
         id: "anarlog",
@@ -410,7 +418,7 @@ pub const STT: &[ProviderInfo] = &[
         badge: None,
         base_url: "",
         needs_base_url: true,
-        needs_api_key: true,
+        needs_api_key: false,
         subscription: false,
         built_in: false,
     },
@@ -753,7 +761,7 @@ pub const LLM: &[ProviderInfo] = &[
         badge: None,
         base_url: "",
         needs_base_url: true,
-        needs_api_key: true,
+        needs_api_key: false,
         subscription: false,
         built_in: false,
     },

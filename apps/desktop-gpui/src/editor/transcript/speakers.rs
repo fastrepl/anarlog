@@ -25,25 +25,39 @@ use crate::{
 /// The segment a speaker is chosen for.
 #[derive(Clone)]
 pub(super) struct Target {
-    segment: String,
     transcript: Arc<str>,
     key: SegmentKey,
+    label: SharedString,
     word_ids: Vec<String>,
 }
 
 impl Target {
-    pub(super) fn new(row: &Row, words: &HashMap<String, Arc<str>>) -> Option<Self> {
-        let word_ids: Vec<String> = row
-            .words
-            .iter()
-            .filter_map(|word| word.id.clone())
-            .collect();
-        Some(Self {
-            segment: row.id.clone(),
-            transcript: words.get(word_ids.first()?)?.clone(),
-            key: row.key.clone(),
-            word_ids,
-        })
+    /// One target per transcript represented by `row`'s words; stored words resolve through
+    /// `words` and journaled live words fall back to `live_transcript`.
+    pub(super) fn for_row(
+        row: &Row,
+        words: &HashMap<String, Arc<str>>,
+        live_transcript: Option<&Arc<str>>,
+    ) -> Vec<Self> {
+        let mut targets: Vec<Self> = Vec::new();
+        for id in row.words.iter().filter_map(|word| word.id.as_ref()) {
+            let Some(transcript) = words.get(id).or(live_transcript) else {
+                continue;
+            };
+            match targets
+                .iter_mut()
+                .find(|target| &target.transcript == transcript)
+            {
+                Some(target) => target.word_ids.push(id.clone()),
+                None => targets.push(Self {
+                    transcript: transcript.clone(),
+                    key: row.key.clone(),
+                    label: row.label.clone(),
+                    word_ids: vec![id.clone()],
+                }),
+            }
+        }
+        targets
     }
 
     /// Shipping's `mergeTranscriptSelections`: the selected segments' stored words, one target
@@ -61,9 +75,9 @@ impl Target {
                 {
                     Some(target) => target.word_ids.push(id.clone()),
                     None => targets.push(Self {
-                        segment: row.id.clone(),
                         transcript: transcript.clone(),
                         key: row.key.clone(),
+                        label: row.label.clone(),
                         word_ids: vec![id.clone()],
                     }),
                 }
@@ -171,12 +185,14 @@ fn channel(key: &SegmentKey) -> i32 {
 impl TranscriptView {
     pub(super) fn open_picker(
         &mut self,
-        target: Target,
+        segment: String,
+        targets: Vec<Target>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let segment = Some(target.segment.clone());
-        self.open_speaker_picker(segment, vec![target], window, cx);
+        if !targets.is_empty() {
+            self.open_speaker_picker(Some(segment), targets, window, cx);
+        }
     }
 
     /// The selection bar's Change speaker: the chosen person speaks every selected word.
@@ -276,7 +292,7 @@ impl TranscriptView {
             return;
         };
         // Apply to all reaches the speaker's other segments; the selection bar never does.
-        let all = !selection && picker.apply_all && first.key.speaker_index.is_some();
+        let all = !selection && picker.apply_all;
         let (human_id, new_name) = match choice {
             Choice::Person(id) => (id, None),
             Choice::New(name) => (uuid::Uuid::new_v4().to_string(), Some(name)),
@@ -293,6 +309,10 @@ impl TranscriptView {
                         Some(speaker_index) if all => SpeakerScope::All {
                             channel: channel(&target.key),
                             speaker_index,
+                        },
+                        None if all => SpeakerScope::AllUnnumbered {
+                            key: target.key.clone(),
+                            speaker_label: target.label.to_string(),
                         },
                         _ => SpeakerScope::Segment {
                             word_ids: target.word_ids.clone(),
@@ -510,11 +530,7 @@ impl TranscriptView {
                     .into_any_element(),
             );
         }
-        let scope = picker.segment.is_some()
-            && picker
-                .targets
-                .first()
-                .is_some_and(|target| target.key.speaker_index.is_some());
+        let scope = picker.segment.is_some();
         let can_confirm = picker.selected.is_some() && !picker.assigning;
         Some(
             div()
@@ -716,5 +732,572 @@ mod tests {
         assert_eq!(create.as_deref(), Some("bea"));
         let (_, _, create) = groups(&participants, &contacts, "Bea Park");
         assert_eq!(create, None, "an existing name is chosen, not added");
+    }
+
+    #[test]
+    fn unnumbered_same_speaker_lookup_excludes_other_labels_channels_and_transcripts() {
+        use anlg_transcript::{RenderedTranscriptSegment, SegmentWord};
+
+        let seg = |id: &str, channel: ChannelProfile, label: &str, word_id: &str| {
+            RenderedTranscriptSegment {
+                provisional_speaker: None,
+                id: id.into(),
+                key: SegmentKey {
+                    channel,
+                    speaker_index: None,
+                    speaker_human_id: None,
+                },
+                speaker_label: label.into(),
+                start_ms: 0,
+                end_ms: 100,
+                text: word_id.into(),
+                words: vec![SegmentWord {
+                    id: Some(word_id.into()),
+                    text: word_id.into(),
+                    start_ms: 0,
+                    end_ms: 100,
+                    channel,
+                    is_final: true,
+                }],
+            }
+        };
+        let rendered = vec![
+            seg("a", ChannelProfile::DirectMic, "Speaker 1", "w1"),
+            seg("b", ChannelProfile::DirectMic, "John", "w2"),
+            seg("c", ChannelProfile::DirectMic, "Speaker 1", "w3"),
+            seg("d", ChannelProfile::RemoteParty, "Speaker 1", "w4"),
+            seg("e", ChannelProfile::DirectMic, "Speaker 1", "other-tx-word"),
+        ];
+        let transcript_words: std::collections::HashSet<&str> =
+            ["w1", "w2", "w3", "w4"].into_iter().collect();
+        let word_ids = crate::meeting::store::same_speaker_word_ids_in_transcript(
+            &rendered,
+            &transcript_words,
+            "w1",
+            &rendered[0].key,
+            "Speaker 1",
+        );
+        assert_eq!(word_ids, vec!["w1", "w3"]);
+    }
+
+    fn sql(runtime: &desktop_runtime::RuntimeHandle, sql: &str) -> Vec<Value> {
+        let query = sql.to_owned();
+        let reply = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(query, vec![])
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap()
+    }
+
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: &dyn Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("speaker picker test did not settle");
+    }
+
+    #[gpui::test]
+    fn unnumbered_apply_to_all_names_every_matching_segment_including_older_live_turns(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::live::{LiveMeeting, LiveState, SessionMode};
+        use anlg_listener_core::{LiveTranscriptDelta, LiveTranscriptSegment};
+        use anlg_transcript::{FinalizedWord, SegmentWord, WordState};
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')",
+        );
+        // Baseline words_json has only turn 0; later finalized live turns live in transcript_live_deltas.
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[{"id":"w0","text":"First","start_ms":0,"end_ms":200,"channel":0}]')"#,
+        );
+        let store = TranscriptStore(runtime.clone());
+        let finalized = |id: &str, text: &str, start_ms: i64, channel: i32| FinalizedWord {
+            id: id.into(),
+            text: text.into(),
+            start_ms,
+            end_ms: start_ms + 200,
+            channel,
+            state: WordState::Final,
+            speaker_index: None,
+        };
+        futures::executor::block_on(
+            store
+                .journal(
+                    "t".into(),
+                    "delta-1".into(),
+                    LiveTranscriptDelta {
+                        new_words: vec![
+                            finalized("w1", "Remote", 1000, 1),
+                            finalized("w2", "AgedOutMic", 2000, 0),
+                            finalized("w3", "RecentRemote", 3000, 1),
+                            finalized("w4", "RecentMic", 4000, 0),
+                        ],
+                        replaced_ids: Vec::new(),
+                        partials: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let live = cx.update(LiveState::install);
+        // Simulate a capped live preview that only carries the newest turns (w3, w4),
+        // dropping the older finalized live turn w2.
+        let mut meeting =
+            LiveMeeting::new(desktop_runtime::SessionId("s".into()), SessionMode::Active);
+        meeting.segments = Arc::from([
+            Arc::new(LiveTranscriptSegment {
+                id: "live-3".into(),
+                key: SegmentKey {
+                    channel: ChannelProfile::RemoteParty,
+                    speaker_index: None,
+                    speaker_human_id: None,
+                },
+                start_ms: 3000,
+                end_ms: 3200,
+                text: "RecentRemote".into(),
+                words: vec![SegmentWord {
+                    id: Some("w3".into()),
+                    text: "RecentRemote".into(),
+                    start_ms: 3000,
+                    end_ms: 3200,
+                    channel: ChannelProfile::RemoteParty,
+                    is_final: true,
+                }],
+            }),
+            Arc::new(LiveTranscriptSegment {
+                id: "live-4".into(),
+                key: SegmentKey {
+                    channel: ChannelProfile::DirectMic,
+                    speaker_index: None,
+                    speaker_human_id: None,
+                },
+                start_ms: 4000,
+                end_ms: 4200,
+                text: "RecentMic".into(),
+                words: vec![SegmentWord {
+                    id: Some("w4".into()),
+                    text: "RecentMic".into(),
+                    start_ms: 4000,
+                    end_ms: 4200,
+                    channel: ChannelProfile::DirectMic,
+                    is_final: true,
+                }],
+            }),
+        ]);
+        live.update(cx, |state, cx| state.set(Some(meeting), cx));
+
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            TranscriptView::new(runtime_view, desktop_runtime::SessionId("s".into()), cx)
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| !view.segments.is_empty())
+        });
+
+        // Click the recent unnumbered live segment (w4) and confirm with Apply to all (default true).
+        let (segment_id, targets) = view.read_with(cx, |view, cx| {
+            let rows = view.rows(cx);
+            let live_row = rows
+                .iter()
+                .find(|row| {
+                    row.words
+                        .iter()
+                        .any(|word| word.id.as_deref() == Some("w4"))
+                })
+                .expect("live row w4 should be rendered");
+            let targets = Target::for_row(
+                live_row,
+                &view.word_transcripts,
+                view.latest_transcript.as_ref(),
+            );
+            assert!(
+                !targets.is_empty(),
+                "live unnumbered segment should resolve a target"
+            );
+            (live_row.id.clone(), targets)
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.open_picker(segment_id, targets, window, cx);
+            let picker = view.picker.as_mut().unwrap();
+            assert!(picker.apply_all);
+            picker.selected = Some(Choice::Person("alice".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none()
+                    && view.segments.iter().any(|seg| {
+                        seg.words.iter().any(|w| w.id.as_deref() == Some("w4"))
+                            && seg.speaker_label == "Alice"
+                    })
+            })
+        });
+
+        // While capture is still active, merged rows must immediately reflect Alice on
+        // baseline w0, aged-out live turn w2, and the still-live turn w4.
+        view.read_with(cx, |view, cx| {
+            let live_rows = view.rows(cx);
+            let live_label_for = |word_id: &str| {
+                live_rows
+                    .iter()
+                    .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                    .map(|row| (row.label.to_string(), row.key.speaker_human_id.clone()))
+                    .unwrap()
+            };
+            assert_eq!(live_label_for("w0"), ("Alice".into(), Some("alice".into())));
+            assert_eq!(live_label_for("w2"), ("Alice".into(), Some("alice".into())));
+            assert_eq!(
+                live_label_for("w4"),
+                ("Alice".into(), Some("alice".into())),
+                "live segment should show the assigned speaker immediately during capture"
+            );
+            assert_ne!(live_label_for("w1").0, "Alice");
+            assert_ne!(live_label_for("w3").0, "Alice");
+        });
+
+        // Stop recording and verify all DirectMic turns — baseline w0, aged-out live turn w2,
+        // and recent live turn w4 — are named Alice while RemoteParty turns stay unnamed.
+        live.update(cx, |state, cx| state.set(None, cx));
+        let loaded = futures::executor::block_on(
+            store
+                .load(
+                    desktop_runtime::SessionId("s".into()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let label_for = |word_id: &str| {
+            loaded
+                .segments
+                .iter()
+                .find(|segment| {
+                    segment
+                        .words
+                        .iter()
+                        .any(|w| w.id.as_deref() == Some(word_id))
+                })
+                .map(|segment| segment.speaker_label.clone())
+                .unwrap()
+        };
+        assert_eq!(label_for("w0"), "Alice");
+        assert_eq!(
+            label_for("w2"),
+            "Alice",
+            "older live turn outside preview must be named"
+        );
+        assert_eq!(label_for("w4"), "Alice");
+        assert_ne!(label_for("w1"), "Alice");
+        assert_ne!(label_for("w3"), "Alice");
+
+        // Reassigning just segment w4 with Apply to all unchecked keeps w0 and w2 as Alice.
+        let (single_segment, single_targets) = view.read_with(cx, |view, cx| {
+            let rows = view.rows(cx);
+            let row = rows
+                .iter()
+                .find(|row| {
+                    row.words
+                        .iter()
+                        .any(|word| word.id.as_deref() == Some("w4"))
+                })
+                .unwrap();
+            (
+                row.id.clone(),
+                Target::for_row(row, &view.word_transcripts, None),
+            )
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.open_picker(single_segment, single_targets, window, cx);
+            let picker = view.picker.as_mut().unwrap();
+            picker.apply_all = false;
+            picker.selected = Some(Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.picker.is_none())
+        });
+
+        let reloaded = futures::executor::block_on(
+            store
+                .load(
+                    desktop_runtime::SessionId("s".into()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let reloaded_label = |word_id: &str| {
+            reloaded
+                .segments
+                .iter()
+                .find(|segment| {
+                    segment
+                        .words
+                        .iter()
+                        .any(|w| w.id.as_deref() == Some(word_id))
+                })
+                .map(|segment| segment.speaker_label.clone())
+                .unwrap()
+        };
+        assert_eq!(reloaded_label("w0"), "Alice");
+        assert_eq!(reloaded_label("w2"), "Alice");
+        assert_eq!(reloaded_label("w4"), "Bob");
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn resumed_recording_speaker_assignment_persists_across_transcript_boundary(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::live::{LiveMeeting, LiveState, SessionMode};
+        use anlg_listener_core::{LiveTranscriptDelta, LiveTranscriptSegment};
+        use anlg_transcript::{FinalizedWord, SegmentWord, WordState};
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Resumed Sync')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES
+              ('t1', 's', 0, 1000, '[{"id":"w_remote","text":"Other","start_ms":0,"end_ms":200,"channel":1},{"id":"w1","text":"Before","start_ms":300,"end_ms":500,"channel":0}]'),
+              ('t2', 's', 5000, NULL, '[]')"#,
+        );
+        let store = TranscriptStore(runtime.clone());
+        futures::executor::block_on(
+            store
+                .journal(
+                    "t2".into(),
+                    "delta-resume".into(),
+                    LiveTranscriptDelta {
+                        new_words: vec![FinalizedWord {
+                            id: "w2".into(),
+                            text: "Resumed".into(),
+                            start_ms: 600,
+                            end_ms: 800,
+                            channel: 0,
+                            state: WordState::Final,
+                            speaker_index: None,
+                        }],
+                        replaced_ids: Vec::new(),
+                        partials: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let live = cx.update(LiveState::install);
+        let mut meeting =
+            LiveMeeting::new(desktop_runtime::SessionId("s".into()), SessionMode::Active);
+        meeting.segments = Arc::from([Arc::new(LiveTranscriptSegment {
+            id: "live-resumed".into(),
+            key: SegmentKey {
+                channel: ChannelProfile::DirectMic,
+                speaker_index: None,
+                speaker_human_id: None,
+            },
+            start_ms: 5600,
+            end_ms: 5800,
+            text: "Resumed".into(),
+            words: vec![SegmentWord {
+                id: Some("w2".into()),
+                text: "Resumed".into(),
+                start_ms: 5600,
+                end_ms: 5800,
+                channel: ChannelProfile::DirectMic,
+                is_final: true,
+            }],
+        })]);
+        live.update(cx, |state, cx| state.set(Some(meeting), cx));
+
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| {
+            TranscriptView::new(runtime_view, desktop_runtime::SessionId("s".into()), cx)
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                !view.segments.is_empty() && view.latest_transcript.as_deref() == Some("t2")
+            })
+        });
+
+        // Verify a multi-transcript row splits cleanly into one Target per transcript without
+        // dropping resumed words, and that live merge preserves transcript boundaries.
+        let (first_segment, first_targets) = view.read_with(cx, |view, cx| {
+            let rows = view.rows(cx);
+            let row1 = rows
+                .iter()
+                .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("w1")))
+                .expect("original turn w1 should render");
+            let row2 = rows
+                .iter()
+                .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("w2")))
+                .expect("resumed turn w2 should render");
+            assert_ne!(
+                row1.id, row2.id,
+                "resumed live row must keep its own transcript boundary"
+            );
+
+            let combined = Row {
+                id: "combined".into(),
+                transcript: None,
+                key: row1.key.clone(),
+                label: row1.label.clone(),
+                start_ms: 0,
+                words: [row1.words[0].clone(), row2.words[0].clone()].into(),
+                text: "Before Resumed".into(),
+            };
+            let split_targets = Target::for_row(
+                &combined,
+                &view.word_transcripts,
+                view.latest_transcript.as_ref(),
+            );
+            assert_eq!(split_targets.len(), 2);
+            assert_eq!(split_targets[0].transcript().as_ref(), "t1");
+            assert_eq!(split_targets[0].word_ids(), &["w1"]);
+            assert_eq!(split_targets[1].transcript().as_ref(), "t2");
+            assert_eq!(split_targets[1].word_ids(), &["w2"]);
+
+            (
+                row1.id.clone(),
+                Target::for_row(
+                    row1,
+                    &view.word_transcripts,
+                    view.latest_transcript.as_ref(),
+                ),
+            )
+        });
+
+        // Name the original unnumbered turn with Apply to all; both t1 (w1) and resumed t2 (w2)
+        // must be assigned to Alice immediately and in SQLite.
+        view.update_in(cx, |view, window, cx| {
+            view.open_picker(first_segment, first_targets, window, cx);
+            let picker = view.picker.as_mut().unwrap();
+            assert!(picker.apply_all);
+            picker.selected = Some(Choice::Person("alice".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none()
+                    && view.segments.iter().any(|seg| {
+                        seg.words.iter().any(|w| w.id.as_deref() == Some("w2"))
+                            && seg.speaker_label == "Alice"
+                    })
+            })
+        });
+
+        view.read_with(cx, |view, cx| {
+            let rows = view.rows(cx);
+            let label = |word_id: &str| {
+                rows.iter()
+                    .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                    .map(|row| row.label.to_string())
+                    .unwrap()
+            };
+            assert_eq!(label("w1"), "Alice");
+            assert_eq!(label("w2"), "Alice");
+            assert_ne!(label("w_remote"), "Alice");
+        });
+
+        // Narrowing just the resumed segment (w2) to Bob keeps w1 as Alice.
+        let (resumed_segment, resumed_targets) = view.read_with(cx, |view, cx| {
+            let rows = view.rows(cx);
+            let row2 = rows
+                .iter()
+                .find(|row| row.words.iter().any(|w| w.id.as_deref() == Some("w2")))
+                .unwrap();
+            (
+                row2.id.clone(),
+                Target::for_row(
+                    row2,
+                    &view.word_transcripts,
+                    view.latest_transcript.as_ref(),
+                ),
+            )
+        });
+        view.update_in(cx, |view, window, cx| {
+            view.open_picker(resumed_segment, resumed_targets, window, cx);
+            let picker = view.picker.as_mut().unwrap();
+            picker.apply_all = false;
+            picker.selected = Some(Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.picker.is_none())
+        });
+
+        let loaded = futures::executor::block_on(
+            store
+                .load(
+                    desktop_runtime::SessionId("s".into()),
+                    CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let persisted_label = |word_id: &str| {
+            loaded
+                .segments
+                .iter()
+                .find(|seg| seg.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                .map(|seg| seg.speaker_label.clone())
+                .unwrap()
+        };
+        assert_eq!(persisted_label("w1"), "Alice");
+        assert_eq!(persisted_label("w2"), "Bob");
+        assert_ne!(persisted_label("w_remote"), "Alice");
+        assert_ne!(persisted_label("w_remote"), "Bob");
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

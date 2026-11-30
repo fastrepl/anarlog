@@ -166,7 +166,10 @@ impl RealtimeSttAdapter for DeepgramFluxAdapter {
     }
 
     fn build_auth_header(&self, api_key: Option<&str>) -> Option<(&'static str, String)> {
-        api_key.and_then(|key| crate::providers::Provider::Deepgram.build_auth_header(key))
+        api_key
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .and_then(|key| crate::providers::Provider::Deepgram.build_auth_header(key))
     }
 
     fn keep_alive_message(&self) -> Option<Message> {

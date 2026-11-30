@@ -195,6 +195,69 @@ fn failure(message: impl ToString) -> ServiceError {
     ServiceError::Failed(message.to_string().into())
 }
 
+fn is_private_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        // RFC 6598 CGNAT / tailnet range (`100.64.0.0/10`)
+        || (a == 100 && (64..=127).contains(&b))
+}
+
+fn is_private_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if ip.is_loopback() {
+        return true;
+    }
+    if let Some(mapped) = ip.to_ipv4_mapped() {
+        return is_private_ipv4(mapped);
+    }
+    let first = ip.segments()[0];
+    // ULA (`fc00::/7`) or unicast link-local (`fe80::/10`)
+    (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+}
+
+/// Hosts where plaintext HTTP never leaves the machine or local network:
+/// loopback, RFC 1918, link-local, CGNAT/tailnet, IPv6 ULA/link-local,
+/// IPv4-mapped private addresses, and mDNS `.local` names.
+pub(crate) fn is_private_network_host(host: &str) -> bool {
+    let trimmed = host.trim().trim_end_matches('.');
+    let lower = trimmed.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
+        return true;
+    }
+    if lower.ends_with(".local") && lower.len() > ".local".len() {
+        return true;
+    }
+    let unbracketed = lower
+        .strip_prefix('[')
+        .and_then(|value| value.strip_suffix(']'))
+        .unwrap_or(&lower);
+    if let Ok(ip) = unbracketed.parse::<std::net::Ipv4Addr>() {
+        return is_private_ipv4(ip);
+    }
+    if let Ok(ip) = unbracketed.parse::<std::net::Ipv6Addr>() {
+        return is_private_ipv6(ip);
+    }
+    false
+}
+
+pub(crate) fn is_private_network_url(url: &reqwest::Url) -> bool {
+    url.host_str().is_some_and(is_private_network_host)
+}
+
+fn api_key_required(kind: ProviderKind, provider: &str) -> bool {
+    catalog(kind)
+        .iter()
+        .find(|info| info.id == provider)
+        .is_none_or(|info| info.needs_api_key)
+}
+
+fn needs_keyring_check(kind: ProviderKind, provider: &str, base: &str) -> bool {
+    !api_key_required(kind, provider)
+        && reqwest::Url::parse(base)
+            .is_ok_and(|url| url.scheme() == "http" && !is_private_network_url(&url))
+}
+
 impl Snapshot {
     fn choice(&self, key: &str) -> String {
         self.parsed
@@ -204,12 +267,20 @@ impl Snapshot {
             .to_owned()
     }
 
+    fn has_stored_api_key(&self, kind: ProviderKind, provider: &str) -> bool {
+        self.parsed
+            .get(&format!("ai_provider:{}:{provider}", kind.key()))
+            .and_then(|value| value["api_key"].as_str())
+            .is_some_and(|key| !key.trim().is_empty())
+    }
+
     fn statements(
         &self,
         kind: ProviderKind,
         provider: &str,
         model: &str,
         base: &str,
+        has_api_key: bool,
     ) -> Result<Vec<TransactionStatement>> {
         if provider.is_empty()
             || provider.len() > 128
@@ -226,7 +297,7 @@ impl Snapshot {
             return Err(failure("Start local models using Manage local models."));
         }
         let key = format!("ai_provider:{}:{provider}", kind.key());
-        let config = self.provider_config(kind, &key, base)?;
+        let config = self.provider_config(kind, provider, &key, base, has_api_key)?;
         let mut values = vec![
             (format!("current_{}_provider", kind.key()), json!(provider)),
             (format!("current_{}_model", kind.key()), json!(model.trim())),
@@ -248,24 +319,33 @@ impl Snapshot {
         kind: ProviderKind,
         provider: &str,
         base: &str,
+        has_api_key: bool,
     ) -> Result<TransactionStatement> {
         let key = format!("ai_provider:{}:{provider}", kind.key());
-        let config = self.provider_config(kind, &key, base)?;
+        let config = self.provider_config(kind, provider, &key, base, has_api_key)?;
         Ok(self.upsert(key, config))
     }
 
     /// The stored row with `base_url` replaced, in shipping's `{type, base_url, api_key}`
     /// shape; keys live in the keyring, so `api_key` stays empty. Unknown fields are kept.
-    fn provider_config(&self, kind: ProviderKind, key: &str, base: &str) -> Result<Value> {
+    fn provider_config(
+        &self,
+        kind: ProviderKind,
+        provider: &str,
+        key: &str,
+        base: &str,
+        has_api_key: bool,
+    ) -> Result<Value> {
         if !base.is_empty() {
             let url = reqwest::Url::parse(base).map_err(|_| failure("Invalid provider URL"))?;
-            let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-            if (url.scheme() != "https" && !(local && url.scheme() == "http"))
+            let allow_http =
+                is_private_network_url(&url) || (!api_key_required(kind, provider) && !has_api_key);
+            if (url.scheme() != "https" && !(allow_http && url.scheme() == "http"))
                 || !url.username().is_empty()
                 || url.password().is_some()
             {
                 return Err(failure(
-                    "Use HTTPS, or HTTP on localhost, without embedded credentials.",
+                    "Use HTTPS, or HTTP on a local network, without embedded credentials.",
                 ));
             }
         }
@@ -1032,14 +1112,33 @@ impl ProviderView {
         }
         let base = self.stored_base(&provider);
         let kind = self.kind;
-        let reply = self.services.runtime.submit(move |services| async move {
-            let statements = snapshot.statements(kind, &provider, &model, &base)?;
-            services
-                .executor
-                .execute_transaction(statements)
+        let secret_reader = self.services.secret.clone();
+        let runtime = self.services.runtime.clone();
+        let reply = self.services.runtime.service(move |_| async move {
+            let stored_row_key = snapshot.has_stored_api_key(kind, &provider);
+            let has_keyring_key = if !stored_row_key && needs_keyring_check(kind, &provider, &base)
+            {
+                match secret_reader(kind, provider.clone()).await {
+                    Ok(Some(key)) => !key.trim().is_empty(),
+                    Ok(None) => false,
+                    Err(_) => true,
+                }
+            } else {
+                false
+            };
+            let has_api_key = stored_row_key || has_keyring_key;
+            let statements = snapshot.statements(kind, &provider, &model, &base, has_api_key)?;
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute_transaction(statements)
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })?
+                .receive()
                 .await
-                .map_err(failure)?;
-            Ok(())
         });
         self.finish(
             reply,
@@ -1065,16 +1164,29 @@ impl ProviderView {
         }
         let base = self.base.read(cx).buffer.text.trim().to_owned();
         let secret = self.secret.read(cx).buffer.text.clone();
-        if !secret.is_ascii() {
+        if !secret.is_ascii() || secret.contains(['\r', '\n']) || secret.len() > 8192 {
             self.status = "Enter an ASCII API key.".into();
             cx.notify();
             return;
         }
         let kind = self.kind;
+        let secret_reader = self.services.secret.clone();
         let writer = self.services.secret_write.clone();
         let runtime = self.services.runtime.clone();
         let reply = self.services.runtime.service(move |_| async move {
-            let statement = snapshot.provider_statement(kind, provider, &base)?;
+            let known_key =
+                !secret.trim().is_empty() || snapshot.has_stored_api_key(kind, provider);
+            let has_keyring_key = if !known_key && needs_keyring_check(kind, provider, &base) {
+                match secret_reader(kind, provider.to_owned()).await {
+                    Ok(Some(key)) => !key.trim().is_empty(),
+                    Ok(None) => false,
+                    Err(_) => true,
+                }
+            } else {
+                false
+            };
+            let has_api_key = known_key || has_keyring_key;
+            let statement = snapshot.provider_statement(kind, provider, &base, has_api_key)?;
             if !secret.is_empty() {
                 writer(kind, provider.to_owned(), secret).await?;
             }
@@ -1336,7 +1448,7 @@ impl ProviderView {
                         .when(!info.subscription && (info.needs_base_url || !info.base_url.is_empty()), |view| {
                             view.child(field(crate::i18n::t("Base URL", cx), self.base.clone()))
                         })
-                        .when(!info.subscription && info.needs_api_key, |view| {
+                        .when(!info.subscription && info.shows_api_key(), |view| {
                             view.child(field(crate::i18n::t("API Key", cx), self.secret.clone()))
                         })
                         .when(!info.subscription, |view| {
@@ -1913,6 +2025,11 @@ mod tests {
             },
         ));
         let on_device_state = on_device.clone();
+        let keyring: Arc<
+            std::sync::Mutex<std::collections::HashMap<(ProviderKind, String), String>>,
+        > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let keyring_read = keyring.clone();
+        let keyring_write = keyring.clone();
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
@@ -1924,10 +2041,23 @@ mod tests {
                 Box::pin(async move { status })
             }),
             // Like the keyring resolver, which reads on Tokio's blocking pool.
-            secret: Arc::new(|_, _| {
-                Box::pin(async { tokio::task::spawn_blocking(|| None).await.map_err(failure) })
+            secret: Arc::new(move |kind, provider| {
+                let keyring = keyring_read.clone();
+                Box::pin(async move {
+                    tokio::task::spawn_blocking(move || {
+                        keyring.lock().unwrap().get(&(kind, provider)).cloned()
+                    })
+                    .await
+                    .map_err(failure)
+                })
             }),
-            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            secret_write: Arc::new(move |kind, provider, value| {
+                let keyring = keyring_write.clone();
+                Box::pin(async move {
+                    keyring.lock().unwrap().insert((kind, provider), value);
+                    Ok(())
+                })
+            }),
         };
         let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
         let fixture = Fixture {
@@ -2431,7 +2561,13 @@ mod tests {
                 .unwrap();
             ready.receive().await.unwrap();
             let initial = Snapshot::default()
-                .statements(ProviderKind::Llm, "custom", "old", "https://old.example")
+                .statements(
+                    ProviderKind::Llm,
+                    "custom",
+                    "old",
+                    "https://old.example",
+                    false,
+                )
                 .unwrap();
             runtime
                 .submit(move |services| async move {
@@ -2455,7 +2591,13 @@ mod tests {
                 json!("concurrent-version").to_string(),
             );
             let changes = stale
-                .statements(ProviderKind::Llm, "openai", "new", "https://new.example")
+                .statements(
+                    ProviderKind::Llm,
+                    "openai",
+                    "new",
+                    "https://new.example",
+                    true,
+                )
                 .unwrap();
             let rejected = runtime
                 .submit(move |services| async move {
@@ -2494,44 +2636,179 @@ mod tests {
                 "custom",
                 "fixture",
                 "https://new.example",
+                true,
             )
             .unwrap();
         let stored: Value =
             serde_json::from_str(statements[2].params[1].as_str().unwrap()).unwrap();
         assert_eq!(stored["extra"], 42);
         let created = Snapshot::default()
-            .provider_statement(ProviderKind::Stt, "deepgram", "")
+            .provider_statement(ProviderKind::Stt, "deepgram", "", false)
             .unwrap();
         let created: Value = serde_json::from_str(created.params[1].as_str().unwrap()).unwrap();
         assert_eq!(
             created,
             json!({"type": "stt", "base_url": "", "api_key": ""})
         );
+        // Plaintext HTTP on loopback and local networks is accepted even with a key.
+        for base in [
+            "http://localhost:8000/v1",
+            "http://127.0.0.1:8000/v1",
+            "http://[::1]:8000/v1",
+            "http://192.168.1.2:11435/v1",
+            "http://10.0.0.5:8080/v1",
+            "http://172.16.4.2/v1",
+            "http://172.31.255.254/v1",
+            "http://169.254.10.20/v1",
+            "http://100.100.1.1:11434/v1",
+            "http://studio.local:8081/v1",
+            "http://[fd00::2]:8000/v1",
+            "http://[fe80::1]:8000/v1",
+            "http://[::ffff:192.168.1.2]:8000/v1",
+        ] {
+            assert!(
+                snapshot
+                    .provider_statement(ProviderKind::Llm, "custom", base, true)
+                    .is_ok(),
+                "expected local-network URL to be accepted: {base}"
+            );
+            assert!(
+                snapshot
+                    .provider_statement(ProviderKind::Llm, "openai", base, true)
+                    .is_ok(),
+                "expected local-network URL for keyed provider to be accepted: {base}"
+            );
+        }
+        // Keyless Custom accepts plaintext HTTP to any valid host; keyed or required-key providers reject public HTTP.
         assert!(
             snapshot
                 .statements(
                     ProviderKind::Llm,
                     "custom",
                     "fixture",
-                    "http://remote.example"
+                    "http://remote.example/v1",
+                    false
                 )
-                .is_err()
+                .is_ok()
         );
+        for base in [
+            "http://remote.example/v1",
+            "http://8.8.8.8/v1",
+            "http://192.169.1.1/v1",
+            "http://172.32.0.1/v1",
+            "http://100.128.0.1/v1",
+            "http://10.example/v1",
+            "http://[2606:4700::1111]/v1",
+            "http://[::ffff:8.8.8.8]/v1",
+        ] {
+            assert!(
+                snapshot
+                    .statements(ProviderKind::Llm, "custom", "fixture", base, true)
+                    .is_err(),
+                "expected public HTTP with key to be rejected: {base}"
+            );
+            assert!(
+                snapshot
+                    .statements(ProviderKind::Llm, "openai", "gpt-5", base, false)
+                    .is_err(),
+                "expected required-key provider to reject public HTTP: {base}"
+            );
+        }
         assert!(
             snapshot
                 .statements(
                     ProviderKind::Llm,
                     "custom",
                     "fixture",
-                    "https://user:password@example.com"
+                    "https://user:password@example.com",
+                    false
                 )
                 .is_err()
         );
         assert!(
             snapshot
-                .statements(ProviderKind::Llm, "local", "fixture", "")
+                .statements(ProviderKind::Llm, "local", "fixture", "", false)
                 .is_err()
         );
+    }
+
+    #[gpui::test]
+    fn keyless_custom_lan_provider_saves_and_is_kept_by_paid_defaults(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.expanded = Some("custom");
+            view.base.update(cx, |input, cx| {
+                input.set_text("http://192.168.1.2:11435/v1".into(), cx);
+            });
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.draft = Some("custom");
+            view.model
+                .update(cx, |input, cx| input.set_text("qwen3.8-27b".into(), cx));
+            view.save_choice(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "custom");
+        assert_eq!(fixture.setting("current_llm_model").unwrap(), "qwen3.8-27b");
+        assert_eq!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.stored_base("custom")),
+            "http://192.168.1.2:11435/v1"
+        );
+        // Keyless Custom with a configured base URL is usable, so turning Pro keeps it.
+        let services = fixture.services.clone();
+        let prefs =
+            futures::executor::block_on(crate::meeting::config::preferences(&fixture.runtime))
+                .unwrap();
+        let hosted = futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |_| async move { Ok(uses_hosted_llm(&services, &prefs).await) })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(!hosted);
+
+        // Once Custom has a saved keyring key, downgrading it to public HTTP is rejected.
+        fixture.view.update(cx, |view, cx| {
+            view.expanded = Some("custom");
+            view.base.update(cx, |input, cx| {
+                input.set_text("https://custom.example/v1".into(), cx);
+            });
+            view.secret.update(cx, |input, cx| {
+                input.set_text("sk-custom-key".into(), cx);
+            });
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.stored_base("custom")),
+            "https://custom.example/v1"
+        );
+        fixture.view.update(cx, |view, cx| {
+            view.expanded = Some("custom");
+            view.base.update(cx, |input, cx| {
+                input.set_text("http://custom.example/v1".into(), cx);
+            });
+            view.secret
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            view.save_provider(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.stored_base("custom")),
+            "https://custom.example/v1"
+        );
+        fixture.shutdown();
     }
 
     #[gpui::test]
