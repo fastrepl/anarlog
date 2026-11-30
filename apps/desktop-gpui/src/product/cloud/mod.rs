@@ -98,7 +98,7 @@ impl CloudServices {
                     None => Auth::new(transport, store).await?,
                 };
                 let sync = sync::Sync::default();
-                services.db.set_cloudsync_sync_hook(sync.hook.clone());
+                services.db.set_cloudsync_sync_hook(sync.hook());
                 Ok(Arc::new(Core {
                     auth,
                     host,
@@ -118,6 +118,8 @@ impl CloudServices {
                 desktop_runtime::ShutdownPhase::ApplicationState,
                 Box::new(move || {
                     Box::pin(async move {
+                        shutdown.sync.begin_teardown_request();
+                        let _guard = shutdown.mutations.lock().await;
                         shutdown.sync.stop().await;
                         let paths = attachments::default_transfer_paths(&shutdown.vault);
                         let _ = shared_attachments::clear_preview_attachment_scopes(
@@ -136,7 +138,7 @@ impl CloudServices {
 
     /// The replica's sync progress, for the initial-sync notification.
     pub fn sync_status(&self) -> anlg_db_sync::ReplicaSyncStatus {
-        self.core.sync.hook.replica_status()
+        self.core.sync.replica_status()
     }
 
     pub fn workspace_key(&self, remote_ws_id: &str) -> Option<anlg_e2ee::WorkspaceKey> {
@@ -231,9 +233,18 @@ impl CloudServices {
     pub fn handle_deep_link(&self, url: Url) -> BoxFuture<'static, Result<Identity>> {
         let this = self.clone();
         Box::pin(async move {
+            this.core.sync.begin_teardown_request();
             this.runtime
-                .service(move |_| async move {
-                    let _guard = this.core.mutations.lock().await;
+                .service(move |services| async move {
+                    let shutdown = services.shutdown_requested.clone();
+                    let _guard = tokio::select! {
+                        biased;
+                        _ = shutdown.cancelled() => return Err(ServiceError::Cancelled),
+                        guard = this.core.mutations.lock() => guard,
+                    };
+                    if services.shutdown_requested.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
                     this.core.sync.stop().await;
                     this.core.auth.deep_link(url).await
                 })?
@@ -247,25 +258,40 @@ impl CloudServices {
     pub fn refresh(&self, force: bool) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {
+            let ticket = this.core.sync.begin_ticket();
             this.runtime
                 .service(move |services| async move {
                     let shutdown = services.shutdown_requested.clone();
                     let work = async move {
-                        let _guard = this.core.mutations.lock().await;
+                        let _guard = tokio::select! {
+                            biased;
+                            _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
+                            guard = this.core.mutations.lock() => guard,
+                        };
                         if services.shutdown_requested.is_cancelled() {
                             return Err(ServiceError::Cancelled);
                         }
+                        ticket.check(&this.core.sync)?;
                         let Some(account) = this.core.auth.identity().account_id else {
+                            if !this.core.sync.is_stopped() {
+                                this.core.sync.stop().await;
+                            }
                             return Ok(());
                         };
-                        match this.core.auth.lease(&account, force).await {
+                        let lease = tokio::select! {
+                            biased;
+                            _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
+                            result = this.core.auth.lease(&account, force) => result,
+                        };
+                        match lease {
                             Ok(lease) => {
                                 if services.shutdown_requested.is_cancelled() {
                                     return Err(ServiceError::Cancelled);
                                 }
+                                ticket.check(&this.core.sync)?;
                                 this.core
                                     .sync
-                                    .resume(&this.core, &services, &lease, force)
+                                    .resume(&this.core, &services, &lease, force, &ticket)
                                     .await
                             }
                             Err(error) => {
@@ -288,8 +314,10 @@ impl CloudServices {
     pub fn shutdown(&self) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {
+            this.core.sync.begin_teardown_request();
             let core = this.core.clone();
             match this.runtime.service(move |_| async move {
+                let _guard = core.mutations.lock().await;
                 core.sync.stop().await;
                 let paths = attachments::default_transfer_paths(&core.vault);
                 let _ = shared_attachments::clear_preview_attachment_scopes(
@@ -299,9 +327,23 @@ impl CloudServices {
                 .await;
                 Ok(())
             }) {
-                Ok(reply) => reply.receive().await,
+                Ok(reply) => match reply.receive().await {
+                    Ok(()) => Ok(()),
+                    Err(error) => {
+                        let _guard = this.core.mutations.lock().await;
+                        this.core.sync.stop().await;
+                        Err(error)
+                    }
+                },
                 Err(_) => {
+                    let _guard = this.core.mutations.lock().await;
                     this.core.sync.stop().await;
+                    let paths = attachments::default_transfer_paths(&this.core.vault);
+                    let _ = shared_attachments::clear_preview_attachment_scopes(
+                        &this.core.download_control,
+                        &paths,
+                    )
+                    .await;
                     Ok(())
                 }
             }
@@ -374,12 +416,33 @@ impl ProductServices for CloudServices {
         Box::pin(async move {
             this.runtime
                 .service(move |services| async move {
-                    let _guard = this
-                        .core
-                        .mutations
-                        .try_lock()
-                        .map_err(|_| ServiceError::Busy)?;
-                    if request.cancel.is_cancelled() {
+                    let is_sign_out = matches!(
+                        mutation.operation.action,
+                        Action::SignOut | Action::LogoutLibrary
+                    ) && panels::allowed(surface, &mutation.operation.action)
+                        && request.scope.account_id == this.core.auth.identity().account_id;
+                    let _guard = if is_sign_out {
+                        if request.cancel.is_cancelled()
+                            || services.shutdown_requested.is_cancelled()
+                        {
+                            return Err(ServiceError::Cancelled);
+                        }
+                        this.core.sync.begin_teardown_request();
+                        tokio::select! {
+                            biased;
+                            _ = request.cancel.cancelled() => return Err(ServiceError::Cancelled),
+                            _ = services.shutdown_requested.cancelled() => {
+                                return Err(ServiceError::Cancelled);
+                            }
+                            guard = this.core.mutations.lock() => guard,
+                        }
+                    } else {
+                        this.core
+                            .mutations
+                            .try_lock()
+                            .map_err(|_| ServiceError::Busy)?
+                    };
+                    if request.cancel.is_cancelled() || services.shutdown_requested.is_cancelled() {
                         return Err(ServiceError::Cancelled);
                     }
                     this.core

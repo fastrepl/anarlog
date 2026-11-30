@@ -248,10 +248,10 @@ impl Core {
                 }
             }
             Surface::CloudSync => {
-                let status = self.sync.hook.replica_status();
+                let status = self.sync.replica_status();
                 panel.status = if status.syncing {
                     "Syncing encrypted changes"
-                } else if self.sync.hook.replica_transport_configured() {
+                } else if self.sync.is_configured_for(account(&lease)?) {
                     "Encrypted sync connected"
                 } else {
                     tr("Sync paused")

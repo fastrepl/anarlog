@@ -255,11 +255,29 @@ impl CloudServices {
     pub fn switch_to_work_email(&self) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {
+            this.core.sync.begin_teardown_request();
             let host = this.core.host.clone();
             let url = this
                 .runtime
-                .service(move |_| async move {
+                .service(move |services| async move {
+                    let shutdown = services.shutdown_requested.clone();
+                    let _guard = tokio::select! {
+                        biased;
+                        _ = shutdown.cancelled() => {
+                            return Err(desktop_runtime::ServiceError::Cancelled);
+                        }
+                        guard = this.core.mutations.lock() => guard,
+                    };
+                    if services.shutdown_requested.is_cancelled() {
+                        return Err(desktop_runtime::ServiceError::Cancelled);
+                    }
                     this.core.sync.stop().await;
+                    let paths = super::attachments::default_transfer_paths(&this.core.vault);
+                    let _ = super::shared_attachments::clear_preview_attachment_scopes(
+                        &this.core.download_control,
+                        &paths,
+                    )
+                    .await;
                     this.core.auth.sign_out().await?;
                     this.core.auth.begin_sign_in_with(true).await
                 })?

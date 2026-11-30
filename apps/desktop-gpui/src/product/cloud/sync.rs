@@ -12,10 +12,10 @@ use anlg_e2ee::{
     DeviceEnrollmentKey, DeviceEnrollmentPackage, RecoveryKey, WorkspaceKey, WorkspaceKeyGrant,
     WorkspaceKeyring,
 };
-use desktop_runtime::{Result, Services};
+use desktop_runtime::{CancellationToken, Result, ServiceError, Services};
 use reqwest::Method;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, RwLock};
+use tokio::sync::RwLock;
 
 use super::{
     Core, account,
@@ -40,62 +40,377 @@ const APPROVAL: &str = "Approval requested. Approve this device on an enrolled d
 const LOG_LIMIT: usize = 200;
 const ENABLED: &str = "cloud_sync_enabled";
 
-struct ActiveSession {
-    account: String,
-    access_token: zeroize::Zeroizing<String>,
-    refresh_at: u64,
+/// Explicit key-retention policy when stopping or pausing replica synchronization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeyRetention<'a> {
+    /// Wipe both `E2eeSyncHook` and all cached attachment keys (sign-out, account switch,
+    /// auth expiry, shutdown). Never preserves or re-caches keys.
+    ClearAll,
+    /// Stop replica tasks and clear `E2eeSyncHook`, preserving decrypted workspace keys ONLY if
+    /// they belong to `account` for authenticated `DeleteOnly` attachment cleanup.
+    PreserveForAccount(&'a str),
 }
 
-struct UnlockedAttachmentKeys {
+impl KeyRetention<'_> {
+    fn retain(self, keys: DeleteOnlyKeys) -> Option<DeleteOnlyKeys> {
+        match self {
+            Self::ClearAll => None,
+            Self::PreserveForAccount(account) if keys.account == account => Some(keys),
+            Self::PreserveForAccount(_) => None,
+        }
+    }
+
+    fn retain_opt(self, keys: Option<DeleteOnlyKeys>) -> Option<DeleteOnlyKeys> {
+        keys.and_then(|keys| self.retain(keys))
+    }
+}
+
+/// Decrypted workspace keyrings held strictly for authenticated `DeleteOnly` attachment cleanup
+/// while CloudSync replication is paused, configuring, or blocked for the same signed-in account.
+struct DeleteOnlyKeys {
     account: String,
     keys: HashMap<String, WorkspaceKeyring>,
 }
 
+impl DeleteOnlyKeys {
+    fn new(account: impl Into<String>, keys: HashMap<String, WorkspaceKeyring>) -> Option<Self> {
+        if keys.is_empty() {
+            return None;
+        }
+        Some(Self {
+            account: account.into(),
+            keys,
+        })
+    }
+
+    fn merge(&mut self, keys: HashMap<String, WorkspaceKeyring>) {
+        self.keys.extend(keys);
+    }
+
+    fn key_for(&self, account: &str, remote_ws_id: &str) -> Option<WorkspaceKey> {
+        (self.account == account)
+            .then(|| {
+                self.keys
+                    .get(remote_ws_id)
+                    .map(|ring| ring.active().clone())
+            })
+            .flatten()
+    }
+}
+
+fn merge_delete_only_keys(
+    slot: &mut Option<DeleteOnlyKeys>,
+    owner: &str,
+    keys: HashMap<String, WorkspaceKeyring>,
+) {
+    if keys.is_empty() {
+        return;
+    }
+    match slot.as_mut() {
+        Some(existing) if existing.account == owner => existing.merge(keys),
+        _ => *slot = DeleteOnlyKeys::new(owner, keys),
+    }
+}
+
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// Owned background tasks for an active replica sync session.
+struct ReplicaRuntime {
+    task: ReplicaSyncTask,
+    watch: WitnessWatchTask,
+    telemetry_task: AbortOnDrop,
+}
+
+impl ReplicaRuntime {
+    async fn stop(self) {
+        drop(self.telemetry_task);
+        self.task.stop().await;
+        self.watch.stop().await;
+    }
+}
+
+struct ActiveReplica {
+    account: String,
+    access_token: zeroize::Zeroizing<String>,
+    refresh_at: u64,
+    runtime: ReplicaRuntime,
+    /// Mirror of active workspace keys owned by this account so pausing to `DeleteOnly`
+    /// transitions cleanly without scraping unowned hook state.
+    attachment_keys: DeleteOnlyKeys,
+}
+
+/// Account-scoped pause mode when CloudSync replication is stopped for the signed-in account
+/// while allowing authenticated `DeleteOnly` attachment cleanup.
+struct DeleteOnlyState {
+    account: String,
+    keys: Option<DeleteOnlyKeys>,
+}
+
+/// Account-scoped sync block (`UpdateRequired`, `DeviceLimit`, `ApprovalPending`,
+/// `KeychainAccess`, `SetupRequired`, `ActivationFailed`). Cleared on sign-out, account switch,
+/// auth expiry, and shutdown so one account cannot lock out another.
+struct BlockedState {
+    account: String,
+    block: SyncBlock,
+    delete_only: Option<DeleteOnlyKeys>,
+}
+
+struct ConfiguringState {
+    account: String,
+    generation: u64,
+    cancel: CancellationToken,
+    delete_only: Option<DeleteOnlyKeys>,
+}
+
+struct TeardownState {
+    generation: u64,
+}
+
+#[derive(Default)]
+enum SyncPhase {
+    #[default]
+    Stopped,
+    Configuring(ConfiguringState),
+    Running(Box<ActiveReplica>),
+    Paused(DeleteOnlyState),
+    Blocked(BlockedState),
+    Teardown(TeardownState),
+}
+
+impl SyncPhase {
+    fn take_resources(
+        self,
+        retention: KeyRetention<'_>,
+    ) -> (
+        Option<ReplicaRuntime>,
+        Option<DeleteOnlyKeys>,
+        Option<CancellationToken>,
+    ) {
+        match self {
+            Self::Stopped | Self::Teardown(_) => (None, None, None),
+            Self::Configuring(cfg) => (
+                None,
+                retention.retain_opt(cfg.delete_only),
+                Some(cfg.cancel),
+            ),
+            Self::Running(active) => (
+                Some(active.runtime),
+                retention.retain(active.attachment_keys),
+                None,
+            ),
+            Self::Paused(paused) => (None, retention.retain_opt(paused.keys), None),
+            Self::Blocked(blocked) => (None, retention.retain_opt(blocked.delete_only), None),
+        }
+    }
+}
+
+#[derive(Default)]
+struct SyncLifecycle {
+    generation: u64,
+    stop_epoch: u64,
+    teardown_cancel: CancellationToken,
+    phase: SyncPhase,
+}
+
+enum StopTarget<'a> {
+    Stopped,
+    Paused(&'a str),
+    Blocked(&'a str, SyncBlock),
+}
+
+impl StopTarget<'_> {
+    fn into_phase(self, keys: Option<DeleteOnlyKeys>) -> SyncPhase {
+        match self {
+            Self::Stopped => {
+                drop(keys);
+                SyncPhase::Stopped
+            }
+            Self::Paused(account) => SyncPhase::Paused(DeleteOnlyState {
+                account: account.to_owned(),
+                keys,
+            }),
+            Self::Blocked(account, block) => SyncPhase::Blocked(BlockedState {
+                account: account.to_owned(),
+                block,
+                delete_only: keys,
+            }),
+        }
+    }
+}
+
+struct ConfigureSession {
+    generation: u64,
+    stop_epoch: u64,
+    cancel: CancellationToken,
+}
+
+/// Cleans up `SyncPhase::Configuring` synchronously if `Sync::start` is dropped mid-flight
+/// (for example, when `CloudServices::refresh` is cancelled on shutdown).
+struct ConfigureGuard<'a> {
+    sync: &'a Sync,
+    generation: u64,
+    armed: bool,
+}
+
+impl<'a> ConfigureGuard<'a> {
+    fn new(sync: &'a Sync, generation: u64) -> Self {
+        Self {
+            sync,
+            generation,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for ConfigureGuard<'_> {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let mut lifecycle = self.sync.lock_lifecycle();
+        if matches!(&lifecycle.phase, SyncPhase::Configuring(cfg) if cfg.generation == self.generation)
+        {
+            self.sync.hook.clear();
+            lifecycle.phase = SyncPhase::Stopped;
+        }
+    }
+}
+
+/// Epoch-bound cancellation ticket captured before acquiring `Core::mutations` so a refresh or
+/// attachment-cleanup key unlock started before a teardown/sign-out cannot commit after it.
+pub(super) struct SyncTicket {
+    stop_epoch: u64,
+    cancel: CancellationToken,
+}
+
+impl SyncTicket {
+    pub(super) async fn cancelled(&self) {
+        self.cancel.cancelled().await;
+    }
+
+    pub(super) fn is_cancelled(&self) -> bool {
+        self.cancel.is_cancelled()
+    }
+
+    pub(super) fn check(&self, sync: &Sync) -> Result<()> {
+        let lifecycle = sync.lock_lifecycle();
+        if self.cancel.is_cancelled() || lifecycle.stop_epoch != self.stop_epoch {
+            Err(ServiceError::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sync {
-    pub hook: Arc<E2eeSyncHook>,
-    /// Workspace keys retained or unlocked on demand for authenticated `DeleteOnly` attachment
-    /// cleanup while CloudSync replication is paused or downgraded. Cleared on sign-out/shutdown.
-    attachment_keys: std::sync::RwLock<Option<UnlockedAttachmentKeys>>,
+    hook: Arc<E2eeSyncHook>,
     synced_write_barrier: Arc<RwLock<()>>,
-    task: Mutex<Option<ReplicaSyncTask>>,
-    watch: Mutex<Option<WitnessWatchTask>>,
-    telemetry_task: Mutex<Option<tokio::task::AbortHandle>>,
-    active: Mutex<Option<ActiveSession>>,
-    /// Why sync last failed to start on this device, for the Sync page.
-    block: std::sync::Mutex<Option<SyncBlock>>,
+    lifecycle: std::sync::Mutex<SyncLifecycle>,
     log: std::sync::Mutex<VecDeque<String>>,
 }
 
 impl Drop for Sync {
     fn drop(&mut self) {
-        if let Ok(mut guard) = self.telemetry_task.try_lock()
-            && let Some(handle) = guard.take()
-        {
-            handle.abort();
-        }
+        self.hook.clear();
     }
 }
 
 impl Sync {
+    fn lock_lifecycle(&self) -> std::sync::MutexGuard<'_, SyncLifecycle> {
+        self.lifecycle
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    pub fn hook(&self) -> Arc<E2eeSyncHook> {
+        self.hook.clone()
+    }
+
+    pub fn replica_status(&self) -> anlg_db_sync::ReplicaSyncStatus {
+        self.hook.replica_status()
+    }
+
+    pub fn is_configured_for(&self, owner: &str) -> bool {
+        self.is_running_for(owner)
+    }
+
+    pub fn is_stopped(&self) -> bool {
+        matches!(self.lock_lifecycle().phase, SyncPhase::Stopped)
+    }
+
+    fn is_running_for(&self, owner: &str) -> bool {
+        let lifecycle = self.lock_lifecycle();
+        matches!(&lifecycle.phase, SyncPhase::Running(active) if active.account == owner)
+            && self.hook.replica_transport_configured()
+    }
+
+    pub(super) fn begin_ticket(&self) -> SyncTicket {
+        let lifecycle = self.lock_lifecycle();
+        SyncTicket {
+            stop_epoch: lifecycle.stop_epoch,
+            cancel: lifecycle.teardown_cancel.child_token(),
+        }
+    }
+
+    /// Signals cancellation to any in-flight sync configuration, refresh, or attachment-key
+    /// unlock and advances `stop_epoch` so pre-teardown work cannot commit after acquiring
+    /// `Core::mutations`.
+    pub(super) fn begin_teardown_request(&self) {
+        let (previous_cancel, cfg_cancel) = {
+            let mut lifecycle = self.lock_lifecycle();
+            lifecycle.stop_epoch = lifecycle.stop_epoch.wrapping_add(1);
+            lifecycle.generation = lifecycle.generation.wrapping_add(1);
+            let previous =
+                std::mem::replace(&mut lifecycle.teardown_cancel, CancellationToken::new());
+            let cfg_cancel = match &lifecycle.phase {
+                SyncPhase::Configuring(cfg) => Some(cfg.cancel.clone()),
+                _ => None,
+            };
+            (previous, cfg_cancel)
+        };
+        previous_cancel.cancel();
+        if let Some(cancel) = cfg_cancel {
+            cancel.cancel();
+        }
+    }
+
     pub fn workspace_key(
         &self,
         account_id: Option<&str>,
         remote_ws_id: &str,
     ) -> Option<WorkspaceKey> {
-        if let Some(key) = self.hook.workspace_key(remote_ws_id) {
-            return Some(key);
-        }
         let account = account_id?;
-        let guard = self
-            .attachment_keys
-            .read()
-            .unwrap_or_else(|error| error.into_inner());
-        guard
-            .as_ref()
-            .filter(|cached| cached.account == account)
-            .and_then(|cached| cached.keys.get(remote_ws_id))
-            .map(|keyring| keyring.active().clone())
+        let lifecycle = self.lock_lifecycle();
+        match &lifecycle.phase {
+            SyncPhase::Running(active) if active.account == account => self
+                .hook
+                .workspace_key(remote_ws_id)
+                .or_else(|| active.attachment_keys.key_for(account, remote_ws_id)),
+            SyncPhase::Paused(paused) => paused
+                .keys
+                .as_ref()
+                .and_then(|keys| keys.key_for(account, remote_ws_id)),
+            SyncPhase::Configuring(cfg) => cfg
+                .delete_only
+                .as_ref()
+                .and_then(|keys| keys.key_for(account, remote_ws_id)),
+            SyncPhase::Blocked(blocked) => blocked
+                .delete_only
+                .as_ref()
+                .and_then(|keys| keys.key_for(account, remote_ws_id)),
+            SyncPhase::Stopped | SyncPhase::Teardown(_) | SyncPhase::Running(_) => None,
+        }
     }
 
     pub fn is_unlocked(&self) -> bool {
@@ -111,78 +426,305 @@ impl Sync {
     ) -> std::result::Result<(), anlg_e2ee::Error> {
         self.hook
             .set_personal_workspace(workspace_id, recovery_key)?;
-        self.cache_attachment_keys(account_id, self.hook.snapshot());
-        Ok(())
-    }
-
-    fn cache_attachment_keys(&self, owner: &str, keys: HashMap<String, WorkspaceKeyring>) {
-        if keys.is_empty() {
-            return;
-        }
-        let mut guard = self
-            .attachment_keys
-            .write()
-            .unwrap_or_else(|error| error.into_inner());
-        match guard.as_mut() {
-            Some(existing) if existing.account == owner => {
-                existing.keys.extend(keys);
+        let snapshot = self.hook.snapshot();
+        let mut lifecycle = self.lock_lifecycle();
+        match &mut lifecycle.phase {
+            SyncPhase::Running(active) if active.account == account_id => {
+                active.attachment_keys.merge(snapshot);
+            }
+            SyncPhase::Paused(paused) if paused.account == account_id => {
+                merge_delete_only_keys(&mut paused.keys, account_id, snapshot);
+            }
+            SyncPhase::Blocked(blocked) if blocked.account == account_id => {
+                merge_delete_only_keys(&mut blocked.delete_only, account_id, snapshot);
+            }
+            SyncPhase::Configuring(cfg) if cfg.account == account_id => {
+                merge_delete_only_keys(&mut cfg.delete_only, account_id, snapshot);
             }
             _ => {
-                *guard = Some(UnlockedAttachmentKeys {
-                    account: owner.to_owned(),
-                    keys,
+                lifecycle.phase = SyncPhase::Paused(DeleteOnlyState {
+                    account: account_id.to_owned(),
+                    keys: DeleteOnlyKeys::new(account_id, snapshot),
                 });
             }
         }
-    }
-
-    fn clear_attachment_keys(&self) {
-        *self
-            .attachment_keys
-            .write()
-            .unwrap_or_else(|error| error.into_inner()) = None;
+        Ok(())
     }
 
     pub fn synced_write_guard(&self) -> Arc<RwLock<()>> {
         self.synced_write_barrier.clone()
     }
 
-    async fn stop_replica(&self, preserve_for_account: Option<&str>) {
-        let snapshot = self.hook.snapshot();
-        let active_account = self
-            .active
-            .lock()
-            .await
-            .take()
-            .map(|session| session.account);
-        if !snapshot.is_empty()
-            && let Some(owner) = preserve_for_account.or(active_account.as_deref())
+    async fn transition_to(&self, retention: KeyRetention<'_>, target: StopTarget<'_>) {
+        let mut target = Some(target);
+        let (runtime, preserved_keys, teardown_generation, entry_stop_epoch, cancels) = {
+            let mut lifecycle = self.lock_lifecycle();
+            let mut cancels = Vec::new();
+            if matches!(retention, KeyRetention::ClearAll) {
+                lifecycle.stop_epoch = lifecycle.stop_epoch.wrapping_add(1);
+                cancels.push(std::mem::replace(
+                    &mut lifecycle.teardown_cancel,
+                    CancellationToken::new(),
+                ));
+            }
+            let entry_stop_epoch = lifecycle.stop_epoch;
+            lifecycle.generation = lifecycle.generation.wrapping_add(1);
+            let teardown_generation = lifecycle.generation;
+            let old_phase = std::mem::replace(
+                &mut lifecycle.phase,
+                SyncPhase::Teardown(TeardownState {
+                    generation: teardown_generation,
+                }),
+            );
+            let (runtime, preserved_keys, cfg_cancel) = old_phase.take_resources(retention);
+            if let Some(cancel) = cfg_cancel {
+                cancels.push(cancel);
+            }
+            self.hook.clear();
+            if runtime.is_none() {
+                if let Some(target) = target.take() {
+                    lifecycle.phase = target.into_phase(preserved_keys);
+                }
+                (None, None, teardown_generation, entry_stop_epoch, cancels)
+            } else {
+                (
+                    runtime,
+                    preserved_keys,
+                    teardown_generation,
+                    entry_stop_epoch,
+                    cancels,
+                )
+            }
+        };
+        for cancel in cancels {
+            cancel.cancel();
+        }
+        let Some(runtime) = runtime else {
+            return;
+        };
+        runtime.stop().await;
+        let mut lifecycle = self.lock_lifecycle();
+        if matches!(&lifecycle.phase, SyncPhase::Teardown(state) if state.generation == teardown_generation)
         {
-            self.cache_attachment_keys(owner, snapshot);
+            if lifecycle.stop_epoch == entry_stop_epoch
+                && let Some(target) = target.take()
+            {
+                lifecycle.phase = target.into_phase(preserved_keys);
+            } else {
+                lifecycle.phase = SyncPhase::Stopped;
+            }
+        }
+    }
+
+    async fn enter_configuring(
+        &self,
+        owner: &str,
+        ticket: &SyncTicket,
+    ) -> Result<ConfigureSession> {
+        let retention = KeyRetention::PreserveForAccount(owner);
+        let (runtime, preserved_keys, teardown_generation, entry_stop_epoch, cfg_cancel) = {
+            let mut lifecycle = self.lock_lifecycle();
+            if ticket.is_cancelled() || lifecycle.stop_epoch != ticket.stop_epoch {
+                return Err(ServiceError::Cancelled);
+            }
+            let entry_stop_epoch = ticket.stop_epoch;
+            lifecycle.generation = lifecycle.generation.wrapping_add(1);
+            let teardown_generation = lifecycle.generation;
+            let old_phase = std::mem::replace(
+                &mut lifecycle.phase,
+                SyncPhase::Teardown(TeardownState {
+                    generation: teardown_generation,
+                }),
+            );
+            let (runtime, preserved_keys, cfg_cancel) = old_phase.take_resources(retention);
+            self.hook.clear();
+            if runtime.is_none() {
+                let cancel = ticket.cancel.child_token();
+                lifecycle.phase = SyncPhase::Configuring(ConfiguringState {
+                    account: owner.to_owned(),
+                    generation: teardown_generation,
+                    cancel: cancel.clone(),
+                    delete_only: preserved_keys,
+                });
+                drop(lifecycle);
+                if let Some(old) = cfg_cancel {
+                    old.cancel();
+                }
+                return Ok(ConfigureSession {
+                    generation: teardown_generation,
+                    stop_epoch: entry_stop_epoch,
+                    cancel,
+                });
+            }
+            (
+                runtime,
+                preserved_keys,
+                teardown_generation,
+                entry_stop_epoch,
+                cfg_cancel,
+            )
+        };
+        if let Some(old) = cfg_cancel {
+            old.cancel();
+        }
+        if let Some(runtime) = runtime {
+            runtime.stop().await;
+        }
+        let mut lifecycle = self.lock_lifecycle();
+        let still_teardown = matches!(
+            &lifecycle.phase,
+            SyncPhase::Teardown(state) if state.generation == teardown_generation
+        );
+        if !still_teardown || ticket.is_cancelled() || lifecycle.stop_epoch != entry_stop_epoch {
+            if still_teardown {
+                lifecycle.phase = SyncPhase::Stopped;
+            }
+            return Err(ServiceError::Cancelled);
+        }
+        lifecycle.generation = lifecycle.generation.wrapping_add(1);
+        let generation = lifecycle.generation;
+        let cancel = ticket.cancel.child_token();
+        lifecycle.phase = SyncPhase::Configuring(ConfiguringState {
+            account: owner.to_owned(),
+            generation,
+            cancel: cancel.clone(),
+            delete_only: preserved_keys,
+        });
+        Ok(ConfigureSession {
+            generation,
+            stop_epoch: entry_stop_epoch,
+            cancel,
+        })
+    }
+
+    fn finish_configure_blocked(&self, owner: &str, session: &ConfigureSession, block: SyncBlock) {
+        let mut lifecycle = self.lock_lifecycle();
+        if lifecycle.stop_epoch != session.stop_epoch || session.cancel.is_cancelled() {
+            self.hook.clear();
+            if matches!(&lifecycle.phase, SyncPhase::Configuring(cfg) if cfg.generation == session.generation)
+            {
+                lifecycle.phase = SyncPhase::Stopped;
+            }
+            return;
         }
         self.hook.clear();
-        if let Some(handle) = self.telemetry_task.lock().await.take() {
-            handle.abort();
-        }
-        if let Some(task) = self.task.lock().await.take() {
-            task.stop().await;
-        }
-        if let Some(watch) = self.watch.lock().await.take() {
-            watch.stop().await;
-        }
+        let old_phase = std::mem::replace(&mut lifecycle.phase, SyncPhase::Stopped);
+        let delete_only = match old_phase {
+            SyncPhase::Configuring(cfg) if cfg.generation == session.generation => {
+                KeyRetention::PreserveForAccount(owner).retain_opt(cfg.delete_only)
+            }
+            _ => None,
+        };
+        lifecycle.phase = SyncPhase::Blocked(BlockedState {
+            account: owner.to_owned(),
+            block,
+            delete_only,
+        });
     }
 
     /// Stops active CloudSync replication while preserving unlocked workspace keys for
     /// authenticated `DeleteOnly` attachment cleanup for the same signed-in account.
-    pub async fn pause(&self, owner: Option<&str>) {
-        self.stop_replica(owner).await;
+    pub async fn pause(&self, owner: &str) {
+        self.transition_to(
+            KeyRetention::PreserveForAccount(owner),
+            StopTarget::Paused(owner),
+        )
+        .await;
+    }
+
+    /// Stops active CloudSync replication and enters an account-scoped blocked state while
+    /// preserving `DeleteOnly` cleanup keys belonging to the same signed-in account.
+    async fn block(&self, owner: &str, block: SyncBlock) {
+        self.transition_to(
+            KeyRetention::PreserveForAccount(owner),
+            StopTarget::Blocked(owner, block),
+        )
+        .await;
+    }
+
+    fn clear_block_for(&self, owner: &str) {
+        let mut lifecycle = self.lock_lifecycle();
+        if matches!(&lifecycle.phase, SyncPhase::Blocked(_)) {
+            let old = std::mem::replace(&mut lifecycle.phase, SyncPhase::Stopped);
+            if let SyncPhase::Blocked(blocked) = old
+                && blocked.account == owner
+                && let Some(keys) = blocked.delete_only
+            {
+                lifecycle.phase = SyncPhase::Paused(DeleteOnlyState {
+                    account: owner.to_owned(),
+                    keys: Some(keys),
+                });
+            }
+        }
     }
 
     /// Full sync teardown for sign-out, account switch, auth expiry, and shutdown: stops
-    /// replication and wipes all cached workspace keys.
+    /// replication, clears any account-scoped block, and wipes all cached workspace keys.
     pub async fn stop(&self) {
-        self.clear_attachment_keys();
-        self.stop_replica(None).await;
+        self.transition_to(KeyRetention::ClearAll, StopTarget::Stopped)
+            .await;
+    }
+
+    fn verify_cleanup_epoch(
+        &self,
+        core: &Core,
+        lease: &AuthLease,
+        owner: &str,
+        ticket: &SyncTicket,
+    ) -> Result<()> {
+        lease.check()?;
+        let identity = core.auth.identity();
+        if identity.account_id.as_deref() != Some(owner)
+            || identity.generation != lease.identity.generation
+        {
+            return Err(ServiceError::Cancelled);
+        }
+        ticket.check(self)
+    }
+
+    fn commit_cleanup_keys(
+        &self,
+        core: &Core,
+        lease: &AuthLease,
+        owner: &str,
+        ticket: &SyncTicket,
+        keys: HashMap<String, WorkspaceKeyring>,
+    ) -> Result<()> {
+        if keys.is_empty() {
+            return Ok(());
+        }
+        lease.check()?;
+        let identity = core.auth.identity();
+        if identity.account_id.as_deref() != Some(owner)
+            || identity.generation != lease.identity.generation
+        {
+            return Err(ServiceError::Cancelled);
+        }
+        let mut lifecycle = self.lock_lifecycle();
+        if ticket.is_cancelled() || lifecycle.stop_epoch != ticket.stop_epoch {
+            return Err(ServiceError::Cancelled);
+        }
+        match &mut lifecycle.phase {
+            SyncPhase::Running(active) if active.account == owner => {
+                active.attachment_keys.merge(keys);
+            }
+            SyncPhase::Paused(paused) if paused.account == owner => {
+                merge_delete_only_keys(&mut paused.keys, owner, keys);
+            }
+            SyncPhase::Blocked(blocked) if blocked.account == owner => {
+                merge_delete_only_keys(&mut blocked.delete_only, owner, keys);
+            }
+            SyncPhase::Stopped | SyncPhase::Paused(_) | SyncPhase::Blocked(_) => {
+                lifecycle.phase = SyncPhase::Paused(DeleteOnlyState {
+                    account: owner.to_owned(),
+                    keys: DeleteOnlyKeys::new(owner, keys),
+                });
+            }
+            SyncPhase::Running(_) | SyncPhase::Configuring(_) | SyncPhase::Teardown(_) => {
+                return Err(ServiceError::Cancelled);
+            }
+        }
+        Ok(())
     }
 
     /// Ensures unlocked E2EE workspace keys for `required_remote_workspaces` are available for
@@ -194,7 +736,17 @@ impl Sync {
         lease: &AuthLease,
         required_remote_workspaces: &[String],
     ) -> Result<bool> {
+        lease.check()?;
         let owner = account(lease)?;
+        let ticket = self.begin_ticket();
+        let _guard = tokio::select! {
+            biased;
+            _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
+            _ = lease.cancelled.cancelled() => return Err(ServiceError::Cancelled),
+            guard = core.mutations.lock() => guard,
+        };
+        self.verify_cleanup_epoch(core, lease, owner, &ticket)?;
+
         let targets: Vec<&str> = if required_remote_workspaces.is_empty() {
             vec![owner]
         } else {
@@ -210,18 +762,22 @@ impl Sync {
             return Ok(true);
         }
 
-        let recovery = match self.recovery(&core.auth, owner).await {
-            Ok(recovery) => recovery,
-            Err(error) if block_for(&error) == SyncBlock::SetupRequired => return Ok(false),
-            Err(error) => return Err(error),
+        let recovery = tokio::select! {
+            biased;
+            _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
+            _ = lease.cancelled.cancelled() => return Err(ServiceError::Cancelled),
+            result = self.recovery(&core.auth, owner) => match result {
+                Ok(recovery) => recovery,
+                Err(error) if block_for(&error) == SyncBlock::SetupRequired => return Ok(false),
+                Err(error) => return Err(error),
+            },
         };
+        self.verify_cleanup_epoch(core, lease, owner, &ticket)?;
+
         let personal_key = recovery
             .workspace_key(owner)
             .map_err(|_| failure("Invalid workspace key"))?;
-        self.cache_attachment_keys(
-            owner,
-            HashMap::from([(owner.to_owned(), WorkspaceKeyring::new(personal_key))]),
-        );
+        let mut unlocked = HashMap::from([(owner.to_owned(), WorkspaceKeyring::new(personal_key))]);
 
         let missing_shared: HashSet<&str> = targets
             .into_iter()
@@ -229,29 +785,31 @@ impl Sync {
                 *workspace != owner && self.workspace_key(Some(owner), workspace).is_none()
             })
             .collect();
-        if missing_shared.is_empty() {
-            return Ok(true);
-        }
-
-        match core
-            .rpc(lease, "list_all_my_workspace_e2ee_grants", json!({}))
-            .await
-        {
-            Ok(rows) => match shared_keyrings_from_rpc(&rows, &recovery, owner, &missing_shared) {
-                Ok(shared) => self.cache_attachment_keys(owner, shared),
-                Err(error) => {
-                    tracing::warn!(%error, "could not open shared workspace key grants for attachment cleanup");
+        if !missing_shared.is_empty() {
+            let rpc_result = tokio::select! {
+                biased;
+                _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
+                _ = lease.cancelled.cancelled() => return Err(ServiceError::Cancelled),
+                result = core.rpc(lease, "list_all_my_workspace_e2ee_grants", json!({})) => result,
+            };
+            match rpc_result {
+                Ok(rows) => {
+                    match shared_keyrings_from_rpc(&rows, &recovery, owner, &missing_shared) {
+                        Ok(shared) => unlocked.extend(shared),
+                        Err(error) => {
+                            tracing::warn!(%error, "could not open shared workspace key grants for attachment cleanup");
+                        }
+                    }
                 }
-            },
-            Err(error) => {
-                tracing::warn!(%error, "could not fetch shared workspace key grants for attachment cleanup");
+                Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
+                Err(error) => {
+                    tracing::warn!(%error, "could not fetch shared workspace key grants for attachment cleanup");
+                }
             }
         }
-        Ok(true)
-    }
 
-    fn set_block(&self, block: Option<SyncBlock>) {
-        *self.block.lock().unwrap_or_else(|error| error.into_inner()) = block;
+        self.commit_cleanup_keys(core, lease, owner, &ticket, unlocked)?;
+        Ok(true)
     }
 
     fn record(&self, level: &str, message: &str) {
@@ -332,45 +890,51 @@ impl Sync {
         services: &Services,
         lease: &AuthLease,
         force: bool,
+        ticket: &SyncTicket,
     ) -> Result<()> {
-        if self.update_required() {
+        ticket.check(self)?;
+        let owner = account(lease)?;
+        if self.blocked_by(owner, &SyncBlock::UpdateRequired) {
             return Ok(());
         }
-        self.carry_legacy_switch(&core.auth, account(lease)?, services)
-            .await?;
-        if !self.enabled(services).await? {
-            self.pause(Some(account(lease)?)).await;
+        run_cancellable(
+            lease,
+            services,
+            &ticket.cancel,
+            self.carry_legacy_switch(&core.auth, owner, services),
+        )
+        .await?;
+        let enabled =
+            run_cancellable(lease, services, &ticket.cancel, self.enabled(services)).await?;
+        ticket.check(self)?;
+        if !enabled {
+            self.pause(owner).await;
             return Ok(());
         }
-        if !force && self.session_fresh(lease).await? {
+        if !force && self.session_fresh(lease)? {
             return Ok(());
         }
-        match self.start(core, services, lease).await {
+        match self.start_with_ticket(core, services, lease, ticket).await {
             Err(error) if block_for(&error) == SyncBlock::SetupRequired => Ok(()),
             result => result,
         }
     }
 
-    async fn session_fresh(&self, lease: &AuthLease) -> Result<bool> {
-        if !self.hook.replica_transport_configured()
-            || self.task.lock().await.is_none()
-            || self
-                .block
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .is_some()
-        {
+    fn session_fresh(&self, lease: &AuthLease) -> Result<bool> {
+        if !self.hook.replica_transport_configured() {
             return Ok(false);
         }
         let owner = account(lease)?;
         let token = lease.access_token()?;
         let now = now_secs();
-        let active = self.active.lock().await;
-        Ok(active.as_ref().is_some_and(|session| {
-            session.account == owner
-                && session.access_token.as_str() == token
-                && now < session.refresh_at
-        }))
+        let lifecycle = self.lock_lifecycle();
+        Ok(matches!(
+            &lifecycle.phase,
+            SyncPhase::Running(active)
+                if active.account == owner
+                    && active.access_token.as_str() == token
+                    && now < active.refresh_at
+        ))
     }
 
     pub async fn recovery(&self, auth: &Auth, account: &str) -> Result<RecoveryKey> {
@@ -453,92 +1017,191 @@ impl Sync {
     }
 
     pub async fn start(&self, core: &Core, services: &Services, lease: &AuthLease) -> Result<()> {
-        let owner = account(lease).ok();
-        self.pause(owner).await;
-        let result = self.configure(core, services, lease).await;
+        let ticket = self.begin_ticket();
+        self.start_with_ticket(core, services, lease, &ticket).await
+    }
+
+    async fn start_with_ticket(
+        &self,
+        core: &Core,
+        services: &Services,
+        lease: &AuthLease,
+        ticket: &SyncTicket,
+    ) -> Result<()> {
+        let owner = match account(lease) {
+            Ok(owner) => owner,
+            Err(error) => {
+                self.stop().await;
+                return Err(error);
+            }
+        };
+        let session = self.enter_configuring(owner, ticket).await?;
+        let mut guard = ConfigureGuard::new(self, session.generation);
+        let result = self.configure(core, services, lease, &session).await;
+        guard.disarm();
         match &result {
             Ok(()) => {
-                self.set_block(None);
                 self.record("INFO", "encrypted sync started");
             }
-            Err(desktop_runtime::ServiceError::Cancelled) => self.pause(owner).await,
+            Err(ServiceError::Cancelled) => {
+                self.stop().await;
+            }
             Err(error) => {
-                self.pause(owner).await;
-                self.set_block(Some(block_for(error)));
+                let block = block_for(error);
+                self.finish_configure_blocked(owner, &session, block);
                 self.record("WARN", &format!("sync could not start: {error}"));
             }
         }
         result
     }
 
-    async fn configure(&self, core: &Core, services: &Services, lease: &AuthLease) -> Result<()> {
+    async fn configure(
+        &self,
+        core: &Core,
+        services: &Services,
+        lease: &AuthLease,
+        session: &ConfigureSession,
+    ) -> Result<()> {
         let owner = account(lease)?;
-        let recovery = match self.recovery(&core.auth, owner).await {
+        let recovery = match run_cancellable(
+            lease,
+            services,
+            &session.cancel,
+            self.recovery(&core.auth, owner),
+        )
+        .await
+        {
             // A device that asked another device for approval finishes enrolling once it is sealed.
-            Err(error)
-                if error.to_string().contains(SETUP_REQUIRED)
-                    && core
-                        .auth
-                        .store
-                        .read(core.auth.secrets().enrollment(owner)?)
-                        .await?
-                        .is_some() =>
-            {
-                self.enroll(core, lease, None).await?;
-                self.recovery(&core.auth, owner).await?
+            Err(error) if error.to_string().contains(SETUP_REQUIRED) => {
+                let enrollment_slot = core.auth.secrets().enrollment(owner)?;
+                let has_enrollment = run_cancellable(
+                    lease,
+                    services,
+                    &session.cancel,
+                    core.auth.store.read(enrollment_slot),
+                )
+                .await?
+                .is_some();
+                if !has_enrollment {
+                    return Err(error);
+                }
+                run_cancellable(
+                    lease,
+                    services,
+                    &session.cancel,
+                    self.enroll(core, lease, None),
+                )
+                .await?;
+                run_cancellable(
+                    lease,
+                    services,
+                    &session.cancel,
+                    self.recovery(&core.auth, owner),
+                )
+                .await?
             }
             result => result?,
         };
-        let mut credentials = self.credentials(core, lease, &recovery).await?;
-        if self
-            .provision_keys(core, lease, &recovery, &credentials)
-            .await?
+        let mut credentials = run_cancellable(
+            lease,
+            services,
+            &session.cancel,
+            self.credentials(core, lease, &recovery),
+        )
+        .await?;
+        if run_cancellable(
+            lease,
+            services,
+            &session.cancel,
+            self.provision_keys(core, lease, &recovery, &credentials),
+        )
+        .await?
         {
-            credentials = self.credentials(core, lease, &recovery).await?;
+            credentials = run_cancellable(
+                lease,
+                services,
+                &session.cancel,
+                self.credentials(core, lease, &recovery),
+            )
+            .await?;
         }
         let projection = projection(&credentials, owner)?;
         let shared = keyrings(&credentials, &recovery, &projection)?;
         {
             // Hold exclusive write guard while workspace bootstrap/reconciliation runs so
             // attachment delete-guard commits cannot interleave with projection writes.
-            let _write_guard = self.synced_write_barrier.write().await;
-            anlg_db_app::claim_cloudsync_workspace_cancellable(services.db.pool(), owner, || {
-                lease.cancelled.is_cancelled() || services.shutdown_requested.is_cancelled()
-            })
+            let _write_guard = tokio::select! {
+                biased;
+                _ = session.cancel.cancelled() => return Err(ServiceError::Cancelled),
+                _ = lease.cancelled.cancelled() => return Err(ServiceError::Cancelled),
+                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
+                guard = self.synced_write_barrier.write() => guard,
+            };
+            let is_cancelled = || {
+                session.cancel.is_cancelled()
+                    || lease.cancelled.is_cancelled()
+                    || services.shutdown_requested.is_cancelled()
+            };
+            if is_cancelled() {
+                return Err(ServiceError::Cancelled);
+            }
+            anlg_db_app::claim_cloudsync_workspace_cancellable(
+                services.db.pool(),
+                owner,
+                is_cancelled,
+            )
             .await
             .map_err(|_| {
-                failure("Library belongs to another account. Connect this local library explicitly")
+                if is_cancelled() {
+                    ServiceError::Cancelled
+                } else {
+                    failure(
+                        "Library belongs to another account. Connect this local library explicitly",
+                    )
+                }
             })?;
             lease.check()?;
-            if services.shutdown_requested.is_cancelled() {
-                return Err(desktop_runtime::ServiceError::Cancelled);
+            if is_cancelled() {
+                return Err(ServiceError::Cancelled);
             }
             anlg_db_app::stage_cloudsync_workspace_reconciliation_cancellable(
                 services.db.pool(),
                 &projection,
-                || lease.cancelled.is_cancelled() || services.shutdown_requested.is_cancelled(),
+                is_cancelled,
             )
             .await
-            .map_err(|_| failure("Could not stage workspace changes; local data was retained"))?;
+            .map_err(|_| {
+                if is_cancelled() {
+                    ServiceError::Cancelled
+                } else {
+                    failure("Could not stage workspace changes; local data was retained")
+                }
+            })?;
             anlg_db_app::commit_cloudsync_workspace_projection_cancellable(
                 services.db.pool(),
                 &projection,
                 false,
-                || lease.cancelled.is_cancelled() || services.shutdown_requested.is_cancelled(),
+                is_cancelled,
             )
             .await
-            .map_err(|_| failure("Could not persist workspace membership"))?;
+            .map_err(|_| {
+                if is_cancelled() {
+                    ServiceError::Cancelled
+                } else {
+                    failure("Could not persist workspace membership")
+                }
+            })?;
         }
-        if services.shutdown_requested.is_cancelled() {
-            return Err(desktop_runtime::ServiceError::Cancelled);
-        }
-        self.hook
-            .set_workspaces(owner, &recovery, shared)
+        // Build witnesses and validate key material before mutating hook or spawning tasks so
+        // the transition from `Configuring` to `Running` commits atomically with zero awaits.
+        let _ = recovery
+            .workspace_key(owner)
             .map_err(|_| failure("Invalid workspace key"))?;
-        let keys = self.hook.snapshot();
-        self.cache_attachment_keys(owner, keys.clone());
-        let mut witnesses = HashMap::new();
-        for workspace in keys.keys() {
+        let mut expected_workspaces: HashSet<String> = shared.keys().cloned().collect();
+        expected_workspaces.insert(owner.to_owned());
+        let access_token = zeroize::Zeroizing::new(lease.access_token()?.to_owned());
+        let mut witnesses = HashMap::with_capacity(expected_workspaces.len());
+        for workspace in &expected_workspaces {
             let endpoint = core
                 .auth
                 .transport
@@ -549,7 +1212,7 @@ impl Sync {
             let witness = E2eeWitnessClient::new(
                 E2eeWitnessConfig {
                     endpoint: endpoint.to_string(),
-                    access_token: lease.access_token()?.to_owned(),
+                    access_token: access_token.as_str().to_owned(),
                 },
                 workspace,
             )
@@ -557,54 +1220,97 @@ impl Sync {
             witnesses.insert(workspace.clone(), witness);
         }
         lease.check()?;
-        if services.shutdown_requested.is_cancelled() {
-            return Err(desktop_runtime::ServiceError::Cancelled);
+        if session.cancel.is_cancelled() || services.shutdown_requested.is_cancelled() {
+            return Err(ServiceError::Cancelled);
         }
-        self.hook.set_replica_witnesses(witnesses);
-        let mut events = self.hook.subscribe_replica_events();
-        let telemetry_handle = tokio::spawn(async move {
-            loop {
-                match events.recv().await {
-                    Ok(ReplicaSyncEvent::Completed { trigger }) => {
-                        crate::telemetry::track(
-                            "cloud_sync_completed",
-                            &[("trigger", json!(trigger.as_str()))],
-                        );
-                    }
-                    Ok(ReplicaSyncEvent::Failed { trigger }) => {
-                        crate::telemetry::track(
-                            "cloud_sync_failed",
-                            &[
-                                ("trigger", json!(trigger.as_str())),
-                                ("failure_stage", json!("sync")),
-                            ],
-                        );
-                    }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        })
-        .abort_handle();
-        if let Some(previous) = self.telemetry_task.lock().await.replace(telemetry_handle) {
-            previous.abort();
+        let identity = core.auth.identity();
+        if identity.account_id.as_deref() != Some(owner)
+            || identity.generation != lease.identity.generation
+        {
+            return Err(ServiceError::Cancelled);
         }
-        *self.task.lock().await = Some(anlg_db_sync::spawn_replica_sync(
-            services.db.clone(),
-            self.hook.clone(),
-        ));
-        *self.watch.lock().await = Some(anlg_db_sync::spawn_witness_watch(
-            services.db.clone(),
-            self.hook.clone(),
-        ));
         let effective_expiry = credential_expiry(&credentials)
             .unwrap_or(lease.expires_at())
             .min(lease.expires_at());
-        *self.active.lock().await = Some(ActiveSession {
-            account: owner.to_owned(),
-            access_token: zeroize::Zeroizing::new(lease.access_token()?.to_owned()),
-            refresh_at: refresh_deadline(now_secs(), effective_expiry),
-        });
+        let refresh_at = refresh_deadline(now_secs(), effective_expiry);
+
+        {
+            let mut lifecycle = self.lock_lifecycle();
+            if lifecycle.stop_epoch != session.stop_epoch
+                || session.cancel.is_cancelled()
+                || services.shutdown_requested.is_cancelled()
+                || lease.check().is_err()
+            {
+                return Err(ServiceError::Cancelled);
+            }
+            let matches_configuring = matches!(
+                &lifecycle.phase,
+                SyncPhase::Configuring(cfg)
+                    if cfg.generation == session.generation
+                        && cfg.account == owner
+                        && !cfg.cancel.is_cancelled()
+            );
+            if !matches_configuring {
+                return Err(ServiceError::Cancelled);
+            }
+            self.hook
+                .set_workspaces(owner, &recovery, shared)
+                .map_err(|_| failure("Invalid workspace key"))?;
+            self.hook.set_replica_witnesses(witnesses);
+            let mut events = self.hook.subscribe_replica_events();
+            let telemetry_task = tokio::spawn(async move {
+                loop {
+                    match events.recv().await {
+                        Ok(ReplicaSyncEvent::Completed { trigger }) => {
+                            crate::telemetry::track(
+                                "cloud_sync_completed",
+                                &[("trigger", json!(trigger.as_str()))],
+                            );
+                        }
+                        Ok(ReplicaSyncEvent::Failed { trigger }) => {
+                            crate::telemetry::track(
+                                "cloud_sync_failed",
+                                &[
+                                    ("trigger", json!(trigger.as_str())),
+                                    ("failure_stage", json!("sync")),
+                                ],
+                            );
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            })
+            .abort_handle();
+            let task = anlg_db_sync::spawn_replica_sync(services.db.clone(), self.hook.clone());
+            let watch = anlg_db_sync::spawn_witness_watch(services.db.clone(), self.hook.clone());
+            let snapshot = self.hook.snapshot();
+            let old_phase = std::mem::replace(&mut lifecycle.phase, SyncPhase::Stopped);
+            let attachment_keys = match old_phase {
+                SyncPhase::Configuring(ConfiguringState {
+                    delete_only: Some(mut existing),
+                    ..
+                }) if existing.account == owner => {
+                    existing.merge(snapshot);
+                    existing
+                }
+                _ => DeleteOnlyKeys {
+                    account: owner.to_owned(),
+                    keys: snapshot,
+                },
+            };
+            lifecycle.phase = SyncPhase::Running(Box::new(ActiveReplica {
+                account: owner.to_owned(),
+                access_token,
+                refresh_at,
+                runtime: ReplicaRuntime {
+                    task,
+                    watch,
+                    telemetry_task: AbortOnDrop(telemetry_task),
+                },
+                attachment_keys,
+            }));
+        }
         self.hook.request_replica_sync();
         Ok(())
     }
@@ -713,7 +1419,7 @@ impl Sync {
         let owner = account(lease)?;
         match mutation.operation.action {
             Action::PauseSync => {
-                self.pause(Some(owner)).await;
+                self.pause(owner).await;
                 self.set_enabled(services, false).await?;
             }
             Action::ResumeSync => {
@@ -721,7 +1427,7 @@ impl Sync {
                 self.set_enabled(services, true).await?;
             }
             Action::SyncNow => {
-                if !self.hook.replica_transport_configured() {
+                if !self.is_running_for(owner) {
                     self.start(core, services, lease).await?;
                 }
                 self.hook.request_manual_replica_sync();
@@ -836,7 +1542,7 @@ impl Sync {
                     )
                     .await?;
                     if fingerprint == core.auth.transport.config.device_fingerprint {
-                        self.pause(Some(owner)).await;
+                        self.pause(owner).await;
                         self.set_enabled(services, false).await?;
                     }
                 } else {
@@ -857,7 +1563,8 @@ impl Sync {
     /// `startAutomaticDeviceEnrollment`: once this device syncs, it approves the account's other
     /// devices that are waiting for approval.
     pub async fn approve_pending(&self, core: &Core, lease: &AuthLease) -> Result<()> {
-        if self.task.lock().await.is_none() {
+        let owner = account(lease)?;
+        if !self.is_running_for(owner) {
             return Ok(());
         }
         self.seal_open_requests(core, lease).await
@@ -944,19 +1651,32 @@ impl Sync {
 
     /// The Sync page's view of this device: preference, block, status, health and log.
     pub async fn state(&self, core: &Core, services: &Services) -> Result<SyncState> {
-        let block = self
-            .block
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone();
+        let current_account = core.auth.identity().account_id;
+        let (block, running) = {
+            let lifecycle = self.lock_lifecycle();
+            let block = match &lifecycle.phase {
+                SyncPhase::Blocked(blocked)
+                    if Some(blocked.account.as_str()) == current_account.as_deref() =>
+                {
+                    Some(blocked.block.clone())
+                }
+                _ => None,
+            };
+            let running = matches!(
+                &lifecycle.phase,
+                SyncPhase::Running(active)
+                    if Some(active.account.as_str()) == current_account.as_deref()
+            );
+            (block, running)
+        };
         let enabled = self.enabled(services).await?;
         let replica = self.hook.replica_status();
         Ok(SyncState {
             enabled,
             block,
             status: SyncStatus {
-                configured: self.hook.replica_transport_configured(),
-                running: self.task.lock().await.is_some(),
+                configured: running && self.hook.replica_transport_configured(),
+                running,
                 last_sync_at_ms: replica.last_sync_at_ms,
                 has_unsent_changes: replica.pending_changes,
                 consecutive_failures: replica.consecutive_failures,
@@ -992,15 +1712,18 @@ impl Sync {
         let owner = account(lease)?;
         match command {
             SyncCommand::SetEnabled(false) => {
-                self.pause(Some(owner)).await;
+                self.pause(owner).await;
                 self.set_enabled(services, false).await?;
-                self.set_block(None);
                 self.record("INFO", "sync paused");
             }
             SyncCommand::SetEnabled(true) => {
                 if let Err(error) = self.recovery(&core.auth, owner).await {
+                    if matches!(error, ServiceError::Cancelled) {
+                        self.stop().await;
+                        return Err(error);
+                    }
                     let block = block_for(&error);
-                    self.set_block(Some(block.clone()));
+                    self.block(owner, block.clone()).await;
                     // A missing key opens the setup dialog rather than failing the switch.
                     if block == SyncBlock::SetupRequired {
                         return Ok(None);
@@ -1011,7 +1734,7 @@ impl Sync {
                 self.set_enabled(services, true).await?;
             }
             SyncCommand::SyncNow => {
-                if !self.hook.replica_transport_configured() {
+                if !self.is_running_for(owner) {
                     self.start(core, services, lease).await?;
                 }
                 self.hook.request_manual_replica_sync();
@@ -1057,13 +1780,13 @@ impl Sync {
                     .store
                     .remove(core.auth.secrets().pending_recovery(owner)?)
                     .await?;
-                self.set_block(None);
+                self.clear_block_for(owner);
                 self.record("INFO", "recovery key saved on this device");
             }
             SyncCommand::DownloadRecoveryKey(code) => core.host.export_recovery(code).await?,
             SyncCommand::RepairKeychain => {
                 self.recovery(&core.auth, owner).await?;
-                self.set_block(None);
+                self.clear_block_for(owner);
                 if self.enabled(services).await? {
                     self.start(core, services, lease).await?;
                 }
@@ -1091,9 +1814,9 @@ impl Sync {
                 .await?;
                 self.record("INFO", "device disconnected");
                 if fingerprint == core.auth.transport.config.device_fingerprint {
-                    self.pause(Some(owner)).await;
+                    self.pause(owner).await;
                     self.set_enabled(services, false).await?;
-                } else if self.blocked_by(&SyncBlock::DeviceLimit) {
+                } else if self.blocked_by(owner, &SyncBlock::DeviceLimit) {
                     self.start(core, services, lease).await?;
                 }
             }
@@ -1102,7 +1825,7 @@ impl Sync {
                     Ok(()) => {}
                     Err(error) => {
                         if error.to_string().contains(APPROVAL) {
-                            self.set_block(Some(SyncBlock::ApprovalPending));
+                            self.block(owner, SyncBlock::ApprovalPending).await;
                         }
                         return Err(error);
                     }
@@ -1113,18 +1836,27 @@ impl Sync {
         Ok(None)
     }
 
-    /// Like shipping, an update-required response stops automatic retries until the next
-    /// launch: retrying can't succeed until the app updates.
-    pub fn update_required(&self) -> bool {
-        self.blocked_by(&SyncBlock::UpdateRequired)
+    fn blocked_by(&self, owner: &str, block: &SyncBlock) -> bool {
+        let lifecycle = self.lock_lifecycle();
+        matches!(
+            &lifecycle.phase,
+            SyncPhase::Blocked(state) if state.account == owner && &state.block == block
+        )
     }
+}
 
-    fn blocked_by(&self, block: &SyncBlock) -> bool {
-        self.block
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .as_ref()
-            == Some(block)
+async fn run_cancellable<T>(
+    lease: &AuthLease,
+    services: &Services,
+    cancel: &CancellationToken,
+    fut: impl std::future::Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(ServiceError::Cancelled),
+        _ = lease.cancelled.cancelled() => Err(ServiceError::Cancelled),
+        _ = services.shutdown_requested.cancelled() => Err(ServiceError::Cancelled),
+        result = fut => result,
     }
 }
 
