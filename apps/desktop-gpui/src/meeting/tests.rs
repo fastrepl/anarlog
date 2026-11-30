@@ -6693,3 +6693,82 @@ async fn http_provider_sends_device_fingerprint_only_to_anarlog() {
         "non-anarlog LLM provider must not receive x-device-fingerprint"
     );
 }
+
+#[test]
+fn apple_speech_preview_only_stands_in_for_a_kept_soniqo_batch_recording() {
+    use anlg_listener_core::TranscriptionMode::{Batch, Live};
+
+    let params = |base_url: &str, model: &str, mode, languages: &[&str]| {
+        anlg_listener_core::actors::SessionParams {
+            session_id: "session".into(),
+            retain_audio: Some(true),
+            languages: languages.iter().map(|code| code.parse().unwrap()).collect(),
+            onboarding: false,
+            transcription_mode: mode,
+            model: model.into(),
+            base_url: base_url.into(),
+            api_key: String::new(),
+            keywords: Vec::new(),
+            mic_device: None,
+            participant_human_ids: Vec::new(),
+            self_human_id: None,
+            speaker_assignments: Vec::new(),
+            capture_started_at_ms: None,
+            preserve_existing_archive: false,
+            live_preview: false,
+        }
+    };
+    let soniqo = anlg_transcribe_soniqo::LOCAL_BASE_URL;
+    let parakeet_batch = params(soniqo, "soniqo-parakeet-batch", Batch, &["fr"]);
+    let macos = cfg!(target_os = "macos");
+    for (params, retention, enabled, expected, label) in [
+        (
+            &parakeet_batch,
+            Retention::Forever,
+            true,
+            macos,
+            "kept Soniqo batch recording",
+        ),
+        (
+            &parakeet_batch,
+            Retention::Forever,
+            false,
+            false,
+            "setting off",
+        ),
+        (
+            &parakeet_batch,
+            Retention::Never,
+            true,
+            false,
+            "no recording for the batch pass",
+        ),
+        (
+            &params(soniqo, "soniqo-parakeet-streaming", Live, &["en"]),
+            Retention::Forever,
+            true,
+            false,
+            "Soniqo already streams live",
+        ),
+        (
+            &params(soniqo, "soniqo-parakeet-batch", Batch, &["ko"]),
+            Retention::Forever,
+            true,
+            false,
+            "batch model cannot replace the preview",
+        ),
+        (
+            &params("https://api.openai.com/v1", "whisper-1", Batch, &["fr"]),
+            Retention::Forever,
+            true,
+            false,
+            "cloud batch provider",
+        ),
+    ] {
+        assert_eq!(
+            super::config::wants_apple_speech_preview(params, retention, enabled),
+            expected,
+            "case: {label}"
+        );
+    }
+}

@@ -205,6 +205,7 @@ pub const PAGES: &[Page] = &[
             "Audio file retention",
             "Choose how long recordings stay on this device.",
             "Remember speakers",
+            "Live transcript with Apple Speech (experimental)",
         ],
         false,
     ),

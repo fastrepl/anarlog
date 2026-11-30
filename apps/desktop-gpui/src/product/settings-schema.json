@@ -545,6 +545,14 @@
       "current_stt_model"
     ]
   },
+  "live_preview_apple_speech": {
+    "type": "boolean",
+    "path": [
+      "ai",
+      "live_preview_apple_speech"
+    ],
+    "default": false
+  },
   "local_stt_model_path": {
     "type": "string",
     "path": [

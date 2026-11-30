@@ -282,6 +282,7 @@ mod tests {
             degraded: None,
             stalled: false,
             provider: "deepgram".into(),
+            final_pass: false,
         }
     }
 

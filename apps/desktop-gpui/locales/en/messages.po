@@ -3404,6 +3404,10 @@ msgstr "Live"
 msgid "Live transcript preview"
 msgstr "Live transcript preview"
 
+#: src/product/pages.rs
+msgid "Live transcript with Apple Speech (experimental)"
+msgstr "Live transcript with Apple Speech (experimental)"
+
 #: src/settings/stats/badge-collection.tsx
 msgid "Living Library"
 msgstr "Living Library"
@@ -5570,6 +5574,10 @@ msgstr "Show This Event"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show tray icon"
 msgstr "Show tray icon"
+
+#: src/product/pages.rs
+msgid "Shows a live transcript while on-device Parakeet records without one. Parakeet still writes the final transcript after the meeting."
+msgstr "Shows a live transcript while on-device Parakeet records without one. Parakeet still writes the final transcript after the meeting."
 
 #: src/resource-sharing/share-dialog.tsx
 #: src/session-sharing/index.tsx

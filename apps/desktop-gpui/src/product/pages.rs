@@ -1758,7 +1758,26 @@ impl PreferencesView {
                                 true,
                                 &colors,
                                 cx,
-                            )),
+                            ))
+                            .when(macos, |view| {
+                                view.child(self.switch_row(
+                                    "live_preview_apple_speech",
+                                    i18n::t_resolved(
+                                        "Live transcript with Apple Speech (experimental)",
+                                        cx,
+                                    ),
+                                    Some(
+                                        i18n::t_resolved(
+                                            "Shows a live transcript while on-device Parakeet records without one. Parakeet still writes the final transcript after the meeting.",
+                                            cx,
+                                        )
+                                        .text,
+                                    ),
+                                    true,
+                                    &colors,
+                                    cx,
+                                ))
+                            }),
                     ),
             )
             .into_any_element()

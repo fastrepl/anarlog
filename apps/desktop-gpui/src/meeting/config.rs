@@ -342,6 +342,19 @@ impl ProviderServices {
             live_preview: false,
         };
         params.transcription_mode = params.effective_transcription_mode();
+        if wants_apple_speech_preview(
+            &params,
+            retention,
+            preferences.value("live_preview_apple_speech").as_bool() == Some(true),
+        ) {
+            match apple_speech_preview(params.clone()).await {
+                Some(preview) => {
+                    tracing::info!("apple_speech_live_preview_selected");
+                    params = preview;
+                }
+                None => tracing::info!("apple_speech_live_preview_unavailable"),
+            }
+        }
         Ok(CaptureConfig {
             params,
             provider: connection.provider,
@@ -410,6 +423,67 @@ impl ProviderServices {
             Ok((memo, ids, keywords))
         })?.receive().await
     }
+}
+
+/// Whether an on-device Soniqo capture that would record without a live transcript should try
+/// an Apple Speech live preview instead. The preview only stands in while recording: the
+/// recording must be kept and the Soniqo batch model must cover the meeting languages, so the
+/// batch pass after capture can replace it.
+pub(crate) fn wants_apple_speech_preview(
+    params: &SessionParams,
+    retention: Retention,
+    enabled: bool,
+) -> bool {
+    enabled
+        && cfg!(target_os = "macos")
+        && retention != Retention::Never
+        && params.transcription_mode == TranscriptionMode::Batch
+        && anlg_transcribe_soniqo::local_model_from_request(&params.base_url, &params.model)
+            .is_some_and(|model| model.batch_model().supports_languages(&params.languages))
+}
+
+/// Live Apple Speech parameters for the meeting's main language, or `None` to keep batch mode:
+/// Apple Speech is unavailable, the language is not added in System Settings, or its assets are
+/// still downloading (a download is started so a later meeting gets the preview).
+async fn apple_speech_preview(params: SessionParams) -> Option<SessionParams> {
+    use anlg_transcribe_speechanalyzer as apple;
+
+    let primary = params.languages.first()?.clone();
+    tokio::task::spawn_blocking(move || {
+        if !apple::AppleSpeechModel::Default.is_available_on_current_platform() {
+            return None;
+        }
+        let locale = apple::resolve_session_locale(std::slice::from_ref(&primary))?;
+        match apple::model_download_state(&locale) {
+            Ok(state) if state.status == "ready" => {}
+            Ok(state) => {
+                if state.status != "downloading"
+                    && let Err(error) = apple::start_model_download(&locale)
+                {
+                    tracing::warn!(%error, "apple_speech_preview_download_failed");
+                }
+                return None;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "apple_speech_preview_state_failed");
+                return None;
+            }
+        }
+        let preview = SessionParams {
+            transcription_mode: TranscriptionMode::Live,
+            model: apple::MODEL_ID.into(),
+            base_url: apple::LOCAL_BASE_URL.into(),
+            api_key: String::new(),
+            // One locale streams; the batch pass still gets every meeting language.
+            languages: vec![primary],
+            live_preview: true,
+            ..params
+        };
+        (preview.effective_transcription_mode() == TranscriptionMode::Live).then_some(preview)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 pub(crate) fn normalize_keywords(values: &mut Vec<String>) {

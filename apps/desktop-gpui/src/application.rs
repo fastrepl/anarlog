@@ -904,8 +904,15 @@ impl ApplicationView {
                     lock::capture_ended(&session, cx);
                     crate::meeting::automation::capture_completed(cx);
                     if !self.closing && !self.shutdown_begun() {
+                        // A live-preview capture is transcribed again with the selected batch
+                        // model, which replaces the preview; its summary follows that pass.
+                        let runtime = self.runtime.clone();
                         crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
-                            uploads.capture_transcribed(session.clone(), cx)
+                            if update.final_pass {
+                                uploads.retranscribe(&runtime, session.clone(), cx)
+                            } else {
+                                uploads.capture_transcribed(session.clone(), cx)
+                            }
                         });
                     }
                     self.workspace.update(cx, |workspace, cx| {

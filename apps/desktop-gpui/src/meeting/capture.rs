@@ -78,6 +78,9 @@ pub struct CaptureUpdate {
     pub degraded: Option<DegradedError>,
     pub stalled: bool,
     pub provider: Arc<str>,
+    /// The live transcript is a preview: once capture ends, the saved recording is transcribed
+    /// again with the selected batch model, which replaces it.
+    pub final_pass: bool,
 }
 
 #[derive(Clone)]
@@ -144,6 +147,7 @@ struct State {
     live_active: Option<bool>,
     degraded: Option<DegradedError>,
     provider: Arc<str>,
+    final_pass: bool,
     pending_prepared_cleanups: Vec<PendingPreparedCleanup>,
     prepared_cleanup_task_running: bool,
     #[cfg(test)]
@@ -184,6 +188,7 @@ impl Default for State {
             live_active: None,
             degraded: None,
             provider: "".into(),
+            final_pass: false,
             pending_prepared_cleanups: Vec::new(),
             prepared_cleanup_task_running: false,
             #[cfg(test)]
@@ -2419,6 +2424,7 @@ impl CaptureService {
             degraded: state.degraded.clone(),
             stalled,
             provider: state.provider.clone(),
+            final_pass: state.final_pass,
         }
     }
 }
@@ -2551,6 +2557,7 @@ async fn start(
         state.requested_live = None;
         state.live_active = None;
         state.degraded = None;
+        state.final_pass = false;
         state.amplitude = (0, 0);
         state.revision += 1;
     }
@@ -2759,6 +2766,7 @@ async fn start(
         state.persistence = Some(persistence);
         state.retention = config.retention;
         state.provider = config.provider.as_str().into();
+        state.final_pass = config.params.live_preview && config.retention != Retention::Never;
         state.capture_start = Instant::now();
         state.activity = Some(activity);
         state.repair = Some(repair_context.clone());
