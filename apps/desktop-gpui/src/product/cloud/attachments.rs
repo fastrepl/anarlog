@@ -24,12 +24,12 @@ use anlg_attachment_sync_core::{
     complete_upload, complete_without_transfer, defer_delete_for_preservation, describe_upload,
     download_and_restore_with_commit_lock, fail_transfer_job, is_backup_not_found,
     is_delete_cancelled, is_delete_too_late, is_dependency_appeared,
-    list_due_delete_transfer_workspace_ids, mark_transfer_phase, prepare_delete_guard,
-    prepare_delete_transfer, prepare_upload, read_upload_range, reconcile_delete_guards,
-    reconcile_delete_transfer_jobs, reconcile_transfer_jobs, recover_expired_delete_guard,
-    recover_interrupted_transfers, reset_process_local_attempts, retry_transfer_job,
-    set_download_grant, set_upload_reservation, upload_private_attachment_with_config,
-    valid_sha256, validate_attachment_relative_path,
+    list_due_delete_transfer_workspace_ids, mark_transfer_phase, mark_upload_promoted_by_attempt,
+    prepare_delete_guard, prepare_delete_transfer, prepare_upload, read_upload_range,
+    reconcile_delete_guards, reconcile_delete_transfer_jobs, reconcile_transfer_jobs,
+    recover_expired_delete_guard, recover_interrupted_transfers, reset_process_local_attempts,
+    retry_transfer_job, set_download_grant, set_upload_reservation,
+    upload_private_attachment_with_config, valid_sha256, validate_attachment_relative_path,
 };
 use anlg_e2ee::WorkspaceKey;
 use anlg_fs_sync_core::FsSyncCore;
@@ -691,6 +691,12 @@ impl AttachmentSyncRunner {
                     )
                     .await?
                 };
+                if target.ownership == UploadCommitOwnership::CreatedByAttempt
+                    && mark_upload_promoted_by_attempt(pool, job, &target.object_key).await?
+                        != UploadStepOutcome::Proceed
+                {
+                    return Ok::<bool, TransferError>(false);
+                }
                 let committed = matches!(
                     complete_upload(pool, job, &target.object_key, target.ownership).await?,
                     UploadCommitOutcome::Committed
@@ -791,6 +797,12 @@ impl AttachmentSyncRunner {
                 cancel,
             )
             .await?;
+            if target.ownership == UploadCommitOwnership::CreatedByAttempt
+                && mark_upload_promoted_by_attempt(pool, job, &target.object_key).await?
+                    != UploadStepOutcome::Proceed
+            {
+                return Ok::<bool, TransferError>(false);
+            }
             let committed = matches!(
                 complete_upload(pool, job, &target.object_key, target.ownership).await?,
                 UploadCommitOutcome::Committed

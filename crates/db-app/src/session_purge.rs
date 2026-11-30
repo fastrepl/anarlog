@@ -83,6 +83,16 @@ pub async fn purge_local_session(
         .bind(session_audio_retention_exempt_setting_id(id))
         .execute(&mut **tx)
         .await?;
+    sqlx::query(
+        "DELETE FROM app_settings
+         WHERE id GLOB 'attachment_upload_promoted:*'
+           AND json_valid(value_json)
+           AND json_type(value_json, '$.session_id') = 'text'
+           AND json_extract(value_json, '$.session_id') = ?",
+    )
+    .bind(id)
+    .execute(&mut **tx)
+    .await?;
     sqlx::query("DELETE FROM sessions WHERE id=?")
         .bind(id)
         .execute(&mut **tx)

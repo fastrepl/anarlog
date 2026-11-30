@@ -7413,20 +7413,17 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
             .await
             .unwrap()
             .unwrap();
-        // Evict local audio while the upload request is in flight.
+        // Evict local audio through the production absence fence while the upload request is in flight.
         {
-            let att = att_id.clone();
+            let sess = session_id.clone();
             let sha = audio_sha.clone();
             runtime
                 .submit(move |services| async move {
-                    sqlx::query(
-                        "UPDATE attachment_local_state
-                         SET availability = 'absent', absent_sha256 = ?
-                         WHERE attachment_id = ?",
+                    anlg_db_app::begin_session_audio_unlink(
+                        services.db.pool(),
+                        sess.0.as_ref(),
+                        &sha,
                     )
-                    .bind(&sha)
-                    .bind(&att)
-                    .execute(services.db.pool())
                     .await
                     .unwrap();
                     Ok(())
@@ -7496,4 +7493,220 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
 
         runtime.shutdown().await.unwrap();
     }
+}
+
+#[tokio::test]
+async fn synced_backup_from_other_device_clears_recovered_retention_exemption_and_allows_eviction()
+{
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("synced-backup-retention-exempt.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Recovered Synced Backup").await;
+    let vault = dir.path().join("vault");
+    let session_dir = vault.join("sessions").join(session_id.0.as_ref());
+    std::fs::create_dir_all(&session_dir).unwrap();
+    let audio_bytes = b"ID3-audio-recovered-then-backed-up-by-laptop-b".to_vec();
+    let audio_sha = sha256_hex(&audio_bytes);
+    let other_sha = sha256_hex(b"ID3-different-recording-bytes");
+    let audio_path = session_dir.join("audio.mp3");
+    std::fs::write(&audio_path, &audio_bytes).unwrap();
+    let att_id = format!("session-audio:{}", session_id.0);
+    let synced_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    let activities = crate::meeting::retention::Activities::default();
+    let now_ms = chrono::Utc::now().timestamp_millis();
+
+    // Seed an expired session whose recovered audio holds a durable retention exemption and no
+    // cloud backup reference yet.
+    {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let sha = audio_sha.clone();
+        let len = audio_bytes.len() as i64;
+        runtime
+            .submit(move |services| async move {
+                sqlx::query("UPDATE sessions SET created_at = '2020-01-01T00:00:00.000Z' WHERE id = ?")
+                    .bind(sess.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (
+                       ?, ?, ?, 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                       ?, ?, 'local_file', '', 0, 'session_audio', 'primary'
+                     )",
+                )
+                .bind(&att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(len)
+                .bind(&sha)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'audio.mp3', 'present')",
+                )
+                .bind(&att)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                let mut tx = services.db.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
+                anlg_db_app::set_session_audio_retention_exempt(&mut tx, sess.0.as_ref(), &sha)
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // 1. A synced key with `cloud_sync_enabled = 0` must preserve the exemption and local audio.
+    {
+        let att = att_id.clone();
+        let key = synced_key.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE session_attachments
+                     SET storage_kind = 'private_cloud', cloud_object_key = ?, cloud_sync_enabled = 0
+                     WHERE id = ?",
+                )
+                .bind(&key)
+                .bind(&att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                anlg_attachment_sync_core::reconcile_transfer_jobs(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let swept_disabled = crate::meeting::retention::cleanup(
+        &runtime,
+        vault.clone(),
+        activities.clone(),
+        crate::meeting::model::Retention::Days(7),
+        now_ms,
+    )
+    .await
+    .unwrap();
+    assert!(swept_disabled.is_empty());
+    assert!(audio_path.exists());
+
+    // 2. A synced backup for a DIFFERENT sha256 must preserve the exemption for the recovered bytes.
+    {
+        let att = att_id.clone();
+        let sha = other_sha.clone();
+        let key = synced_key.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE attachment_transfer_jobs SET phase = 'completed' WHERE attachment_id = ?",
+                )
+                .bind(&att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "UPDATE session_attachments
+                     SET sha256 = ?, cloud_object_key = ?, cloud_sync_enabled = 1
+                     WHERE id = ?",
+                )
+                .bind(&sha)
+                .bind(&key)
+                .bind(&att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                anlg_attachment_sync_core::reconcile_transfer_jobs(services.db.pool())
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let swept_diff_sha = crate::meeting::retention::cleanup(
+        &runtime,
+        vault.clone(),
+        activities.clone(),
+        crate::meeting::model::Retention::Days(7),
+        now_ms,
+    )
+    .await
+    .unwrap();
+    assert!(swept_diff_sha.is_empty());
+    assert!(audio_path.exists());
+
+    // 3. Laptop B backs up the exact recovered sha256 and CloudSync applies `cloud_object_key` +
+    //    `cloud_sync_enabled = 1` onto Laptop A (without `complete_upload` ever running here).
+    let exempt_after_reconcile: Option<String> = {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let sha = audio_sha.clone();
+        let key = synced_key.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "UPDATE session_attachments
+                     SET sha256 = ?, cloud_object_key = ?, cloud_sync_enabled = 1
+                     WHERE id = ?",
+                )
+                .bind(&sha)
+                .bind(&key)
+                .bind(&att)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                anlg_attachment_sync_core::reconcile_transfer_jobs(services.db.pool())
+                    .await
+                    .unwrap();
+                let exempt = anlg_db_app::get_session_audio_retention_exempt_sha(
+                    services.db.pool(),
+                    sess.0.as_ref(),
+                )
+                .await
+                .unwrap();
+                Ok(exempt)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(exempt_after_reconcile, None);
+
+    let evicted = crate::meeting::retention::cleanup(
+        &runtime,
+        vault,
+        activities,
+        crate::meeting::model::Retention::Days(7),
+        now_ms,
+    )
+    .await
+    .unwrap();
+    assert_eq!(evicted, vec![session_id]);
+    assert!(!audio_path.exists());
+
+    runtime.shutdown().await.unwrap();
 }

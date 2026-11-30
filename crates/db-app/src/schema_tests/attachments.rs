@@ -945,25 +945,39 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
     .unwrap();
     assert_eq!(evicted_after_reenable, 0);
 
-    // 2. Opting out while an upload is actively transferring/finalizing with a reserved object_key
-    // fences the upload and atomically enqueues an orphan delete job.
+    // 2. Opting out while an upload has only an unpromoted reservation key fences the upload
+    // without enqueuing an orphan delete (another device may have promoted that shared key),
+    // while an upload with durable promotion ownership DOES enqueue an orphan delete and clears
+    // its promotion marker.
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, title)
+         VALUES ('s-uploading-promoted', 'ws1', 'UploadingPromoted')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO session_attachments (
            id, workspace_id, session_id, filename, relative_path, content_type,
            size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
            source_type, source_id
-         ) VALUES (
-           'att-uploading', 'ws1', 's-uploading', 'deck.pdf', 'attachments/deck.pdf',
-           'application/pdf', 256, ?, 'local_file', '', 1, 'note_upload', 'deck.pdf'
-         )",
+         ) VALUES
+           ('att-uploading', 'ws1', 's-uploading', 'deck.pdf', 'attachments/deck.pdf',
+            'application/pdf', 256, ?, 'local_file', '', 1, 'note_upload', 'deck.pdf'),
+           ('att-uploading-promoted', 'ws1', 's-uploading-promoted', 'deck2.pdf',
+            'attachments/deck2.pdf', 'application/pdf', 256, ?, 'local_file', '', 1,
+            'note_upload', 'deck2.pdf')",
     )
+    .bind(&sha)
     .bind(&sha)
     .execute(pool)
     .await
     .unwrap();
     sqlx::query(
         "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
-         VALUES ('att-uploading', 's-uploading', 'attachments/deck.pdf', 'present')",
+         VALUES
+           ('att-uploading', 's-uploading', 'attachments/deck.pdf', 'present'),
+           ('att-uploading-promoted', 's-uploading-promoted', 'attachments/deck2.pdf', 'present')",
     )
     .execute(pool)
     .await
@@ -972,20 +986,42 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
         "INSERT INTO attachment_transfer_jobs (
            id, attachment_id, session_id, workspace_id, direction,
            expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
-         ) VALUES (
-           'job-up-active', 'att-uploading', 's-uploading', 'ws1', 'upload',
-           ?, 256, 'ws1/reserved-obj.anb1', 'up-cache', 'transferring', 1
-         )",
+         ) VALUES
+           ('job-up-active', 'att-uploading', 's-uploading', 'ws1', 'upload',
+            ?, 256, 'ws1/reserved-obj.anb1', 'up-cache', 'transferring', 1),
+           ('job-up-promoted', 'att-uploading-promoted', 's-uploading-promoted', 'ws1', 'upload',
+            ?, 256, 'ws1/promoted-obj.anb1', 'up-cache-2', 'finalizing', 1)",
     )
+    .bind(&sha)
     .bind(&sha)
     .execute(pool)
     .await
     .unwrap();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    set_upload_job_promoted_by_attempt(
+        &mut tx,
+        "job-up-promoted",
+        "s-uploading-promoted",
+        "ws1/promoted-obj.anb1",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
 
     assert!(
         set_attachment_cloud_sync_enabled(pool, "s-uploading", "att-uploading", false)
             .await
             .unwrap()
+    );
+    assert!(
+        set_attachment_cloud_sync_enabled(
+            pool,
+            "s-uploading-promoted",
+            "att-uploading-promoted",
+            false,
+        )
+        .await
+        .unwrap()
     );
     let (up_phase, up_attempt, up_cache): (String, i64, String) = sqlx::query_as(
         "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-up-active'",
@@ -997,16 +1033,44 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
     assert_eq!(up_attempt, 2);
     assert_eq!(up_cache, "");
 
-    let orphan_deletes: Vec<(String, String)> = sqlx::query_as(
+    let unpromoted_deletes: Vec<(String, String)> = sqlx::query_as(
         "SELECT object_key, phase FROM attachment_transfer_jobs
          WHERE attachment_id = 'att-uploading' AND direction = 'delete'",
     )
     .fetch_all(pool)
     .await
     .unwrap();
+    assert!(
+        unpromoted_deletes.is_empty(),
+        "unpromoted reservation key must not enqueue orphan delete on opt-out, got {unpromoted_deletes:?}"
+    );
+
+    let (promoted_phase, promoted_attempt, promoted_cache): (String, i64, String) = sqlx::query_as(
+        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-up-promoted'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(promoted_phase, "completed");
+    assert_eq!(promoted_attempt, 2);
+    assert_eq!(promoted_cache, "");
     assert_eq!(
-        orphan_deletes,
-        vec![("ws1/reserved-obj.anb1".to_string(), "queued".to_string())]
+        get_upload_job_promoted_object_key(pool, "job-up-promoted")
+            .await
+            .unwrap(),
+        None
+    );
+
+    let promoted_deletes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_key, phase FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-uploading-promoted' AND direction = 'delete'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        promoted_deletes,
+        vec![("ws1/promoted-obj.anb1".to_string(), "queued".to_string())]
     );
 }
 

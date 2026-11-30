@@ -28,6 +28,117 @@ pub const ATTACHMENT_LOCAL_PRESENT_SQL: &str = "(
   AND COALESCE(local.pending_unlink, 0) = 0
 )";
 
+pub const ATTACHMENT_UPLOAD_PROMOTED_SETTING_PREFIX: &str = "attachment_upload_promoted:";
+
+pub fn attachment_upload_promoted_setting_id(job_id: &str) -> String {
+    format!("{ATTACHMENT_UPLOAD_PROMOTED_SETTING_PREFIX}{job_id}")
+}
+
+/// Canonical SQL predicate matching an upload `attachment_transfer_jobs` row (aliased as `job`)
+/// for which this device durably recorded promotion ownership of `job.object_key` after its own
+/// `promote` request returned `was_promoted == true`.
+pub const UPLOAD_JOB_PROMOTED_BY_ATTEMPT_SQL: &str = "EXISTS (
+  SELECT 1
+  FROM app_settings AS promoted
+  WHERE promoted.id = 'attachment_upload_promoted:' || job.id
+    AND json_valid(promoted.value_json)
+    AND json_type(promoted.value_json, '$.object_key') = 'text'
+    AND json_extract(promoted.value_json, '$.object_key') <> ''
+    AND json_extract(promoted.value_json, '$.object_key') = job.object_key
+)";
+
+/// Durably records that this upload job's attempt promoted `object_key` on the server so
+/// subsequent opt-out, eviction, or retirement cleanup knows this device owns `object_key`.
+pub async fn set_upload_job_promoted_by_attempt(
+    conn: &mut SqliteConnection,
+    job_id: &str,
+    session_id: &str,
+    object_key: &str,
+) -> Result<u64, sqlx::Error> {
+    if job_id.is_empty() || object_key.is_empty() {
+        return Ok(0);
+    }
+    let id = attachment_upload_promoted_setting_id(job_id);
+    let result = sqlx::query(
+        "INSERT INTO app_settings (id, value_json, updated_at)
+         VALUES (?, json_object('object_key', ?, 'session_id', ?), strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         ON CONFLICT(id) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at",
+    )
+    .bind(id)
+    .bind(object_key)
+    .bind(session_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Returns whether durable promotion ownership exists for `(job_id, object_key)`.
+pub async fn has_upload_job_promoted_by_attempt(
+    conn: &mut SqliteConnection,
+    job_id: &str,
+    object_key: &str,
+) -> Result<bool, sqlx::Error> {
+    if job_id.is_empty() || object_key.is_empty() {
+        return Ok(false);
+    }
+    let id = attachment_upload_promoted_setting_id(job_id);
+    sqlx::query_scalar(
+        "SELECT EXISTS(
+           SELECT 1
+           FROM app_settings
+           WHERE id = ?
+             AND json_valid(value_json)
+             AND json_type(value_json, '$.object_key') = 'text'
+             AND json_extract(value_json, '$.object_key') = ?
+         )",
+    )
+    .bind(id)
+    .bind(object_key)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Clears any durable promotion ownership marker for `job_id`.
+pub async fn clear_upload_job_promoted_by_attempt(
+    conn: &mut SqliteConnection,
+    job_id: &str,
+) -> Result<u64, sqlx::Error> {
+    if job_id.is_empty() {
+        return Ok(0);
+    }
+    let id = attachment_upload_promoted_setting_id(job_id);
+    let result = sqlx::query("DELETE FROM app_settings WHERE id = ?")
+        .bind(id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(result.rows_affected())
+}
+
+/// Returns the durably promoted object key recorded for `job_id`, if any.
+pub async fn get_upload_job_promoted_object_key(
+    pool: &sqlx::SqlitePool,
+    job_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    if job_id.is_empty() {
+        return Ok(None);
+    }
+    let id = attachment_upload_promoted_setting_id(job_id);
+    sqlx::query_scalar(
+        "SELECT NULLIF(json_extract(value_json, '$.object_key'), '')
+         FROM app_settings
+         WHERE id = ?
+           AND json_valid(value_json)
+           AND json_type(value_json, '$.object_key') = 'text'
+         LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(pool)
+    .await
+    .map(Option::flatten)
+}
+
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(crate) struct OrphanUploadCandidate {
     pub attachment_id: String,
@@ -724,21 +835,24 @@ pub async fn complete_attachment_upload_download_jobs(
     now: &str,
     attachment_id: &str,
 ) -> Result<u64, sqlx::Error> {
-    // Schedule cleanup for any in-flight or retried upload that already reserved a remote
-    // object before fencing it, so opting out never orphans a private-cloud object.
-    let orphan_uploads = sqlx::query_as::<_, OrphanUploadCandidate>(
-        "SELECT attachment_id, session_id, workspace_id,
-                expected_sha256, expected_size_bytes, object_key
-         FROM attachment_transfer_jobs
-         WHERE attachment_id = ?
-           AND direction = 'upload'
-           AND phase <> 'completed'
-           AND object_key <> ''
-         ORDER BY created_at, id",
-    )
-    .bind(attachment_id)
-    .fetch_all(&mut *conn)
-    .await?;
+    // Schedule cleanup only for uploads whose object key was durably promoted by this attempt;
+    // unpromoted reservation keys may be shared across devices and rely on server GC.
+    let select_orphans_sql = format!(
+        "SELECT job.attachment_id, job.session_id, job.workspace_id,
+                job.expected_sha256, job.expected_size_bytes, job.object_key
+         FROM attachment_transfer_jobs AS job
+         WHERE job.attachment_id = ?
+           AND job.direction = 'upload'
+           AND job.phase <> 'completed'
+           AND job.object_key <> ''
+           AND {UPLOAD_JOB_PROMOTED_BY_ATTEMPT_SQL}
+         ORDER BY job.created_at, job.id"
+    );
+    let orphan_uploads =
+        sqlx::query_as::<_, OrphanUploadCandidate>(sqlx::AssertSqlSafe(select_orphans_sql))
+            .bind(attachment_id)
+            .fetch_all(&mut *conn)
+            .await?;
     for candidate in orphan_uploads {
         enqueue_orphan_upload_delete(
             conn,
@@ -752,6 +866,20 @@ pub async fn complete_attachment_upload_download_jobs(
         )
         .await?;
     }
+
+    sqlx::query(
+        "DELETE FROM app_settings
+         WHERE id IN (
+           SELECT 'attachment_upload_promoted:' || job.id
+           FROM attachment_transfer_jobs AS job
+           WHERE job.attachment_id = ?
+             AND job.direction = 'upload'
+             AND job.phase <> 'completed'
+         )",
+    )
+    .bind(attachment_id)
+    .execute(&mut *conn)
+    .await?;
 
     let sql = format!(
         "UPDATE attachment_transfer_jobs

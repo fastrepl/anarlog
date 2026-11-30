@@ -1,7 +1,9 @@
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::CAPTURE_LIFECYCLE_SETTING_PREFIX;
-use crate::attachment_ops::{OrphanUploadCandidate, enqueue_orphan_upload_delete};
+use crate::attachment_ops::{
+    OrphanUploadCandidate, UPLOAD_JOB_PROMOTED_BY_ATTEMPT_SQL, enqueue_orphan_upload_delete,
+};
 
 const SESSION_AUDIO_ATTACHMENT_PREFIX: &str = "session-audio:";
 pub const SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX: &str = "session_audio_retention_exempt:";
@@ -113,6 +115,46 @@ pub async fn clear_session_audio_retention_exempt_if_backed_up(
     .bind(attachment_id)
     .bind(session_id)
     .bind(sha256)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// Clears durable retention exemptions for sessions whose live primary `session_audio`
+/// attachment has `cloud_sync_enabled = 1`, a non-empty `cloud_object_key` matching the
+/// exact exempt `sha256`, and no pending delete job targeting that `cloud_object_key`.
+pub async fn reconcile_backed_up_session_audio_retention_exemptions(
+    conn: &mut SqliteConnection,
+) -> Result<u64, sqlx::Error> {
+    let prefix = SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX;
+    let prefix_len = i64::try_from(prefix.len()).unwrap_or(0);
+    let result = sqlx::query(
+        "DELETE FROM app_settings
+         WHERE id GLOB ?1
+           AND json_valid(value_json)
+           AND json_type(value_json, '$.sha256') = 'text'
+           AND json_extract(value_json, '$.sha256') <> ''
+           AND EXISTS (
+             SELECT 1
+             FROM session_attachments AS attachment
+             WHERE attachment.session_id = substr(app_settings.id, ?2 + 1)
+               AND attachment.source_type = 'session_audio'
+               AND attachment.source_id = 'primary'
+               AND attachment.deleted_at IS NULL
+               AND attachment.cloud_sync_enabled = 1
+               AND attachment.cloud_object_key <> ''
+               AND attachment.sha256 = json_extract(app_settings.value_json, '$.sha256')
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM attachment_transfer_jobs AS job
+                 WHERE job.direction = 'delete'
+                   AND job.phase <> 'completed'
+                   AND job.object_key = attachment.cloud_object_key
+               )
+           )",
+    )
+    .bind(format!("{prefix}*"))
+    .bind(prefix_len)
     .execute(&mut *conn)
     .await?;
     Ok(result.rows_affected())
@@ -442,9 +484,9 @@ async fn record_session_audio_absence(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    // Schedule cleanup for any matching upload that already reserved a remote object before
-    // fencing it so local eviction/deletion never strands an unattached private-cloud object.
-    let orphan_uploads = sqlx::query_as::<_, OrphanUploadCandidate>(
+    // Schedule cleanup only for matching uploads whose object key was durably promoted by this
+    // attempt; unpromoted reservation keys may be shared across devices and rely on server GC.
+    let select_orphans_sql = format!(
         "SELECT job.attachment_id, job.session_id, job.workspace_id,
                 job.expected_sha256, job.expected_size_bytes, job.object_key
          FROM attachment_transfer_jobs AS job
@@ -452,6 +494,7 @@ async fn record_session_audio_absence(
            AND job.direction = 'upload'
            AND job.phase <> 'completed'
            AND job.object_key <> ''
+           AND {UPLOAD_JOB_PROMOTED_BY_ATTEMPT_SQL}
            AND (
              (?2 <> '' AND job.expected_sha256 = ?2)
              OR EXISTS (
@@ -473,13 +516,15 @@ async fn record_session_audio_absence(
                  AND source_id = 'primary'
              )
            )
-         ORDER BY job.created_at, job.id",
-    )
-    .bind(session_id)
-    .bind(expected_sha256)
-    .bind(&attachment_id)
-    .fetch_all(&mut *tx)
-    .await?;
+         ORDER BY job.created_at, job.id"
+    );
+    let orphan_uploads =
+        sqlx::query_as::<_, OrphanUploadCandidate>(sqlx::AssertSqlSafe(select_orphans_sql))
+            .bind(session_id)
+            .bind(expected_sha256)
+            .bind(&attachment_id)
+            .fetch_all(&mut *tx)
+            .await?;
     for candidate in orphan_uploads {
         enqueue_orphan_upload_delete(
             &mut tx,
@@ -493,6 +538,43 @@ async fn record_session_audio_absence(
         )
         .await?;
     }
+
+    sqlx::query(
+        "DELETE FROM app_settings
+         WHERE id IN (
+           SELECT 'attachment_upload_promoted:' || job.id
+           FROM attachment_transfer_jobs AS job
+           WHERE job.session_id = ?1
+             AND job.direction = 'upload'
+             AND job.phase <> 'completed'
+             AND (
+               (?2 <> '' AND job.expected_sha256 = ?2)
+               OR EXISTS (
+                 SELECT 1
+                 FROM session_attachments AS attachment
+                 WHERE attachment.id = job.attachment_id
+                   AND attachment.session_id = ?1
+                   AND attachment.source_type = 'session_audio'
+                   AND attachment.source_id = 'primary'
+                   AND attachment.deleted_at IS NOT NULL
+               )
+             )
+             AND (
+               job.attachment_id = ?3
+               OR job.attachment_id IN (
+                 SELECT id FROM session_attachments
+                 WHERE session_id = ?1
+                   AND source_type = 'session_audio'
+                   AND source_id = 'primary'
+               )
+             )
+         )",
+    )
+    .bind(session_id)
+    .bind(expected_sha256)
+    .bind(&attachment_id)
+    .execute(&mut *tx)
+    .await?;
 
     // Invalidate queued, retrying, failed, and active (preparing/ready/transferring/finalizing)
     // uploads and downloads for the exact evicted version and bump `attempt_count` so neither an

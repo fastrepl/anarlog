@@ -316,33 +316,41 @@ async fn begin_session_audio_unlink_keeps_failed_unlink_retryable_and_scopes_to_
 }
 
 #[tokio::test]
-async fn session_audio_absence_fences_inflight_uploads_and_queues_orphan_delete_for_evicted_version()
- {
+async fn session_audio_absence_fences_inflight_uploads_and_gates_orphan_delete_on_promotion() {
     let db = test_db().await;
     let pool = db.pool();
     let sha_a = "a".repeat(64);
     let sha_b = "b".repeat(64);
-    sqlx::query("INSERT INTO sessions (id, workspace_id) VALUES ('s1', 'ws1')")
-        .execute(pool)
-        .await
-        .unwrap();
+    let sha_c = "c".repeat(64);
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id) VALUES
+           ('s1', 'ws1'),
+           ('s2', 'ws1')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO session_attachments (
            id, workspace_id, session_id, filename, relative_path, content_type,
            size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
            source_type, source_id
-         ) VALUES (
-           'session-audio:s1', 'ws1', 's1', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
-           256, ?, 'local_file', '', 1, 'session_audio', 'primary'
-         )",
+         ) VALUES
+           ('session-audio:s1', 'ws1', 's1', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            256, ?, 'local_file', '', 1, 'session_audio', 'primary'),
+           ('session-audio:s2', 'ws1', 's2', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            256, ?, 'local_file', '', 1, 'session_audio', 'primary')",
     )
     .bind(&sha_a)
+    .bind(&sha_c)
     .execute(pool)
     .await
     .unwrap();
     sqlx::query(
         "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
-         VALUES ('session-audio:s1', 's1', 'audio.mp3', 'present')",
+         VALUES
+           ('session-audio:s1', 's1', 'audio.mp3', 'present'),
+           ('session-audio:s2', 's2', 'audio.mp3', 'present')",
     )
     .execute(pool)
     .await
@@ -353,18 +361,31 @@ async fn session_audio_absence_fences_inflight_uploads_and_queues_orphan_delete_
            expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
          ) VALUES
            ('job-up-a', 'session-audio:s1', 's1', 'ws1', 'upload',
-            ?, 256, 'ws1/audio-a.anb1', 'up-cache-a', 'transferring', 1),
+            ?, 256, 'ws1/audio-a-reserved.anb1', 'up-cache-a', 'transferring', 1),
            ('job-up-b', 'session-audio:s1', 's1', 'ws1', 'upload',
-            ?, 512, '', '', 'queued', 0)",
+            ?, 512, '', '', 'queued', 0),
+           ('job-up-c', 'session-audio:s2', 's2', 'ws1', 'upload',
+            ?, 256, 'ws1/audio-c-promoted.anb1', 'up-cache-c', 'finalizing', 1)",
     )
     .bind(&sha_a)
     .bind(&sha_b)
+    .bind(&sha_c)
     .execute(pool)
     .await
     .unwrap();
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    set_upload_job_promoted_by_attempt(&mut tx, "job-up-c", "s2", "ws1/audio-c-promoted.anb1")
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
 
     assert!(
         begin_session_audio_unlink(pool, "s1", &sha_a)
+            .await
+            .unwrap()
+    );
+    assert!(
+        begin_session_audio_unlink(pool, "s2", &sha_c)
             .await
             .unwrap()
     );
@@ -379,16 +400,47 @@ async fn session_audio_absence_fences_inflight_uploads_and_queues_orphan_delete_
     assert_eq!(attempt_a, 2);
     assert_eq!(cache_a, "");
 
-    let orphan_deletes: Vec<(String, String)> = sqlx::query_as(
+    let unpromoted_deletes: Vec<(String, String)> = sqlx::query_as(
         "SELECT object_key, phase FROM attachment_transfer_jobs
          WHERE attachment_id = 'session-audio:s1' AND direction = 'delete'",
     )
     .fetch_all(pool)
     .await
     .unwrap();
+    assert!(
+        unpromoted_deletes.is_empty(),
+        "unpromoted reservation must not enqueue orphan delete on audio absence, got {unpromoted_deletes:?}"
+    );
+
+    let (phase_c, attempt_c, cache_c): (String, i64, String) = sqlx::query_as(
+        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-up-c'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(phase_c, "completed");
+    assert_eq!(attempt_c, 2);
+    assert_eq!(cache_c, "");
     assert_eq!(
-        orphan_deletes,
-        vec![("ws1/audio-a.anb1".to_string(), "queued".to_string())]
+        get_upload_job_promoted_object_key(pool, "job-up-c")
+            .await
+            .unwrap(),
+        None
+    );
+
+    let promoted_deletes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_key, phase FROM attachment_transfer_jobs
+         WHERE attachment_id = 'session-audio:s2' AND direction = 'delete'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        promoted_deletes,
+        vec![(
+            "ws1/audio-c-promoted.anb1".to_string(),
+            "queued".to_string()
+        )]
     );
 
     // Newer version B's upload job must remain untouched.
@@ -565,6 +617,96 @@ async fn session_audio_retention_exemption_lifecycle_respects_sha_replacement_ba
     tx.commit().await.unwrap();
     assert_eq!(
         get_session_audio_retention_exempt_sha(pool, "s1")
+            .await
+            .unwrap(),
+        None
+    );
+}
+
+#[tokio::test]
+async fn reconcile_backed_up_retention_exemptions_requires_matching_enabled_live_backup() {
+    let db = test_db().await;
+    let pool = db.pool();
+    let sha_a = "a".repeat(64);
+    let sha_b = "b".repeat(64);
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, created_at) VALUES
+           ('s-disabled', 'ws1', '2020-01-01T00:00:00.000Z'),
+           ('s-diff-sha', 'ws1', '2020-01-01T00:00:00.000Z'),
+           ('s-pending-del', 'ws1', '2020-01-01T00:00:00.000Z'),
+           ('s-backed-up', 'ws1', '2020-01-01T00:00:00.000Z')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES
+           ('session-audio:s-disabled', 'ws1', 's-disabled', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            256, ?, 'private_cloud', 'ws1/disabled.anb1', 0, 'session_audio', 'primary'),
+           ('session-audio:s-diff-sha', 'ws1', 's-diff-sha', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            256, ?, 'private_cloud', 'ws1/diff.anb1', 1, 'session_audio', 'primary'),
+           ('session-audio:s-pending-del', 'ws1', 's-pending-del', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            256, ?, 'private_cloud', 'ws1/pending-del.anb1', 1, 'session_audio', 'primary'),
+           ('session-audio:s-backed-up', 'ws1', 's-backed-up', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            256, ?, 'private_cloud', 'ws1/backed-up.anb1', 1, 'session_audio', 'primary')",
+    )
+    .bind(&sha_a)
+    .bind(&sha_b)
+    .bind(&sha_a)
+    .bind(&sha_a)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, phase
+         ) VALUES (
+           'job-del-pending', 'session-audio:s-pending-del', 's-pending-del', 'ws1', 'delete',
+           ?, 256, 'ws1/pending-del.anb1', 'queued'
+         )",
+    )
+    .bind(&sha_a)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    for session_id in ["s-disabled", "s-diff-sha", "s-pending-del", "s-backed-up"] {
+        set_session_audio_retention_exempt(&mut tx, session_id, &sha_a)
+            .await
+            .unwrap();
+    }
+    let cleared = reconcile_backed_up_session_audio_retention_exemptions(&mut tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(cleared, 1);
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s-disabled")
+            .await
+            .unwrap(),
+        Some(sha_a.clone())
+    );
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s-diff-sha")
+            .await
+            .unwrap(),
+        Some(sha_a.clone())
+    );
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s-pending-del")
+            .await
+            .unwrap(),
+        Some(sha_a.clone())
+    );
+    assert_eq!(
+        get_session_audio_retention_exempt_sha(pool, "s-backed-up")
             .await
             .unwrap(),
         None

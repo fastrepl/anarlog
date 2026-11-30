@@ -578,6 +578,22 @@ where
         Retention::Days(days) => now_ms.saturating_sub(i64::from(days) * 86_400_000),
         Retention::Forever => i64::MIN,
     };
+    runtime
+        .submit(move |services| async move {
+            let mut tx = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failure)?;
+            anlg_db_app::reconcile_backed_up_session_audio_retention_exemptions(&mut tx)
+                .await
+                .map_err(failure)?;
+            tx.commit().await.map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await?;
     let columns = retention_session_columns();
     let page_sql = format!(
         "SELECT {columns} FROM sessions \
