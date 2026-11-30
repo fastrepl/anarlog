@@ -82,6 +82,7 @@ pub struct ApplicationView {
     window: gpui::AnyWindowHandle,
     focus: gpui::FocusHandle,
     restore_focus: Option<gpui::FocusHandle>,
+    pre_gate_focus: Option<gpui::FocusHandle>,
     gate_active: bool,
     #[cfg(test)]
     force_window_chrome: bool,
@@ -623,6 +624,7 @@ impl ApplicationView {
             window: window.window_handle(),
             focus: cx.focus_handle(),
             restore_focus: None,
+            pre_gate_focus: None,
             gate_active: false,
             #[cfg(test)]
             force_window_chrome: false,
@@ -2166,6 +2168,46 @@ impl ApplicationView {
         })
         .detach();
     }
+    fn schedule_post_gate_focus_restore(
+        &mut self,
+        candidate: Option<gpui::FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                let candidate = candidate.filter(|handle| handle != &this.focus);
+                if this.closing || this.writers_paused {
+                    if this.restore_focus.is_none() {
+                        this.restore_focus = candidate;
+                    }
+                    return;
+                }
+                if this.gate_active
+                    || startup::is_active(cx)
+                    || lock::is_gated(cx)
+                    || this.instruction.read(cx).is_active()
+                {
+                    if this.pre_gate_focus.is_none() {
+                        this.pre_gate_focus = candidate;
+                    }
+                    return;
+                }
+                if window
+                    .focused(cx)
+                    .is_some_and(|focused| focused.is_rendered(window))
+                {
+                    return;
+                }
+                if let Some(previous) = candidate.filter(|handle| handle.is_rendered(window)) {
+                    previous.focus(window, cx);
+                } else if this.product.is_none() {
+                    this.workspace.focus_handle(cx).focus(window, cx);
+                }
+            });
+        });
+    }
 }
 
 pub(crate) fn is_quit_shortcut(keystroke: &gpui::Keystroke) -> bool {
@@ -2197,7 +2239,18 @@ impl Render for ApplicationView {
         let instruction_active =
             !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
         let gate_active = startup_active || lock_gate.is_some() || instruction_active;
-        let gate_cleared = std::mem::replace(&mut self.gate_active, gate_active) && !gate_active;
+        let was_gated = std::mem::replace(&mut self.gate_active, gate_active);
+        let gate_entered = !was_gated && gate_active;
+        let gate_cleared = was_gated && !gate_active;
+        if gate_entered
+            && let Some(focused) = window
+                .focused(cx)
+                .filter(|focused| focused != &self.focus && focused.is_rendered(window))
+                .or_else(|| self.restore_focus.clone())
+        {
+            self.pre_gate_focus = Some(focused);
+        }
+        let pre_gate = gate_cleared.then(|| self.pre_gate_focus.take()).flatten();
         if input_blocked {
             if self.restore_focus.is_none()
                 && let Some(focused) = window.focused(cx)
@@ -2205,6 +2258,9 @@ impl Render for ApplicationView {
                 && focused.is_rendered(window)
             {
                 self.restore_focus = Some(focused);
+            }
+            if gate_cleared && self.restore_focus.is_none() {
+                self.restore_focus = pre_gate;
             }
             if window
                 .focused(cx)
@@ -2216,28 +2272,32 @@ impl Render for ApplicationView {
         } else {
             let restore = self.restore_focus.take();
             if self.focus.is_focused(window) {
-                if !startup_active
+                if gate_cleared {
+                    let candidate = restore.filter(|handle| handle != &self.focus).or(pre_gate);
+                    window.blur(cx);
+                    self.schedule_post_gate_focus_restore(candidate, window, cx);
+                } else if !startup_active
                     && lock_gate.is_none()
-                    && let Some(previous) =
-                        restore.filter(|handle| handle != &self.focus && handle.is_rendered(window))
+                    && !gate_entered
+                    && let Some(previous) = restore
+                        .as_ref()
+                        .filter(|handle| **handle != self.focus && handle.is_rendered(window))
                 {
                     previous.focus(window, cx);
                 } else if !gate_active && self.product.is_none() {
                     self.workspace.focus_handle(cx).focus(window, cx);
                 } else {
+                    if gate_active && self.pre_gate_focus.is_none() {
+                        self.pre_gate_focus = restore.filter(|handle| handle != &self.focus);
+                    }
                     window.blur(cx);
                 }
             } else if lock_gate.is_some() {
                 if window.focused(cx).is_some() {
                     window.blur(cx);
                 }
-            } else if gate_cleared
-                && self.product.is_none()
-                && window
-                    .focused(cx)
-                    .is_none_or(|focused| !focused.is_rendered(window))
-            {
-                self.workspace.focus_handle(cx).focus(window, cx);
+            } else if gate_cleared {
+                self.schedule_post_gate_focus_restore(pre_gate, window, cx);
             }
         }
         let body = if let Some(gate) = startup::gate(window, cx) {

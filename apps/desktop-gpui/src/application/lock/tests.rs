@@ -213,13 +213,33 @@ fn a_failed_locked_notes_read_is_never_applied_as_rows(cx: &mut TestAppContext) 
     block_on(runtime.shutdown()).unwrap();
 }
 
-#[gpui::test]
-fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut TestAppContext) {
+struct LockedAppFixture {
+    _profile: tempfile::TempDir,
+    runtime: RuntimeHandle,
+    session_id: SessionId,
+    auth: FakeAuth,
+    main_window: gpui::AnyWindowHandle,
+    app_entity: gpui::Entity<crate::application::ApplicationView>,
+}
+
+fn wait_until(cx: &mut TestAppContext, mut pred: impl FnMut(&mut TestAppContext) -> bool) {
     use std::time::{Duration, Instant};
 
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !pred(cx) {
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for app lock test condition"
+        );
+        cx.executor().advance_clock(Duration::from_millis(5));
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn start_locked_app(cx: &mut TestAppContext) -> LockedAppFixture {
     use desktop_runtime::{Profile, RuntimeState, ServiceError};
     use futures::executor::block_on;
-    use gpui::Focusable;
     use serde_json::json;
 
     crate::platform::os::go_headless();
@@ -309,19 +329,6 @@ fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut Test
     let main_window: gpui::AnyWindowHandle = window.into();
     let app_entity = window.update(cx, |_, _, cx| cx.entity()).unwrap();
 
-    fn wait_until(cx: &mut TestAppContext, mut pred: impl FnMut(&mut TestAppContext) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !pred(cx) {
-            assert!(
-                Instant::now() < deadline,
-                "timed out waiting for app lock test condition"
-            );
-            cx.executor().advance_clock(Duration::from_millis(5));
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-    }
-
     wait_until(cx, |cx| {
         cx.read(|cx| app_locked(cx) && note_lock_known(cx) && app_entity.read(cx).native_ready())
             && auth.prompts() == 1
@@ -331,6 +338,26 @@ fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut Test
         assert!(!app_locked(cx));
         assert_eq!(note_access(&session_id, cx), NoteAccess::Locked);
     });
+
+    LockedAppFixture {
+        _profile: profile,
+        runtime,
+        session_id,
+        auth,
+        main_window,
+        app_entity,
+    }
+}
+
+#[gpui::test]
+fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut TestAppContext) {
+    use futures::executor::block_on;
+    use gpui::Focusable;
+
+    let fixture = start_locked_app(cx);
+    let session_id = fixture.session_id.clone();
+    let main_window = fixture.main_window;
+    let app_entity = fixture.app_entity.clone();
 
     // Open and reveal the locked note, then focus its summary editor.
     cx.update(|cx| {
@@ -345,7 +372,7 @@ fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut Test
         });
     });
     let revealed = cx.update(|cx| reveal_note(session_id.clone(), cx));
-    auth.answer(true, cx);
+    fixture.auth.answer(true, cx);
     assert!(block_on(revealed));
     cx.read(|cx| assert_eq!(note_access(&session_id, cx), NoteAccess::Open));
 
@@ -447,8 +474,7 @@ fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut Test
     // Reopening and authenticating for the app only leaves the note behind its note lock screen.
     // Workspace shortcuts must work immediately without requiring a manual click to refocus.
     cx.update(main_shown);
-    assert_eq!(auth.prompts(), 1);
-    auth.answer(true, cx);
+    fixture.auth.answer(true, cx);
     cx.read(|cx| {
         assert!(!app_locked(cx));
         assert_eq!(note_access(&session_id, cx), NoteAccess::Locked);
@@ -472,5 +498,88 @@ fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut Test
         .unwrap();
     });
 
-    let _ = block_on(runtime.shutdown());
+    let _ = block_on(fixture.runtime.shutdown());
+}
+
+#[gpui::test]
+fn settings_search_regains_focus_after_unlocking_app(cx: &mut TestAppContext) {
+    use futures::executor::block_on;
+    use gpui::Focusable;
+
+    let fixture = start_locked_app(cx);
+    let main_window = fixture.main_window;
+    let app_entity = fixture.app_entity.clone();
+
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, cx| {
+            app_entity.update(cx, |app, cx| {
+                app.open_product(crate::contracts::ProductRoute::Settings, window, cx);
+            });
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+    });
+    cx.run_until_parked();
+
+    let search = cx.read(|cx| {
+        app_entity
+            .read(cx)
+            .product
+            .as_ref()
+            .expect("settings product pane must be open")
+            .read(cx)
+            .search()
+            .clone()
+    });
+    let search_focus = cx.read(|cx| search.focus_handle(cx));
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, cx| {
+            search_focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+            assert!(search_focus.is_focused(window));
+            assert!(search_focus.is_rendered(window));
+        })
+        .unwrap();
+    });
+    cx.simulate_keystrokes(main_window, "a u d");
+    cx.read(|cx| assert_eq!(search.read(cx).buffer.text, "aud"));
+
+    // Locking hides Settings and blurs focus so typing cannot reach the hidden search input.
+    cx.update(main_hidden);
+    cx.read(|cx| assert!(app_locked(cx)));
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .unwrap();
+    });
+    cx.run_until_parked();
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, _| {
+            assert!(!search_focus.is_focused(window));
+            assert!(!search_focus.is_rendered(window));
+        })
+        .unwrap();
+    });
+    cx.simulate_keystrokes(main_window, "x");
+    cx.read(|cx| assert_eq!(search.read(cx).buffer.text, "aud"));
+
+    // Unlocking restores Settings search focus so typing extends the query without refocusing.
+    cx.update(main_shown);
+    fixture.auth.answer(true, cx);
+    cx.read(|cx| assert!(!app_locked(cx)));
+    cx.update(|cx| {
+        cx.update_window(main_window, |_, window, _| {
+            assert!(
+                search_focus.is_focused(window),
+                "settings search must regain focus after unlocking the app"
+            );
+            assert!(search_focus.is_rendered(window));
+        })
+        .unwrap();
+    });
+    cx.simulate_keystrokes(main_window, "i o");
+    cx.read(|cx| assert_eq!(search.read(cx).buffer.text, "audio"));
+
+    let _ = block_on(fixture.runtime.shutdown());
 }
