@@ -592,6 +592,24 @@ impl ApplicationView {
                 })
             },
         ));
+        let app_weak = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let _ = app_weak.update(cx, |this, cx| {
+                if !(this.closing || this.writers_paused) {
+                    return;
+                }
+                if is_quit_shortcut(&event.keystroke) {
+                    if this.drain_timed_out {
+                        this.force_quit_after_drain(cx);
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
+                if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        }));
         Self {
             window: window.window_handle(),
             notifications: notifications::Notifications::default(),
@@ -893,8 +911,17 @@ impl ApplicationView {
         self.schedule_capture_phase(cx);
     }
 
+    fn sync_input_blocked(&self, cx: &mut gpui::App) {
+        crate::ui::a11y::set_window_input_blocked(
+            self.window,
+            self.closing || self.writers_paused,
+            cx,
+        );
+    }
+
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
         self.writers_paused = false;
+        self.sync_input_blocked(cx);
         if self.closing || self.drained || self.shutdown_begun() {
             cx.notify();
             return;
@@ -1174,6 +1201,7 @@ impl ApplicationView {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
         self.writers_paused = true;
+        self.sync_input_blocked(cx);
         self.background_cancel.cancel();
         cx.notify();
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
@@ -1936,13 +1964,14 @@ impl ApplicationView {
         let notes = self
             .note_windows
             .values()
-            .filter_map(|window| window.update(cx, |view, _, cx| view.flush(true, cx)).ok())
+            .filter_map(|window| window.update(cx, |view, _, cx| view.pause(cx)).ok())
             .collect::<Vec<_>>();
         let pending = self
             .workspace
             .update(cx, |workspace, cx| workspace.save_pending(cx));
         self.closing = true;
         self.drain_timed_out = false;
+        self.sync_input_blocked(cx);
         self.background_cancel.cancel();
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
@@ -1997,6 +2026,7 @@ impl ApplicationView {
                     this.closing = false;
                     this.drain_timed_out = false;
                     this.drained = true;
+                    this.sync_input_blocked(cx);
                     toasts::dismiss("quit", cx);
                     quit_drained(cx);
                 }
@@ -2004,6 +2034,7 @@ impl ApplicationView {
                 Err(error) => {
                     this.closing = false;
                     this.drain_timed_out = false;
+                    this.sync_input_blocked(cx);
                     // An update-triggered quit owns the pause taken by `install_update`; a storage
                     // move or still-running install keeps its pause until relaunch or abort.
                     if release_writer_pause_on_abort && this.writers_paused {
@@ -2054,6 +2085,7 @@ impl ApplicationView {
         self.closing = false;
         self.drain_timed_out = false;
         self.drained = true;
+        self.sync_input_blocked(cx);
         toasts::dismiss("quit", cx);
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
@@ -2077,6 +2109,7 @@ impl ApplicationView {
                 this.closing = false;
                 this.drain_timed_out = false;
                 this.drained = true;
+                this.sync_input_blocked(cx);
                 cx.notify();
                 match result {
                     Ok(()) => {
@@ -2116,6 +2149,7 @@ impl Render for ApplicationView {
         let _ = &self.subscriptions;
         self.sync_notice(window, cx);
         let input_blocked = self.closing || self.writers_paused;
+        self.sync_input_blocked(cx);
         let body = if let Some(gate) = startup::gate(window, cx) {
             gate.into_any_element()
         } else if let Some(gate) = lock::gate(window, cx) {
@@ -2152,15 +2186,26 @@ impl Render for ApplicationView {
                 })
                 .child(
                     div()
+                        .id("application-content-scope")
                         .relative()
                         .flex_1()
                         .min_h_0()
                         .flex()
                         .when(input_blocked, |view| {
-                            view.capture_any_mouse_down(|_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            })
+                            view.role(gpui::Role::Group)
+                                .a11y_synthetic_children(|builder| {
+                                    let node = builder.parent_node();
+                                    node.set_hidden();
+                                    node.set_disabled();
+                                })
+                                .capture_any_mouse_down(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .capture_any_mouse_up(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
                         })
                         .when_some(self.product.clone(), |view, product| view.child(product))
                         .when(self.product.is_none(), |view| {
@@ -2224,7 +2269,9 @@ impl Render for ApplicationView {
                     self.title_menu(window, cx).filter(|_| !input_blocked),
                     |view, menu| view.child(menu),
                 )
-                .child(self.trial_dialogs.clone())
+                .when(!input_blocked, |view| {
+                    view.child(self.trial_dialogs.clone())
+                })
                 .into_any_element()
         };
         // Untranslated workspace subtrees stay tagged as English; localized views wrap themselves

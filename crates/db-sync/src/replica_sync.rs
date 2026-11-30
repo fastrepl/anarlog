@@ -316,8 +316,7 @@ mod tests {
             .expect("replica sync should start an in-flight witness request")
             .unwrap();
 
-        hook.clear();
-        tokio::time::timeout(Duration::from_secs(2), task.stop())
+        tokio::time::timeout(Duration::from_secs(1), task.stop())
             .await
             .expect("stop() must cancel an in-flight replica sync promptly");
         tokio::time::timeout(Duration::from_secs(2), db.pool().close())

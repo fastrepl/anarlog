@@ -1196,7 +1196,7 @@ fn download_percent(downloaded: u64, total: u64) -> Option<u8> {
 }
 #[cfg(test)]
 mod tests {
-    use gpui::AppContext as _;
+    use gpui::{AppContext as _, Focusable as _};
 
     use super::*;
 
@@ -4060,12 +4060,71 @@ mod tests {
             draw_has_summary(fixture.detached_window, cx),
             "detached note window must stay rendered while writers_paused"
         );
+        let dispatch_key = |window: gpui::AnyWindowHandle,
+                            focus: gpui::FocusHandle,
+                            keystroke: gpui::Keystroke,
+                            cx: &mut gpui::TestAppContext|
+         -> gpui::DispatchEventResult {
+            cx.update(|cx| {
+                cx.update_window(window, |_, window, cx| {
+                    focus.focus(window, cx);
+                    window.draw(cx).clear(cx);
+                    window.dispatch_event(
+                        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                            keystroke,
+                            is_held: false,
+                            prefer_character_input: false,
+                        }),
+                        cx,
+                    )
+                })
+                .unwrap()
+            })
+        };
+        let main_focus = cx.read(|cx| fixture.main_summary.focus_handle(cx));
+        let detached_focus = cx.read(|cx| fixture.detached_summary.focus_handle(cx));
+        let quit_key = if cfg!(target_os = "macos") {
+            "cmd-q"
+        } else {
+            "ctrl-q"
+        };
+
         assert!(!try_edit(
             fixture.main_window,
             &fixture.main_memo,
             " blocked",
             cx
         ));
+        assert!(
+            !dispatch_key(
+                fixture.main_window,
+                main_focus.clone(),
+                gpui::Keystroke::parse("a").unwrap(),
+                cx,
+            )
+            .propagate,
+            "non-quit keystroke must be blocked on main window while writers_paused"
+        );
+        assert!(
+            dispatch_key(
+                fixture.main_window,
+                main_focus.clone(),
+                gpui::Keystroke::parse(quit_key).unwrap(),
+                cx,
+            )
+            .propagate,
+            "quit shortcut must propagate on focused main window while writers_paused"
+        );
+        assert!(
+            dispatch_key(
+                fixture.detached_window,
+                detached_focus.clone(),
+                gpui::Keystroke::parse(quit_key).unwrap(),
+                cx,
+            )
+            .propagate,
+            "quit shortcut must propagate on focused detached window while writers_paused"
+        );
 
         // Blocking shutdown drain must also keep the workspace rendered while `closing` is true.
         let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
@@ -4101,19 +4160,78 @@ mod tests {
             draw_has_summary(fixture.main_window, cx),
             "main window must keep workspace rendered while closing"
         );
+        assert!(
+            draw_has_summary(fixture.detached_window, cx),
+            "detached note window must stay rendered while closing"
+        );
+        cx.read(|cx| {
+            let detached = fixture
+                .detached_window
+                .downcast::<crate::note_window::NoteWindow>()
+                .unwrap();
+            assert!(
+                detached.read(cx).unwrap().is_paused(),
+                "ordinary quit must activate input-blocking pause state on detached note windows"
+            );
+        });
 
-        #[cfg(target_os = "macos")]
-        {
-            assert!(super::super::is_quit_shortcut(
-                &gpui::Keystroke::parse("cmd-q").unwrap()
-            ));
-            assert!(super::super::is_quit_shortcut(
-                &gpui::Keystroke::parse("cmd-shift-q").unwrap()
-            ));
-        }
-        assert!(!super::super::is_quit_shortcut(
-            &gpui::Keystroke::parse("a").unwrap()
-        ));
+        // Real GPUI key-down dispatch on focused windows must swallow non-quit input while
+        // letting quit shortcuts propagate (on both main and detached windows).
+        let letter_main = dispatch_key(
+            fixture.main_window,
+            main_focus.clone(),
+            gpui::Keystroke::parse("a").unwrap(),
+            cx,
+        );
+        assert!(
+            !letter_main.propagate,
+            "non-quit keystroke must be blocked on main window while closing"
+        );
+        let letter_detached = dispatch_key(
+            fixture.detached_window,
+            detached_focus.clone(),
+            gpui::Keystroke::parse("a").unwrap(),
+            cx,
+        );
+        assert!(
+            !letter_detached.propagate,
+            "non-quit keystroke must be blocked on detached note window while closing"
+        );
+        let quit_main = dispatch_key(
+            fixture.main_window,
+            main_focus.clone(),
+            gpui::Keystroke::parse(quit_key).unwrap(),
+            cx,
+        );
+        assert!(
+            quit_main.propagate,
+            "quit shortcut must propagate on focused main window during pre-deadline closing"
+        );
+        let quit_detached = dispatch_key(
+            fixture.detached_window,
+            detached_focus,
+            gpui::Keystroke::parse(quit_key).unwrap(),
+            cx,
+        );
+        assert!(
+            quit_detached.propagate,
+            "quit shortcut must propagate on focused detached note window while closing"
+        );
+        let alt_quit_key = if cfg!(target_os = "macos") {
+            "cmd-shift-q"
+        } else {
+            "alt-f4"
+        };
+        let alt_quit_main = dispatch_key(
+            fixture.main_window,
+            main_focus,
+            gpui::Keystroke::parse(alt_quit_key).unwrap(),
+            cx,
+        );
+        assert!(
+            alt_quit_main.propagate,
+            "secondary quit shortcut must propagate on focused main window while closing"
+        );
 
         let _ = release_flush.send(());
         wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
@@ -4126,30 +4244,52 @@ mod tests {
     ) {
         use futures::channel::oneshot;
 
+        #[derive(Clone, Copy)]
+        enum EscapeHatch {
+            SecondQuit,
+            ToastAction,
+            QuitShortcutKeyDown,
+        }
+
         #[cfg(target_os = "macos")]
-        struct ClearRestart(PathBuf);
+        struct ClearRestart {
+            _dir: tempfile::TempDir,
+            script: PathBuf,
+        }
         #[cfg(target_os = "macos")]
         impl Drop for ClearRestart {
             fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.0);
+                let _ = std::fs::remove_file(&self.script);
                 let _ = crate::platform::windows::run_requested_restart();
             }
         }
 
-        for use_toast_action in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
+        let quit_key = if cfg!(target_os = "macos") {
+            "cmd-q"
+        } else {
+            "ctrl-q"
+        };
+
+        for hatch in [
+            EscapeHatch::SecondQuit,
+            EscapeHatch::ToastAction,
+            EscapeHatch::QuitShortcutKeyDown,
+        ] {
             #[cfg(target_os = "macos")]
-            let (script, marker) = {
+            let (script, marker, _clear) = {
                 use std::os::unix::fs::PermissionsExt;
+                let dir = tempfile::tempdir().unwrap();
                 let script = dir.path().join("relaunch.sh");
                 let marker = dir.path().join("restarted");
                 std::fs::write(&script, "#!/bin/sh\n: > \"$(dirname \"$0\")/restarted\"\n")
                     .unwrap();
                 std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-                (script, marker)
+                let clear = ClearRestart {
+                    _dir: dir,
+                    script: script.clone(),
+                };
+                (script, marker, clear)
             };
-            #[cfg(target_os = "macos")]
-            let _clear = ClearRestart(script.clone());
 
             let fixture = open_app_with_detached_note(cx);
             let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
@@ -4206,31 +4346,52 @@ mod tests {
                 })
             });
             cx.read(|cx| {
-                let toast = fixture
-                    .app_entity
-                    .read(cx)
-                    .toasts
-                    .read(cx)
-                    .active_toast("quit")
-                    .expect("Quit paused toast should stay visible");
-                assert!(toast.0.contains("Quit paused:"), "{}", toast.0);
-                assert_eq!(toast.1.as_deref(), Some("Quit Anyway"));
-            });
-
-            if use_toast_action {
-                let triggered = cx.update(|cx| {
-                    cx.update_window(fixture.main_window, |_, window, cx| {
-                        crate::application::toasts::trigger_action("quit", window, cx)
-                    })
-                    .unwrap()
-                });
-                assert!(triggered, "Quit Anyway action should trigger");
-            } else {
-                cx.update(|cx| {
+                assert!(
                     fixture
                         .app_entity
-                        .update(cx, |app, cx| app.request_quit(cx));
-                });
+                        .read(cx)
+                        .toasts
+                        .read(cx)
+                        .has_active_action("quit"),
+                    "timed-out quit drain must expose an actionable quit toast"
+                );
+            });
+
+            match hatch {
+                EscapeHatch::ToastAction => {
+                    let triggered = cx.update(|cx| {
+                        cx.update_window(fixture.main_window, |_, window, cx| {
+                            crate::application::toasts::trigger_action("quit", window, cx)
+                        })
+                        .unwrap()
+                    });
+                    assert!(triggered, "quit toast escape-hatch action should trigger");
+                }
+                EscapeHatch::SecondQuit => {
+                    cx.update(|cx| {
+                        fixture
+                            .app_entity
+                            .update(cx, |app, cx| app.request_quit(cx));
+                    });
+                }
+                EscapeHatch::QuitShortcutKeyDown => {
+                    let main_focus = cx.read(|cx| fixture.main_summary.focus_handle(cx));
+                    cx.update(|cx| {
+                        cx.update_window(fixture.main_window, |_, window, cx| {
+                            main_focus.focus(window, cx);
+                            window.draw(cx).clear(cx);
+                            window.dispatch_event(
+                                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                                    keystroke: gpui::Keystroke::parse(quit_key).unwrap(),
+                                    is_held: false,
+                                    prefer_character_input: false,
+                                }),
+                                cx,
+                            )
+                        })
+                        .unwrap()
+                    });
+                }
             }
 
             wait_until(cx, |cx| {
@@ -4245,6 +4406,317 @@ mod tests {
             let _ = release_flush.send(());
             let _ = futures::executor::block_on(fixture.runtime.shutdown());
         }
+    }
+
+    #[test]
+    fn a11y_actions_cannot_write_while_paused_and_quit_toast_stays_operable() {
+        use futures::channel::oneshot;
+        use gpui::accesskit;
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::platform::os::go_headless();
+
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
+                        .bind(crate::product::onboarding::NEEDED_KEY)
+                        .execute(services.db.pool())
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    sqlx::query(
+                        "INSERT INTO humans (id, name, pinned, pin_order) VALUES ('contact-a11y', 'Ada Lovelace', 0, NULL)",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let created = futures::executor::block_on(
+            runtime
+                .create_note("Original A11y Title".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session_id = created.summary.id;
+
+        let root_path = profile.path().to_path_buf();
+        let rt = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(gpui::px(1200.), gpui::px(800.)),
+            |cx| {
+                cx.set_global(crate::i18n::LocaleState::default());
+            },
+            move |window, cx| {
+                ApplicationView::new(
+                    rt,
+                    ready,
+                    crate::launch::Storage {
+                        channel: None,
+                        root: root_path.clone(),
+                        database_dir: root_path.clone(),
+                        pointer: Some(root_path.join("storage.json")),
+                    },
+                    window,
+                    cx,
+                )
+            },
+        );
+
+        let wait_a11y = |pred: &mut dyn FnMut() -> bool| {
+            for _ in 0..4000 {
+                window.platform.dispatcher.run_until_parked();
+                if pred() {
+                    return;
+                }
+                window
+                    .platform
+                    .dispatcher
+                    .advance_clock(Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("timed out waiting for a11y test condition");
+        };
+
+        wait_a11y(&mut || window.update_view(|app, _, _| app.native_ready()));
+
+        // 1. Open Contacts so the contact's `a11y_press` Pin button is in the AccessKit tree.
+        window.update_view(|app, _, cx| {
+            app.workspace.update(cx, |workspace, cx| {
+                workspace.open_route(crate::workspace::navigation::Route::Contacts, false, cx);
+            });
+        });
+        let mut pin_node_id = None;
+        wait_a11y(&mut || {
+            let tree = window.draw_tree();
+            if let Some(node) = tree.try_find(accesskit::Role::Button, "Pin contact") {
+                pin_node_id = Some(node.id);
+                true
+            } else {
+                false
+            }
+        });
+        let pin_node_id = pin_node_id.expect("Pin contact a11y button should exist");
+
+        // Pause writers and verify both stale (pre-redraw) and post-redraw a11y presses cannot
+        // mutate the contact in SQLite.
+        let pause_rx = {
+            let pause = window.update_view(|app, _, cx| app.pause_writers(cx));
+            let (tx, rx) = oneshot::channel();
+            window.app.update(|cx| {
+                cx.spawn(async move |_| {
+                    let _ = tx.send(pause.await);
+                })
+                .detach();
+            });
+            rx
+        };
+        let mut pause_rx = pause_rx;
+        wait_a11y(&mut || {
+            pause_rx
+                .try_recv()
+                .ok()
+                .flatten()
+                .transpose()
+                .unwrap()
+                .is_some()
+        });
+
+        // Pre-redraw stale AccessKit action: must be blocked immediately.
+        window.press(pin_node_id);
+        let paused_tree = window.draw_tree();
+        assert!(
+            paused_tree
+                .all()
+                .into_iter()
+                .any(|node| node.role() == accesskit::Role::Group
+                    && node.raw().is_hidden()
+                    && node.raw().is_disabled()),
+            "paused content scope must be hidden and disabled in AccessKit"
+        );
+        // Post-redraw AccessKit action: still blocked.
+        window.press(pin_node_id);
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+        let pinned_after_pause: i64 = futures::executor::block_on(
+            runtime
+                .read(CancellationToken::new(), |services| async move {
+                    let row = services
+                        .executor
+                        .execute(
+                            "SELECT pinned FROM humans WHERE id = 'contact-a11y'".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    Ok(row[0]["pinned"].as_i64().unwrap_or(-1))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(
+            pinned_after_pause, 0,
+            "a11y press must not toggle contact pin while writers are paused"
+        );
+
+        // 2. Resume writers, open the note, capture its title TextInput node, pause again, and
+        // verify AccessKit SetValue + Blur cannot write a title rename while paused.
+        let sid = session_id.clone();
+        window.update_view(move |app, _, cx| {
+            app.resume_writers(cx);
+            app.workspace.update(cx, |workspace, cx| {
+                workspace.open_route(crate::workspace::navigation::Route::Session(sid), false, cx);
+            });
+        });
+        let mut title_node_id = None;
+        wait_a11y(&mut || {
+            let tree = window.draw_tree();
+            let editor_loaded = window.update_view(|app, _, cx| {
+                app.editor
+                    .as_ref()
+                    .is_some_and(|editor| editor.read(cx).is_loaded())
+            });
+            if editor_loaded
+                && let Some(node) = tree.try_find(accesskit::Role::TextInput, "Session title")
+                && node.value() == Some("Original A11y Title")
+            {
+                title_node_id = Some(node.id);
+                true
+            } else {
+                false
+            }
+        });
+        let title_node_id = title_node_id.expect("Session title a11y input should exist");
+
+        let mut pause_rx = {
+            let pause = window.update_view(|app, _, cx| app.pause_writers(cx));
+            let (tx, rx) = oneshot::channel();
+            window.app.update(|cx| {
+                cx.spawn(async move |_| {
+                    let _ = tx.send(pause.await);
+                })
+                .detach();
+            });
+            rx
+        };
+        wait_a11y(&mut || {
+            pause_rx
+                .try_recv()
+                .ok()
+                .flatten()
+                .transpose()
+                .unwrap()
+                .is_some()
+        });
+
+        window.a11y_action(accesskit::ActionRequest {
+            action: accesskit::Action::SetValue,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: title_node_id,
+            data: Some(accesskit::ActionData::Value("Injected Title".into())),
+        });
+        window.a11y_action(accesskit::ActionRequest {
+            action: accesskit::Action::Blur,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: title_node_id,
+            data: None,
+        });
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+        let check_sid = session_id.0.clone();
+        let stored_title: String = futures::executor::block_on(
+            runtime
+                .read(CancellationToken::new(), move |services| async move {
+                    let row = services
+                        .executor
+                        .execute(
+                            "SELECT title FROM sessions WHERE id = ?".into(),
+                            vec![json!(check_sid)],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                    Ok(row[0]["title"].as_str().unwrap_or_default().to_owned())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(
+            stored_title, "Original A11y Title",
+            "a11y SetValue + Blur must not rename note while writers are paused"
+        );
+
+        // 3. During a timed-out quit drain, the quit toast's action button stays outside the
+        // hidden content scope and remains operable via AccessKit Click.
+        let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
+        let (release_flush, held_flush) = oneshot::channel::<()>();
+        let flush_started_tx = Arc::new(std::sync::Mutex::new(Some(flush_started_tx)));
+        futures::executor::block_on(
+            runtime
+                .register_flush(Box::new(move || {
+                    let started = flush_started_tx.clone();
+                    Box::pin(async move {
+                        if let Some(tx) = started.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        let _ = held_flush.await;
+                        Ok(())
+                    })
+                }))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        window.update_view(|app, _, cx| {
+            app.resume_writers(cx);
+            app.request_quit(cx);
+        });
+        wait_a11y(&mut || flush_started_rx.try_recv().ok().flatten().is_some());
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_secs(13));
+        wait_a11y(&mut || window.update_view(|app, _, _| app.closing && app.drain_timed_out));
+
+        let quit_tree = window.draw_tree();
+        let alert = quit_tree
+            .all()
+            .into_iter()
+            .find(|node| node.role() == accesskit::Role::Alert)
+            .expect("timed-out quit toast should appear as an AccessKit Alert");
+        assert!(
+            !alert.raw().is_hidden() && !alert.disabled(),
+            "quit toast must remain visible and enabled to screen readers"
+        );
+        let quit_action_button = alert
+            .items(accesskit::Role::Button)
+            .into_iter()
+            .next()
+            .expect("quit toast must expose its primary action button");
+        window.press(quit_action_button.id);
+        wait_a11y(&mut || window.update_view(|app, _, _| app.drained && !app.closing));
+
+        let _ = release_flush.send(());
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 
     #[gpui::test]

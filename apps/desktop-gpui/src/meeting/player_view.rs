@@ -438,13 +438,19 @@ impl Render for PlayerView {
                 .aria_numeric_value_step(5.)
                 .on_a11y_action(gpui::AccessibleAction::Increment, {
                     let view = cx.entity().downgrade();
-                    move |_, _, cx| {
+                    move |_, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
                         let _ = view.update(cx, |this, cx| this.step_seek(5., cx));
                     }
                 })
                 .on_a11y_action(gpui::AccessibleAction::Decrement, {
                     let view = cx.entity().downgrade();
-                    move |_, _, cx| {
+                    move |_, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
                         let _ = view.update(cx, |this, cx| this.step_seek(-5., cx));
                     }
                 })

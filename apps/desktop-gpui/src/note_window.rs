@@ -24,6 +24,7 @@ use crate::{
 /// its chat. Navigation, meeting and product requests go to the main window.
 pub struct NoteWindow {
     id: SessionId,
+    window: gpui::AnyWindowHandle,
     runtime: RuntimeHandle,
     vault: PathBuf,
     note: Entity<NoteView>,
@@ -31,8 +32,8 @@ pub struct NoteWindow {
     chat: Entity<ChatView>,
     focus: FocusHandle,
     closing: bool,
-    /// Writers are paused (a storage move): the note and its chat are hidden, as in the main
-    /// window, so nothing here can write until the app relaunches or resumes.
+    /// Writers are paused or the app is quitting: the note and its chat stay visible under an
+    /// input/accessibility-blocking overlay so nothing here can write until relaunch or resume.
     paused: bool,
     /// Closing waits for an unsaved title to save first.
     close_after_title: bool,
@@ -123,6 +124,7 @@ impl NoteWindow {
         note.update(cx, |note, cx| note.show(session, cx));
         Self {
             id,
+            window: window.window_handle(),
             runtime,
             vault,
             note,
@@ -203,8 +205,13 @@ impl NoteWindow {
         })
     }
 
+    fn sync_input_blocked(&self, cx: &mut gpui::App) {
+        crate::ui::a11y::set_window_input_blocked(self.window, self.paused || self.closing, cx);
+    }
+
     pub fn pause(&mut self, cx: &mut Context<Self>) -> BoxFuture<'static, Result<()>> {
         self.paused = true;
+        self.sync_input_blocked(cx);
         cx.notify();
         self.flush(true, cx)
     }
@@ -215,11 +222,17 @@ impl NoteWindow {
 
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         self.paused = false;
+        self.sync_input_blocked(cx);
         cx.notify();
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| editor.set_read_only(false, cx));
         }
         self.note.update(cx, |note, cx| note.resume_summaries(cx));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_paused(&self) -> bool {
+        self.paused
     }
 
     #[cfg(test)]
@@ -244,14 +257,19 @@ impl NoteWindow {
             return;
         }
         self.closing = true;
+        self.sync_input_blocked(cx);
         self.status.clear();
+        cx.notify();
         let flush = self.flush(true, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = flush.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.closing = false;
                 match result {
-                    Ok(()) => window.remove_window(),
+                    Ok(()) => {
+                        crate::ui::a11y::set_window_input_blocked(this.window, false, cx);
+                        window.remove_window();
+                    }
                     Err(error) => {
                         this.resume(cx);
                         this.status = format!("Close paused; draft retained: {error}");
@@ -308,7 +326,8 @@ impl Render for NoteWindow {
                 .into_any_element()
         } else {
             let route = Route::Session(self.id.clone());
-            let paused = self.paused;
+            let input_blocked = self.paused || self.closing;
+            self.sync_input_blocked(cx);
             div()
                 .id("note-window")
                 .relative()
@@ -319,19 +338,13 @@ impl Render for NoteWindow {
                 .bg(colors.background)
                 .track_focus(&self.focus)
                 .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if this.paused {
+                    if this.paused || this.closing {
                         if crate::application::is_quit_shortcut(&event.keystroke) {
                             return;
                         }
                         cx.stop_propagation();
                     }
                 }))
-                .when(paused, |view| {
-                    view.capture_any_mouse_down(|_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                })
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         this.escape(window, cx);
@@ -339,49 +352,74 @@ impl Render for NoteWindow {
                     }
                 }))
                 .child(
-                    // Shipping's `MainPanel`: a bordered card.
                     div()
+                        .id("note-window-content-scope")
                         .relative()
                         .flex_1()
                         .min_w_0()
                         .h_full()
                         .flex()
-                        .flex_col()
-                        .overflow_hidden()
-                        .bg(colors.card)
-                        .border_1()
-                        .border_color(colors.border)
-                        .child(div().flex_1().min_h_0().child(self.note.clone()))
-                        .when(!self.status.is_empty(), |card| {
-                            card.child(
-                                div()
-                                    .px_3()
-                                    .py_1()
-                                    .text_xs()
-                                    .text_color(colors.muted_foreground)
-                                    .child(self.status.clone()),
-                            )
+                        .when(input_blocked, |view| {
+                            view.role(gpui::Role::Group)
+                                .a11y_synthetic_children(|builder| {
+                                    let node = builder.parent_node();
+                                    node.set_hidden();
+                                    node.set_disabled();
+                                })
+                                .capture_any_mouse_down(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .capture_any_mouse_up(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
                         })
-                        .children(crate::chat::overlay(&self.chat, &route, window, cx)),
+                        .child(
+                            // Shipping's `MainPanel`: a bordered card.
+                            div()
+                                .relative()
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .flex_col()
+                                .overflow_hidden()
+                                .bg(colors.card)
+                                .border_1()
+                                .border_color(colors.border)
+                                .child(div().flex_1().min_h_0().child(self.note.clone()))
+                                .when(!self.status.is_empty(), |card| {
+                                    card.child(
+                                        div()
+                                            .px_3()
+                                            .py_1()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child(self.status.clone()),
+                                    )
+                                })
+                                .children(crate::chat::overlay(&self.chat, &route, window, cx)),
+                        )
+                        .children(crate::chat::right_panel(&self.chat, window, cx))
+                        .when(input_blocked, |view| {
+                            view.child(
+                                div()
+                                    .id("note-window-input-block")
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(colors.background.opacity(0.35))
+                                    .occlude()
+                                    .on_any_mouse_down(|_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    })
+                                    .on_scroll(|_, _, cx| {
+                                        cx.stop_propagation();
+                                    }),
+                            )
+                        }),
                 )
-                .children(crate::chat::right_panel(&self.chat, window, cx))
-                .when(paused, |view| {
-                    view.child(
-                        div()
-                            .id("note-window-input-block")
-                            .absolute()
-                            .inset_0()
-                            .bg(colors.background.opacity(0.35))
-                            .occlude()
-                            .on_any_mouse_down(|_, window, cx| {
-                                window.prevent_default();
-                                cx.stop_propagation();
-                            })
-                            .on_scroll(|_, _, cx| {
-                                cx.stop_propagation();
-                            }),
-                    )
-                })
                 .into_any_element()
         };
         crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)

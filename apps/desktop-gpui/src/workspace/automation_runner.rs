@@ -7,7 +7,9 @@ use std::{
 };
 
 use anlg_agent_access::MeetingExport;
-use desktop_runtime::{Reply, Result, RuntimeHandle, ServiceError, Services, SessionId};
+use desktop_runtime::{
+    CancellationToken, Reply, Result, RuntimeHandle, ServiceError, Services, SessionId,
+};
 use futures::future::BoxFuture;
 use reqwest::{Client, Method, Url};
 use serde_json::{Value, json};
@@ -362,7 +364,15 @@ pub fn run(
             let result = if quitting() {
                 Err(failure("Anarlog quit before this step"))
             } else {
-                execute_step(step, &export, client.as_ref(), None).await
+                execute_step(
+                    step,
+                    &export,
+                    client.as_ref(),
+                    None,
+                    &database.shutdown_requested,
+                    &database.shutdown_cutoff,
+                )
+                .await
             };
             match result {
                 Ok(detail) => results.push(detail),
@@ -460,6 +470,18 @@ pub fn allow_retry(
     })
 }
 
+async fn cancellable_request<T>(
+    cancel: &CancellationToken,
+    message: &'static str,
+    request: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(failure(message)),
+        result = request => result,
+    }
+}
+
 /// Runs one step. `reserve` marks a starter's note delivered; it runs after every check that
 /// can fail without reaching the destination, so a signed-out or not-yet-ready run can retry.
 async fn execute_step(
@@ -467,6 +489,8 @@ async fn execute_step(
     export: &MeetingExport,
     client: Option<&AutomationClient>,
     reserve: Option<BoxFuture<'static, Result<()>>>,
+    shutdown_requested: &CancellationToken,
+    shutdown_cutoff: &CancellationToken,
 ) -> Result<String> {
     let kind = step["type"].as_str().unwrap_or("");
     if kind == "markdown_export" {
@@ -501,20 +525,49 @@ async fn execute_step(
             let suffix = format!("\n\n_Sent by {} via Anarlog_", client.sender);
             let budget = 40000usize.saturating_sub(prefix.chars().count() + suffix.chars().count());
             let body = summary.markdown.chars().take(budget).collect::<String>();
+            if shutdown_requested.is_cancelled() {
+                return Err(failure("Anarlog quit before this step"));
+            }
             reserve.await?;
-            client
-                .request(
+            if shutdown_requested.is_cancelled() {
+                return Err(failure("Anarlog quit before this step"));
+            }
+            cancellable_request(
+                shutdown_cutoff,
+                "Anarlog quit before this step finished",
+                client.request(
                     Method::POST,
                     "/messenger/slack/messages",
                     Some(json!({"channel":target,"text":format!("{prefix}{body}{suffix}")})),
-                )
-                .await?;
+                ),
+            )
+            .await?;
         }
         "notion_update" => {
             let summary = summary.ok_or_else(|| failure("No meeting summary is available yet"))?;
-            let connection = client.connection("notion").await?;
+            let connection = cancellable_request(
+                shutdown_requested,
+                "Anarlog quit before this step",
+                client.connection("notion"),
+            )
+            .await?;
+            if shutdown_requested.is_cancelled() {
+                return Err(failure("Anarlog quit before this step"));
+            }
             reserve.await?;
-            client.request(Method::POST,"/notion/append-update",Some(json!({"connection_id":connection,"page_id":target,"heading":format!("{date} — {}",export.meeting.title),"markdown":summary.markdown}))).await?;
+            if shutdown_requested.is_cancelled() {
+                return Err(failure("Anarlog quit before this step"));
+            }
+            cancellable_request(
+                shutdown_cutoff,
+                "Anarlog quit before this step finished",
+                client.request(
+                    Method::POST,
+                    "/notion/append-update",
+                    Some(json!({"connection_id":connection,"page_id":target,"heading":format!("{date} — {}",export.meeting.title),"markdown":summary.markdown})),
+                ),
+            )
+            .await?;
         }
         "linear_issues" => {
             let items = export
@@ -531,10 +584,47 @@ async fn execute_step(
             if items.is_empty() {
                 return Ok("no action items found for this meeting".into());
             }
-            let connection = client.connection("linear").await?;
+            let connection = cancellable_request(
+                shutdown_requested,
+                "Anarlog quit before this step",
+                client.connection("linear"),
+            )
+            .await?;
+            if shutdown_requested.is_cancelled() {
+                return Err(failure("Anarlog quit before this step"));
+            }
             reserve.await?;
-            for item in &items {
-                client.request(Method::POST,"/ticket/linear/create-issue",Some(json!({"connection_id":connection,"team_id":target,"title":item.text,"description":format!("Action item from the Anarlog meeting \"{}\" ({date}).",export.meeting.title)}))).await?;
+            for (created, item) in items.iter().enumerate() {
+                if shutdown_requested.is_cancelled() {
+                    return Err(failure(if created == 0 {
+                        "Anarlog quit before this step".to_owned()
+                    } else {
+                        format!(
+                            "Anarlog quit after creating {created} of {} Linear issues",
+                            items.len()
+                        )
+                    }));
+                }
+                cancellable_request(
+                    shutdown_cutoff,
+                    "Anarlog quit before this step finished",
+                    client.request(
+                        Method::POST,
+                        "/ticket/linear/create-issue",
+                        Some(json!({"connection_id":connection,"team_id":target,"title":item.text,"description":format!("Action item from the Anarlog meeting \"{}\" ({date}).",export.meeting.title)})),
+                    ),
+                )
+                .await
+                .map_err(|error| {
+                    if created == 0 {
+                        error
+                    } else {
+                        failure(format!(
+                            "{error} after creating {created} of {} Linear issues",
+                            items.len()
+                        ))
+                    }
+                })?;
             }
             let team = step["target"]["name"].as_str().unwrap_or(target);
             return Ok(match items.len() {
@@ -678,7 +768,15 @@ pub fn run_starters(
                 );
             }
             let reserve = processed.map(|key| reserve_starter(&database, key, session.clone()));
-            let result = execute_step(&step, export.as_ref().unwrap(), client.as_ref(), reserve).await;
+            let result = execute_step(
+                &step,
+                export.as_ref().unwrap(),
+                client.as_ref(),
+                reserve,
+                &database.shutdown_requested,
+                &database.shutdown_cutoff,
+            )
+            .await;
             let (status, detail) = match &result {
                 Ok(detail) => ("success", detail.clone()),
                 Err(error) => ("error", error.to_string()),

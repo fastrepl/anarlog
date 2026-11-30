@@ -4765,7 +4765,7 @@ impl Render for EditorPane {
         let weak_select = cx.weak_entity();
         let weak_replace = cx.weak_entity();
         let weak_set_value = cx.weak_entity();
-        let read_only = self.read_only;
+        let read_only = self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
         div()
             .id("native-note-editor")
             .size_full()
@@ -4782,28 +4782,42 @@ impl Render for EditorPane {
                 view.aria_placeholder(placeholder)
             })
             .on_a11y_action(accesskit::Action::Focus, move |_, window, cx| {
+                if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                    return;
+                }
                 let _ = weak_focus.update(cx, |this, cx| {
                     this.focus.focus(window, cx);
                     Caret::reset_entity(&this.caret, cx);
                     cx.notify();
                 });
             })
-            .on_a11y_action(accesskit::Action::SetTextSelection, move |data, _, cx| {
-                if let Some(accesskit::ActionData::SetTextSelection(selection)) = data {
-                    let selection = *selection;
-                    let _ = weak_select.update(cx, |this, cx| {
-                        this.apply_a11y_selection(selection, cx);
-                    });
-                }
-            })
+            .on_a11y_action(
+                accesskit::Action::SetTextSelection,
+                move |data, window, cx| {
+                    if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                        return;
+                    }
+                    if let Some(accesskit::ActionData::SetTextSelection(selection)) = data {
+                        let selection = *selection;
+                        let _ = weak_select.update(cx, |this, cx| {
+                            this.apply_a11y_selection(selection, cx);
+                        });
+                    }
+                },
+            )
             .when(!read_only, |view| {
                 view.on_a11y_action(
                     accesskit::Action::ReplaceSelectedText,
-                    move |data, _, cx| {
+                    move |data, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
                         if let Some(accesskit::ActionData::Value(text)) = data {
                             let text = text.to_string();
                             let _ = weak_replace.update(cx, |this, cx| {
-                                if let Some(model) = &mut this.model {
+                                if !this.read_only
+                                    && let Some(model) = &mut this.model
+                                {
                                     let before = model.revision;
                                     let result = model.replace(model.selection.range(), &text);
                                     this.edited(before, result, cx);
@@ -4812,18 +4826,26 @@ impl Render for EditorPane {
                         }
                     },
                 )
-                .on_a11y_action(accesskit::Action::SetValue, move |data, _, cx| {
-                    if let Some(accesskit::ActionData::Value(text)) = data {
-                        let text = text.to_string();
-                        let _ = weak_set_value.update(cx, |this, cx| {
-                            if let Some(model) = &mut this.model {
-                                let before = model.revision;
-                                let result = model.replace_all_plain_text(&text);
-                                this.edited(before, result, cx);
-                            }
-                        });
-                    }
-                })
+                .on_a11y_action(
+                    accesskit::Action::SetValue,
+                    move |data, window, cx| {
+                        if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                            return;
+                        }
+                        if let Some(accesskit::ActionData::Value(text)) = data {
+                            let text = text.to_string();
+                            let _ = weak_set_value.update(cx, |this, cx| {
+                                if !this.read_only
+                                    && let Some(model) = &mut this.model
+                                {
+                                    let before = model.revision;
+                                    let result = model.replace_all_plain_text(&text);
+                                    this.edited(before, result, cx);
+                                }
+                            });
+                        }
+                    },
+                )
             })
             .when(window.is_a11y_active(), |view| {
                 let (text, doc_and_sel) = self
@@ -5036,7 +5058,8 @@ impl Render for EditorPane {
                     };
                     let can_comment_selection =
                         self.can_comment && self.capture_selection_comment_anchor().is_some();
-                    let read_only = self.read_only;
+                    let read_only =
+                        self.read_only || crate::ui::a11y::is_window_input_blocked(window, cx);
                     let supports_underline = self.supports_mark("underline");
                     view.child(gpui::deferred(
                         div()

@@ -832,6 +832,124 @@ fn an_automation_that_finishes_while_quitting_records_its_run() {
 }
 
 #[test]
+fn an_automation_crossing_shutdown_grace_records_error_and_preserves_replay_guard() {
+    block_on(async {
+        let (directory, runtime) = start().await;
+        let session = note_with_summary(&runtime).await;
+        let mut workflow = Workflow::empty(None, None, "Recap");
+        workflow.enabled = true;
+        workflow.steps = vec![Step::Target {
+            id: "channel".into(),
+            kind: StepType::Slack,
+            target: Some(Target {
+                id: "channel".into(),
+                name: "Channel".into(),
+            }),
+        }];
+        let id = workflow.id.clone();
+        automations::save(&runtime, workflow)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        // A destination that accepts the full request and never answers past shutdown grace.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = super::automation_runner::AutomationClient::new(
+            &format!("http://{}", listener.local_addr().unwrap()),
+            "fixture-token".into(),
+            "Fixture".into(),
+        )
+        .unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let run =
+            super::automation_runner::run(&runtime, id.clone(), session.clone(), Some(client))
+                .unwrap();
+        let started = std::time::Instant::now();
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(started.elapsed() < Duration::from_secs(15));
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 4096];
+        loop {
+            let size = stream.read(&mut buffer).unwrap();
+            assert!(size > 0);
+            request.extend_from_slice(&buffer[..size]);
+            let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") else {
+                continue;
+            };
+            let length = std::str::from_utf8(&request[..end])
+                .unwrap()
+                .lines()
+                .find_map(|line| {
+                    line.to_ascii_lowercase()
+                        .strip_prefix("content-length:")
+                        .map(|value| value.trim().parse::<usize>().unwrap())
+                })
+                .unwrap_or(0);
+            if request.len() >= end + 4 + length {
+                break;
+            }
+        }
+
+        // Shutdown crosses the service grace cutoff while the destination still has not answered;
+        // the runner must cancel the request and record a terminal error instead of stranding
+        // the workflow in "running".
+        let quitting = {
+            let runtime = runtime.clone();
+            std::thread::spawn(move || block_on(runtime.shutdown()))
+        };
+        assert!(run.receive().await.is_err());
+        quitting
+            .join()
+            .unwrap()
+            .expect("cooperative automation cutoff should complete shutdown without forced abort");
+        drop(stream);
+
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("workspace.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let stored = execute(
+            &runtime,
+            "SELECT value_json FROM app_settings WHERE id='automation_workflows'",
+            vec![],
+        )
+        .await;
+        let workflows =
+            super::mutations::decode_json_text(stored[0]["value_json"].as_str().unwrap()).unwrap();
+        assert_eq!(workflows[0]["lastRun"]["status"], "error");
+        assert!(
+            workflows[0]["processedSessionIds"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|entry| entry.as_str() == Some(&session.0))),
+            "replay reservation must be preserved when in-flight delivery outcome is uncertain"
+        );
+        // Replay remains blocked until explicitly cleared with allow_retry.
+        let replay =
+            super::automation_runner::run(&runtime, id.clone(), session.clone(), None).unwrap();
+        assert!(replay.receive().await.is_err());
+        super::automation_runner::allow_retry(&runtime, id, session)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn a_signed_out_starter_run_leaves_the_note_for_a_later_delivery() {
     block_on(async {
         let (_directory, runtime) = start().await;

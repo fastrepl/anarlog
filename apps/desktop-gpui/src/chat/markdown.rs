@@ -766,7 +766,10 @@ pub fn table_controls(
     };
     let press = |menu: TableMenu| {
         let toggle = toggle_menu(menu);
-        move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| {
+        move |_: Option<&gpui::accesskit::ActionData>, window: &mut Window, cx: &mut gpui::App| {
+            if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                return;
+            }
             toggle(cx)
         }
     };
@@ -876,7 +879,12 @@ fn menu_item(
     div()
         .id(SharedString::from(id))
         .a11y_menu_item(label)
-        .on_a11y_action(gpui::AccessibleAction::Click, move |_, _, cx| press(cx))
+        .on_a11y_action(gpui::AccessibleAction::Click, move |_, window, cx| {
+            if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                return;
+            }
+            press(cx)
+        })
         .w_full()
         .px_3()
         .py_2()

@@ -383,19 +383,10 @@ impl Toasts {
     }
 
     #[cfg(test)]
-    pub(crate) fn active_toast(&self, id: &str) -> Option<(SharedString, Option<SharedString>)> {
-        self.items
-            .iter()
-            .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
-            .map(|item| {
-                (
-                    item.toast.message.clone(),
-                    item.toast
-                        .action
-                        .as_ref()
-                        .map(|action| action.label.clone()),
-                )
-            })
+    pub(crate) fn has_active_action(&self, id: &str) -> bool {
+        self.items.iter().any(|item| {
+            item.toast.id.as_ref() == id && item.leaving.is_none() && item.toast.action.is_some()
+        })
     }
 }
 

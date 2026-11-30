@@ -278,7 +278,7 @@ impl ApplicationView {
             ShutdownPhase::StopServices,
             Box::new(move || {
                 Box::pin(async move {
-                    close_watermark.close();
+                    let _ = tokio::task::spawn_blocking(move || close_watermark.close()).await;
                     Ok(())
                 })
             }),
