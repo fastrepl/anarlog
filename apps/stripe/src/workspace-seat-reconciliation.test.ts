@@ -361,6 +361,18 @@ describe("membership-driven Team billing", () => {
         retryDelaySeconds: 60,
       },
     });
+    expect(
+      await reconcileWorkspaceSeatEvent(event, f.api, () => 1_750_004_200),
+    ).toEqual({
+      state: "quarantined_failed",
+      reason: "historical_period_mismatch",
+      message: "Workspace seat event needs historical invoice reconciliation",
+      subscriptionId: "sub_team",
+      followUpReconciliation: {
+        occurredAt: new Date(1_750_003_000_000),
+        retryDelaySeconds: 300,
+      },
+    });
     expect(f.updates).toHaveLength(0);
   });
 
@@ -475,6 +487,31 @@ describe("membership-driven Team billing", () => {
       },
     });
     expect(f.updates).toHaveLength(0);
+
+    expect(
+      await reconcileWorkspaceSeatEvent(event, f.api, () => 1_750_003_500, {
+        boundaryProrationAt: new Date(1_750_003_000_000),
+      }),
+    ).toEqual({
+      state: "applied",
+      subscriptionId: "sub_team",
+      quantity: 3,
+      prorationDate: 1_750_003_000,
+    });
+    expect(f.updates).toEqual([
+      {
+        id: "sub_team",
+        params: {
+          items: [{ id: "si_team", quantity: 3 }],
+          metadata: { anarlog_seat_event_id: "workspace-1:42" },
+          proration_date: 1_750_003_000,
+          proration_behavior: "create_prorations",
+        },
+        options: {
+          idempotencyKey: "workspace-seat-workspace-1-42-boundary-1750003000",
+        },
+      },
+    ]);
   });
 
   test("quarantines personal or conflicting customer ownership", async () => {

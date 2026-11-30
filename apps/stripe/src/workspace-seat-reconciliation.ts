@@ -33,6 +33,10 @@ export type WorkspaceSeatFollowUpReconciliation = {
   retryDelaySeconds: number;
 };
 
+export type WorkspaceSeatReconciliationOptions = {
+  boundaryProrationAt?: Date;
+};
+
 export type WorkspaceSeatReconciliationOutcome =
   | {
       state: "applied";
@@ -190,6 +194,7 @@ export async function reconcileWorkspaceSeatEvent(
   event: WorkspaceSeatEvent,
   stripe: Pick<Stripe, "customers" | "subscriptions" | "checkout">,
   now: () => number = () => Math.floor(Date.now() / 1000),
+  options?: WorkspaceSeatReconciliationOptions,
 ): Promise<WorkspaceSeatReconciliationOutcome> {
   let customer: Stripe.Customer | Stripe.DeletedCustomer;
   try {
@@ -321,7 +326,8 @@ export async function reconcileWorkspaceSeatEvent(
     };
   }
 
-  const occurredAt = Math.floor(event.occurred_at.getTime() / 1000);
+  const effectiveOccurredAt = options?.boundaryProrationAt ?? event.occurred_at;
+  const occurredAt = Math.floor(effectiveOccurredAt.getTime() / 1000);
   // Never silently reprice a historical change in a later billing period.
   // A pre-checkout event may be applied at the subscription's first period start.
   const prorationDate = Math.max(occurredAt, subscription.start_date);
@@ -342,7 +348,11 @@ export async function reconcileWorkspaceSeatEvent(
       subscriptionId: subscription.id,
       followUpReconciliation: {
         occurredAt: new Date(followUpTimestamp * 1000),
-        retryDelaySeconds: isPastDueOrUnpaid ? DEFERRED_RETRY_DELAY_SECONDS : 0,
+        retryDelaySeconds: isPastDueOrUnpaid
+          ? invoiceWaitRetryDelaySeconds(
+              Math.max(0, currentTime - followUpTimestamp),
+            )
+          : 0,
       },
     };
   }
@@ -380,7 +390,9 @@ export async function reconcileWorkspaceSeatEvent(
         subscriptionId: subscription.id,
         followUpReconciliation: {
           occurredAt: new Date(item.current_period_end * 1000),
-          retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+          retryDelaySeconds: invoiceWaitRetryDelaySeconds(
+            Math.max(0, currentTime - item.current_period_end),
+          ),
         },
       };
     }
@@ -394,6 +406,10 @@ export async function reconcileWorkspaceSeatEvent(
     };
   }
 
+  const idempotencyKey = options?.boundaryProrationAt
+    ? `workspace-seat-${event.workspace_id}-${event.id}-boundary-${prorationDate}`
+    : `workspace-seat-${event.workspace_id}-${event.id}`;
+
   await stripe.subscriptions.update(
     subscription.id,
     {
@@ -402,7 +418,7 @@ export async function reconcileWorkspaceSeatEvent(
       proration_date: prorationDate,
       proration_behavior: "create_prorations",
     },
-    { idempotencyKey: `workspace-seat-${event.workspace_id}-${event.id}` },
+    { idempotencyKey },
   );
 
   return {

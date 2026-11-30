@@ -160,10 +160,11 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
   test("quarantined cross-period seat removal reconciles Stripe quantity after payment settles without another membership change", async () => {
     const { db, pool: localPool } = await createPgliteSeatQueuePool();
     const workspace = crypto.randomUUID();
-    const errors: unknown[] = [];
+    const errors: Array<{ error: unknown; occurredAt: Date }> = [];
     const updates: Array<{
       id: string;
       params: Stripe.SubscriptionUpdateParams;
+      options: Stripe.RequestOptions;
     }> = [];
     const subscription = {
       id: "sub_team",
@@ -199,8 +200,12 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
       },
       subscriptions: {
         list: async () => ({ data: [subscription], has_more: false }),
-        update: async (id: string, params: Stripe.SubscriptionUpdateParams) => {
-          updates.push({ id, params });
+        update: async (
+          id: string,
+          params: Stripe.SubscriptionUpdateParams,
+          options: Stripe.RequestOptions,
+        ) => {
+          updates.push({ id, params, options });
           subscription.items.data[0].quantity = params.items![0].quantity!;
           Object.assign(subscription.metadata, params.metadata);
           return subscription;
@@ -220,9 +225,14 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
     const runOnce = () =>
       processWorkspaceSeatEvent(
         localPool,
-        (event) =>
-          reconcileWorkspaceSeatEvent(event, stripeApi, () => currentTime),
-        (error) => errors.push(error),
+        (event, options) =>
+          reconcileWorkspaceSeatEvent(
+            event,
+            stripeApi,
+            () => currentTime,
+            options,
+          ),
+        (error, event) => errors.push({ error, occurredAt: event.occurred_at }),
       );
 
     try {
@@ -260,13 +270,24 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         [workspace],
       );
 
-      // Historical event quarantines for audit/telemetry and enqueues current-period follow-up.
+      // Historical event quarantines for audit/telemetry while preserving original occurred_at.
       expect(await runOnce()).toBe(true);
       expect(updates).toHaveLength(0);
       expect(errors).toHaveLength(1);
-      expect(errors[0]).toBeInstanceOf(WorkspaceSeatQuarantineError);
+      expect(errors[0].error).toBeInstanceOf(WorkspaceSeatQuarantineError);
+      expect(errors[0].occurredAt).toEqual(new Date(1_750_000_500_000));
 
-      // Follow-up waits while invoice remains unpaid.
+      const waitingRows = (
+        await db.query<{ occurred_at: Date; processed_at: Date | null }>(
+          "SELECT occurred_at, processed_at FROM private.workspace_seat_billing_events WHERE workspace_id = $1",
+          [workspace],
+        )
+      ).rows;
+      expect(waitingRows).toEqual([
+        { occurred_at: new Date(1_750_000_500_000), processed_at: null },
+      ]);
+
+      // Follow-up waits while invoice remains unpaid without repeating quarantine alerts.
       await db.query(
         "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1 AND processed_at IS NULL",
         [workspace],
@@ -293,20 +314,24 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
 
       const rows = (
         await db.query<{
+          id: string;
           quantity: number;
           attempts: number;
           occurred_at: Date;
           processed_at: Date | null;
         }>(
-          "SELECT quantity, attempts, occurred_at, processed_at FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          "SELECT id, quantity, attempts, occurred_at, processed_at FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
           [workspace],
         )
       ).rows;
       expect(rows).toHaveLength(1);
       expect(rows[0].quantity).toBe(2);
       expect(rows[0].attempts).toBe(1);
-      expect(rows[0].occurred_at).toEqual(new Date(1_750_003_000_000));
+      expect(rows[0].occurred_at).toEqual(new Date(1_750_000_500_000));
       expect(rows[0].processed_at).not.toBeNull();
+      expect(updates[0].options.idempotencyKey).toBe(
+        `workspace-seat-${workspace}-${rows[0].id}-boundary-1750003000`,
+      );
     } finally {
       await db.close();
     }
@@ -315,11 +340,403 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
   test("pre-renewal seat removal reconciles at period start before a pending post-renewal addition", async () => {
     const { db, pool: localPool } = await createPgliteSeatQueuePool();
     const workspace = crypto.randomUUID();
-    const errors: unknown[] = [];
+    const errors: Array<{ error: unknown; occurredAt: Date }> = [];
+    const updates: Array<{
+      id: string;
+      params: Stripe.SubscriptionUpdateParams;
+      options: Stripe.RequestOptions;
+    }> = [];
+    const subscription = {
+      id: "sub_team",
+      status: "active",
+      start_date: 1_750_000_000,
+      schedule: null,
+      metadata: {},
+      items: {
+        data: [
+          {
+            id: "si_team",
+            quantity: 3,
+            current_period_start: 1_750_003_000,
+            current_period_end: 1_750_006_000,
+            price: {
+              recurring: {
+                interval: "month",
+                interval_count: 1,
+                usage_type: "licensed",
+              },
+            },
+          },
+        ],
+      },
+    } as unknown as Stripe.Subscription;
+    const stripeApi = {
+      customers: {
+        retrieve: async () =>
+          ({
+            id: "cus_team",
+            metadata: { workspace_id: workspace },
+          }) as unknown as Stripe.Customer,
+      },
+      subscriptions: {
+        list: async () => ({ data: [subscription], has_more: false }),
+        update: async (
+          id: string,
+          params: Stripe.SubscriptionUpdateParams,
+          options: Stripe.RequestOptions,
+        ) => {
+          updates.push({ id, params, options });
+          subscription.items.data[0].quantity = params.items![0].quantity!;
+          Object.assign(subscription.metadata, params.metadata);
+          return subscription;
+        },
+      },
+      checkout: {
+        sessions: {
+          list: async () => ({ data: [], has_more: false }),
+          expire: async () => {
+            throw new Error("must not expire checkout sessions");
+          },
+        },
+      },
+    } as unknown as Pick<Stripe, "customers" | "subscriptions" | "checkout">;
+
+    const runOnce = () =>
+      processWorkspaceSeatEvent(
+        localPool,
+        (event, options) =>
+          reconcileWorkspaceSeatEvent(
+            event,
+            stripeApi,
+            () => 1_750_004_500,
+            options,
+          ),
+        (error, event) => errors.push({ error, occurredAt: event.occurred_at }),
+      );
+
+    try {
+      await db.query(
+        "INSERT INTO public.workspaces (id, kind, stripe_customer_id, seat_limit) VALUES ($1, 'shared', 'cus_team', 3)",
+        [workspace],
+      );
+      // Current live membership already reflects the post-renewal addition back to 3 seats.
+      await db.query(
+        `INSERT INTO public.workspace_memberships (workspace_id, user_id, deleted_at)
+         VALUES ($1, $2, NULL), ($1, $3, NULL), ($1, $4, NULL)`,
+        [
+          workspace,
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+        ],
+      );
+      await db.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+         VALUES ($1, 'cus_team', 4, to_timestamp($2)),
+                ($1, 'cus_team', 2, to_timestamp($3)),
+                ($1, 'cus_team', 3, to_timestamp($4))`,
+        [workspace, 1_750_000_200, 1_750_000_500, 1_750_004_000],
+      );
+
+      while (await runOnce()) {
+        // Drain every event for the workspace in queue order.
+      }
+
+      const rows = (
+        await db.query<{
+          id: string;
+          quantity: number;
+          occurred_at: Date;
+          processed: boolean;
+        }>(
+          "SELECT id, quantity, occurred_at, processed_at IS NOT NULL AS processed FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          [workspace],
+        )
+      ).rows;
+      expect(rows).toEqual([
+        {
+          id: rows[0].id,
+          quantity: 4,
+          occurred_at: new Date(1_750_000_200_000),
+          processed: true,
+        },
+        {
+          id: rows[1].id,
+          quantity: 2,
+          occurred_at: new Date(1_750_000_500_000),
+          processed: true,
+        },
+        {
+          id: rows[2].id,
+          quantity: 3,
+          occurred_at: new Date(1_750_004_000_000),
+          processed: true,
+        },
+      ]);
+      expect(
+        updates.map((update) => ({
+          quantity: update.params.items?.[0]?.quantity,
+          proration_date: update.params.proration_date,
+          idempotencyKey: update.options.idempotencyKey,
+        })),
+      ).toEqual([
+        {
+          quantity: 2,
+          proration_date: 1_750_003_000,
+          idempotencyKey: `workspace-seat-${workspace}-${rows[1].id}-boundary-1750003000`,
+        },
+        {
+          quantity: 3,
+          proration_date: 1_750_004_000,
+          idempotencyKey: `workspace-seat-${workspace}-${rows[2].id}`,
+        },
+      ]);
+      expect(subscription.items.data[0].quantity).toBe(3);
+      expect(errors).toHaveLength(2);
+      expect(
+        errors.every(
+          (entry) => entry.error instanceof WorkspaceSeatQuarantineError,
+        ),
+      ).toBe(true);
+      expect(errors.map((entry) => entry.occurredAt)).toEqual([
+        new Date(1_750_000_200_000),
+        new Date(1_750_000_500_000),
+      ]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  test("boundary rollover after a cached pre-renewal Stripe failure preserves occurred_at and uses a distinct idempotency key", async () => {
+    const { db, pool: localPool } = await createPgliteSeatQueuePool();
+    const workspace = crypto.randomUUID();
+    const errors: Array<{ error: unknown; occurredAt: Date }> = [];
+    const seenKeys = new Map<string, number | undefined>();
+    const appliedUpdates: Array<{
+      quantity: number | undefined;
+      proration_date: number | undefined;
+      idempotencyKey: string | undefined;
+    }> = [];
+    const subscription = {
+      id: "sub_team",
+      status: "active",
+      start_date: 1_750_000_000,
+      schedule: null,
+      metadata: {},
+      items: {
+        data: [
+          {
+            id: "si_team",
+            quantity: 3,
+            current_period_start: 1_750_000_000,
+            current_period_end: 1_750_003_000,
+            price: {
+              recurring: {
+                interval: "month",
+                interval_count: 1,
+                usage_type: "licensed",
+              },
+            },
+          },
+        ],
+      },
+    } as unknown as Stripe.Subscription;
+    let failPreRenewal = true;
+    const stripeApi = {
+      customers: {
+        retrieve: async () =>
+          ({
+            id: "cus_team",
+            metadata: { workspace_id: workspace },
+          }) as unknown as Stripe.Customer,
+      },
+      subscriptions: {
+        list: async () => ({ data: [subscription], has_more: false }),
+        update: async (
+          _id: string,
+          params: Stripe.SubscriptionUpdateParams,
+          options: Stripe.RequestOptions,
+        ) => {
+          const key = options.idempotencyKey;
+          if (key) {
+            if (
+              seenKeys.has(key) &&
+              seenKeys.get(key) !== params.proration_date
+            ) {
+              throw new Error(
+                "Keys for idempotent requests can only be used with the same parameters they were first used with",
+              );
+            }
+            seenKeys.set(key, params.proration_date);
+          }
+          if (failPreRenewal) {
+            failPreRenewal = false;
+            throw new Error(
+              "Stripe temporary failure cached for pre-renewal key",
+            );
+          }
+          appliedUpdates.push({
+            quantity: params.items?.[0]?.quantity,
+            proration_date: params.proration_date,
+            idempotencyKey: key,
+          });
+          subscription.items.data[0].quantity = params.items![0].quantity!;
+          Object.assign(subscription.metadata, params.metadata);
+          return subscription;
+        },
+      },
+      checkout: {
+        sessions: {
+          list: async () => ({ data: [], has_more: false }),
+          expire: async () => {
+            throw new Error("must not expire checkout sessions");
+          },
+        },
+      },
+    } as unknown as Pick<Stripe, "customers" | "subscriptions" | "checkout">;
+
+    let currentTime = 1_750_001_000;
+    const runOnce = () =>
+      processWorkspaceSeatEvent(
+        localPool,
+        (event, options) =>
+          reconcileWorkspaceSeatEvent(
+            event,
+            stripeApi,
+            () => currentTime,
+            options,
+          ),
+        (error, event) => errors.push({ error, occurredAt: event.occurred_at }),
+      );
+
+    try {
+      await db.query(
+        "INSERT INTO public.workspaces (id, kind, stripe_customer_id, seat_limit) VALUES ($1, 'shared', 'cus_team', 3)",
+        [workspace],
+      );
+      await db.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+         VALUES ($1, 'cus_team', 2, to_timestamp($2)),
+                ($1, 'cus_team', 4, to_timestamp($3))`,
+        [workspace, 1_750_000_500, 1_750_004_000],
+      );
+
+      // Period 1 attempt fails on Stripe and caches the original idempotency key.
+      expect(await runOnce()).toBe(true);
+      expect(appliedUpdates).toHaveLength(0);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].occurredAt).toEqual(new Date(1_750_000_500_000));
+
+      // Period rolls over before retry; boundary reconciliation must use a new key
+      // while keeping occurred_at immutable, then apply the post-renewal event.
+      subscription.items.data[0].current_period_start = 1_750_003_000;
+      subscription.items.data[0].current_period_end = 1_750_006_000;
+      currentTime = 1_750_004_500;
+      await db.query(
+        "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1",
+        [workspace],
+      );
+
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(false);
+
+      const rows = (
+        await db.query<{
+          id: string;
+          quantity: number;
+          occurred_at: Date;
+          processed_at: Date | null;
+        }>(
+          "SELECT id, quantity, occurred_at, processed_at FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          [workspace],
+        )
+      ).rows;
+      expect(rows[0].occurred_at).toEqual(new Date(1_750_000_500_000));
+      expect(rows[0].processed_at).not.toBeNull();
+      expect(rows[1].occurred_at).toEqual(new Date(1_750_004_000_000));
+      expect(rows[1].processed_at).not.toBeNull();
+
+      expect(appliedUpdates).toEqual([
+        {
+          quantity: 2,
+          proration_date: 1_750_003_000,
+          idempotencyKey: `workspace-seat-${workspace}-${rows[0].id}-boundary-1750003000`,
+        },
+        {
+          quantity: 4,
+          proration_date: 1_750_004_000,
+          idempotencyKey: `workspace-seat-${workspace}-${rows[1].id}`,
+        },
+      ]);
+      expect(appliedUpdates[0].idempotencyKey).not.toBe(
+        `workspace-seat-${workspace}-${rows[0].id}`,
+      );
+      expect(errors).toHaveLength(2);
+      expect(errors[1].error).toBeInstanceOf(WorkspaceSeatQuarantineError);
+      expect(errors[1].occurredAt).toEqual(new Date(1_750_000_500_000));
+    } finally {
+      await db.close();
+    }
+  });
+
+  test("boundary check locks the workspace in a separate statement before checking pre-renewal events committed during the lock wait", async () => {
+    const { db } = await createPgliteSeatQueuePool();
+    const workspace = crypto.randomUUID();
+    const errors: Array<{ error: unknown; occurredAt: Date }> = [];
     const updates: Array<{
       id: string;
       params: Stripe.SubscriptionUpdateParams;
     }> = [];
+    const boundaryQueries: string[] = [];
+    let injectedConcurrentEvent = false;
+    let reinsertAfterSavepoint = false;
+    const observingPool = {
+      connect: async () => ({
+        query: async (sql: string, params?: unknown[]) => {
+          if (
+            sql.includes("FROM public.workspaces") &&
+            !sql.includes("LEFT JOIN")
+          ) {
+            boundaryQueries.push(sql);
+          }
+          const res = await db.query(sql, params);
+          // Simulate a concurrent membership transaction that held the workspace
+          // lock, inserted a pre-renewal removal back to 3 seats, and committed
+          // while the worker waited on SELECT ... FROM public.workspaces FOR UPDATE.
+          if (
+            !injectedConcurrentEvent &&
+            sql.includes("FROM public.workspaces") &&
+            sql.includes("FOR UPDATE") &&
+            !sql.includes("workspace_seat_billing_events")
+          ) {
+            injectedConcurrentEvent = true;
+            reinsertAfterSavepoint = true;
+            await db.query(
+              `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+               VALUES ($1, 'cus_team', 3, to_timestamp($2))`,
+              [workspace, 1_750_002_900],
+            );
+          } else if (
+            reinsertAfterSavepoint &&
+            sql.includes("RELEASE SAVEPOINT")
+          ) {
+            // Single-connection PGlite rolls back the simulated concurrent insert
+            // along with the worker's read-only savepoint; restore the committed
+            // row so the next worker pass drains it as on real Postgres.
+            reinsertAfterSavepoint = false;
+            await db.query(
+              `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+               VALUES ($1, 'cus_team', 3, to_timestamp($2))`,
+              [workspace, 1_750_002_900],
+            );
+          }
+          return res;
+        },
+        release() {},
+      }),
+    } as unknown as Pick<pg.Pool, "connect">;
+
     const subscription = {
       id: "sub_team",
       status: "active",
@@ -357,7 +774,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         update: async (id: string, params: Stripe.SubscriptionUpdateParams) => {
           updates.push({ id, params });
           subscription.items.data[0].quantity = params.items![0].quantity!;
-          Object.assign(subscription.metadata, params.metadata);
           return subscription;
         },
       },
@@ -373,10 +789,15 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
 
     const runOnce = () =>
       processWorkspaceSeatEvent(
-        localPool,
-        (event) =>
-          reconcileWorkspaceSeatEvent(event, stripeApi, () => 1_750_004_500),
-        (error) => errors.push(error),
+        observingPool,
+        (event, options) =>
+          reconcileWorkspaceSeatEvent(
+            event,
+            stripeApi,
+            () => 1_750_003_500,
+            options,
+          ),
+        (error, event) => errors.push({ error, occurredAt: event.occurred_at }),
       );
 
     try {
@@ -384,58 +805,28 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         "INSERT INTO public.workspaces (id, kind, stripe_customer_id, seat_limit) VALUES ($1, 'shared', 'cus_team', 3)",
         [workspace],
       );
-      // Current live membership already reflects the post-renewal addition back to 3 seats.
-      await db.query(
-        `INSERT INTO public.workspace_memberships (workspace_id, user_id, deleted_at)
-         VALUES ($1, $2, NULL), ($1, $3, NULL), ($1, $4, NULL)`,
-        [
-          workspace,
-          crypto.randomUUID(),
-          crypto.randomUUID(),
-          crypto.randomUUID(),
-        ],
-      );
       await db.query(
         `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
-         VALUES ($1, 'cus_team', 4, to_timestamp($2)),
-                ($1, 'cus_team', 2, to_timestamp($3)),
-                ($1, 'cus_team', 3, to_timestamp($4))`,
-        [workspace, 1_750_000_200, 1_750_000_500, 1_750_004_000],
+         VALUES ($1, 'cus_team', 4, to_timestamp($2))`,
+        [workspace, 1_750_000_200],
       );
 
-      while (await runOnce()) {
-        // Drain every event for the workspace in queue order.
-      }
+      // Stale qty=4 must observe the concurrent pre-renewal qty=3 event after
+      // acquiring the workspace lock and retire without updating Stripe.
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(false);
 
-      expect(
-        updates.map((update) => ({
-          quantity: update.params.items?.[0]?.quantity,
-          proration_date: update.params.proration_date,
-        })),
-      ).toEqual([
-        { quantity: 2, proration_date: 1_750_003_000 },
-        { quantity: 3, proration_date: 1_750_004_000 },
-      ]);
-      expect(subscription.items.data[0].quantity).toBe(3);
-      expect(errors).toHaveLength(2);
-      expect(
-        errors.every((error) => error instanceof WorkspaceSeatQuarantineError),
-      ).toBe(true);
-
-      const rows = (
-        await db.query<{
-          quantity: number;
-          processed: boolean;
-        }>(
-          "SELECT quantity, processed_at IS NOT NULL AS processed FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
-          [workspace],
-        )
-      ).rows;
-      expect(rows).toEqual([
-        { quantity: 4, processed: true },
-        { quantity: 2, processed: true },
-        { quantity: 3, processed: true },
-      ]);
+      expect(injectedConcurrentEvent).toBe(true);
+      expect(boundaryQueries).toHaveLength(2);
+      expect(boundaryQueries[0]).toContain("FOR UPDATE");
+      expect(boundaryQueries[0]).not.toContain("workspace_seat_billing_events");
+      expect(boundaryQueries[1]).toContain("workspace_seat_billing_events");
+      expect(boundaryQueries[1]).not.toContain("FOR UPDATE");
+      expect(updates).toHaveLength(0);
+      expect(errors).toHaveLength(1);
+      expect(errors[0].error).toBeInstanceOf(WorkspaceSeatQuarantineError);
+      expect(errors[0].occurredAt).toEqual(new Date(1_750_000_200_000));
     } finally {
       await db.close();
     }
@@ -1081,6 +1472,217 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
       await setup.query("DELETE FROM auth.users WHERE id = ANY($1::uuid[])", [
         users,
       ]);
+      setup.release();
+    }
+  });
+
+  test("pre-renewal membership edit committing during workspace lock wait prevents stale renewal proration", async () => {
+    const suffix = crypto.randomUUID();
+    const owner = crypto.randomUUID();
+    const customerId = `cus_renewal_race_${suffix}`;
+    const setup = await pool!.connect();
+    const membershipTx = await pool!.connect();
+    let workspace: string | undefined;
+    let membershipInTx = false;
+    try {
+      await setup.query(
+        "INSERT INTO auth.users (id, email, email_confirmed_at, created_at, updated_at) VALUES ($1, $2, now(), now(), now())",
+        [owner, `renewal-race-${suffix}@example.com`],
+      );
+      await setup.query(
+        "SELECT set_config('request.jwt.claim.sub', $1, false)",
+        [owner],
+      );
+      await setup.query("SET ROLE authenticated");
+      const created = await setup.query(
+        "SELECT workspace_id FROM public.create_workspace('Renewal lock race test')",
+      );
+      workspace = created.rows[0].workspace_id;
+      await setup.query("RESET ROLE");
+      await setup.query(
+        "UPDATE public.workspaces SET stripe_customer_id = $2, seat_limit = 3 WHERE id = $1",
+        [workspace, customerId],
+      );
+      await setup.query(
+        "DELETE FROM private.workspace_seat_billing_events WHERE workspace_id = $1",
+        [workspace],
+      );
+      await setup.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+         VALUES ($1, $2, 4, to_timestamp($3))`,
+        [workspace, customerId, 1_750_000_200],
+      );
+
+      // Hold the workspace lock as an in-flight pre-renewal membership edit
+      // that removes a seat back down to Stripe's renewed quantity of 3.
+      const membershipPid = (
+        await membershipTx.query<{ pid: number }>(
+          "SELECT pg_backend_pid() AS pid",
+        )
+      ).rows[0].pid;
+      await membershipTx.query("BEGIN");
+      membershipInTx = true;
+      await membershipTx.query(
+        "SELECT 1 FROM public.workspaces WHERE id = $1 FOR UPDATE",
+        [workspace],
+      );
+      await membershipTx.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+         VALUES ($1, $2, 3, to_timestamp($3))`,
+        [workspace, customerId, 1_750_002_900],
+      );
+
+      const updates: Array<{
+        quantity: number | undefined;
+        proration_date: number | undefined;
+      }> = [];
+      const errors: unknown[] = [];
+      const subscription = {
+        id: "sub_renewal_race",
+        status: "active",
+        start_date: 1_750_000_000,
+        schedule: null,
+        metadata: {},
+        items: {
+          data: [
+            {
+              id: "si_renewal_race",
+              quantity: 3,
+              current_period_start: 1_750_003_000,
+              current_period_end: 1_750_006_000,
+              price: {
+                recurring: {
+                  interval: "month",
+                  interval_count: 1,
+                  usage_type: "licensed",
+                },
+              },
+            },
+          ],
+        },
+      } as unknown as Stripe.Subscription;
+      const stripeApi = {
+        customers: {
+          retrieve: async () =>
+            ({
+              id: customerId,
+              metadata: { workspace_id: workspace },
+            }) as unknown as Stripe.Customer,
+        },
+        subscriptions: {
+          list: async () => ({ data: [subscription], has_more: false }),
+          update: async (
+            _id: string,
+            params: Stripe.SubscriptionUpdateParams,
+          ) => {
+            updates.push({
+              quantity: params.items?.[0]?.quantity,
+              proration_date: params.proration_date,
+            });
+            subscription.items.data[0].quantity = params.items![0].quantity!;
+            return subscription;
+          },
+        },
+        checkout: {
+          sessions: {
+            list: async () => ({ data: [], has_more: false }),
+            expire: async () => {
+              throw new Error("must not expire checkout sessions");
+            },
+          },
+        },
+      } as unknown as Pick<Stripe, "customers" | "subscriptions" | "checkout">;
+
+      const workerPromise = processWorkspaceSeatEvent(
+        pool!,
+        (event, options) =>
+          reconcileWorkspaceSeatEvent(
+            event,
+            stripeApi,
+            () => 1_750_003_500,
+            options,
+          ),
+        (error) => errors.push(error),
+      );
+
+      // Wait until the worker's boundary lock query is actively blocked on the
+      // workspace row lock before committing the pre-renewal membership edit.
+      const deadline = Date.now() + 5_000;
+      let workerBlocked = false;
+      while (Date.now() < deadline) {
+        const waiting = await setup.query<{ waiting: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1
+             FROM pg_stat_activity
+             WHERE $1 = ANY(pg_blocking_pids(pid))
+           ) AS waiting`,
+          [membershipPid],
+        );
+        if (waiting.rows[0]?.waiting) {
+          workerBlocked = true;
+          break;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(workerBlocked).toBe(true);
+
+      await membershipTx.query("COMMIT");
+      membershipInTx = false;
+
+      expect(await workerPromise).toBe(true);
+      expect(
+        await processWorkspaceSeatEvent(
+          pool!,
+          (event, options) =>
+            reconcileWorkspaceSeatEvent(
+              event,
+              stripeApi,
+              () => 1_750_003_500,
+              options,
+            ),
+          (error) => errors.push(error),
+        ),
+      ).toBe(true);
+      expect(
+        await processWorkspaceSeatEvent(
+          pool!,
+          (event, options) =>
+            reconcileWorkspaceSeatEvent(
+              event,
+              stripeApi,
+              () => 1_750_003_500,
+              options,
+            ),
+          (error) => errors.push(error),
+        ),
+      ).toBe(false);
+
+      expect(updates).toHaveLength(0);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toBeInstanceOf(WorkspaceSeatQuarantineError);
+    } finally {
+      if (membershipInTx) {
+        await membershipTx.query("ROLLBACK").catch(() => {});
+      }
+      membershipTx.release();
+      await setup.query("RESET ROLE");
+      await setup.query(
+        "SELECT set_config('request.jwt.claim.sub', '', false)",
+      );
+      if (workspace) {
+        await setup.query("DELETE FROM public.workspaces WHERE id = $1", [
+          workspace,
+        ]);
+        await setup.query(
+          "DELETE FROM private.workspace_seat_billing_events WHERE workspace_id = $1",
+          [workspace],
+        );
+      }
+      await setup.query(
+        "DELETE FROM public.workspaces WHERE owner_user_id = $1",
+        [owner],
+      );
+      await setup.query("DELETE FROM auth.users WHERE id = $1", [owner]);
       setup.release();
     }
   });

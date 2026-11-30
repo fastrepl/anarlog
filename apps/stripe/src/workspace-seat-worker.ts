@@ -28,12 +28,14 @@ export function startWorkspaceSeatWorker() {
     processEvent: () =>
       processWorkspaceSeatEvent(
         pool,
-        (event) => reconcileWorkspaceSeatEvent(event, stripe),
+        (event, options) =>
+          reconcileWorkspaceSeatEvent(event, stripe, undefined, options),
         (error, event) =>
           captureOperationalError(error, {
             operation: "workspace_seat_reconciliation",
             context: {
               event_id: event.id,
+              occurred_at: event.occurred_at.toISOString(),
               ...(error instanceof WorkspaceSeatQuarantineError
                 ? {
                     quarantine_reason: error.reason,
