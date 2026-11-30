@@ -15,7 +15,7 @@ use gpui::{
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, radius};
 
 /// Squared pixel movement threshold before a pointer jitter inside one byte counts as a drag.
 const DRAG_THRESHOLD_SQ: f32 = 16.0;
@@ -898,7 +898,7 @@ pub fn paint_code_pills(
     for rect in code_pill_rects(layout, code_ranges) {
         window.paint_quad(gpui::quad(
             rect,
-            px(4.),
+            radius::clamped_quad_radii(radius::SM, rect.size),
             pill.background,
             px(1.),
             pill.border,
