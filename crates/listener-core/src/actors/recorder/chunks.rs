@@ -908,11 +908,20 @@ pub fn delete_capture_audio(session_dir: &Path) -> std::io::Result<()> {
 /// Returns `false` while chunks still wait for transcription.
 /// Call only after the session's writer has stopped.
 pub fn delete_transcribed_capture_audio(session_dir: &Path) -> std::io::Result<bool> {
+    delete_transcribed_capture_audio_with(session_dir, delete_capture_audio)
+}
+
+/// Variant of [`delete_transcribed_capture_audio`] that delegates the final unlink to `delete`
+/// once recovery chunks are confirmed empty.
+pub fn delete_transcribed_capture_audio_with(
+    session_dir: &Path,
+    delete: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<bool> {
     recover_partial_chunks(session_dir)?;
     if has_pending_recovery_audio(session_dir)? {
         return Ok(false);
     }
-    delete_capture_audio(session_dir)?;
+    delete(session_dir)?;
     Ok(true)
 }
 

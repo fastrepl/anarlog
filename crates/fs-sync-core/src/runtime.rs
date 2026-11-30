@@ -1,5 +1,4 @@
 #[derive(serde::Serialize, Clone, specta::Type)]
-#[cfg_attr(feature = "tauri-event", derive(tauri_specta::Event))]
 #[serde(tag = "type")]
 pub enum AudioImportEvent {
     #[serde(rename = "audioImportStarted")]

@@ -1,4 +1,4 @@
-// Keep remote model modes in step with desktop's stt/capabilities.ts.
+// Keep remote model modes in step with crates/listener-core/src/actors/session/types.rs and crates/owhisper-client.
 export function supportsLiveTranscription(provider: string, model: string) {
   if (!model) return false;
   switch (provider) {
@@ -20,19 +20,13 @@ export function supportsLiveTranscription(provider: string, model: string) {
     case "assemblyai":
       return !["universal-3-pro", "universal-3-5-pro"].includes(model);
     case "openai":
-      return ![
-        "gpt-transcribe",
-        "gpt-4o-transcribe-diarize",
-        "gpt-4o-transcribe",
-        "gpt-4o-mini-transcribe",
-        "whisper-1",
-      ].includes(model);
+      return model === "gpt-live-transcribe";
     case "google_generative_ai":
       return model.includes("transcribe-live");
     case "elevenlabs":
       return model !== "scribe_v2";
     case "soniox":
-      return !["stt-async-v5", "stt-async-v4"].includes(model);
+      return !["stt-async-v6", "stt-async-v5", "stt-async-v4"].includes(model);
     case "mistral":
       return !["voxtral-mini-2602", "voxtral-mini-latest"].includes(model);
     case "gladia":
@@ -69,7 +63,7 @@ export function batchTranscriptionModel(provider: string, model: string) {
     model === "voxtral-mini-transcribe-realtime-2602"
   )
     return "voxtral-mini-2602";
-  if (provider === "soniox" && /^stt-(?:rt-)?v[45]$/.test(model))
+  if (provider === "soniox" && /^stt-(?:rt-)?v[4-6]$/.test(model))
     return model.replace(/^stt-(?:rt-)?/, "stt-async-");
   return model;
 }

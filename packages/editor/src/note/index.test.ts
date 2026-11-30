@@ -693,6 +693,37 @@ describe("browser-safe editor controls", () => {
     expect(handleChange).toHaveBeenCalledWith(baseDoc);
   });
 
+  it("flushes only a queued local edit, never a focused editor's deferred older view", async () => {
+    const ref = createRef<NoteEditorRef>();
+    const handleChange = vi.fn();
+    const props = { ref, handleChange, enforceTitleHeading: false };
+    const rendered = render(
+      createElement(NoteEditor, { ...props, initialContent: baseDoc }),
+    );
+    await waitFor(() => expect(ref.current?.view).not.toBeNull());
+    act(() => ref.current?.view?.focus());
+    // Newer stored content waits for blur, and nothing local is queued.
+    rendered.rerender(
+      createElement(NoteEditor, { ...props, initialContent: nextDoc }),
+    );
+
+    act(() => ref.current?.flushQueuedChange());
+    expect(handleChange).not.toHaveBeenCalled();
+
+    act(() => {
+      const view = ref.current?.view;
+      view?.dispatch(view.state.tr.insertText("!", 4));
+    });
+    act(() => ref.current?.flushQueuedChange());
+    expect(handleChange).toHaveBeenCalledOnce();
+    expect(handleChange).toHaveBeenCalledWith({
+      type: "doc",
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "old!" }] },
+      ],
+    });
+  });
+
   it("persists during uninterrupted typing instead of waiting for a pause", async () => {
     const ref = createRef<NoteEditorRef>();
     const handleChange = vi.fn();
@@ -889,4 +920,66 @@ it("shows a link when reopening an existing YouTube clip", async () => {
   );
   const link = await screen.findByRole("link", { name: src });
   expect(link.getAttribute("href")).toBe(src);
+});
+
+it("opens file attachments via onOpenAttachment or falls back to window.open for https URLs", async () => {
+  const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+  const onOpenAttachment = vi.fn();
+  const originalElementFromPoint = document.elementFromPoint;
+  document.elementFromPoint = () => null;
+
+  const fileDoc = (path: string, src = path): JSONContent => ({
+    type: "doc",
+    content: [
+      {
+        type: "fileAttachment",
+        attrs: {
+          name: "report.pdf",
+          mimeType: "application/pdf",
+          src,
+          path,
+        },
+      },
+    ],
+  });
+
+  try {
+    const withOpener = render(
+      createElement(NoteEditor, {
+        initialContent: fileDoc("/tmp/report.pdf", "asset://report.pdf"),
+        onOpenAttachment,
+      }),
+    );
+    const customOpenButton = await withOpener.findByTitle("Open file");
+    fireEvent.mouseDown(customOpenButton);
+    expect(onOpenAttachment).toHaveBeenCalledExactlyOnceWith("/tmp/report.pdf");
+    expect(openSpy).not.toHaveBeenCalled();
+    withOpener.unmount();
+
+    const httpsFallback = render(
+      createElement(NoteEditor, {
+        initialContent: fileDoc("https://example.com/report.pdf"),
+      }),
+    );
+    const httpsOpenButton = await httpsFallback.findByTitle("Open file");
+    fireEvent.mouseDown(httpsOpenButton);
+    expect(openSpy).toHaveBeenCalledExactlyOnceWith(
+      "https://example.com/report.pdf",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    httpsFallback.unmount();
+
+    openSpy.mockClear();
+    const localWithoutOpener = render(
+      createElement(NoteEditor, {
+        initialContent: fileDoc("/tmp/report.pdf", "asset://report.pdf"),
+      }),
+    );
+    const localOpenButton = await localWithoutOpener.findByTitle("Open file");
+    fireEvent.mouseDown(localOpenButton);
+    expect(openSpy).not.toHaveBeenCalled();
+  } finally {
+    document.elementFromPoint = originalElementFromPoint;
+  }
 });

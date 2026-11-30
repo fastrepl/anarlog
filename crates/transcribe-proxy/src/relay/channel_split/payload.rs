@@ -1,5 +1,7 @@
 use owhisper_interface::stream::StreamResponse;
 
+use super::super::types::stream_response_commits_upstream;
+
 fn rewrite_stream_response(response: &mut StreamResponse, channel: i32, total: i32) -> bool {
     match response {
         StreamResponse::TranscriptResponse { from_finalize, .. } => {
@@ -133,6 +135,13 @@ impl SplitPayload {
             }
         }
     }
+
+    fn commits_upstream(&self) -> bool {
+        match self {
+            Self::Single(response) => stream_response_commits_upstream(response),
+            Self::Batch(responses) => responses.iter().any(stream_response_commits_upstream),
+        }
+    }
 }
 
 pub(super) struct RewrittenSplitResponse {
@@ -143,6 +152,10 @@ pub(super) struct RewrittenSplitResponse {
 impl RewrittenSplitResponse {
     pub(super) fn had_finalize(&self) -> bool {
         !self.finalize_transcripts.is_empty()
+    }
+
+    pub(super) fn commits_upstream(&self) -> bool {
+        self.payload.commits_upstream()
     }
 
     pub(super) fn apply_finalize_mode(&mut self, mode: FinalizeMode) {
@@ -369,5 +382,44 @@ mod tests {
             serde_json::from_str(&finalize.unwrap().into_text().unwrap()).unwrap();
         assert_eq!(finalize["from_finalize"], serde_json::json!(true));
         assert_eq!(finalize["channel"]["alternatives"][0]["transcript"], "done");
+    }
+
+    #[test]
+    fn rewritten_split_response_commits_upstream_only_for_deliverable_content() {
+        let empty = rewrite_split_response(
+            r#"{"type":"Results","channel_index":[0,1],"duration":0.0,"start":0.0,"is_final":false,"speech_final":false,"from_finalize":false,"channel":{"alternatives":[{"transcript":"","confidence":0.0,"words":[]}]},"metadata":{"request_id":"","model_info":{"name":"","version":"","arch":""},"model_uuid":""}}"#,
+            0,
+            2,
+            FinalizeMode::Preserve,
+        )
+        .unwrap();
+        assert!(!empty.commits_upstream());
+
+        let metadata = rewrite_split_response(
+            r#"{"type":"Metadata","request_id":"abc","created":"","duration":0.0,"channels":1}"#,
+            0,
+            2,
+            FinalizeMode::Preserve,
+        )
+        .unwrap();
+        assert!(!metadata.commits_upstream());
+
+        let empty_batch = rewrite_split_response(
+            r#"[{"type":"Results","channel_index":[0,1],"duration":0.0,"start":0.0,"is_final":false,"speech_final":false,"from_finalize":false,"channel":{"alternatives":[{"transcript":"","confidence":0.0,"words":[]}]},"metadata":{"request_id":"","model_info":{"name":"","version":"","arch":""},"model_uuid":""}},{"type":"Metadata","request_id":"abc","created":"","duration":0.0,"channels":1}]"#,
+            0,
+            2,
+            FinalizeMode::Preserve,
+        )
+        .unwrap();
+        assert!(!empty_batch.commits_upstream());
+
+        let deliverable_batch = rewrite_split_response(
+            r#"[{"type":"Results","channel_index":[0,1],"duration":0.0,"start":0.0,"is_final":false,"speech_final":false,"from_finalize":false,"channel":{"alternatives":[{"transcript":"","confidence":0.0,"words":[]}]},"metadata":{"request_id":"","model_info":{"name":"","version":"","arch":""},"model_uuid":""}},{"type":"Results","channel_index":[0,1],"duration":0.5,"start":0.0,"is_final":true,"speech_final":true,"from_finalize":false,"channel":{"alternatives":[{"transcript":"hello","confidence":1.0,"words":[]}]},"metadata":{"request_id":"","model_info":{"name":"","version":"","arch":""},"model_uuid":""}}]"#,
+            1,
+            2,
+            FinalizeMode::Preserve,
+        )
+        .unwrap();
+        assert!(deliverable_batch.commits_upstream());
     }
 }

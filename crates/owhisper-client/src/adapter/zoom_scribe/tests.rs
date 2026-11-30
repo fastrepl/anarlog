@@ -90,6 +90,18 @@ fn zoom_scribe_rejects_incompatible_languages_and_builds_supported_locales() {
             .initial_message(None, &params, 1)
             .map(|message| serde_json::from_str::<Value>(&message.into_text().unwrap()).unwrap())
     };
+    let app_languages = vec!["en".parse().unwrap(), "ru".parse().unwrap()];
+    for (model, expected) in [
+        ("zoom-scribe-multilingual", None),
+        ("cloud", None),
+        ("zoom-scribe-zh", Some("zh")),
+        ("zoom-scribe-en", Some("en")),
+        ("zoom-scribe-en-pro", Some("en")),
+    ] {
+        let languages = ZoomScribeAdapter::transcription_languages(Some(model), &app_languages);
+        let actual: Vec<_> = languages.iter().map(|lang| lang.iso639_code()).collect();
+        assert_eq!(actual, expected.into_iter().collect::<Vec<_>>());
+    }
     let en = initial(&["en"], "zoom-scribe-en-pro").unwrap();
     assert_eq!(en["config"]["language"], "en-US");
     assert_eq!(

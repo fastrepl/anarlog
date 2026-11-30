@@ -6,7 +6,7 @@ use crate::query_params::{QueryParams, QueryValue};
 use crate::relay::WebSocketProxy;
 use crate::routes::AppState;
 
-use super::session::init_session;
+use super::session::{init_session, session_init_url};
 use super::{AnalyticsContext, ProxyBuildError, build_on_close_callback};
 
 fn build_proxy_with_url(
@@ -77,6 +77,20 @@ pub async fn build_proxy(
 ) -> Result<WebSocketProxy, ProxyBuildError> {
     let provider = selected.provider();
 
+    if session_init_url(&state.config, selected).is_some()
+        && let Auth::SessionInit { header_name } = provider.auth()
+    {
+        let url = init_session(state, selected, header_name, params)
+            .await
+            .map_err(ProxyBuildError::SessionInitFailed)?;
+        return Ok(build_proxy_with_url(
+            selected,
+            &url,
+            &state.config,
+            analytics_ctx,
+        )?);
+    }
+
     if let Some(custom_url) = selected.upstream_url() {
         return Ok(build_proxy_with_url(
             selected,
@@ -86,18 +100,5 @@ pub async fn build_proxy(
         )?);
     }
 
-    match provider.auth() {
-        Auth::SessionInit { header_name } => {
-            let url = init_session(state, selected, header_name, params)
-                .await
-                .map_err(ProxyBuildError::SessionInitFailed)?;
-            Ok(build_proxy_with_url(
-                selected,
-                &url,
-                &state.config,
-                analytics_ctx,
-            )?)
-        }
-        _ => Ok(build_relay(selected, params, &state.config, analytics_ctx)?),
-    }
+    Ok(build_relay(selected, params, &state.config, analytics_ctx)?)
 }

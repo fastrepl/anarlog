@@ -1,0 +1,1483 @@
+use std::{ops::Range, sync::Arc};
+
+use gpui::{
+    Bounds, Context, FontStyle, FontWeight, IntoElement, Pixels, Point, SharedString,
+    StrikethroughStyle, StyledText, TextLayout, TextRun, UnderlineStyle, Window, canvas, div, fill,
+    point, prelude::*, px, size,
+};
+use serde_json::Value;
+
+use super::{
+    EditorPane,
+    document::{Document, NodeRef, utf8},
+    model::Selection,
+    sequence::Measured,
+};
+use crate::ui::{
+    a11y::Accessible,
+    input::{
+        glyph_index_in_wrapped_line, hit_test_visual_row, hit_test_wrapped_line,
+        position_in_wrapped_line, range_rects_in_wrapped_line, visual_row_for_index, visual_row_x,
+        wrapped_visual_rows,
+    },
+    theme::theme,
+};
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BlockStyle {
+    pub depth: usize,
+    lists: usize,
+    bullets: usize,
+    ordered: usize,
+    marker: String,
+    guides: Vec<usize>,
+    quotes: Vec<usize>,
+    parent_is_item: bool,
+    /// Inside a done task item: shipping fades the whole item.
+    done: bool,
+    /// A done task item's own paragraph: shipping also strikes it through.
+    strike: bool,
+}
+
+impl BlockStyle {
+    pub(super) fn indent(&self) -> usize {
+        self.depth * 20 + self.lists * 4
+    }
+
+    fn child(&self, node: &NodeRef, index: usize) -> Self {
+        let mut child = self.clone();
+        if matches!(node.kind(), "bulletList" | "orderedList" | "taskList") {
+            if self.parent_is_item {
+                child.guides.push(self.indent());
+            }
+            child.lists += 1;
+            child.depth += 1;
+        } else if node.kind() == "blockquote" {
+            child.quotes.push(self.indent());
+            child.depth += 1;
+        }
+        if node.kind() == "bulletList" {
+            child.bullets += 1;
+        }
+        if node.kind() == "orderedList" {
+            child.ordered += 1;
+        }
+        child.marker = match node.kind() {
+            "orderedList" => ordered_marker(
+                node.attr("start").and_then(Value::as_u64).unwrap_or(1) + index as u64,
+                child.ordered,
+            ),
+            "bulletList" => "•".into(),
+            "taskItem" => if node.task_done() { "[x]" } else { "[ ]" }.into(),
+            _ if index == 0 => self.marker.clone(),
+            _ => String::new(),
+        };
+        child.parent_is_item = matches!(node.kind(), "listItem" | "taskItem");
+        if node.kind() == "taskItem" {
+            child.done = self.done || node.task_done();
+            child.strike = node.task_done();
+        } else {
+            child.strike = false;
+        }
+        child
+    }
+}
+
+/// Shipping cycles ordered markers by `ol` nesting: decimal, lower-alpha, lower-roman.
+fn ordered_marker(number: u64, depth: usize) -> String {
+    match depth.saturating_sub(1) % 3 {
+        1 => {
+            let mut letters = Vec::new();
+            let mut rest = number.max(1);
+            while rest > 0 {
+                rest -= 1;
+                letters.push(b'a' + (rest % 26) as u8);
+                rest /= 26;
+            }
+            letters.reverse();
+            format!("{}.", String::from_utf8(letters).expect("ascii"))
+        }
+        2 if (1..4000).contains(&number) => {
+            let mut rest = number;
+            let mut roman = String::new();
+            for (value, digits) in [
+                (1000, "m"),
+                (900, "cm"),
+                (500, "d"),
+                (400, "cd"),
+                (100, "c"),
+                (90, "xc"),
+                (50, "l"),
+                (40, "xl"),
+                (10, "x"),
+                (9, "ix"),
+                (5, "v"),
+                (4, "iv"),
+                (1, "i"),
+            ] {
+                while rest >= value {
+                    roman.push_str(digits);
+                    rest -= value;
+                }
+            }
+            format!("{roman}.")
+        }
+        _ => format!("{number}."),
+    }
+}
+
+#[cfg(test)]
+pub fn block_target(document: &Document, index: usize) -> Option<(NodeRef, usize, usize, String)> {
+    block_layout(document, index)
+        .map(|(node, start, style)| (node, start, style.depth, style.marker))
+}
+
+pub fn block_layout(document: &Document, mut index: usize) -> Option<(NodeRef, usize, BlockStyle)> {
+    let mut node = document.root.clone();
+    let mut start = 0;
+    let mut style = BlockStyle::default();
+    while node.projects_children() {
+        let (child_index, remaining, child) = node.children.locate_render(index)?;
+        style = style.child(&node, child_index);
+        start += usize::from(node.kind() != "doc") + node.children.prefix(child_index);
+        node = child.clone();
+        index = remaining;
+    }
+    Some((node, start, style))
+}
+
+pub fn block_index(document: &Document, position: usize) -> Option<usize> {
+    let resolved = document.resolve(position).ok()?;
+    let mut node = document.root.clone();
+    let mut index = 0;
+    for child_index in resolved.path {
+        if !node.projects_children() {
+            break;
+        }
+        index += node.children.render_prefix(child_index);
+        node = node.children.get(child_index)?.clone();
+    }
+    Some(index)
+}
+
+#[derive(Clone)]
+pub struct Span {
+    pub bytes: Range<usize>,
+    pub position: usize,
+    pub units: usize,
+    pub atom: bool,
+    pub marks: Vec<Value>,
+    pub node: NodeRef,
+}
+
+#[derive(Clone)]
+pub struct Row {
+    pub id: u64,
+    pub start: usize,
+    pub text: SharedString,
+    pub spans: Vec<Span>,
+    pub kind: String,
+    pub level: u8,
+    pub style: BlockStyle,
+}
+
+impl Row {
+    pub fn position(&self, byte: usize) -> usize {
+        let byte = byte.min(self.text.len());
+        for span in &self.spans {
+            if byte <= span.bytes.end {
+                return self.start
+                    + span.position
+                    + if span.atom {
+                        usize::from(byte > span.bytes.start + span.bytes.len() / 2) * span.units
+                    } else {
+                        self.text[span.bytes.start..byte.max(span.bytes.start)]
+                            .encode_utf16()
+                            .count()
+                    };
+            }
+        }
+        self.start
+    }
+
+    pub fn byte(&self, position: usize) -> Option<usize> {
+        let offset = position.checked_sub(self.start)?;
+        if self.spans.is_empty() {
+            return (offset == 0).then_some(0);
+        }
+        for span in &self.spans {
+            if (span.position..=span.position + span.units).contains(&offset) {
+                return if span.atom {
+                    Some(if offset == span.position {
+                        span.bytes.start
+                    } else {
+                        span.bytes.end
+                    })
+                } else {
+                    utf8(&self.text[span.bytes.clone()], offset - span.position)
+                        .ok()
+                        .map(|n| n + span.bytes.start)
+                };
+            }
+        }
+        None
+    }
+}
+
+pub struct ProjectedBlock {
+    pub source: NodeRef,
+    pub style: BlockStyle,
+    pub rows: Vec<Arc<Row>>,
+    pub grid: Option<Grid>,
+}
+
+pub struct Grid {
+    pub columns: u16,
+    pub cells: Vec<GridCell>,
+}
+
+pub struct GridCell {
+    pub row: i16,
+    pub column: i16,
+    pub colspan: u16,
+    pub rowspan: u16,
+    pub header: bool,
+    pub rows: Range<usize>,
+}
+
+impl ProjectedBlock {
+    #[cfg(test)]
+    pub fn build(source: NodeRef) -> Self {
+        Self::with_layout(source, BlockStyle::default())
+    }
+
+    #[cfg(test)]
+    pub fn with_context(source: NodeRef, depth: usize, marker: String) -> Self {
+        Self::with_layout(
+            source,
+            BlockStyle {
+                depth,
+                marker,
+                ..Default::default()
+            },
+        )
+    }
+
+    pub fn with_layout(source: NodeRef, style: BlockStyle) -> Self {
+        fn visit(node: &NodeRef, start: usize, style: BlockStyle, rows: &mut Vec<Arc<Row>>) {
+            if node.is_textblock() {
+                let mut text = String::new();
+                let mut spans = Vec::new();
+                let mut position = 0;
+                node.children.visit(&mut |child| {
+                    let begin = text.len();
+                    if let Some(content) = &child.text {
+                        text.push_str(&content.as_string());
+                    } else if child.kind() == "hardBreak" {
+                        text.push('\n');
+                    } else if child.kind() == "appLink" {
+                        text.push_str(&super::app_link::label(
+                            child.fields.get("attrs").unwrap_or(&Value::Null),
+                        ));
+                    } else {
+                        let label = child
+                            .attr("label")
+                            .or_else(|| child.attr("name"))
+                            .or_else(|| child.attr("alt"))
+                            .and_then(Value::as_str)
+                            .unwrap_or(child.kind());
+                        text.push_str(&format!("[{label}]"));
+                    }
+                    spans.push(Span {
+                        bytes: begin..text.len(),
+                        position,
+                        units: child.units(),
+                        atom: child.text.is_none(),
+                        marks: child.marks().to_vec(),
+                        node: child.clone(),
+                    });
+                    position += child.units();
+                });
+                rows.push(Arc::new(Row {
+                    id: node.id,
+                    start: start + 1,
+                    text: text.into(),
+                    spans,
+                    kind: node.kind().into(),
+                    level: node.attr("level").and_then(Value::as_u64).unwrap_or(1) as u8,
+                    style,
+                }));
+            } else if node.is_atom() || !node.known() {
+                let label = node
+                    .attr("name")
+                    .or_else(|| node.attr("alt"))
+                    .or_else(|| node.attr("label"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(node.kind());
+                let text: SharedString = if node.kind() == "horizontalRule" {
+                    "────────────".into()
+                } else if !node.known() {
+                    format!("[Unsupported {} — preserved read-only]", node.kind()).into()
+                } else {
+                    format!("[{label}]").into()
+                };
+                rows.push(Arc::new(Row {
+                    id: node.id,
+                    start,
+                    spans: vec![Span {
+                        bytes: 0..text.len(),
+                        position: 0,
+                        units: node.units(),
+                        atom: true,
+                        marks: Vec::new(),
+                        node: node.clone(),
+                    }],
+                    text,
+                    kind: node.kind().into(),
+                    level: 0,
+                    style,
+                }));
+            } else {
+                for index in 0..node.children.len() {
+                    let child = node.children.get(index).expect("child");
+                    visit(
+                        child,
+                        start + 1 + node.children.prefix(index),
+                        style.child(node, index),
+                        rows,
+                    );
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        visit(&source, 0, style.clone(), &mut rows);
+        let grid = if source.kind() == "table" {
+            let mut cells = Vec::new();
+            let mut occupied = std::collections::HashMap::new();
+            let mut columns = 0;
+            for ri in 0..source.children.len() {
+                let row = source.children.get(ri).expect("row");
+                let mut column = 0;
+                for ci in 0..row.children.len() {
+                    while occupied.get(&column).is_some_and(|until| *until > ri) {
+                        column += 1;
+                    }
+                    let cell = row.children.get(ci).expect("cell");
+                    let colspan = cell
+                        .attr("colspan")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1)
+                        .clamp(1, 1000) as u16;
+                    let rowspan = cell
+                        .attr("rowspan")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(1)
+                        .clamp(1, 1000) as u16;
+                    let start = 2 + source.children.prefix(ri) + row.children.prefix(ci);
+                    let end = start + cell.units();
+                    let first = rows.partition_point(|row| row.start < start);
+                    let last = rows.partition_point(|row| row.start < end);
+                    cells.push(GridCell {
+                        row: ri as i16 + 1,
+                        column: column as i16 + 1,
+                        colspan,
+                        rowspan,
+                        header: cell.kind() == "tableHeader",
+                        rows: first..last,
+                    });
+                    for index in column..column + usize::from(colspan) {
+                        occupied.insert(index, ri + usize::from(rowspan));
+                    }
+                    column += usize::from(colspan);
+                    columns = columns.max(column);
+                }
+            }
+            Some(Grid {
+                columns: columns as u16,
+                cells,
+            })
+        } else {
+            None
+        };
+        Self {
+            source,
+            style,
+            rows,
+            grid,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct VisibleLayout {
+    pub row: Arc<Row>,
+    pub layout: TextLayout,
+    pub block_start: usize,
+}
+
+impl VisibleLayout {
+    /// Exact visual-row hit-testing using `closest_index_for_x` clamped per visual row,
+    /// returning `(editor_position, wrap_end_affinity)`.
+    pub fn position_with_affinity(&self, point: Point<Pixels>) -> (usize, bool) {
+        let (byte, wrap_end) = self.byte_with_affinity_at_point(point);
+        (self.block_start + self.row.position(byte), wrap_end)
+    }
+
+    pub fn position(&self, point: Point<Pixels>) -> usize {
+        self.position_with_affinity(point).0
+    }
+
+    pub fn glyph_position_at(&self, point: Point<Pixels>) -> Option<usize> {
+        let lines = self.layout.line_layouts();
+        let bounds = self.layout.bounds();
+        if lines.is_empty() || !bounds.contains(&point) {
+            return None;
+        }
+        let line_height = self.layout.line_height();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for line in &lines {
+            let line_h = line.size(line_height).height.max(line_height);
+            let line_bottom = line_top + line_h;
+            if point.y < line_bottom {
+                let local = gpui::point(point.x - bounds.left(), point.y - line_top);
+                let local_byte = glyph_index_in_wrapped_line(line, local, line_height)?;
+                let byte = (line_start_byte + local_byte).min(self.row.text.len());
+                return Some(self.block_start + self.row.position(byte));
+            }
+            line_top = line_bottom;
+            line_start_byte += line.len() + 1;
+        }
+        None
+    }
+
+    pub fn byte_at_point(&self, point: Point<Pixels>) -> Option<usize> {
+        if self.row.text.is_empty() {
+            return None;
+        }
+        Some(self.byte_with_affinity_at_point(point).0)
+    }
+
+    fn byte_with_affinity_at_point(&self, point: Point<Pixels>) -> (usize, bool) {
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return (0, false);
+        }
+        let bounds = self.layout.bounds();
+        let line_height = self.layout.line_height();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_h = line.size(line_height).height.max(line_height);
+            let line_bottom = line_top + line_h;
+            let is_last = idx + 1 == lines.len();
+            if point.y < line_bottom || is_last {
+                let local = gpui::point(point.x - bounds.left(), point.y - line_top);
+                let (local_byte, wrap_end) = hit_test_wrapped_line(line, local, line_height);
+                return (
+                    (line_start_byte + local_byte).min(self.row.text.len()),
+                    wrap_end,
+                );
+            }
+            line_top = line_bottom;
+            line_start_byte += line.len() + 1;
+        }
+        (self.row.text.len(), false)
+    }
+
+    pub fn caret_bounds(&self, position: usize, wrap_end: bool) -> Option<Bounds<Pixels>> {
+        let byte = self.row.byte(position.checked_sub(self.block_start)?)?;
+        let point = self.point_for_byte(byte, wrap_end)?;
+        Some(Bounds::new(point, size(px(1.), self.layout.line_height())))
+    }
+
+    pub fn point_for_byte(&self, byte: usize, wrap_end: bool) -> Option<Point<Pixels>> {
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return None;
+        }
+        let bounds = self.layout.bounds();
+        let line_height = self.layout.line_height();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_end_byte = line_start_byte + line.len();
+            let is_last = idx + 1 == lines.len();
+            if byte <= line_end_byte || is_last {
+                let local_byte = byte.saturating_sub(line_start_byte).min(line.len());
+                let local = position_in_wrapped_line(line, local_byte, line_height, wrap_end);
+                return Some(point(bounds.left() + local.x, line_top + local.y));
+            }
+            line_top += line.size(line_height).height.max(line_height);
+            line_start_byte = line_end_byte + 1;
+        }
+        None
+    }
+
+    pub fn bounds_for(&self, range: Range<usize>) -> Option<Bounds<Pixels>> {
+        if range.start == range.end {
+            return self.caret_bounds(range.start, false);
+        }
+        let rects = self.line_rects(range.start, range.end);
+        rects
+            .into_iter()
+            .next()
+            .or_else(|| self.caret_bounds(range.start, false))
+    }
+
+    pub fn byte_rects(&self, range: Range<usize>) -> Vec<Bounds<Pixels>> {
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return Vec::new();
+        }
+        let bounds = self.layout.bounds();
+        let line_height = self.layout.line_height();
+        let mut rects = Vec::new();
+        let mut line_top = bounds.top();
+        let mut line_start_byte = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_end_byte = line_start_byte + line.len();
+            if range.end >= line_start_byte && range.start <= line_end_byte {
+                let local_start = range.start.saturating_sub(line_start_byte).min(line.len());
+                let local_end = range.end.saturating_sub(line_start_byte).min(line.len());
+                let covers_hard_break = idx + 1 < lines.len()
+                    && range.start <= line_end_byte
+                    && range.end > line_end_byte;
+                if local_start < local_end || covers_hard_break {
+                    rects.extend(range_rects_in_wrapped_line(
+                        line,
+                        point(bounds.left(), line_top),
+                        line_height,
+                        local_start..local_end,
+                        covers_hard_break,
+                    ));
+                }
+            }
+            line_top += line.size(line_height).height.max(line_height);
+            line_start_byte = line_end_byte + 1;
+        }
+        rects
+    }
+
+    pub fn line_rects(&self, start: usize, end: usize) -> Vec<Bounds<Pixels>> {
+        let Some(start_byte) = start
+            .checked_sub(self.block_start)
+            .and_then(|pos| self.row.byte(pos))
+        else {
+            return Vec::new();
+        };
+        let Some(end_byte) = end
+            .checked_sub(self.block_start)
+            .and_then(|pos| self.row.byte(pos))
+        else {
+            return Vec::new();
+        };
+        if start_byte == end_byte {
+            return self
+                .point_for_byte(start_byte, false)
+                .map(|origin| vec![Bounds::new(origin, size(px(1.), self.layout.line_height()))])
+                .unwrap_or_default();
+        }
+        self.byte_rects(start_byte..end_byte)
+    }
+
+    /// Moves one visual row up or down within this laid-out row, returning `None` when
+    /// stepping past its top or bottom edge so the caller can step into the adjacent block.
+    pub fn step_visual_row(
+        &self,
+        position: usize,
+        wrap_end: bool,
+        forward: bool,
+        target_x: Pixels,
+    ) -> Option<(usize, bool)> {
+        let byte = self.row.byte(position.checked_sub(self.block_start)?)?;
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return None;
+        }
+        let bounds = self.layout.bounds();
+        let local_x = target_x - bounds.left();
+        let mut flat = Vec::new();
+        let mut line_start_byte = 0usize;
+        for (line_idx, line) in lines.iter().enumerate() {
+            let vrows = wrapped_visual_rows(line);
+            let count = vrows.len();
+            for vrow in vrows {
+                flat.push((line_idx, line_start_byte, count, vrow));
+            }
+            line_start_byte += line.len() + 1;
+        }
+        // Locate current visual row.
+        let mut cur_line_idx = lines.len() - 1;
+        let mut cur_line_start = 0usize;
+        let mut scan = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let end = scan + line.len();
+            if byte <= end {
+                cur_line_idx = idx;
+                cur_line_start = scan;
+                break;
+            }
+            scan = end + 1;
+        }
+        let cur_vrows = wrapped_visual_rows(&lines[cur_line_idx]);
+        let cur_local = byte
+            .saturating_sub(cur_line_start)
+            .min(lines[cur_line_idx].len());
+        let cur_vrow_ix = visual_row_for_index(&cur_vrows, cur_local, wrap_end);
+        let cur_flat_ix = flat
+            .iter()
+            .position(|(li, _, _, v)| *li == cur_line_idx && v.row_ix == cur_vrow_ix)?;
+        let next_flat_ix = if forward {
+            cur_flat_ix + 1
+        } else {
+            cur_flat_ix.checked_sub(1)?
+        };
+        let (target_li, target_start, row_count, ref target_vrow) = *flat.get(next_flat_ix)?;
+        let (local_byte, next_wrap_end) =
+            hit_test_visual_row(&lines[target_li], target_vrow, row_count, local_x);
+        let global_byte = (target_start + local_byte).min(self.row.text.len());
+        Some((
+            self.block_start + self.row.position(global_byte),
+            next_wrap_end,
+        ))
+    }
+
+    pub fn visual_line_boundary(
+        &self,
+        position: usize,
+        wrap_end: bool,
+        end: bool,
+    ) -> Option<(usize, bool)> {
+        let byte = self.row.byte(position.checked_sub(self.block_start)?)?;
+        let lines = self.layout.line_layouts();
+        if lines.is_empty() {
+            return None;
+        }
+        let mut scan = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_end = scan + line.len();
+            if byte <= line_end || idx + 1 == lines.len() {
+                let local = byte.saturating_sub(scan).min(line.len());
+                let vrows = wrapped_visual_rows(line);
+                let row_ix = visual_row_for_index(&vrows, local, wrap_end);
+                let vrow = &vrows[row_ix];
+                let (target_local, next_wrap_end) = if end {
+                    (vrow.bytes.end, row_ix + 1 < vrows.len())
+                } else {
+                    (vrow.bytes.start, false)
+                };
+                let global_byte = (scan + target_local).min(self.row.text.len());
+                return Some((
+                    self.block_start + self.row.position(global_byte),
+                    next_wrap_end,
+                ));
+            }
+            scan = line_end + 1;
+        }
+        None
+    }
+
+    pub fn is_on_first_visual_row(&self, position: usize, wrap_end: bool) -> bool {
+        let Some(byte) = position
+            .checked_sub(self.block_start)
+            .and_then(|pos| self.row.byte(pos))
+        else {
+            return true;
+        };
+        let lines = self.layout.line_layouts();
+        let Some(first) = lines.first() else {
+            return true;
+        };
+        if byte > first.len() {
+            return false;
+        }
+        let vrows = wrapped_visual_rows(first);
+        visual_row_for_index(&vrows, byte, wrap_end) == 0
+    }
+
+    pub fn visual_x_at(&self, position: usize, wrap_end: bool) -> Option<Pixels> {
+        let byte = self.row.byte(position.checked_sub(self.block_start)?)?;
+        let lines = self.layout.line_layouts();
+        let mut scan = 0usize;
+        for (idx, line) in lines.iter().enumerate() {
+            let line_end = scan + line.len();
+            if byte <= line_end || idx + 1 == lines.len() {
+                let local = byte.saturating_sub(scan).min(line.len());
+                let vrows = wrapped_visual_rows(line);
+                let row_ix = visual_row_for_index(&vrows, local, wrap_end);
+                return Some(visual_row_x(line, &vrows[row_ix], local));
+            }
+            scan = line_end + 1;
+        }
+        None
+    }
+}
+
+/// Where a row sits: in the document, in a table cell, or as a summary's title line.
+#[derive(Clone, Copy, PartialEq)]
+pub enum RowPlace {
+    Body,
+    Cell,
+    Title,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_row(
+    row: Arc<Row>,
+    block_start: usize,
+    current: bool,
+    place: RowPlace,
+    placeholder: Option<SharedString>,
+    marked: Option<Range<usize>>,
+    window: &mut Window,
+    cx: &mut Context<EditorPane>,
+) -> gpui::AnyElement {
+    let colors = theme(window);
+    let title = place == RowPlace::Title;
+    let mut base = window.text_style().to_run(0);
+    base.color = if row.style.quotes.is_empty() {
+        colors.foreground
+    } else {
+        colors.muted_foreground
+    };
+    if row.style.done {
+        base.color.a *= 0.5;
+    }
+    if row.kind == "horizontalRule" {
+        base.color = gpui::transparent_black();
+    }
+    if row.style.strike {
+        base.strikethrough = Some(StrikethroughStyle {
+            thickness: px(1.),
+            color: None,
+        });
+    }
+    let rule = row.kind == "horizontalRule";
+    // Shipping's `note-title-editor > h1:first-child`: 1.5rem / 1.875rem with 1rem below.
+    let font_size = if rule {
+        1.
+    } else if title {
+        24.
+    } else if row.kind == "heading" {
+        match row.level {
+            1 => 20.,
+            2 => 18.,
+            _ => 16.,
+        }
+    } else if row.kind == "codeBlock" {
+        14.
+    } else {
+        16.
+    };
+    let (row, chips) = super::app_link::reserve(row, &base, px(font_size), colors, window, cx);
+    let mut runs = Vec::new();
+    for span in &row.spans {
+        // A chip's reserved space keeps the plain font it was measured in.
+        if !chips.is_empty() && span.node.kind() == "appLink" {
+            runs.push(TextRun {
+                len: span.bytes.len(),
+                color: gpui::transparent_black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+                ..base.clone()
+            });
+            continue;
+        }
+        let mut run = TextRun {
+            len: span.bytes.len(),
+            ..base.clone()
+        };
+        for mark in &span.marks {
+            match mark.get("type").and_then(Value::as_str).unwrap_or("") {
+                "bold" => run.font.weight = FontWeight::SEMIBOLD,
+                "italic" => run.font.style = FontStyle::Italic,
+                "code" => {
+                    run.font.family = crate::ui::theme::monospace_font(cx);
+                    run.background_color = Some(colors.muted);
+                }
+                "link" | "underline" => {
+                    run.underline = Some(UnderlineStyle {
+                        thickness: px(1.),
+                        color: None,
+                        wavy: false,
+                    });
+                    if mark["type"] == "link" {
+                        run.color = gpui::rgb(0x2563eb).into();
+                    }
+                }
+                "strike" => {
+                    run.strikethrough = Some(StrikethroughStyle {
+                        thickness: px(1.),
+                        color: None,
+                    })
+                }
+                "highlight" => {
+                    run.background_color = Some(gpui::rgb(0xfef08a).into());
+                    if matches!(
+                        window.appearance(),
+                        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+                    ) {
+                        run.color = gpui::rgb(0x1c1917).into();
+                    }
+                }
+                _ => {}
+            }
+        }
+        if row.kind == "codeBlock" {
+            run.font.family = crate::ui::theme::monospace_font(cx);
+        }
+        if row.kind == "heading" {
+            run.font.weight = if row.level == 1 {
+                FontWeight::BOLD
+            } else {
+                FontWeight::SEMIBOLD
+            };
+        }
+        runs.push(run);
+    }
+    let text = if row.text.is_empty() {
+        " ".into()
+    } else {
+        row.text.clone()
+    };
+    if runs.is_empty() {
+        runs.push(TextRun {
+            len: text.len(),
+            ..base
+        });
+    }
+    if let Some(marked) = marked
+        && !row.text.is_empty()
+    {
+        let row_start = block_start + row.start;
+        let row_end = block_start + row.position(row.text.len());
+        if marked.end > row_start && marked.start < row_end {
+            let start_pos = marked.start.max(row_start) - block_start;
+            let end_pos = marked.end.min(row_end) - block_start;
+            if let (Some(start_byte), Some(end_byte)) = (row.byte(start_pos), row.byte(end_pos))
+                && start_byte < end_byte
+            {
+                runs = apply_marked_underline(runs, start_byte..end_byte, colors.foreground);
+            }
+        }
+    }
+    let text = StyledText::new(text).with_runs(runs);
+    let layout = text.layout().clone();
+    let visible = VisibleLayout {
+        row: row.clone(),
+        layout: layout.clone(),
+        block_start,
+    };
+    let entity = cx.entity();
+    let prepaint_entity = entity.clone();
+    let prepaint_layout = visible.clone();
+    let find_entity = entity.clone();
+    let find_layout = visible.clone();
+    let chip_layout = visible.clone();
+    let line_height = if rule {
+        1.
+    } else if title {
+        30.
+    } else if row.kind == "heading" {
+        match row.level {
+            1 => 28.,
+            2 => 26.,
+            _ => 24.,
+        }
+    } else if row.kind == "codeBlock" {
+        20.
+    } else {
+        24.
+    };
+    let inset = if place == RowPlace::Cell { 0. } else { 12. };
+    let indent = row.style.indent() as f32;
+    let marker_left = inset + indent - 24.;
+    let marker_color = colors.foreground.opacity(0.65);
+
+    let text_stack = div()
+        .relative()
+        .w_full()
+        .min_w_0()
+        // Comment anchors and find matches paint before text so they sit underneath it.
+        .child(
+            canvas(
+                move |_, _, _| (),
+                move |_, (), window, app| {
+                    if current {
+                        let editor = find_entity.read(app);
+                        if !editor.comment_anchors.is_empty() {
+                            paint_comment_anchors(
+                                &find_layout,
+                                &editor.comment_anchors,
+                                editor.active_comment_id.as_deref(),
+                                window,
+                            );
+                        }
+                        if let Some(find) = &editor.find {
+                            paint_found(&find_layout, &find.matches, window);
+                        }
+                    }
+                },
+            )
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0(),
+        )
+        .child(text)
+        .when(!chips.is_empty(), |view| {
+            view.child(super::app_link::paint(chip_layout, chips, colors))
+        })
+        .child(
+            canvas(
+                move |_, window, app| {
+                    if current {
+                        prepaint_entity.update(app, |this, _| {
+                            this.record_row_layout(prepaint_layout.clone(), window.scale_factor());
+                        });
+                    }
+                },
+                move |_, (), window, app| {
+                    entity.update(app, |this, cx| {
+                        if !current {
+                            return;
+                        }
+                        let misspellings = this.row_misspellings(visible.row.id);
+                        if !misspellings.is_empty() {
+                            paint_misspellings(&visible, &misspellings, window, colors.destructive);
+                        }
+                        if let Some(model) = &this.model {
+                            paint_selection(
+                                &visible,
+                                model.selection,
+                                this.wrap_end,
+                                this.focus.is_focused(window),
+                                this.caret.read(cx).visible(window),
+                                window,
+                                colors.foreground,
+                                colors.sidebar_accent,
+                            );
+                        }
+                        this.record_row_layout(visible, window.scale_factor());
+                    });
+                },
+            )
+            .absolute()
+            .size_full()
+            .top_0()
+            .left_0(),
+        );
+
+    let semantic_label = |fallback: &'static str| -> SharedString {
+        if row.text.trim().is_empty() {
+            SharedString::from(fallback)
+        } else {
+            row.text.clone()
+        }
+    };
+
+    let content = match row.kind.as_str() {
+        // Shipping's `pre` keeps its background at the text column without overflowing `.w_full()`.
+        "codeBlock" => div()
+            .id(("editor-code", row.id))
+            .role(gpui::Role::Code)
+            .aria_label(semantic_label("Code block"))
+            .relative()
+            .w_full()
+            .min_w_0()
+            .py(px(14.))
+            .px(px(10.5))
+            .bg(colors.muted)
+            .child(text_stack)
+            .into_any_element(),
+        "heading" => div()
+            .id(("editor-heading", row.id))
+            .a11y_heading(
+                semantic_label("Heading"),
+                usize::from(row.level.clamp(1, 6)),
+            )
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(text_stack)
+            .into_any_element(),
+        _ if !row.style.quotes.is_empty() => div()
+            .id(("editor-quote", row.id))
+            .role(gpui::Role::Blockquote)
+            .relative()
+            .w_full()
+            .min_w_0()
+            .child(text_stack)
+            .into_any_element(),
+        _ => text_stack.into_any_element(),
+    };
+
+    let outer = div()
+        .relative()
+        .w_full()
+        .min_w_0()
+        .min_h(px(line_height))
+        .text_size(px(font_size))
+        .line_height(px(line_height))
+        .map(|view| match row.kind.as_str() {
+            "codeBlock" => view.my_2().pl(px(inset + indent)).pr(px(inset)),
+            // A 1px rule; the transparent glyph only keeps the atom selectable.
+            "horizontalRule" => view.py(px(2.)).pl(px(inset + indent)).pr(px(inset)).child(
+                gpui::div()
+                    .absolute()
+                    .top(px(2.))
+                    .left(px(inset + indent))
+                    .right(px(inset))
+                    .h(px(1.))
+                    .bg(colors.border),
+            ),
+            // Padding, not margin: a list item's margin collapses out of its measured height.
+            // Measured against shipping: 1rem below plus the next heading's leading.
+            _ if title => view
+                .pt(px(4.))
+                .pb(px(19.))
+                .pl(px(inset + indent))
+                .pr(px(inset)),
+            _ => view
+                .py(px(font_size * 0.125))
+                .pl(px(inset + indent))
+                .pr(px(inset)),
+        })
+        .children(row.style.guides.iter().map(|offset| {
+            div()
+                .absolute()
+                .left(px(inset + *offset as f32 - 16.5))
+                .top_0()
+                .bottom_0()
+                .w(px(1.))
+                .bg(colors.foreground.opacity(0.3))
+        }))
+        .children(row.style.quotes.iter().map(|offset| {
+            div()
+                .absolute()
+                .left(px(inset + *offset as f32))
+                .top_0()
+                .bottom_0()
+                .w(px(3.))
+                .bg(colors.border)
+        }))
+        .when(!row.style.marker.is_empty(), |div| {
+            let marker = row.style.marker.clone();
+            if matches!(marker.as_str(), "[ ]" | "[x]") {
+                let done = marker == "[x]";
+                let task = block_start + row.start;
+                div.child(
+                    gpui::div()
+                        .id(("task", row.id))
+                        .a11y_checkbox(
+                            if row.text.is_empty() {
+                                SharedString::from("Task")
+                            } else {
+                                row.text.clone()
+                            },
+                            done,
+                        )
+                        .a11y_press(cx, move |this, _, cx| {
+                            if let Some(model) = &mut this.model {
+                                let before = model.revision;
+                                let result = model.toggle_task(task);
+                                this.edited(before, result, cx);
+                            }
+                        })
+                        .absolute()
+                        .left(px(marker_left))
+                        .top(px(font_size * 0.375))
+                        .size(px(font_size))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border(px(1.5))
+                        .cursor_pointer()
+                        .when_else(
+                            done,
+                            |view| view.bg(colors.foreground).border_color(colors.foreground),
+                            |view| {
+                                view.border_color(marker_color)
+                                    .hover(|view| view.border_color(colors.foreground))
+                            },
+                        )
+                        .on_mouse_down(
+                            gpui::MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(model) = &mut this.model {
+                                    let before = model.revision;
+                                    let result = model.toggle_task(block_start + row.start);
+                                    this.edited(before, result, cx);
+                                }
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .when(done, |view| {
+                            view.child(
+                                gpui::svg()
+                                    .path("editor/TaskCheck.svg")
+                                    .absolute()
+                                    .top(px(-1.5))
+                                    .left(px(-1.5))
+                                    .size(px(font_size))
+                                    .text_color(colors.background),
+                            )
+                        }),
+                )
+            } else if marker == "•" {
+                // Shipping's squircle -> hollow squircle -> small square by bullet depth, drawn square.
+                let variant = row.style.bullets.saturating_sub(1) % 3;
+                let size = font_size * if variant == 2 { 0.42 } else { 0.5 };
+                div.child(
+                    gpui::div()
+                        .absolute()
+                        .left(px(marker_left + font_size * 0.5 - size / 2.))
+                        .top(px(font_size * 0.875 - size / 2.))
+                        .size(px(size))
+                        .when_else(
+                            variant == 1,
+                            |view| view.border(px(1.5)).border_color(marker_color),
+                            |view| view.bg(marker_color),
+                        ),
+                )
+            } else {
+                div.child(
+                    gpui::div()
+                        .absolute()
+                        .left(px(marker_left))
+                        .top(px(font_size * 0.125))
+                        .w(px(font_size))
+                        .text_center()
+                        .text_color(marker_color)
+                        .child(marker),
+                )
+            }
+        })
+        .when_some(placeholder, |view, placeholder| {
+            view.child(
+                div()
+                    .absolute()
+                    .top(px(font_size * 0.125))
+                    .left(px(inset + indent))
+                    .text_color(colors.muted_foreground.opacity(0.6))
+                    .child(placeholder),
+            )
+        })
+        .child(content);
+
+    outer.into_any_element()
+}
+
+/// Splits `TextRun`s overlapping `marked` so IME marked composition text renders with a
+/// solid underline while keeping all existing inline formatting intact.
+pub(crate) fn apply_marked_underline(
+    runs: Vec<TextRun>,
+    marked: Range<usize>,
+    color: gpui::Hsla,
+) -> Vec<TextRun> {
+    if marked.start >= marked.end {
+        return runs;
+    }
+    let underline = Some(UnderlineStyle {
+        thickness: px(1.),
+        color: Some(color),
+        wavy: false,
+    });
+    let mut out = Vec::with_capacity(runs.len() + 2);
+    let mut offset = 0usize;
+    for run in runs {
+        let start = offset;
+        let end = offset + run.len;
+        offset = end;
+        if end <= marked.start || start >= marked.end {
+            if run.len > 0 {
+                out.push(run);
+            }
+            continue;
+        }
+        let overlap_start = start.max(marked.start);
+        let overlap_end = end.min(marked.end);
+        if overlap_start > start {
+            out.push(TextRun {
+                len: overlap_start - start,
+                ..run.clone()
+            });
+        }
+        if overlap_end > overlap_start {
+            out.push(TextRun {
+                len: overlap_end - overlap_start,
+                underline,
+                ..run.clone()
+            });
+        }
+        if end > overlap_end {
+            out.push(TextRun {
+                len: end - overlap_end,
+                ..run
+            });
+        }
+    }
+    out
+}
+
+/// Shipping's anchored comment highlights (translucent amber fill, stronger when active).
+fn paint_comment_anchors(
+    layout: &VisibleLayout,
+    anchors: &[super::comment_anchors::ResolvedCommentAnchor],
+    active_comment_id: Option<&str>,
+    window: &mut Window,
+) {
+    let row_start = layout.block_start + layout.row.start;
+    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+    let dark = crate::ui::theme::is_dark(window);
+    let inactive_fill = gpui::hsla(43. / 360., 0.96, 0.56, if dark { 0.20 } else { 0.22 });
+    let active_fill = gpui::hsla(43. / 360., 0.96, 0.56, if dark { 0.38 } else { 0.42 });
+    let inactive_bar = gpui::hsla(
+        38. / 360.,
+        0.92,
+        if dark { 0.62 } else { 0.45 },
+        if dark { 0.50 } else { 0.55 },
+    );
+    let active_bar = gpui::hsla(38. / 360., 0.92, if dark { 0.68 } else { 0.42 }, 0.90);
+
+    for anchor in anchors {
+        if anchor.to <= row_start || anchor.from >= row_end {
+            continue;
+        }
+        let is_active = active_comment_id.is_some_and(|id| id == anchor.comment_id.as_ref());
+        let bg = if is_active {
+            active_fill
+        } else {
+            inactive_fill
+        };
+        let bar = if is_active { active_bar } else { inactive_bar };
+        for rect in layout.line_rects(anchor.from.max(row_start), anchor.to.min(row_end)) {
+            if rect.size.width > px(0.) {
+                window.paint_quad(fill(rect, bg));
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(rect.left(), (rect.bottom() - px(1.5)).max(rect.top())),
+                        size(rect.size.width, px(1.5)),
+                    ),
+                    bar,
+                ));
+            }
+        }
+    }
+}
+
+/// Shipping's search match highlights for the matches on this row.
+fn paint_found(layout: &VisibleLayout, matches: &[Range<usize>], window: &mut Window) {
+    let row_start = layout.block_start + layout.row.start;
+    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+    let color = super::find::editor_match_color(crate::ui::theme::is_dark(window));
+    let first = matches.partition_point(|range| range.end <= row_start);
+    for range in &matches[first..] {
+        if range.start >= row_end {
+            break;
+        }
+        for rect in layout.line_rects(range.start.max(row_start), range.end.min(row_end)) {
+            window.paint_quad(fill(rect, color));
+        }
+    }
+}
+
+fn paint_misspellings(
+    layout: &VisibleLayout,
+    misspellings: &[Range<usize>],
+    window: &mut Window,
+    color: gpui::Hsla,
+) {
+    let style = UnderlineStyle {
+        thickness: px(1.5),
+        color: Some(color),
+        wavy: true,
+    };
+    for range in misspellings {
+        for rect in layout.byte_rects(range.clone()) {
+            if rect.size.width > px(0.) {
+                window.paint_underline(
+                    point(rect.left(), rect.bottom() - px(2.)),
+                    rect.size.width,
+                    &style,
+                );
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_selection(
+    layout: &VisibleLayout,
+    selection: Selection,
+    wrap_end: bool,
+    focused: bool,
+    caret_visible: bool,
+    window: &mut Window,
+    caret_color: gpui::Hsla,
+    selection_color: gpui::Hsla,
+) {
+    if !focused || (selection.is_empty() && !caret_visible) {
+        return;
+    }
+    let row_start = layout.block_start + layout.row.start;
+    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+    let range = selection.range();
+    if range.end < row_start || range.start > row_end {
+        return;
+    }
+    if range.is_empty() {
+        if let Some(caret) = layout.caret_bounds(range.start, wrap_end) {
+            window.paint_quad(fill(caret, caret_color));
+        }
+        return;
+    }
+    let start = range.start.max(row_start);
+    let end = range.end.min(row_end);
+    for rect in layout.line_rects(start, end) {
+        window.paint_quad(fill(rect, selection_color.opacity(0.4)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editor::model::EditorModel;
+    use serde_json::json;
+
+    #[test]
+    fn virtual_rows_preserve_nested_guides_and_unicode_positions() {
+        let raw = json!({"type":"doc","content":[
+            {"type":"bulletList","content":[
+                {"type":"listItem","content":[
+                    {"type":"paragraph","content":[{"type":"text","text":"First α"}]}
+                ]},
+                {"type":"listItem","content":[
+                    {"type":"paragraph","content":[{"type":"text","text":"Second 日本"}]},
+                    {"type":"bulletList","content":[
+                        {"type":"listItem","content":[
+                            {"type":"paragraph","content":[{"type":"text","text":"Nested 🚀"}]},
+                            {"type":"paragraph","content":[{"type":"text","text":"Continued"}]}
+                        ]}
+                    ]}
+                ]}
+            ]}
+        ]})
+        .to_string();
+        let document = Document::parse(raw.clone().into()).unwrap();
+        let whole = ProjectedBlock::build(document.root.children.get(0).unwrap().clone());
+        assert_eq!(whole.rows.len(), 4);
+        for (index, (indent, guides, marker, bullets)) in [
+            (24, vec![], "•", 1),
+            (24, vec![], "•", 1),
+            (48, vec![24], "•", 2),
+            (48, vec![24], "", 2),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (node, start, style) = block_layout(&document, index).unwrap();
+            assert_eq!(style.indent(), indent);
+            assert_eq!(style.guides, guides);
+            assert_eq!(style.marker, marker);
+            assert_eq!(style.bullets, bullets);
+            let block = ProjectedBlock::with_layout(node.clone(), style);
+            let row = &block.rows[0];
+            assert_eq!(row.style, whole.rows[index].style);
+            assert_eq!(row.text, whole.rows[index].text);
+            assert_eq!(start + row.start, whole.rows[index].start);
+            let end = row.position(row.text.len());
+            assert_eq!(row.byte(end), Some(row.text.len()));
+            assert!(Arc::ptr_eq(
+                &document.resolve(start + end).unwrap().node,
+                &node
+            ));
+        }
+        assert_eq!(document.serialize().unwrap().as_ref(), raw);
+    }
+
+    #[test]
+    fn indentation_changes_cache_context_without_replacing_text_nodes() {
+        let document = Document::parse(json!({"type":"doc","content":[
+            {"type":"bulletList","content":[
+                {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"First"}]}]},
+                {"type":"listItem","content":[{"type":"paragraph","content":[{"type":"text","text":"Second 🚀"}]}]}
+            ]}
+        ]}).to_string().into()).unwrap();
+        let mut model = EditorModel::new(document);
+        let (node, start, initial) = block_layout(&model.document, 1).unwrap();
+        let cached = ProjectedBlock::with_layout(node.clone(), initial.clone());
+        model.select(Selection::caret(start + 1));
+        model.indent_list(false).unwrap();
+        let (indented, _, style) = block_layout(&model.document, 1).unwrap();
+        assert!(Arc::ptr_eq(&node, &indented));
+        assert_ne!(cached.style, style);
+        assert_eq!(style.indent(), 48);
+        assert_eq!(style.bullets, 2);
+        assert_eq!(style.guides, vec![24]);
+        model.indent_list(true).unwrap();
+        let (restored, _, style) = block_layout(&model.document, 1).unwrap();
+        assert!(Arc::ptr_eq(&node, &restored));
+        assert_eq!(style, initial);
+    }
+
+    #[test]
+    fn task_and_ordered_markers_follow_the_shipping_schema() {
+        let paragraph =
+            |text: &str| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+        let document = Document::parse(
+            json!({"type":"doc","content":[
+                {"type":"taskList","content":[
+                    {"type":"taskItem","attrs":{"checked":true},"content":[paragraph("legacy")]},
+                    {"type":"taskItem","attrs":{"status":"done","checked":false},"content":[paragraph("done")]},
+                    {"type":"taskItem","attrs":{"status":"later","checked":true},"content":[paragraph("fallback")]}
+                ]},
+                {"type":"orderedList","content":[{"type":"listItem","content":[paragraph("one"),
+                    {"type":"orderedList","attrs":{"start":2},"content":[{"type":"listItem","content":[paragraph("two"),
+                        {"type":"orderedList","attrs":{"start":4},"content":[{"type":"listItem","content":[paragraph("four")]}]}
+                    ]}]}
+                ]}]}
+            ]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let markers: Vec<String> = (0..6)
+            .map(|index| block_layout(&document, index).unwrap().2.marker)
+            .collect();
+        assert_eq!(markers, ["[ ]", "[x]", "[x]", "1.", "b.", "iv."]);
+    }
+
+    #[test]
+    fn bullet_styles_ignore_quote_and_ordered_list_depth() {
+        let document = Document::parse(
+            json!({"type":"doc","content":[
+                {"type":"blockquote","content":[{"type":"bulletList","content":[
+                    {"type":"listItem","content":[
+                        {"type":"paragraph","content":[{"type":"text","text":"Bullet"}]},
+                        {"type":"orderedList","attrs":{"start":4},"content":[
+                            {"type":"listItem","content":[
+                                {"type":"paragraph","content":[{"type":"text","text":"Ordered"}]},
+                                {"type":"bulletList","content":[{"type":"listItem","content":[
+                                    {"type":"paragraph","content":[{"type":"text","text":"Nested"}]}
+                                ]}]}
+                            ]}
+                        ]}
+                    ]}
+                ]}]}
+            ]})
+            .to_string()
+            .into(),
+        )
+        .unwrap();
+        let (_, _, ordered) = block_layout(&document, 1).unwrap();
+        assert_eq!(ordered.marker, "4.");
+        let (_, _, nested) = block_layout(&document, 2).unwrap();
+        assert_eq!(nested.depth, 4);
+        assert_eq!(nested.bullets, 2);
+        assert_eq!(nested.indent(), 92);
+        assert_eq!(nested.guides, vec![44, 68]);
+    }
+}

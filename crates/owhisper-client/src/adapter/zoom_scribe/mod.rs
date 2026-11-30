@@ -15,8 +15,7 @@ use crate::Error;
 
 const DEFAULT_BASE: &str = "https://api.zoom.us/v2/aiservices/scribe";
 const DEFAULT_MODEL: &str = "zoom-scribe-multilingual";
-// Keep in sync with apps/desktop/src/stt/zoom-scribe.ts. Korean is
-// available through Multilingual; a standalone ko model is not verified.
+// Korean is available through Multilingual; a standalone ko model is not verified.
 const LOCALES: &[(&str, &str)] = &[
     ("en", "en-US"),
     ("ar", "ar-SA"),
@@ -45,6 +44,28 @@ pub struct ZoomScribeAdapter {
 }
 
 impl ZoomScribeAdapter {
+    /// Dedicated models own their language; Multilingual always detects automatically.
+    pub fn transcription_languages(
+        model: Option<&str>,
+        app_languages: &[Language],
+    ) -> Vec<Language> {
+        let model = resolve_model(model);
+        if model == DEFAULT_MODEL {
+            return Vec::new();
+        }
+        if supported_model(model) {
+            let code = if model == "zoom-scribe-en-pro" {
+                "en"
+            } else {
+                model.strip_prefix("zoom-scribe-").unwrap_or_default()
+            };
+            if let Ok(language) = code.parse() {
+                return vec![language];
+            }
+        }
+        app_languages.to_vec()
+    }
+
     /// Apply dictation preview policy to the same resolved model sent to Scribe.
     /// Meeting callers do not use this hook and retain interim captions.
     pub fn configure_dictation(params: &mut ListenParams) {

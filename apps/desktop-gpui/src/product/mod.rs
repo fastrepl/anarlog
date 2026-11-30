@@ -1,0 +1,1022 @@
+pub mod account;
+mod account_view;
+pub mod assets;
+pub mod cloud;
+mod controls;
+pub mod crm;
+mod dictation_shortcut;
+mod insights;
+pub mod integrations;
+pub mod local;
+pub(crate) mod locale;
+pub(crate) mod navigation;
+pub mod onboarding;
+mod pages;
+mod preferences_view;
+mod profile;
+pub(crate) mod provider_catalog;
+mod provider_models;
+pub(crate) mod providers;
+mod service_view;
+pub mod services;
+pub mod settings;
+pub mod sharing;
+mod surface_view;
+pub mod ticket;
+pub mod trial;
+
+use std::sync::Arc;
+
+use gpui::{
+    Context, Div, Entity, EventEmitter, Focusable, KeyDownEvent, Render, SharedString,
+    Subscription, Window, WindowAppearance, div, prelude::*, px,
+};
+
+use crate::{
+    contracts::{LaneContext, ProductEvent, ProductRoute},
+    ui::{
+        input::{InputEvent, TextInput},
+        theme::{Theme, system_font, theme},
+    },
+};
+
+use crate::ui::a11y::Accessible;
+use onboarding::OnboardingView;
+use preferences_view::PreferencesView;
+use services::{ProductServices, Scope, Surface, UnavailableServices};
+use surface_view::SurfaceView;
+
+#[derive(Clone, Debug)]
+pub struct OpenWorkspaceSection(pub &'static str);
+
+/// A press on Pro-gated content, answered with `useNotifyPlanRequired`'s toast.
+pub struct PlanRequired;
+
+/// A settings page's link to another settings page.
+pub struct OpenSettingsPage(pub &'static str);
+
+type ProNotice = (u64, crate::workspace::resource_list::WarningToast);
+type ReferralState = Result<cloud::Referrals, String>;
+
+pub struct ProductPane {
+    pub context: LaneContext,
+    pub route: ProductRoute,
+    services: Arc<dyn ProductServices>,
+    cloud: Option<cloud::CloudServices>,
+    scope: Scope,
+    search: Entity<TextInput>,
+    preferences: Option<Entity<PreferencesView>>,
+    preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
+    providers: Option<Entity<providers::ProviderView>>,
+    service: Option<Entity<SurfaceView>>,
+    active: navigation::Page,
+    account_ui: account_view::AccountUi,
+    profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
+    onboarding: Option<Entity<OnboardingView>>,
+    onboarding_root: Option<Entity<crate::i18n::LocalizedRoot<OnboardingView>>>,
+    notice: String,
+    pro_notice: Option<ProNotice>,
+    insights: Option<(String, Entity<insights::InsightsView>)>,
+    imports: Option<(Entity<local::imports_view::ImportsView>, Subscription)>,
+    crm: Option<Entity<crm::CrmView>>,
+    /// The signed-in account's referral summary: loading, failed, or loaded.
+    referrals: Option<(Arc<str>, Option<ReferralState>)>,
+    referral_copied: bool,
+    pro_notices: u64,
+    last_pro_notice: Option<std::time::Instant>,
+    _search_subscription: Subscription,
+    service_subscription: Option<Subscription>,
+    settings_subscription: Option<Subscription>,
+    plan_subscription: Option<Subscription>,
+    surface_plan_subscription: Option<Subscription>,
+    open_page_subscription: Option<Subscription>,
+    scope_subscription: Option<Subscription>,
+    _account_subscriptions: [Subscription; 2],
+}
+
+impl ProductPane {
+    pub fn new(
+        context: LaneContext,
+        route: ProductRoute,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::with_services(
+            context,
+            route,
+            Arc::new(UnavailableServices),
+            None,
+            Scope::default(),
+            window,
+            cx,
+        )
+    }
+
+    pub fn with_services(
+        context: LaneContext,
+        route: ProductRoute,
+        services: Arc<dyn ProductServices>,
+        cloud: Option<cloud::CloudServices>,
+        scope: Scope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = cx.new(|cx| {
+            TextInput::new(crate::i18n::t("Search settings...", cx), cx)
+                .inline()
+                .label("Search settings")
+        });
+        let subscription = cx.subscribe(&search, |_, _, event, cx| {
+            if matches!(event, InputEvent::Changed | InputEvent::Rejected) {
+                cx.notify();
+            }
+        });
+        let account_subscriptions = [
+            cx.observe_global::<account::Account>(|_, cx| cx.notify()),
+            cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+                let placeholder = crate::i18n::t("Search settings...", cx);
+                this.search
+                    .update(cx, |input, _| input.set_placeholder(placeholder));
+                cx.notify();
+            }),
+        ];
+        let providers = cx
+            .try_global::<crate::meeting::config::ProviderServices>()
+            .cloned()
+            .map(|services| cx.new(|cx| providers::ProviderView::new(services, cx)));
+        let mut this = Self {
+            context,
+            route: route.clone(),
+            services,
+            cloud,
+            scope,
+            search,
+            preferences: None,
+            preferences_root: None,
+            providers,
+            service: None,
+            active: navigation::page("app"),
+            account_ui: Default::default(),
+            profile: None,
+            onboarding: None,
+            onboarding_root: None,
+            notice: String::new(),
+            pro_notice: None,
+            insights: None,
+            imports: None,
+            crm: None,
+            referrals: None,
+            referral_copied: false,
+            pro_notices: 0,
+            last_pro_notice: None,
+            _search_subscription: subscription,
+            service_subscription: None,
+            settings_subscription: None,
+            plan_subscription: None,
+            surface_plan_subscription: None,
+            open_page_subscription: None,
+            scope_subscription: None,
+            _account_subscriptions: account_subscriptions,
+        };
+        this.open_route(route, window, cx);
+        this
+    }
+
+    pub fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if self.scope != scope {
+            self.preferences = None;
+            self.preferences_root = None;
+            self.settings_subscription = None;
+            self.scope = scope.clone();
+            if let Some(service) = &self.service {
+                service.update(cx, |service, cx| service.change_scope(scope, cx));
+            } else {
+                self.show_surface(None, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some((_, card)) = &self.profile {
+            card.update(cx, |card, cx| card.flush(cx));
+        }
+        if self
+            .providers
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            || self
+                .preferences
+                .as_ref()
+                .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            || self
+                .service
+                .as_ref()
+                .is_some_and(|view| view.read(cx).has_unsaved(cx))
+        {
+            self.notice =
+                "Save or restore your edits and wait for pending work before leaving.".into();
+            cx.notify();
+            false
+        } else {
+            true
+        }
+    }
+
+    pub fn open_route(&mut self, route: ProductRoute, window: &mut Window, cx: &mut Context<Self>) {
+        self.route = route.clone();
+        self.scope.session_id = match &route {
+            ProductRoute::Share(id) | ProductRoute::Export(id) => Some(id.clone()),
+            _ => None,
+        };
+        self.onboarding = None;
+        self.onboarding_root = None;
+        let (page, surface) = match route {
+            ProductRoute::Settings => ("app", None),
+            ProductRoute::Transcription => ("transcription", None),
+            ProductRoute::Intelligence => ("intelligence", None),
+            ProductRoute::Account => ("account", None),
+            ProductRoute::Billing => ("billing", None),
+            ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
+            ProductRoute::Permissions => ("permissions", Some(Surface::Permissions)),
+            ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
+            ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
+            ProductRoute::Import => ("imports", None),
+            ProductRoute::Models => ("transcription", Some(Surface::Models)),
+            ProductRoute::Integrations => ("developers", Some(Surface::Developers)),
+            ProductRoute::Calendar => ("calendar", Some(Surface::Calendar)),
+            ProductRoute::Onboarding => {
+                let view = cx.new(|cx| {
+                    OnboardingView::new(
+                        self.services.clone(),
+                        self.cloud.clone(),
+                        self.context.runtime.clone(),
+                        window,
+                        cx,
+                    )
+                });
+                self.service_subscription =
+                    Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
+                        cx.emit(event.clone())
+                    }));
+                let root = cx.new(|cx| {
+                    crate::i18n::LocalizedRoot::with_id("onboarding-locale-root", view.clone(), cx)
+                });
+                self.onboarding = Some(view);
+                self.onboarding_root = Some(root);
+                cx.notify();
+                return;
+            }
+        };
+        self.active = navigation::page(page);
+        self.show_surface(surface, cx);
+    }
+
+    pub fn navigate_section(&mut self, section: &str, cx: &mut Context<Self>) {
+        self.select_page(navigation::page(section), cx);
+    }
+
+    pub fn active_section(&self) -> &'static str {
+        self.active.id
+    }
+
+    fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
+        if let Some(previous) = self.service.take() {
+            previous.update(cx, |view, cx| view.suspend(cx));
+        }
+        self.service_subscription = None;
+        self.scope_subscription = None;
+        if let Some(surface) = surface {
+            if let Some(preferences) = &self.preferences {
+                preferences.update(cx, |view, cx| view.suspend(cx));
+            }
+            let view = cx.new(|cx| {
+                SurfaceView::new(
+                    self.services.clone(),
+                    self.cloud.clone(),
+                    surface,
+                    self.scope.clone(),
+                    cx,
+                )
+            });
+            self.service_subscription =
+                Some(cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
+                    cx.emit(event.clone())
+                }));
+            self.surface_plan_subscription =
+                Some(cx.subscribe(&view, |this, _, _: &PlanRequired, cx| {
+                    this.notify_plan_required(cx)
+                }));
+            self.scope_subscription = Some(cx.subscribe(&view, |this, _, scope: &Scope, cx| {
+                this.scope = scope.clone();
+                this.preferences = None;
+                this.preferences_root = None;
+                this.settings_subscription = None;
+                cx.emit(scope.clone());
+                cx.notify();
+            }));
+            self.service = Some(view);
+        } else {
+            if let Some(providers) = &self.providers {
+                let kind = match self.active.id {
+                    "transcription" => Some(crate::meeting::config::ProviderKind::Stt),
+                    "intelligence" => Some(crate::meeting::config::ProviderKind::Llm),
+                    _ => None,
+                };
+                if let Some(kind) = kind {
+                    providers.update(cx, |view, cx| {
+                        view.select_kind(kind, cx);
+                        view.refresh(cx);
+                    });
+                }
+            }
+            if self.preferences.is_none() {
+                let storage_locations = self.services.storage_locations();
+                let view = cx.new(|cx| {
+                    PreferencesView::new(self.context.runtime.clone(), storage_locations, cx)
+                });
+                self.settings_subscription = Some(cx.subscribe(
+                    &view,
+                    |_, _, error: &desktop_runtime::ServiceError, cx| {
+                        cx.emit(ProductEvent::Failed(error.clone()))
+                    },
+                ));
+                self.plan_subscription =
+                    Some(cx.subscribe(&view, |this, _, _: &PlanRequired, cx| {
+                        this.notify_plan_required(cx)
+                    }));
+                self.open_page_subscription = Some(cx.subscribe(
+                    &view,
+                    |this, _, OpenSettingsPage(id): &OpenSettingsPage, cx| {
+                        this.select_page(navigation::page(id), cx)
+                    },
+                ));
+                let root = cx.new(|cx| {
+                    crate::i18n::LocalizedRoot::with_id("settings-locale-root", view.clone(), cx)
+                });
+                self.preferences = Some(view);
+                self.preferences_root = Some(root);
+            }
+            if let Some(view) = &self.preferences {
+                view.update(cx, |view, cx| view.select(self.active.id, cx));
+            }
+        }
+        self.notice.clear();
+        cx.notify();
+    }
+
+    fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
+        if self
+            .providers
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            && page != self.active
+        {
+            self.notice = "Save or restore provider edits before changing pages.".into();
+            cx.notify();
+            return;
+        }
+        if self
+            .service
+            .as_ref()
+            .is_some_and(|view| view.read(cx).has_unsaved(cx))
+        {
+            self.notice =
+                "Finish the current operation or restore form edits before changing pages.".into();
+            cx.notify();
+            return;
+        }
+        // Insights and referrals reload on each visit, as shipping's queries do.
+        self.insights = None;
+        self.imports = None;
+        self.crm = None;
+        self.referrals = None;
+        self.referral_copied = false;
+        let surface = match page.id {
+            "team" => Some(Surface::Teams),
+            "sync" => Some(Surface::CloudSync),
+            "permissions" => Some(Surface::Permissions),
+            "developers" => Some(Surface::Developers),
+            _ if navigation::opens_workspace(page) => {
+                cx.emit(OpenWorkspaceSection(page.id));
+                cx.notify();
+                return;
+            }
+            _ => None,
+        };
+        if page.id == "referrals" && self.active.id != "referrals" {
+            crate::telemetry::track(
+                "referral_page_viewed",
+                &[("surface", serde_json::json!("desktop"))],
+            );
+        }
+        self.active = page;
+        self.show_surface(surface, cx);
+    }
+}
+
+impl ProductPane {
+    /// `useNotifyPlanRequired`: a six-second warning toast whose Upgrade opens checkout.
+    /// Presses within 400 ms of the last one are ignored, like `PlanGate`.
+    pub(crate) fn notify_plan_required(&mut self, cx: &mut Context<Self>) {
+        const TOTAL: u64 = 6_000;
+        const TICK: u64 = 100;
+        let now = std::time::Instant::now();
+        if self
+            .last_pro_notice
+            .is_some_and(|last| now.duration_since(last).as_millis() < 400)
+        {
+            return;
+        }
+        self.last_pro_notice = Some(now);
+        crate::telemetry::track(
+            "paywall_viewed",
+            &[
+                ("entry_point", serde_json::json!("plan_gate")),
+                ("feature", serde_json::json!("pro_plan")),
+            ],
+        );
+        self.pro_notices += 1;
+        let id = self.pro_notices;
+        self.pro_notice = Some((
+            id,
+            crate::workspace::resource_list::WarningToast {
+                message: crate::i18n::t("This requires Anarlog Pro", cx),
+                action: crate::i18n::t("Upgrade", cx),
+                remaining_ms: TOTAL,
+                total_ms: TOTAL,
+                paused: false,
+            },
+        ));
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(TICK))
+                    .await;
+                let open = this.update(cx, |this, cx| {
+                    let Some((_, toast)) = this
+                        .pro_notice
+                        .as_mut()
+                        .filter(|(current, _)| *current == id)
+                    else {
+                        return false;
+                    };
+                    if !toast.paused {
+                        toast.remaining_ms = toast.remaining_ms.saturating_sub(TICK);
+                        if toast.remaining_ms == 0 {
+                            this.pro_notice = None;
+                        }
+                        cx.notify();
+                    }
+                    this.pro_notice.is_some()
+                });
+                if !matches!(open, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn upgrade_to_pro(&mut self, cx: &mut Context<Self>) {
+        self.pro_notice = None;
+        crate::telemetry::track(
+            "upgrade_clicked",
+            &[
+                ("plan", serde_json::json!("pro")),
+                ("period", serde_json::json!("monthly")),
+                ("source", serde_json::json!("feature_gate")),
+            ],
+        );
+        if let Some(cloud) = self.cloud.clone() {
+            cx.spawn(async move |this, cx| {
+                if let Err(error) = cloud
+                    .open_web(
+                        "/app/checkout",
+                        vec![("source", "feature_gate".into())],
+                        None,
+                    )
+                    .await
+                {
+                    let _ = this.update(cx, |_, cx| cx.emit(ProductEvent::Failed(error)));
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    fn pro_toast(
+        &self,
+        window: &Window,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let (_, toast) = self.pro_notice.as_ref()?;
+        Some(toast.render(
+            [
+                Box::new(cx.listener(|this, _, _, cx| this.upgrade_to_pro(cx))),
+                Box::new(cx.listener(|this, _, _, cx| {
+                    this.pro_notice = None;
+                    cx.notify();
+                })),
+                Box::new(cx.listener(|this, _, _, cx| {
+                    if let Some((_, toast)) = &mut this.pro_notice {
+                        toast.paused = !toast.paused;
+                    }
+                    cx.notify();
+                })),
+            ],
+            window,
+            *colors,
+        ))
+    }
+}
+
+impl EventEmitter<ProductEvent> for ProductPane {}
+impl EventEmitter<Scope> for ProductPane {}
+impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
+
+impl ProductPane {
+    /// `sidebar/settings.tsx`: back arrow, search field, then the grouped pages.
+    fn sidebar(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let query = self.search.read(cx).buffer.text.clone();
+        let searching = !query.is_empty();
+        let locale = crate::i18n::current_locale(cx);
+        let account = account::current(cx);
+        let focused = self.search.focus_handle(cx).is_focused(window);
+        let mut groups: Vec<(&'static str, Vec<navigation::Page>)> = Vec::new();
+        for page in navigation::PAGES
+            .iter()
+            .copied()
+            .filter(|page| navigation::matches(*page, &query, locale))
+        {
+            match groups.last_mut() {
+                Some((group, pages)) if *group == page.group => pages.push(page),
+                _ => groups.push((page.group, vec![page])),
+            }
+        }
+        let muted = colors.muted_foreground;
+        let hover = colors.sidebar_accent.opacity(0.5);
+        let go_home = crate::i18n::t_resolved("Go home", cx);
+        let clear_search = crate::i18n::t_resolved("Clear search", cx);
+        let no_results = crate::i18n::t_resolved("No results found.", cx);
+        let requires_pro = crate::i18n::t_resolved("Requires Anarlog Pro", cx);
+        let release_notes_label = crate::i18n::t_resolved("Release notes", cx);
+        let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
+        let header = div()
+            .h(px(48.))
+            .flex_shrink_0()
+            .pt(crate::zoom::window_controls_top(cx))
+            .pl(crate::zoom::window_controls_gutter(cx))
+            .pr_1()
+            .flex()
+            .items_start()
+            .child(
+                div()
+                    .id("settings-back")
+                    .a11y_button(go_home.text)
+                    .a11y_language(go_home.locale)
+                    .group("settings-back")
+                    .size(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(colors.accent))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.can_close(cx) {
+                            cx.emit(ProductEvent::NavigateWorkspace);
+                        }
+                    }))
+                    .child(
+                        controls::icon("workspace/ArrowLeft02Icon.svg", 16., muted)
+                            .group_hover("settings-back", |style| {
+                                style.text_color(colors.foreground)
+                            }),
+                    ),
+            );
+        let search = div().pb_2().flex_shrink_0().child(
+            div()
+                .h(px(32.))
+                .w_full()
+                .px_3()
+                .flex()
+                .items_center()
+                .gap_2()
+                .border_1()
+                .border_color(colors.border)
+                .bg(if focused {
+                    colors.accent
+                } else {
+                    colors.accent.opacity(0.5)
+                })
+                .text_sm()
+                .child(controls::icon("Search01Icon.svg", 16., muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(20.))
+                        .line_height(px(20.))
+                        .overflow_hidden()
+                        .child(self.search.clone()),
+                )
+                .when(searching, |view| {
+                    view.child(
+                        div()
+                            .id("clear-settings-search")
+                            .a11y_button(clear_search.text)
+                            .a11y_language(clear_search.locale)
+                            .group("clear-settings-search")
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.search
+                                    .update(cx, |search, cx| search.set_text(String::new(), cx));
+                                cx.notify();
+                            }))
+                            .child(
+                                controls::icon("product/XIcon.svg", 16., muted)
+                                    .group_hover("clear-settings-search", |style| {
+                                        style.text_color(colors.foreground)
+                                    }),
+                            ),
+                    )
+                }),
+        );
+        let list = div()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .pb_6()
+            .when(groups.is_empty(), |view| {
+                view.child(
+                    div()
+                        .px_3()
+                        .py_8()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .text_color(muted)
+                        .child(controls::icon("Search01Icon.svg", 32., muted.opacity(0.7)).mb_2())
+                        .child(
+                            div()
+                                .id("settings-no-results")
+                                .a11y_text(no_results.text)
+                                .a11y_language(no_results.locale)
+                                .text_sm()
+                                .child(no_results.text),
+                        ),
+                )
+            })
+            .children(groups.into_iter().map(|(group, pages)| {
+                let group_label = crate::i18n::t_resolved(group, cx);
+                div()
+                    .id(group)
+                    .a11y_group(gpui::Role::List, group_label.text)
+                    .a11y_language(group_label.locale)
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .px_3()
+                            .pb_1()
+                            .text_size(px(11.))
+                            .line_height(px(16.5))
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(muted.opacity(0.6))
+                            .child(group_label.text.to_uppercase()),
+                    )
+                    .children(pages.into_iter().map(|page| {
+                        let active = page.id == self.active.id;
+                        let locked = account::locked(page.id, page.requires_pro, &account);
+                        let tint = if active { colors.foreground } else { muted };
+                        let group = SharedString::from(format!("settings-nav-{}", page.id));
+                        let page_label = crate::i18n::t_resolved(page.label, cx);
+                        div()
+                            .id(page.id)
+                            .a11y_row(
+                                if locked {
+                                    format!("{}, {}", page_label.text, requires_pro.text)
+                                } else {
+                                    page_label.text.to_owned()
+                                },
+                                active,
+                            )
+                            .a11y_language(page_label.locale)
+                            .group(group.clone())
+                            .w_full()
+                            .px_3()
+                            .py_2()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .cursor_pointer()
+                            .text_color(tint)
+                            .when(active, |view| {
+                                view.bg(colors.sidebar_accent)
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                            })
+                            .when(!active, |view| {
+                                view.hover(|style| style.bg(hover).text_color(colors.foreground))
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| this.select_page(page, cx)))
+                            .child(
+                                controls::icon(page.icon, 15., tint)
+                                    .group_hover(group.clone(), |style| {
+                                        style.text_color(colors.foreground)
+                                    }),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(page_label.text))
+                            .when(locked, |view| {
+                                view.child(
+                                    controls::icon("product/LockPasswordIcon.svg", 14., tint)
+                                        .group_hover(group, |style| {
+                                            style.text_color(colors.foreground)
+                                        }),
+                                )
+                            })
+                    }))
+            }));
+        let release_notes = div()
+            .flex_shrink_0()
+            .py_2()
+            .border_t_1()
+            .border_color(colors.border)
+            .child(
+                div()
+                    .id("settings-release-notes")
+                    .debug_selector(|| "settings-release-notes".into())
+                    .a11y_button(release_notes_label.text)
+                    .a11y_language(release_notes_label.locale)
+                    .group("settings-release-notes")
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_sm()
+                    .line_height(px(20.))
+                    .cursor_pointer()
+                    .text_color(muted)
+                    .hover(|style| style.bg(hover).text_color(colors.foreground))
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.emit(OpenWorkspaceSection("changelog"));
+                    }))
+                    .child(
+                        controls::icon("workspace/FileTextIcon.svg", 15., muted)
+                            .group_hover("settings-release-notes", |style| {
+                                style.text_color(colors.foreground)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(release_notes_label.text),
+                    ),
+            );
+        div()
+            .w(px(200.))
+            .h_full()
+            .flex_shrink_0()
+            .pr_1()
+            .flex()
+            .flex_col()
+            .child(header)
+            .child(search)
+            .child(
+                div()
+                    .id("settings-navigation")
+                    .a11y_group(gpui::Role::Navigation, settings_nav_label.text)
+                    .a11y_language(settings_nav_label.locale)
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(list),
+            )
+            .child(release_notes)
+    }
+
+    fn page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let preferences = self.service.is_none()
+            && matches!(
+                self.active.id,
+                "app"
+                    | "appearance"
+                    | "notifications"
+                    | "meetings"
+                    | "privacy"
+                    | "dictation"
+                    | "dictionary"
+                    | "todo"
+            );
+        if preferences && let Some(view) = self.preferences.clone() {
+            if let Some(localized) = self.preferences_root.clone() {
+                return div().child(localized);
+            }
+            return div().child(view);
+        }
+        let surface = self.service.as_ref().map(|view| view.read(cx).surface);
+        if matches!(surface, None | Some(Surface::Teams | Surface::CloudSync))
+            && let Some(page) = self.account_page(colors, cx)
+        {
+            return page;
+        }
+        let title = crate::i18n::t_resolved(
+            self.service
+                .as_ref()
+                .map(|view| view.read(cx).surface.title())
+                .unwrap_or(self.active.label),
+            cx,
+        );
+        // These surfaces lay out their own title row, like shipping's pages.
+        let titled = matches!(surface, Some(Surface::Permissions | Surface::Developers))
+            || self
+                .service
+                .as_ref()
+                .is_some_and(|view| view.read(cx).titled());
+        div()
+            .flex()
+            .flex_col()
+            .gap_6()
+            .when(!titled, |view| {
+                let action = if self.active.id == "transcription" && self.service.is_none() {
+                    Some(("local-models", "Manage local models", Some(Surface::Models)))
+                } else if surface == Some(Surface::Models) {
+                    Some(("local-models-back", "Back", None))
+                } else {
+                    None
+                };
+                if let Some((id, label, target)) = action {
+                    let action_label = crate::i18n::t_resolved(label, cx);
+                    view.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_4()
+                            .child(controls::page_title(title.text).a11y_language(title.locale))
+                            .child(crate::i18n::locale_scope(
+                                SharedString::from(format!("locale:{id}")),
+                                action_label.locale,
+                                controls::outline_button(
+                                    id,
+                                    action_label.text,
+                                    true,
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.show_surface(target, cx)
+                                    }))),
+                                ),
+                            )),
+                    )
+                } else {
+                    view.child(controls::page_title(title.text).a11y_language(title.locale))
+                }
+            })
+            .when(!self.notice.is_empty(), |view| {
+                view.child(
+                    div()
+                        .id("settings-notice")
+                        .a11y_status(self.notice.clone(), true)
+                        .text_sm()
+                        .text_color(colors.destructive)
+                        .child(self.notice.clone()),
+                )
+            })
+            .when_some(self.service.clone(), |view, service| view.child(service))
+            .when(
+                matches!(self.active.id, "transcription" | "intelligence")
+                    && self.service.is_none(),
+                |view| {
+                    view.when_some(self.providers.clone(), |view, providers| {
+                        view.child(providers)
+                    })
+                },
+            )
+    }
+}
+
+impl Render for ProductPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Onboarding is edge to edge, without the settings sidebar or content card.
+        if let Some(onboarding) = self.onboarding_root.clone() {
+            return div().size_full().child(onboarding);
+        }
+        if let Some(onboarding) = self.onboarding.clone() {
+            return div().size_full().child(onboarding);
+        }
+        let colors = theme(window);
+        let dark = matches!(
+            window.appearance(),
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        );
+        let sidebar = self.sidebar(&colors, window, cx);
+        let page = self.page(&colors, cx);
+        let dialog = self.sign_out_dialog(&colors, cx);
+        let toast = self.pro_toast(window, &colors, cx);
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .pl(px(4.))
+            .bg(colors.background)
+            .text_color(colors.foreground)
+            .font_family(system_font(cx))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    this.search
+                        .update(cx, |search, cx| search.set_text(String::new(), cx));
+                    cx.notify();
+                }
+            }))
+            .child(sidebar)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .overflow_hidden()
+                    .bg(if dark { colors.accent } else { colors.card })
+                    .border_l_1()
+                    .border_color(colors.border)
+                    .child(
+                        div()
+                            .id("product-content")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .px_6()
+                            .pt_6()
+                            .pb_10()
+                            .child(page),
+                    ),
+            )
+            .children(dialog)
+            .children(toast)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use desktop_runtime::{Profile, RuntimeHandle};
+    use gpui::{Modifiers, TestAppContext};
+
+    use super::*;
+
+    #[gpui::test]
+    fn sidebar_release_notes_button_opens_changelog_instead_of_general_page(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Settings,
+                window,
+                cx,
+            )
+        });
+        let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = opened.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&pane, move |_, OpenWorkspaceSection(section), _| {
+                recorded.lock().unwrap().push(*section);
+            })
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(640.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        assert!(!navigation::matches(
+            navigation::page("app"),
+            "Show release notes",
+            crate::i18n::SOURCE_LOCALE,
+        ));
+        let button = cx
+            .debug_bounds("settings-release-notes")
+            .expect("sidebar release notes button");
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
+
+        drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+}

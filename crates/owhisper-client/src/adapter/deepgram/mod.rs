@@ -19,7 +19,8 @@ const NOVA3_GENERAL_LANGUAGES: &[&str] = &[
     "da", "da-DK", "nl", "en", "en-US", "en-AU", "en-GB", "en-IN", "en-NZ", "et", "fi", "nl-BE",
     "fr", "fr-CA", "de", "de-CH", "el", "he", "hi", "hu", "id", "it", "ja", "kn", "ko", "ko-KR",
     "lv", "lt", "mk", "ms", "mr", "no", "fa", "pl", "pt", "pt-BR", "pt-PT", "ro", "ru", "sr", "sk",
-    "sl", "es", "es-419", "sv", "sv-SE", "tl", "ta", "te", "tr", "uk", "ur", "vi",
+    "sl", "es", "es-419", "sv", "sv-SE", "tl", "ta", "te", "th", "th-TH", "tr", "uk", "ur", "vi",
+    "zh", "zh-CN", "zh-HK", "zh-Hans", "zh-Hant", "zh-TW",
 ];
 
 const NOVA2_GENERAL_LANGUAGES: &[&str] = &[
@@ -257,8 +258,8 @@ mod tests {
         let cases: Vec<(Vec<Language>, Option<&str>)> = vec![
             (vec![Language::new(ISO639::En)], Some("nova-3")),
             (vec![Language::new(ISO639::Ja)], Some("nova-3")),
-            (vec![Language::new(ISO639::Zh)], Some("nova-2")),
-            (vec![Language::new(ISO639::Th)], Some("nova-2")),
+            (vec![Language::new(ISO639::Zh)], Some("nova-3")),
+            (vec![Language::new(ISO639::Th)], Some("nova-3")),
             (vec![Language::new(ISO639::Ar)], Some("nova-3")),
             (vec![], None),
             (
@@ -356,9 +357,11 @@ mod tests {
     fn test_model_supports_language() {
         let en: anlg_language::Language = ISO639::En.into();
         let zh: anlg_language::Language = ISO639::Zh.into();
+        let th: anlg_language::Language = ISO639::Th.into();
 
         assert!(DeepgramModel::Nova3General.supports_language(&en));
-        assert!(!DeepgramModel::Nova3General.supports_language(&zh));
+        assert!(DeepgramModel::Nova3General.supports_language(&zh));
+        assert!(DeepgramModel::Nova3General.supports_language(&th));
         assert!(DeepgramModel::Nova2General.supports_language(&zh));
     }
 
@@ -549,19 +552,19 @@ mod tests {
     }
 
     #[test]
-    fn test_nova2_exclusive_languages() {
-        let nova2_only: &[&str] = &[
+    fn test_nova3_general_supports_chinese_and_thai() {
+        let codes: &[&str] = &[
             "zh", "zh-CN", "zh-TW", "zh-HK", "zh-Hans", "zh-Hant", "th", "th-TH",
         ];
-        for code in nova2_only {
+        for code in codes {
             assert!(
-                NOVA2_GENERAL_LANGUAGES.contains(code),
-                "{} should be in NOVA2_GENERAL_LANGUAGES",
+                NOVA3_GENERAL_LANGUAGES.contains(code),
+                "{} should be in NOVA3_GENERAL_LANGUAGES",
                 code
             );
             assert!(
-                !NOVA3_GENERAL_LANGUAGES.contains(code),
-                "{} should NOT be in NOVA3_GENERAL_LANGUAGES",
+                NOVA2_GENERAL_LANGUAGES.contains(code),
+                "{} should be in NOVA2_GENERAL_LANGUAGES",
                 code
             );
         }
@@ -608,7 +611,8 @@ mod tests {
     fn test_find_model() {
         let cases: &[(&[ISO639], Option<DeepgramModel>)] = &[
             (&[ISO639::En], Some(DeepgramModel::Nova3General)),
-            (&[ISO639::Zh], Some(DeepgramModel::Nova2General)),
+            (&[ISO639::Zh], Some(DeepgramModel::Nova3General)),
+            (&[ISO639::Th], Some(DeepgramModel::Nova3General)),
             (&[], None),
         ];
 

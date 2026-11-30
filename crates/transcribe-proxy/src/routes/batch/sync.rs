@@ -464,6 +464,7 @@ mod tests {
                 connect_timeout: Duration::from_secs(1),
                 analytics: None,
                 upstream_urls: Default::default(),
+                session_init_urls: Default::default(),
                 anarlog_routing: Some(Default::default()),
                 supabase: SupabaseConfig {
                     url: None,

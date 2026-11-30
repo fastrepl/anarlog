@@ -1,0 +1,799 @@
+use std::ops::Range;
+
+use gpui::{
+    Bounds, Context, EntityInputHandler, KeyDownEvent, Pixels, Point, UTF16Selection, Window, px,
+};
+
+use super::{
+    EditorPane, clipboard,
+    model::{EditorModel, Selection},
+};
+use crate::ui::caret::Caret;
+
+impl EditorPane {
+    pub(super) fn key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        Caret::reset_entity(&self.caret, cx);
+        let raw_key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+
+        // Escape cancels an active image resize without committing.
+        if self.resize.is_some() && raw_key == "escape" {
+            self.resize = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+
+        // Spellcheck context menu keyboard navigation.
+        if self.spell_menu.is_some() {
+            match raw_key {
+                "escape" => {
+                    self.spell_menu = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "up" | "down" => {
+                    if let Some(menu) = &mut self.spell_menu {
+                        let count = menu.item_count();
+                        if count > 0 {
+                            menu.selected = if raw_key == "down" {
+                                (menu.selected + 1) % count
+                            } else {
+                                (menu.selected + count - 1) % count
+                            };
+                        }
+                    }
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "enter" => {
+                    self.activate_spell_menu_selection(window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {
+                    self.spell_menu = None;
+                }
+            }
+        }
+
+        // Link editor input owns its own keys while open; Escape closes it from anywhere.
+        if self.link_input.is_some() {
+            if raw_key == "escape" {
+                self.close_link_editor(window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+
+        if self.is_attachment_backup_focused(window) {
+            return;
+        }
+
+        // Node-selected image handling (shipping's ProseMirror NodeSelection on images):
+        // Escape deselects without leaving the editor; Backspace/Delete removes the image;
+        // arrows deselect and move adjacent; modifier-only chords don't drop selection.
+        if let Some((start, id)) = self.selected_image {
+            match raw_key {
+                "escape" => {
+                    self.selected_image = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "backspace" | "delete" if !self.read_only => {
+                    self.selected_image = None;
+                    if let Some(model) = &mut self.model {
+                        let before = model.revision;
+                        let result = model.remove_block_atom(start, id);
+                        self.edited(before, result, cx);
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                "left" | "up" => {
+                    self.selected_image = None;
+                    if let Some(model) = &mut self.model {
+                        let target = model
+                            .atom_path(start, id)
+                            .and_then(|path| {
+                                super::transform::adjacent_block(&model.document, &path, false)
+                            })
+                            .unwrap_or_else(|| model.document.first_caret());
+                        model.select(Selection::caret(target));
+                        self.wrap_end = false;
+                        self.preferred_x = None;
+                    }
+                    self.reveal_caret();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                "right" | "down" | "enter" => {
+                    self.selected_image = None;
+                    if let Some(model) = &mut self.model {
+                        let target = model
+                            .atom_path(start, id)
+                            .and_then(|path| {
+                                super::transform::adjacent_block(&model.document, &path, true)
+                            })
+                            .unwrap_or_else(|| model.document.edge_caret(true));
+                        model.select(Selection::caret(target));
+                        self.wrap_end = false;
+                        self.preferred_x = None;
+                    }
+                    self.reveal_caret();
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                _ if !modifiers.secondary(cx) && !modifiers.control && !modifiers.alt => {
+                    self.selected_image = None;
+                }
+                _ => {}
+            }
+        }
+
+        if raw_key == "k" && modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt {
+            if !self.read_only {
+                self.open_link_editor(window, cx);
+            }
+            cx.stop_propagation();
+            return;
+        }
+
+        if let Some(menu) = &mut self.mention {
+            match raw_key {
+                "up" | "down" => {
+                    let len = menu.results.candidates.len();
+                    if len > 0 {
+                        menu.selected =
+                            (menu.selected + if raw_key == "down" { 1 } else { len - 1 }) % len;
+                    }
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                "escape" => {
+                    self.dismiss_mention();
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                "enter" => {
+                    self.commit_mention(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if let Some(menu) = &mut self.slash
+            && !menu.items().is_empty()
+        {
+            match raw_key {
+                "up" | "down" => {
+                    menu.step(raw_key == "down");
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                "escape" => {
+                    self.slash_dismissed = Some(menu.start);
+                    self.slash = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                    return;
+                }
+                "enter" => {
+                    self.slash_commit(cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        if self.model.as_ref().is_some_and(EditorModel::composing) {
+            if raw_key == "escape" {
+                let model = self.model.as_mut().expect("model");
+                let before = model.revision;
+                model.cancel_composition();
+                self.edited(before, Ok(()), cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+
+        // Clipboard shortcuts.
+        if modifiers.secondary(cx) && !modifiers.alt {
+            match raw_key {
+                "c" | "x" if !modifiers.shift => {
+                    self.copy(raw_key == "x", cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                "v" => {
+                    if let Some(item) = cx.read_from_clipboard() {
+                        if let Some(text) = item.text() {
+                            let metadata = if modifiers.shift {
+                                None
+                            } else {
+                                item.metadata().cloned()
+                            };
+                            self.paste(text, metadata, !modifiers.shift, cx);
+                        } else if let Some(gpui::ClipboardEntry::Image(image)) = item
+                            .entries()
+                            .iter()
+                            .find(|entry| matches!(entry, gpui::ClipboardEntry::Image(_)))
+                        {
+                            self.paste_image(image.clone(), cx);
+                            cx.notify();
+                        }
+                    }
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        // Plain ArrowUp at the top visual line of the first block -> focus Title at matching X.
+        let plain = !modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
+        if plain && raw_key == "up" {
+            let at_top = self.model.as_ref().is_some_and(|model| {
+                let head = model.normalize_endpoint(model.selection.head, false);
+                if !model.is_in_first_block() {
+                    return false;
+                }
+                self.layout_for(head)
+                    .is_none_or(|layout| layout.is_on_first_visual_row(head, self.wrap_end))
+            });
+            if at_top {
+                let pixel_x = self
+                    .model
+                    .as_ref()
+                    .and_then(|model| {
+                        let head = model.normalize_endpoint(model.selection.head, false);
+                        self.layout_for(head)
+                            .and_then(|layout| layout.visual_x_at(head, self.wrap_end))
+                    })
+                    .unwrap_or(px(0.));
+                if crate::ui::input::focus_title_at_pixel_width(pixel_x, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
+            }
+        }
+
+        // Plain ArrowLeft at document start -> focus Title at end.
+        if plain && raw_key == "left" {
+            let at_doc_start = self.model.as_ref().is_some_and(|model| {
+                model.selection.is_empty() && model.selection.head == model.document.first_caret()
+            });
+            if at_doc_start && crate::ui::input::focus_title_at_end(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+        }
+
+        // Shift+Tab outside list/table on first block -> focus Title at end.
+        if raw_key == "tab"
+            && modifiers.shift
+            && !modifiers.control
+            && !modifiers.alt
+            && !modifiers.platform
+            && let Some(model) = &self.model
+            && !model.is_in_table()
+            && !model.is_in_list()
+        {
+            if model.is_in_first_block() && crate::ui::input::focus_title_at_end(window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            cx.stop_propagation();
+            return;
+        }
+
+        // macOS Emacs bindings (`Ctrl+A`, `Ctrl+E`, `Ctrl+H`, `Ctrl+D`, `Alt+D`).
+        let mac_ctrl =
+            cfg!(target_os = "macos") && modifiers.control && !modifiers.platform && !modifiers.alt;
+        if mac_ctrl && matches!(raw_key, "a" | "e") {
+            let end = raw_key == "e";
+            if let Some(model) = &mut self.model {
+                let head = model.normalize_endpoint(model.selection.head, end);
+                if let Ok(resolved) = model.document.resolve(head) {
+                    let target = resolved.start
+                        + if end {
+                            resolved.node.children.units()
+                        } else {
+                            0
+                        };
+                    let anchor = if modifiers.shift {
+                        model.selection.anchor
+                    } else {
+                        target
+                    };
+                    model.select(Selection {
+                        anchor,
+                        head: target,
+                    });
+                    self.wrap_end = false;
+                    self.preferred_x = None;
+                }
+            }
+            self.reveal_caret();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+
+        let document_boundary = (matches!(raw_key, "home" | "end")
+            && (modifiers.control || modifiers.platform))
+            || (cfg!(target_os = "macos")
+                && modifiers.platform
+                && matches!(raw_key, "up" | "down"));
+        let key = if cfg!(target_os = "macos") && modifiers.platform {
+            match raw_key {
+                "left" | "up" => "home",
+                "right" | "down" => "end",
+                k => k,
+            }
+        } else {
+            raw_key
+        };
+
+        // Preserve preferred_x across consecutive vertical moves (Up/Down/PageUp/PageDown).
+        let is_vertical = matches!(key, "up" | "down" | "pageup" | "pagedown")
+            && !modifiers.alt
+            && !document_boundary;
+        if !is_vertical {
+            self.preferred_x = None;
+        }
+
+        // Alt+ArrowUp / Alt+ArrowDown: reorder list items (parity with keymap.ts).
+        if modifiers.alt && !modifiers.secondary(cx) && matches!(raw_key, "up" | "down") {
+            if let Some(model) = &mut self.model {
+                let before = model.revision;
+                let result = model.move_list_item(raw_key == "up").map(|_| ());
+                self.edited(before, result, cx);
+                self.reveal_caret();
+            }
+            cx.stop_propagation();
+            return;
+        }
+
+        let supports_underline = self.supports_mark("underline");
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let result = match key {
+            // Inline formatting shortcuts
+            "b" if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt => {
+                model.toggle_mark("bold")
+            }
+            "i" if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt => {
+                model.toggle_mark("italic")
+            }
+            "u" if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt => {
+                if supports_underline {
+                    model.toggle_mark("underline")
+                } else {
+                    Ok(())
+                }
+            }
+            "`" if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt => {
+                model.toggle_mark("code")
+            }
+            "x" | "s" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
+                model.toggle_mark("strike")
+            }
+            "h" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
+                model.toggle_mark("highlight")
+            }
+            // Block & list shortcuts (TipTap / StarterKit parity).
+            // On macOS, GPUI reports shifted digits as `&`, `*`, `(` with `shift` cleared.
+            "7" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
+                model.toggle_list("orderedList")
+            }
+            "&" if modifiers.secondary(cx) && !modifiers.alt => model.toggle_list("orderedList"),
+            "8" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
+                model.toggle_list("bulletList")
+            }
+            "*" if modifiers.secondary(cx) && !modifiers.alt => model.toggle_list("bulletList"),
+            "9" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
+                model.toggle_list("taskList")
+            }
+            "(" if modifiers.secondary(cx) && !modifiers.alt => model.toggle_list("taskList"),
+            "b" if modifiers.secondary(cx) && modifiers.shift && !modifiers.alt => {
+                model.toggle_blockquote()
+            }
+            "0" if modifiers.secondary(cx) && modifiers.alt => model.set_block("paragraph", None),
+            "1" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(1)),
+            "2" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(2)),
+            "3" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(3)),
+            "4" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(4)),
+            "5" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(5)),
+            "6" if modifiers.secondary(cx) && modifiers.alt => model.set_block("heading", Some(6)),
+            "c" if modifiers.secondary(cx) && modifiers.alt => model.set_block("codeBlock", None),
+            // Undo / Redo / Select All
+            "z" if modifiers.secondary(cx) && modifiers.shift => model.redo(),
+            "z" if modifiers.secondary(cx) => model.undo(),
+            "y" if modifiers.secondary(cx) => model.redo(),
+            "a" if modifiers.secondary(cx) => {
+                model.select(Selection {
+                    anchor: 0,
+                    head: model.document.units(),
+                });
+                self.selected_image = None;
+                self.wrap_end = false;
+                Ok(())
+            }
+            // Horizontal navigation
+            "left" | "right" if modifiers.alt || modifiers.control => {
+                self.wrap_end = false;
+                model.move_word(key == "right", modifiers.shift)
+            }
+            "left" | "right" => {
+                self.wrap_end = false;
+                model.move_grapheme(key == "right", modifiers.shift)
+            }
+            // Vertical navigation (soft-wrap aware, sticky preferred_x)
+            "up" | "down" | "pageup" | "pagedown" => {
+                let forward = matches!(key, "down" | "pagedown");
+                let page = matches!(key, "pageup" | "pagedown");
+                let page_height = self
+                    .viewport
+                    .map(|viewport| viewport.size.height)
+                    .unwrap_or(px(480.));
+                let rows = if page {
+                    (f32::from(page_height) / 24.).round().max(1.) as usize
+                } else {
+                    1
+                };
+                let head = model.normalize_endpoint(
+                    model.selection.head,
+                    model.selection.head >= model.document.units(),
+                );
+                let anchor = if modifiers.shift {
+                    model.selection.anchor
+                } else {
+                    head
+                };
+                let current_layout = self.layouts.values().find(|layout| {
+                    let row_start = layout.block_start + layout.row.start;
+                    let row_end = layout.block_start + layout.row.position(layout.row.text.len());
+                    (row_start..=row_end).contains(&head)
+                });
+                let caret =
+                    current_layout.and_then(|layout| layout.caret_bounds(head, self.wrap_end));
+                let target_x = *self
+                    .preferred_x
+                    .get_or_insert_with(|| caret.map_or(px(0.), |c| c.left()));
+
+                let mut moved = None;
+                if !page
+                    && let Some(layout) = current_layout
+                    && let Some(next) =
+                        layout.step_visual_row(head, self.wrap_end, forward, target_x)
+                {
+                    moved = Some(next);
+                }
+                if moved.is_none()
+                    && let Some(caret) = caret
+                {
+                    let step = if page { page_height } else { caret.size.height };
+                    if page {
+                        let target_y = caret.center().y + step * if forward { 1. } else { -1. };
+                        let target_point = gpui::point(target_x, target_y);
+                        if let Some(layout) = self
+                            .layouts
+                            .values()
+                            .find(|l| l.layout.bounds().contains(&target_point))
+                        {
+                            moved = Some(layout.position_with_affinity(target_point));
+                        }
+                    } else if let Some(current_bounds) = current_layout.map(|l| l.layout.bounds()) {
+                        // Pick the closest laid-out row strictly above or below the current row
+                        // (immune to inter-block padding gaps!).
+                        let neighbor = if forward {
+                            self.layouts
+                                .values()
+                                .filter(|l| {
+                                    l.layout.bounds().top() >= current_bounds.bottom() - px(1.)
+                                })
+                                .min_by(|a, b| {
+                                    f32::from(a.layout.bounds().top())
+                                        .total_cmp(&f32::from(b.layout.bounds().top()))
+                                })
+                        } else {
+                            self.layouts
+                                .values()
+                                .filter(|l| {
+                                    l.layout.bounds().bottom() <= current_bounds.top() + px(1.)
+                                })
+                                .max_by(|a, b| {
+                                    f32::from(a.layout.bounds().bottom())
+                                        .total_cmp(&f32::from(b.layout.bounds().bottom()))
+                                })
+                        };
+                        if let Some(layout) = neighbor {
+                            let b = layout.layout.bounds();
+                            let lh = layout.layout.line_height();
+                            let sample_y = if forward {
+                                b.top() + lh / 2.
+                            } else {
+                                (b.bottom() - lh / 2.).max(b.top())
+                            };
+                            moved = Some(
+                                layout.position_with_affinity(gpui::point(target_x, sample_y)),
+                            );
+                        }
+                    }
+                }
+                if let Some((position, wrap_end)) = moved {
+                    model.select(Selection {
+                        anchor: if modifiers.shift { anchor } else { position },
+                        head: position,
+                    });
+                    self.wrap_end = wrap_end;
+                    Ok(())
+                } else {
+                    self.wrap_end = false;
+                    model.move_vertical_blocks(forward, rows, modifiers.shift)
+                }
+            }
+            // Document / visual line boundary navigation
+            "home" | "end" if document_boundary => {
+                let end = key == "end";
+                let anchor = if modifiers.shift {
+                    model.normalize_endpoint(
+                        model.selection.anchor,
+                        model.selection.anchor >= model.document.units(),
+                    )
+                } else {
+                    model.document.edge_caret(end)
+                };
+                let head = model.document.edge_caret(end);
+                model.select(Selection { anchor, head });
+                self.wrap_end = false;
+                Ok(())
+            }
+            "home" | "end" => {
+                let end = key == "end";
+                let head = model.normalize_endpoint(
+                    model.selection.head,
+                    model.selection.head >= model.document.units(),
+                );
+                let anchor = if modifiers.shift {
+                    model.selection.anchor
+                } else {
+                    head
+                };
+                model.document.resolve(head).map(|resolved| {
+                    let (position, wrap_end) = self
+                        .layouts
+                        .values()
+                        .find_map(|layout| layout.visual_line_boundary(head, self.wrap_end, end))
+                        .unwrap_or((
+                            resolved.start
+                                + if end {
+                                    resolved.node.children.units()
+                                } else {
+                                    0
+                                },
+                            false,
+                        ));
+                    model.select(Selection {
+                        anchor: if modifiers.shift { anchor } else { position },
+                        head: position,
+                    });
+                    self.wrap_end = wrap_end;
+                })
+            }
+            // Deletion shortcuts
+            "h" if mac_ctrl => model.backspace_smart(false),
+            "d" if mac_ctrl => model.delete(true),
+            "d" if cfg!(target_os = "macos") && modifiers.alt && !modifiers.platform => {
+                model.delete_word(true)
+            }
+            "backspace" | "delete" if cfg!(target_os = "macos") && modifiers.platform => {
+                if !model.selection.is_empty() {
+                    model.replace(model.selection.range(), "")
+                } else {
+                    let forward = key == "delete";
+                    let head = model.normalize_endpoint(model.selection.head, forward);
+                    let target = self
+                        .layouts
+                        .values()
+                        .find_map(|layout| {
+                            layout.visual_line_boundary(head, self.wrap_end, forward)
+                        })
+                        .map(|(pos, _)| pos)
+                        .or_else(|| {
+                            model.document.resolve(head).ok().map(|res| {
+                                res.start
+                                    + if forward {
+                                        res.node.children.units()
+                                    } else {
+                                        0
+                                    }
+                            })
+                        })
+                        .unwrap_or(head);
+                    let range = head.min(target)..head.max(target);
+                    if range.is_empty() {
+                        if forward {
+                            model.delete(true)
+                        } else {
+                            model.backspace_smart(false)
+                        }
+                    } else {
+                        model.replace(range, "")
+                    }
+                }
+            }
+            "backspace" | "delete" if modifiers.alt || modifiers.control => {
+                model.delete_word(key == "delete")
+            }
+            "backspace" => {
+                let allow_undo_rule =
+                    !modifiers.shift && !modifiers.alt && !modifiers.control && !modifiers.platform;
+                model.backspace_smart(allow_undo_rule)
+            }
+            "delete" => model.delete(true),
+            "enter" if !modifiers.shift => {
+                self.wrap_end = false;
+                model.split_block()
+            }
+            "enter" => {
+                self.wrap_end = false;
+                model.insert_inline_atom("hardBreak", Default::default())
+            }
+            "tab" => {
+                if model.is_in_table() {
+                    model.table_move(!modifiers.shift)
+                } else if model.is_in_list() {
+                    model.indent_list(modifiers.shift)
+                } else if !modifiers.control
+                    && !modifiers.alt
+                    && !modifiers.platform
+                    && self.focus_entry_attachment_backup(!modifiers.shift, window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                } else {
+                    // Parity with keymap.ts:893-899: absorb Tab cleanly outside lists/tables.
+                    Ok(())
+                }
+            }
+            "escape" => {
+                self.init.return_focus.focus(window, cx);
+                return;
+            }
+            _ => return,
+        };
+        self.edited(before, result, cx);
+        self.reveal_caret();
+        self.update_slash();
+        self.update_mention(cx);
+        cx.stop_propagation();
+    }
+}
+
+impl EntityInputHandler for EditorPane {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        actual: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let text = clipboard::text_for_range(&self.model.as_ref()?.document, range.clone()).ok()?;
+        *actual = Some(range);
+        Some(text)
+    }
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let selection = self.model.as_ref()?.selection;
+        Some(UTF16Selection {
+            range: selection.range(),
+            reversed: selection.head < selection.anchor,
+        })
+    }
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.model.as_ref()?.marked_range()
+    }
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        Caret::reset_entity(&self.caret, cx);
+        if let Some(model) = &mut self.model {
+            model.commit_composition();
+            if let Some(journal) = &self.journal {
+                journal.publish(model.revision, model.document.clone());
+            }
+            cx.notify();
+        }
+    }
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.link_input.is_some() {
+            return;
+        }
+        self.spell_menu = None;
+        self.selected_image = None;
+        self.wrap_end = false;
+        self.preferred_x = None;
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let range = range
+            .or_else(|| model.marked_range())
+            .unwrap_or_else(|| model.selection.range());
+        let result = model.type_text(range, text);
+        if result.is_ok() {
+            model.commit_composition();
+        }
+        self.edited(before, result, cx);
+        self.update_slash();
+        self.update_mention(cx);
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.link_input.is_some() {
+            return;
+        }
+        self.spell_menu = None;
+        self.selected_image = None;
+        self.wrap_end = false;
+        self.preferred_x = None;
+        let Some(model) = &mut self.model else {
+            return;
+        };
+        let before = model.revision;
+        let end = text.encode_utf16().count();
+        let result = model.compose(range, text, selected.unwrap_or(end..end));
+        self.edited(before, result, cx);
+    }
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        self.layouts
+            .values()
+            .find_map(|layout| layout.bounds_for(range.clone()))
+    }
+    fn character_index_for_point(
+        &mut self,
+        position: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        self.hit(position)
+    }
+}

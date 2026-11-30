@@ -97,16 +97,12 @@ Postgres directly for the live happy-path tests.
 Run from the repository root:
 
 ```bash
-cargo test -p anarlog-cli
-cargo test -p tauri-plugin-local-api
-cargo test -p api-cloud
-cargo test -p api openapi::tests
-cargo check -p api-client
+cargo test --locked -p anarlog-cli
+cargo test --locked -p api-cloud
+cargo test --locked -p api openapi::tests
+cargo check --locked -p api-client
 supabase test db
-pnpm -F desktop exec vitest run \
-  src/cloud-api/client.test.ts \
-  src/settings/developers/index.test.tsx
-pnpm -F desktop typecheck
+(cd apps/desktop-gpui && cargo test --locked --workspace)
 pnpm exec dprint check
 ```
 

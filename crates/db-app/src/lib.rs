@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod attachment_ops;
+mod calendar_ignore_ops;
 mod calendar_ops;
 mod calendar_sync_ops;
 mod calendar_types;
@@ -13,6 +14,7 @@ mod event_types;
 mod folder_catalog_ops;
 mod legacy_import;
 mod managed_settings;
+mod meeting_notice_ops;
 mod pilot_usage_ops;
 mod session_audio_ops;
 mod session_content_ops;
@@ -37,6 +39,7 @@ mod webhook_ops;
 mod webhook_types;
 
 pub use attachment_ops::*;
+pub use calendar_ignore_ops::*;
 pub use calendar_ops::*;
 pub use calendar_sync_ops::*;
 pub use calendar_types::*;
@@ -49,6 +52,7 @@ pub use event_types::*;
 pub use folder_catalog_ops::*;
 pub use legacy_import::*;
 pub use managed_settings::*;
+pub use meeting_notice_ops::*;
 pub use pilot_usage_ops::*;
 pub use session_audio_ops::*;
 pub use session_content_ops::*;
@@ -614,6 +618,16 @@ pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
         scope: anlg_db_migrate::MigrationScope::Plain,
         sql: include_str!("../migrations/20261013090000_recording_import_jobs.sql"),
     },
+    anlg_db_migrate::MigrationStep {
+        id: "20261117120500_local_meeting_notice_claims",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261117120500_local_meeting_notice_claims.sql"),
+    },
+    anlg_db_migrate::MigrationStep {
+        id: "20261129120000_attachment_local_state_absent_version",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261129120000_attachment_local_state_absent_version.sql"),
+    },
 ];
 
 pub fn schema() -> anlg_db_migrate::DbSchema {
@@ -621,6 +635,25 @@ pub fn schema() -> anlg_db_migrate::DbSchema {
         steps: APP_MIGRATION_STEPS,
         validate_cloudsync_table: cloudsync_alter_guard_required,
     }
+}
+
+/// Applies all `APP_MIGRATION_STEPS` strictly preceding `stop_before_id`.
+pub async fn migrate_before_step(
+    db: &anlg_db_core::Db,
+    stop_before_id: &str,
+) -> Result<(), anlg_db_migrate::MigrateError> {
+    let index = APP_MIGRATION_STEPS
+        .iter()
+        .position(|step| step.id == stop_before_id)
+        .unwrap_or(APP_MIGRATION_STEPS.len());
+    anlg_db_migrate::migrate(
+        db,
+        anlg_db_migrate::DbSchema {
+            steps: &APP_MIGRATION_STEPS[..index],
+            validate_cloudsync_table: cloudsync_alter_guard_required,
+        },
+    )
+    .await
 }
 
 const SHARED_SESSION_CACHE_MIGRATION_VERSION: i64 = 20260716173000;

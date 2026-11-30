@@ -1,0 +1,884 @@
+//! Runtime i18n catalog lookup, placeholder formatting, rich-text spans, and reactive
+//! `LocaleState` matching `apps/desktop/src/i18n/{locales.ts, catalogs.ts, provider.tsx}`.
+
+use std::{
+    borrow::Cow,
+    io::Read,
+    sync::{
+        OnceLock,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use gpui::{
+    AnyElement, App, Bounds, Context, Element, ElementId, Entity, Global, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, Pixels, Render, SharedString, Subscription, Window,
+    accesskit,
+};
+
+pub const SOURCE_LOCALE: &str = "en";
+
+pub const SUPPORTED_DISPLAY_LOCALES: &[&str] = &[
+    "af", "am", "ar", "as", "az", "ba", "be", "bg", "bn", "bo", "br", "bs", "ca", "cs", "cy", "da",
+    "de", "el", "en", "es", "et", "eu", "fa", "ff", "fi", "fo", "fr", "ga", "gl", "gu", "ha", "he",
+    "hi", "hr", "ht", "hu", "hy", "id", "ig", "is", "it", "ja", "jv", "ka", "kk", "km", "kn", "ko",
+    "ku", "ky", "la", "lb", "lg", "ln", "lo", "lt", "lv", "mg", "mi", "mk", "ml", "mn", "mr", "ms",
+    "mt", "my", "ne", "nl", "nn", "no", "ny", "oc", "or", "pa", "pl", "ps", "pt", "ro", "ru", "sa",
+    "sd", "si", "sk", "sl", "sn", "so", "sq", "sr", "su", "sv", "sw", "ta", "te", "tg", "th", "tk",
+    "tl", "tr", "tt", "uk", "ur", "uz", "vi", "wo", "xh", "yi", "yo", "zh", "zu",
+];
+
+const fn find_source_locale_index() -> usize {
+    let mut index = 0;
+    while index < SUPPORTED_DISPLAY_LOCALES.len() {
+        let candidate = SUPPORTED_DISPLAY_LOCALES[index].as_bytes();
+        let target = SOURCE_LOCALE.as_bytes();
+        if candidate.len() == target.len() && candidate[0] == target[0] && candidate[1] == target[1]
+        {
+            return index;
+        }
+        index += 1;
+    }
+    panic!("SOURCE_LOCALE must be in SUPPORTED_DISPLAY_LOCALES")
+}
+
+const EN_LOCALE_INDEX: usize = find_source_locale_index();
+
+/// Process-wide mirror of the active locale for native surfaces built without a GPUI `App`
+/// handle (such as `TrayModel::new`). UI views always read `LocaleState` from `cx`.
+static ACTIVE_LOCALE_INDEX: AtomicUsize = AtomicUsize::new(EN_LOCALE_INDEX);
+
+const COMPRESSED_CATALOGS: &[u8] =
+    include_bytes!(concat!(env!("OUT_DIR"), "/i18n_catalogs.bin.gz"));
+
+struct LocaleCatalog {
+    code: String,
+    entries: Vec<(u32, String)>,
+}
+
+struct Catalog {
+    msgids: Vec<String>,
+    locales: Vec<LocaleCatalog>,
+    en_index: usize,
+}
+
+impl Catalog {
+    fn decode(compressed: &[u8]) -> anyhow::Result<Self> {
+        let mut decoder = flate2::read::GzDecoder::new(compressed);
+        let mut data = Vec::new();
+        decoder.read_to_end(&mut data)?;
+
+        let mut cursor = 0usize;
+        let read_bytes = |cursor: &mut usize, len: usize| -> anyhow::Result<&[u8]> {
+            let end = cursor
+                .checked_add(len)
+                .ok_or_else(|| anyhow::anyhow!("i18n catalog length overflow"))?;
+            let slice = data
+                .get(*cursor..end)
+                .ok_or_else(|| anyhow::anyhow!("unexpected EOF in i18n catalog"))?;
+            *cursor = end;
+            Ok(slice)
+        };
+        let read_u16 = |cursor: &mut usize| -> anyhow::Result<u16> {
+            let bytes = read_bytes(cursor, 2)?;
+            Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+        };
+        let read_u32 = |cursor: &mut usize| -> anyhow::Result<u32> {
+            let bytes = read_bytes(cursor, 4)?;
+            Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
+        };
+        let read_str = |cursor: &mut usize, len: usize| -> anyhow::Result<String> {
+            let bytes = read_bytes(cursor, len)?;
+            Ok(std::str::from_utf8(bytes)?.to_owned())
+        };
+
+        let magic = read_bytes(&mut cursor, 4)?;
+        anyhow::ensure!(magic == b"ANLG", "invalid i18n catalog header");
+        let version = read_u32(&mut cursor)?;
+        anyhow::ensure!(version == 1, "unsupported i18n catalog version {version}");
+        let msgid_count = read_u32(&mut cursor)? as usize;
+        let locale_count = read_u32(&mut cursor)? as usize;
+
+        let mut msgids = Vec::with_capacity(msgid_count);
+        for _ in 0..msgid_count {
+            let len = read_u32(&mut cursor)? as usize;
+            msgids.push(read_str(&mut cursor, len)?);
+        }
+
+        let mut locales = Vec::with_capacity(locale_count);
+        let mut en_index = None;
+        for index in 0..locale_count {
+            let code_len = read_u16(&mut cursor)? as usize;
+            let entry_count = read_u32(&mut cursor)? as usize;
+            let code = read_str(&mut cursor, code_len)?;
+            if code == SOURCE_LOCALE {
+                en_index = Some(index);
+            }
+            let mut entries = Vec::with_capacity(entry_count);
+            for _ in 0..entry_count {
+                let msgid_index = read_u32(&mut cursor)?;
+                let text_len = read_u32(&mut cursor)? as usize;
+                let text = read_str(&mut cursor, text_len)?;
+                entries.push((msgid_index, text));
+            }
+            locales.push(LocaleCatalog { code, entries });
+        }
+
+        let en_index = en_index.ok_or_else(|| anyhow::anyhow!("missing en i18n catalog"))?;
+        Ok(Self {
+            msgids,
+            locales,
+            en_index,
+        })
+    }
+
+    fn lookup_resolved(
+        &'static self,
+        locale: &'static str,
+        msgid: &str,
+    ) -> Option<(&'static str, &'static str)> {
+        let msgid_index = self
+            .msgids
+            .binary_search_by(|candidate| candidate.as_str().cmp(msgid))
+            .ok()? as u32;
+        if let Ok(locale_index) = self
+            .locales
+            .binary_search_by(|candidate| candidate.code.as_str().cmp(locale))
+            && let Ok(entry_index) = self.locales[locale_index]
+                .entries
+                .binary_search_by_key(&msgid_index, |(idx, _)| *idx)
+        {
+            return Some((
+                self.locales[locale_index].entries[entry_index].1.as_str(),
+                locale,
+            ));
+        }
+        if locale != SOURCE_LOCALE
+            && let Ok(entry_index) = self.locales[self.en_index]
+                .entries
+                .binary_search_by_key(&msgid_index, |(idx, _)| *idx)
+        {
+            return Some((
+                self.locales[self.en_index].entries[entry_index].1.as_str(),
+                SOURCE_LOCALE,
+            ));
+        }
+        None
+    }
+}
+
+static CATALOG: OnceLock<Catalog> = OnceLock::new();
+
+fn catalog() -> &'static Catalog {
+    CATALOG.get_or_init(|| {
+        Catalog::decode(COMPRESSED_CATALOGS).expect("compiled i18n catalogs must be valid")
+    })
+}
+
+pub fn loaded_locale_count() -> usize {
+    catalog().locales.len()
+}
+
+pub fn catalog_msgid_count() -> usize {
+    catalog().msgids.len()
+}
+
+/// Resolves a stored or OS locale tag to a supported display catalog, matching
+/// `apps/desktop/src/i18n/locales.ts::resolveDisplayLocale`.
+pub fn resolve_display_locale(raw: &str) -> &'static str {
+    if raw.is_empty() {
+        return SOURCE_LOCALE;
+    }
+
+    let mut subtags = raw.split(['-', '_']);
+    let Some(first) = subtags.next() else {
+        return SOURCE_LOCALE;
+    };
+    if !(2..=3).contains(&first.len()) || !first.bytes().all(|byte| byte.is_ascii_alphabetic()) {
+        return SOURCE_LOCALE;
+    }
+
+    let mut canonical = first.to_ascii_lowercase();
+    for subtag in subtags {
+        if !(1..=8).contains(&subtag.len())
+            || !subtag.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        {
+            return SOURCE_LOCALE;
+        }
+        canonical.push('-');
+        canonical.push_str(&subtag.to_ascii_lowercase());
+    }
+
+    if let Ok(index) = SUPPORTED_DISPLAY_LOCALES.binary_search(&canonical.as_str()) {
+        return SUPPORTED_DISPLAY_LOCALES[index];
+    }
+
+    let language = first.to_ascii_lowercase();
+    let normalized = match language.as_str() {
+        "fil" => "tl",
+        "bho" => "bh",
+        "iw" => "he",
+        "in" => "id",
+        "ji" => "yi",
+        "jw" => "jv",
+        "mo" => "ro",
+        "cmn" => "zh",
+        other => other,
+    };
+
+    SUPPORTED_DISPLAY_LOCALES
+        .binary_search(&normalized)
+        .map_or(SOURCE_LOCALE, |index| SUPPORTED_DISPLAY_LOCALES[index])
+}
+
+fn locale_index(locale: &'static str) -> usize {
+    SUPPORTED_DISPLAY_LOCALES
+        .binary_search(&locale)
+        .unwrap_or(EN_LOCALE_INDEX)
+}
+
+/// Whether `locale` renders right-to-left in the bundled catalogs.
+pub fn is_rtl(locale: &str) -> bool {
+    matches!(
+        resolve_display_locale(locale),
+        "ar" | "fa" | "he" | "ps" | "sd" | "ur" | "yi"
+    )
+}
+
+/// Active display locale stored as a reactive GPUI global, defaulting to `"en"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocaleState {
+    locale: &'static str,
+}
+
+impl Default for LocaleState {
+    fn default() -> Self {
+        Self {
+            locale: SOURCE_LOCALE,
+        }
+    }
+}
+
+impl LocaleState {
+    pub fn new(raw: &str) -> Self {
+        Self {
+            locale: resolve_display_locale(raw),
+        }
+    }
+
+    pub fn locale(&self) -> &'static str {
+        self.locale
+    }
+
+    pub fn is_rtl(&self) -> bool {
+        is_rtl(self.locale)
+    }
+}
+
+impl Global for LocaleState {}
+
+pub fn current_locale(cx: &App) -> &'static str {
+    cx.try_global::<LocaleState>()
+        .map_or(SOURCE_LOCALE, LocaleState::locale)
+}
+
+pub fn active_locale() -> &'static str {
+    let index = ACTIVE_LOCALE_INDEX.load(Ordering::Acquire);
+    SUPPORTED_DISPLAY_LOCALES
+        .get(index)
+        .copied()
+        .unwrap_or(SOURCE_LOCALE)
+}
+
+/// Updates the reactive `LocaleState` global, mirrors the active locale for tray surfaces,
+/// and refreshes all windows when the resolved display locale changes.
+pub fn set_locale(raw: &str, cx: &mut App) -> &'static str {
+    let next = resolve_display_locale(raw);
+    let previous = cx.try_global::<LocaleState>().map(LocaleState::locale);
+    ACTIVE_LOCALE_INDEX.store(locale_index(next), Ordering::Release);
+    if previous == Some(next) {
+        return next;
+    }
+    cx.set_global(LocaleState { locale: next });
+    cx.refresh_windows();
+    next
+}
+
+/// A resolved catalog lookup paired with the actual BCP 47 locale of the returned text
+/// (`SOURCE_LOCALE` when the active catalog fell back to English).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LocalizedText {
+    pub text: &'static str,
+    pub locale: &'static str,
+}
+
+impl LocalizedText {
+    pub const fn english(text: &'static str) -> Self {
+        Self {
+            text,
+            locale: SOURCE_LOCALE,
+        }
+    }
+}
+
+/// Translates a static `msgid` for an explicit `locale` and returns both the translated string
+/// and the actual resolved locale (`SOURCE_LOCALE` on fallback).
+pub fn t_resolved_for(locale: &str, msgid: &'static str) -> LocalizedText {
+    let locale = resolve_display_locale(locale);
+    match catalog().lookup_resolved(locale, msgid) {
+        Some((text, resolved_locale)) => LocalizedText {
+            text,
+            locale: resolved_locale,
+        },
+        None => LocalizedText::english(msgid),
+    }
+}
+
+/// Translates `msgid` using the active `LocaleState` from `cx` and returns its resolved locale.
+pub fn t_resolved(msgid: &'static str, cx: &App) -> LocalizedText {
+    t_resolved_for(current_locale(cx), msgid)
+}
+
+/// Translates a static `msgid` for an explicit `locale`, returning a `'static` string slice
+/// directly from the decompressed catalog (or `msgid` on fallback).
+pub fn t_static(locale: &str, msgid: &'static str) -> &'static str {
+    t_resolved_for(locale, msgid).text
+}
+
+/// Translates `msgid` for an explicit `locale`: active locale -> `en` override -> `msgid`.
+pub fn t_for(locale: &str, msgid: &str) -> Cow<'static, str> {
+    let locale = resolve_display_locale(locale);
+    match catalog().lookup_resolved(locale, msgid) {
+        Some((translated, _)) => Cow::Borrowed(translated),
+        None => Cow::Owned(msgid.to_owned()),
+    }
+}
+
+pub fn t_for_shared(locale: &str, msgid: &'static str) -> SharedString {
+    SharedString::new_static(t_static(locale, msgid))
+}
+
+/// Translates `msgid` using the active `LocaleState` from `cx`.
+pub fn t(msgid: &'static str, cx: &App) -> &'static str {
+    t_static(current_locale(cx), msgid)
+}
+
+pub fn t_shared(msgid: &'static str, cx: &App) -> SharedString {
+    SharedString::new_static(t(msgid, cx))
+}
+
+/// Translates `msgid` for `locale`, substitutes `{key}` placeholders in a single pass, and
+/// returns both the formatted text and its actual resolved locale.
+pub fn tf_resolved_for(locale: &str, msgid: &str, args: &[(&str, &str)]) -> (String, &'static str) {
+    let locale = resolve_display_locale(locale);
+    let (template, resolved_locale) = match catalog().lookup_resolved(locale, msgid) {
+        Some((translated, resolved_locale)) => (Cow::Borrowed(translated), resolved_locale),
+        None => (Cow::Owned(msgid.to_owned()), SOURCE_LOCALE),
+    };
+    (format_template(&template, args), resolved_locale)
+}
+
+pub fn tf_resolved(msgid: &str, args: &[(&str, &str)], cx: &App) -> (String, &'static str) {
+    tf_resolved_for(current_locale(cx), msgid, args)
+}
+
+/// Translates `msgid` for `locale` and substitutes only passed `{key}` placeholders in a single
+/// pass. Literal Jinja2 `{{ variable }}` / `{% if condition %}` and values containing `{other}`
+/// pass through untouched.
+pub fn tf_for(locale: &str, msgid: &str, args: &[(&str, &str)]) -> String {
+    tf_resolved_for(locale, msgid, args).0
+}
+
+pub fn tf(msgid: &str, args: &[(&str, &str)], cx: &App) -> String {
+    tf_for(current_locale(cx), msgid, args)
+}
+
+fn format_template(template: &str, args: &[(&str, &str)]) -> String {
+    if args.is_empty() || !template.contains('{') {
+        return template.to_owned();
+    }
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while !rest.is_empty() {
+        if rest.starts_with("{{") {
+            out.push_str("{{");
+            rest = &rest[2..];
+            continue;
+        }
+        if rest.starts_with("}}") {
+            out.push_str("}}");
+            rest = &rest[2..];
+            continue;
+        }
+        if let Some(after_open) = rest.strip_prefix('{') {
+            let mut end = None;
+            for (offset, ch) in after_open.char_indices() {
+                if ch == '}' {
+                    end = Some(offset);
+                    break;
+                }
+                if ch == '{' {
+                    break;
+                }
+            }
+            if let Some(close_offset) = end {
+                let key = &after_open[..close_offset];
+                if let Some((_, value)) = args.iter().find(|(candidate, _)| *candidate == key) {
+                    out.push_str(value);
+                    rest = &after_open[close_offset + 1..];
+                    continue;
+                }
+            }
+            out.push('{');
+            rest = after_open;
+            continue;
+        }
+        let next_brace = rest.find(['{', '}']).unwrap_or(rest.len());
+        if next_brace == 0 {
+            let mut chars = rest.chars();
+            if let Some(ch) = chars.next() {
+                out.push(ch);
+                rest = chars.as_str();
+            }
+        } else {
+            out.push_str(&rest[..next_brace]);
+            rest = &rest[next_brace..];
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RichSegment {
+    Text(String),
+    Tagged { index: usize, text: String },
+}
+
+/// Parses Lingui rich-text `<0>...</0>` spans into ordered plain and tagged segments.
+/// Unclosed or non-numeric tags are preserved as literal text.
+pub fn rich_segments(translated: &str) -> Vec<RichSegment> {
+    let mut segments = Vec::new();
+    let mut plain = String::new();
+    let mut rest = translated;
+
+    let flush_plain = |plain: &mut String, segments: &mut Vec<RichSegment>| {
+        if !plain.is_empty() {
+            segments.push(RichSegment::Text(std::mem::take(plain)));
+        }
+    };
+
+    while !rest.is_empty() {
+        if let Some(after_lt) = rest.strip_prefix('<')
+            && let Some(gt) = after_lt.find('>')
+        {
+            let tag = &after_lt[..gt];
+            if !tag.is_empty()
+                && tag.bytes().all(|byte| byte.is_ascii_digit())
+                && let Ok(index) = tag.parse::<usize>()
+            {
+                let close = format!("</{tag}>");
+                let inner_start = &after_lt[gt + 1..];
+                if let Some(close_offset) = inner_start.find(&close) {
+                    flush_plain(&mut plain, &mut segments);
+                    segments.push(RichSegment::Tagged {
+                        index,
+                        text: inner_start[..close_offset].to_owned(),
+                    });
+                    rest = &inner_start[close_offset + close.len()..];
+                    continue;
+                }
+            }
+        }
+        let step = rest.chars().next().map_or(0, char::len_utf8);
+        let next = rest[step..]
+            .find('<')
+            .map_or(rest.len(), |offset| step + offset);
+        plain.push_str(&rest[..next]);
+        rest = &rest[next..];
+    }
+
+    flush_plain(&mut plain, &mut segments);
+    segments
+}
+
+/// Wraps an element in a transparent AccessKit container tagged with `locale` and its text
+/// direction without altering visual layout.
+pub fn locale_scope(
+    id: impl Into<ElementId>,
+    locale: &'static str,
+    child: impl IntoElement,
+) -> impl IntoElement {
+    let locale = resolve_display_locale(locale);
+    LocaleScopeElement {
+        id: id.into(),
+        locale,
+        rtl: is_rtl(locale),
+        child: child.into_any_element(),
+    }
+}
+
+/// Transparent subtree wrapper that attaches the active BCP 47 language tag and text
+/// direction to its AccessKit container so localized subtrees inherit the active locale.
+pub struct LocalizedRoot<V: 'static> {
+    id: ElementId,
+    inner: Entity<V>,
+    _locale_subscription: Subscription,
+}
+
+impl<V: 'static> LocalizedRoot<V> {
+    pub fn new(inner: Entity<V>, cx: &mut Context<Self>) -> Self {
+        Self::with_id("window-locale-root", inner, cx)
+    }
+
+    pub fn with_id(id: impl Into<ElementId>, inner: Entity<V>, cx: &mut Context<Self>) -> Self {
+        let _locale_subscription = cx.observe_global::<LocaleState>(|_, cx| cx.notify());
+        Self {
+            id: id.into(),
+            inner,
+            _locale_subscription,
+        }
+    }
+
+    pub fn inner(&self) -> &Entity<V> {
+        &self.inner
+    }
+}
+
+impl<V: Render + 'static> Render for LocalizedRoot<V> {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let locale = current_locale(cx);
+        LocaleScopeElement {
+            id: self.id.clone(),
+            locale,
+            rtl: is_rtl(locale),
+            child: self.inner.clone().into_any_element(),
+        }
+    }
+}
+
+struct LocaleScopeElement {
+    id: ElementId,
+    locale: &'static str,
+    rtl: bool,
+    child: AnyElement,
+}
+
+impl Element for LocaleScopeElement {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some(self.id.clone())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn a11y_role(&self) -> Option<accesskit::Role> {
+        Some(accesskit::Role::GenericContainer)
+    }
+
+    fn write_a11y_info(&self, node: &mut accesskit::Node) {
+        node.set_language(self.locale);
+        node.set_text_direction(if self.rtl {
+            accesskit::TextDirection::RightToLeft
+        } else {
+            accesskit::TextDirection::LeftToRight
+        });
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self::PrepaintState {
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.child.paint(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bundled_catalogs_cover_supported_locales_and_key_translations() {
+        let bundled = catalog();
+        assert!(!bundled.msgids.is_empty());
+        assert_eq!(SUPPORTED_DISPLAY_LOCALES[EN_LOCALE_INDEX], SOURCE_LOCALE);
+        for &locale in SUPPORTED_DISPLAY_LOCALES {
+            assert!(
+                bundled
+                    .locales
+                    .binary_search_by(|candidate| candidate.code.as_str().cmp(locale))
+                    .is_ok(),
+                "missing bundled catalog for supported locale {locale}"
+            );
+        }
+        assert_eq!(loaded_locale_count(), SUPPORTED_DISPLAY_LOCALES.len());
+        assert!(catalog_msgid_count() > 0);
+        // Native overlay translations are bundled alongside `.po` catalogs.
+        assert_eq!(t_for("ko", "File"), "파일");
+    }
+
+    #[test]
+    fn resolve_display_locale_matches_desktop_locales_ts() {
+        assert_eq!(resolve_display_locale("fil-PH"), "tl");
+        assert_eq!(resolve_display_locale("fil"), "tl");
+        assert_eq!(resolve_display_locale("tl-PH"), "tl");
+        assert_eq!(resolve_display_locale("ko-KR"), "ko");
+        assert_eq!(resolve_display_locale("ko_KR"), "ko");
+        assert_eq!(resolve_display_locale("pt-BR"), "pt");
+        assert_eq!(resolve_display_locale("zh-Hans"), "zh");
+        assert_eq!(resolve_display_locale("zh-Hant"), "zh");
+        assert_eq!(resolve_display_locale("zh-Hans-CN"), "zh");
+        assert_eq!(resolve_display_locale("iw-IL"), "he");
+        assert_eq!(resolve_display_locale("in-ID"), "id");
+        assert_eq!(resolve_display_locale("bho-IN"), "en");
+        assert_eq!(resolve_display_locale("eo"), "en");
+        assert_eq!(resolve_display_locale("not a locale"), "en");
+        assert_eq!(resolve_display_locale(""), "en");
+        assert_eq!(resolve_display_locale("EN-us"), "en");
+        assert_eq!(resolve_display_locale("en-"), "en");
+    }
+
+    #[test]
+    fn lookup_respects_en_override_translations_and_fallback() {
+        let override_msgid = "Notes stay in All notes. Materials in this folder will be deleted.";
+        let override_expected = "Notes stay in All notes. This folder, its nested folders, and all their materials will be deleted.";
+        assert_eq!(t_for("en", override_msgid), override_expected);
+        // Untranslated keys in another locale fall back through the `en` override.
+        assert_eq!(t_for("ko", override_msgid), override_expected);
+
+        // Real translations across ko, es, and ja.
+        assert_eq!(t_for("ko", "Main language"), "기본 언어");
+        assert_eq!(t_for("ko-KR", "Language & Region"), "언어 및 지역");
+        assert_eq!(
+            t_for("ko", "Start Anarlog at login"),
+            "로그인 시 Anarlog 시작"
+        );
+        assert_eq!(t_for("es", "Copied"), "Copiado");
+        assert_eq!(t_for("es-MX", "Add language"), "Añadir idioma");
+        assert_eq!(t_for("ja", "Language & Region"), "言語と地域");
+        assert_eq!(t_for("ja-JP", "Add language"), "言語を追加");
+
+        // Untranslated key in ko falls back to English source string.
+        assert_eq!(t_for("ko", "General"), "General");
+        // Unknown key falls back to msgid verbatim.
+        assert_eq!(t_for("ko", "Nonexistent key"), "Nonexistent key");
+
+        // Resolved lookups report the actual language of the returned text.
+        assert_eq!(
+            t_resolved_for("ko", "Main language"),
+            LocalizedText {
+                text: "기본 언어",
+                locale: "ko",
+            }
+        );
+        // Explicit non-English translations that match English text keep their catalog locale.
+        assert_eq!(
+            t_resolved_for("fr", "Notifications"),
+            LocalizedText {
+                text: "Notifications",
+                locale: "fr",
+            }
+        );
+        assert_eq!(
+            t_resolved_for("ko", "General"),
+            LocalizedText::english("General")
+        );
+        assert_eq!(
+            t_resolved_for("ko", override_msgid),
+            LocalizedText::english(override_expected)
+        );
+        assert_eq!(
+            tf_resolved_for("ko", "Invite {slot}", &[("slot", "2")]),
+            ("초대권 2".into(), "ko")
+        );
+        assert_eq!(
+            tf_resolved_for("ko", "Remove {0}", &[("0", "Korean")]),
+            ("Remove Korean".into(), "en")
+        );
+    }
+
+    #[test]
+    fn tf_substitutes_named_args_in_a_single_pass_preserving_jinja2() {
+        let jinja = "Template content with Jinja2: {{ variable }}, {% if condition %}";
+        assert_eq!(tf_for("en", jinja, &[]), jinja);
+        assert_eq!(
+            tf_for(
+                "en",
+                jinja,
+                &[("variable", "REPLACED"), ("condition", "NO")]
+            ),
+            jinja
+        );
+
+        // Real translated string with placeholder.
+        assert_eq!(tf_for("ko", "Invite {slot}", &[("slot", "2")]), "초대권 2");
+
+        // Never recursively re-substitutes values containing another placeholder.
+        assert_eq!(
+            tf_for(
+                "en",
+                "{count} of {total} collected",
+                &[("count", "{total}"), ("total", "10")]
+            ),
+            "{total} of 10 collected"
+        );
+
+        // Unmatched placeholders remain intact.
+        assert_eq!(
+            tf_for("en", "{count} of {total} collected", &[("count", "3")]),
+            "3 of {total} collected"
+        );
+    }
+
+    #[test]
+    fn rich_segments_parses_plan_label_and_edge_cases() {
+        let rendered = tf_for(
+            "en",
+            "You're on the <0>{planLabel}</0> plan",
+            &[("planLabel", "Pro")],
+        );
+        assert_eq!(
+            rich_segments(&rendered),
+            vec![
+                RichSegment::Text("You're on the ".into()),
+                RichSegment::Tagged {
+                    index: 0,
+                    text: "Pro".into(),
+                },
+                RichSegment::Text(" plan".into()),
+            ]
+        );
+        assert_eq!(
+            rich_segments("<0>First</0><1>Second</1>"),
+            vec![
+                RichSegment::Tagged {
+                    index: 0,
+                    text: "First".into(),
+                },
+                RichSegment::Tagged {
+                    index: 1,
+                    text: "Second".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            rich_segments("Unclosed <0>tag stays plain"),
+            vec![RichSegment::Text("Unclosed <0>tag stays plain".into())]
+        );
+        assert!(rich_segments("").is_empty());
+    }
+
+    #[test]
+    fn rich_segments_handles_multibyte_utf8_text_without_panicking() {
+        assert_eq!(
+            rich_segments("기본 <0>언어</0>"),
+            vec![
+                RichSegment::Text("기본 ".into()),
+                RichSegment::Tagged {
+                    index: 0,
+                    text: "언어".into(),
+                },
+            ]
+        );
+        assert_eq!(
+            rich_segments("한글"),
+            vec![RichSegment::Text("한글".into())]
+        );
+        assert_eq!(
+            rich_segments("한<0>글"),
+            vec![RichSegment::Text("한<0>글".into())]
+        );
+    }
+
+    #[test]
+    fn rtl_detection_handles_rtl_and_ltr_locales() {
+        for rtl in ["ar", "ar-SA", "fa", "he", "iw-IL", "ps", "sd", "ur", "yi"] {
+            assert!(is_rtl(rtl), "{rtl} should be RTL");
+        }
+        for ltr in ["en", "en-US", "ko", "ko-KR", "ja", "es", "ku", "zh-Hans"] {
+            assert!(!is_rtl(ltr), "{ltr} should be LTR");
+        }
+    }
+
+    #[gpui::test]
+    fn locale_state_global_updates_reactively(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            assert_eq!(current_locale(cx), "en");
+            assert_eq!(t("Main language", cx), "Main language");
+            assert_eq!(set_locale("ko-KR", cx), "ko");
+            assert_eq!(current_locale(cx), "ko");
+            assert_eq!(t("Main language", cx), "기본 언어");
+            assert_eq!(tf("Invite {slot}", &[("slot", "1")], cx), "초대권 1");
+            assert_eq!(set_locale("en", cx), "en");
+            assert_eq!(t("Main language", cx), "Main language");
+        });
+    }
+
+    #[test]
+    fn overlay_translates_camera_backgrounds_and_settings_strings_across_all_overlay_locales() {
+        const OVERLAY_LOCALES: &[&str] = &[
+            "ko", "ja", "es", "fr", "de", "zh", "pt", "it", "ru", "ar", "nl", "pl", "tr", "vi",
+            "sv", "uk", "id", "th", "hi",
+        ];
+        const CAMERA_BACKGROUNDS: &[&str] =
+            &["Background", "None", "Blur", "Studio", "Dusk", "Daylight"];
+        const PAGES_STRINGS: &[&str] = &[
+            "Languages",
+            "Select sound",
+            "5 sec",
+            "10 sec",
+            "15 sec",
+            "30 sec",
+            "1 min",
+            "2 min",
+            "Dictation shortcut unavailable",
+            "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
+            "Press ⌘Q again to Quit",
+        ];
+
+        for &locale in OVERLAY_LOCALES {
+            for &msgid in CAMERA_BACKGROUNDS.iter().chain(PAGES_STRINGS.iter()) {
+                let resolved = t_resolved_for(locale, msgid);
+                assert_eq!(
+                    resolved.locale, locale,
+                    "overlay locale {locale} did not resolve {msgid:?}"
+                );
+                assert!(
+                    !resolved.text.is_empty(),
+                    "overlay locale {locale} had empty translation for {msgid:?}"
+                );
+            }
+        }
+    }
+}

@@ -8,10 +8,12 @@ per-PR feedback fast (so the Bugbot → fix → push loop stays cheap) while the
 ## CI model
 
 - **Per PR:** lint, format, typecheck, and unit/integration tests. Desktop CI
-  runs JS and i18n checks on PRs and pushes to `main`, with no native desktop jobs.
-  Rapid pushes cancel superseded runs of the same event and ref.
-- **Desktop native checks:** macOS, Windows, Linux x86_64/ARM64, and Swift run
-  daily at 09:00 UTC (18:00 KST) and through `workflow_dispatch` for release
+  runs GPUI macOS/Linux builds and tests plus packaging and browser-extension
+  checks on PRs and pushes to `main` touching desktop paths. Rapid pushes cancel
+  superseded runs of the same event and ref.
+- **Desktop native checks:** CloudSync source rebuilds, workspace Rust tests,
+  and Swift helper builds/tests across macOS, Windows, and Linux x86_64/ARM64
+  run daily at 09:00 UTC (18:00 KST) and through `workflow_dispatch` for release
   candidates. Pushes to `main` do not cancel scheduled or manual verification.
 - **Mobile native builds:** iOS, watchOS, and Android follow `mobile_ci`'s
   separate schedule and release requirements.
@@ -22,7 +24,7 @@ per-PR feedback fast (so the Bugbot → fix → push loop stays cheap) while the
 Run these before publishing a stable desktop release.
 
 1. **Read the cumulative diff since the last version.**
-   `git diff <last-stable-tag>..main -- apps/desktop/src-tauri plugins crates apps/desktop/src`
+   `git diff <last-stable-tag>..main -- apps/desktop-gpui crates`
    (see the `diff` task in `Taskfile.yaml`). Polish from first principles:
    simplify, delete dead code, reconcile inconsistencies introduced across PRs.
 

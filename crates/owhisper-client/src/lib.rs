@@ -21,6 +21,7 @@ pub use providers::{Auth, Provider, is_meta_model};
 #[cfg(feature = "local")]
 pub use adapter::StreamingBatchConfig;
 pub use adapter::deepgram::DeepgramModel;
+pub use adapter::soniox::SonioxModel;
 pub use adapter::{
     AdapterKind, AlebexAdapter, AmazonBedrockAdapter, AnarlogAdapter, AquaVoiceAdapter,
     ArgmaxAdapter, AssemblyAIAdapter, AwsTranscribeAdapter, AzureSpeechAdapter, BatchSttAdapter,

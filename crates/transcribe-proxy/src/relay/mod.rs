@@ -9,15 +9,17 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use axum::body::Body;
-use axum::extract::ws::WebSocketUpgrade;
+use axum::extract::ws::{WebSocket, WebSocketUpgrade};
 use axum::http::Response;
 use owhisper_client::Auth;
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub use builder::ClientRequestBuilder;
 pub use handler::WebSocketProxy;
 pub use types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, FirstMessageTransformer,
-    InitialMessage, OnCloseCallback, ResponseTransformer, UpstreamEvent,
+    InitialMessage, OnCloseCallback, ResponseTransformer, StartupFailoverMode, StreamingRunOutcome,
+    TerminalProviderError, UpstreamEvent,
 };
 pub use upstream_error::{UpstreamError, detect_upstream_error};
 
@@ -81,9 +83,24 @@ pub struct StreamingProxyPlan {
     upstream_completion: Option<UpstreamEvent>,
 }
 
+#[derive(Clone)]
 pub enum StreamingProxy {
     Single(WebSocketProxy),
     ChannelSplit(ChannelSplitProxy),
+}
+
+type UpstreamStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+pub enum ConnectedStreamingProxy {
+    Single {
+        proxy: Box<WebSocketProxy>,
+        upstream: Box<UpstreamStream>,
+    },
+    ChannelSplit {
+        proxy: Box<ChannelSplitProxy>,
+        mic_upstream: Box<UpstreamStream>,
+        spk_upstream: Box<UpstreamStream>,
+    },
 }
 
 impl StreamingProxyPlan {
@@ -318,6 +335,26 @@ impl StreamingProxy {
         Self::Single(proxy)
     }
 
+    pub async fn connect(&self) -> Result<ConnectedStreamingProxy, crate::ProxyError> {
+        match self {
+            Self::Single(proxy) => {
+                let upstream = proxy.connect_upstream().await?;
+                Ok(ConnectedStreamingProxy::Single {
+                    proxy: Box::new(proxy.clone()),
+                    upstream: Box::new(upstream),
+                })
+            }
+            Self::ChannelSplit(proxy) => {
+                let (mic_upstream, spk_upstream) = proxy.connect_upstreams().await?;
+                Ok(ConnectedStreamingProxy::ChannelSplit {
+                    proxy: Box::new(proxy.clone()),
+                    mic_upstream: Box::new(mic_upstream),
+                    spk_upstream: Box::new(spk_upstream),
+                })
+            }
+        }
+    }
+
     pub async fn handle_upgrade_with_guard<G: Send + 'static>(
         &self,
         ws: WebSocketUpgrade,
@@ -326,6 +363,43 @@ impl StreamingProxy {
         match self {
             Self::Single(proxy) => proxy.handle_upgrade_with_guard(ws, guard).await,
             Self::ChannelSplit(proxy) => proxy.handle_upgrade_with_guard(ws, guard).await,
+        }
+    }
+}
+
+impl ConnectedStreamingProxy {
+    pub async fn run_with_failover(
+        self,
+        client_socket: WebSocket,
+        replay_messages: Vec<axum::extract::ws::Message>,
+        failover_mode: StartupFailoverMode,
+    ) -> StreamingRunOutcome {
+        match self {
+            Self::Single { proxy, upstream } => {
+                proxy
+                    .run_connected_with_failover(
+                        client_socket,
+                        *upstream,
+                        replay_messages,
+                        failover_mode,
+                    )
+                    .await
+            }
+            Self::ChannelSplit {
+                proxy,
+                mic_upstream,
+                spk_upstream,
+            } => {
+                proxy
+                    .run_connected_with_failover(
+                        client_socket,
+                        *mic_upstream,
+                        *spk_upstream,
+                        replay_messages,
+                        failover_mode,
+                    )
+                    .await
+            }
         }
     }
 }

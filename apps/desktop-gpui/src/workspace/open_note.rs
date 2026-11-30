@@ -1,0 +1,5271 @@
+mod brief;
+mod event_contacts;
+mod export_modal;
+mod meeting_info;
+pub(super) mod meeting_records;
+mod memo;
+mod summary;
+mod versions;
+
+pub use meeting_info::Clock;
+pub(crate) use summary::{SummaryEvent, SummaryJobs};
+
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+
+use desktop_runtime::{
+    CancellationToken, DocumentId, DocumentSnapshot, Generation, OpenSession, RenameSession,
+    RuntimeHandle, SessionId,
+};
+use gpui::{
+    Animation, AnimationExt, AnyElement, AnyView, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString,
+    Subscription, Task, Window, canvas, div, prelude::*, px, rgb, svg,
+};
+use serde_json::{Value, json};
+
+use super::{
+    folder_picker::{FolderPicker, FolderPickerEvent},
+    library::{OpenNote, folder_label},
+    navigation::Route,
+    resource_list::{self, Glyph},
+    templates::{self, Library, Template},
+};
+use crate::ui::a11y::Accessible;
+use crate::{
+    application::toasts,
+    contracts::{EditorEvent, EditorInit, LaneContext, MeetingIntent, WorkspaceEvent},
+    editor::{
+        EditorPane,
+        find::{FindBar, FindTarget},
+        holds::NoteHolds,
+        menu::EditorRequest,
+        persistence::Flush,
+        title::first_line_title,
+        transcript::{TranscriptEvent, TranscriptView},
+    },
+    meeting::{
+        MeetingServices,
+        live::{LiveState, SessionMode},
+        player_view::PlayerView,
+        upload::{self, Job, UploadEvent, Uploads},
+        widgets::{dancing_sticks, spinner},
+    },
+    product::{
+        account,
+        cloud::shared_view::parse_attachments,
+        sharing::{
+            self, SharePopover, SharePopoverEvent, SharingCloud,
+            attachments::{
+                SessionShareAttachment, add_shared_attachment_ids,
+                match_shared_attachments_to_local,
+            },
+            comments::{
+                CommentsController, CommentsEvent, CommentsPopover, CommentsPopoverEvent,
+                ManagedShareSnapshotInput, ReconciliationOutcome, WebEditBase, anchor_comments,
+            },
+            shared_note::{SharedNotesSynced, canonicalize_shared_note_document},
+        },
+    },
+    ui::{
+        input::{InputEvent, TextInput},
+        theme::{Theme, theme},
+    },
+};
+use export_modal::{ExportEvent, ExportModal};
+use meeting_info::{MeetingInfo, MeetingInfoEvent};
+
+/// Shipping's `red-500`, used by the record mark and the stop square.
+const RECORD_RED: u32 = 0xef4444;
+
+pub struct NoteView {
+    runtime: RuntimeHandle,
+    title: Entity<TextInput>,
+    current: Option<Arc<OpenSession>>,
+    content: Option<AnyView>,
+    message: String,
+    busy: bool,
+    loading: bool,
+    generation: Generation,
+    cancellation: CancellationToken,
+    rename_pending: bool,
+    rename_error: bool,
+    rename_waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
+    /// A newer stored session found while a title draft kept `current` as its base, paired with
+    /// that base. Discarding the draft takes the newer one while `current` is still the base.
+    newer_session: Option<(Arc<OpenSession>, Arc<OpenSession>)>,
+    /// The open session's live capture mode.
+    mode: SessionMode,
+    /// Saved audio for the open session, which enables the transcript tab and its player.
+    audio: Option<PathBuf>,
+    /// The open session's upload or batch transcription (shipping's `running_batch`).
+    batch: Option<Job>,
+    /// Shipping's `useCurrentNoteHasContent`, read when the note menu opens.
+    menu_note_content: bool,
+    /// The transcript view's Resume listening, for as long as that view lives.
+    transcript_events: Option<Subscription>,
+    player: Option<Entity<PlayerView>>,
+    menu: bool,
+    menu_index: Option<usize>,
+    menu_focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
+    details: Details,
+    view: Option<NoteTab>,
+    /// Every summary editor opened for the shown note, kept until another note shows.
+    summary_editors: HashMap<DocumentId, SummaryEditor>,
+    /// Held true between `flush_summaries(true)` and `resume_summaries`, so editors recreated
+    /// while writers are paused also start read-only.
+    summaries_read_only: bool,
+    transcript: Option<Entity<TranscriptView>>,
+    details_task: Option<Task<()>>,
+    compact_folder: bool,
+    share: Option<(SessionId, Entity<SharePopover>, Subscription)>,
+    share_comments: Option<(SessionId, String, Entity<CommentsController>, Subscription)>,
+    published_share_summary_id: Option<DocumentId>,
+    published_share_key: Option<(String, u64)>,
+    deferred_share_reconciliation: Option<SessionId>,
+    comments_open: bool,
+    comments_popover: Option<(Entity<CommentsPopover>, Subscription)>,
+    share_lookup_cancel: CancellationToken,
+    model: Option<summary::ModelState>,
+    picker: Option<summary::TemplatePicker>,
+    templates: Arc<Library>,
+    templates_cancel: CancellationToken,
+    /// A template applied to the memo, recorded on it once saved.
+    memo_template: Option<(SessionId, Arc<str>)>,
+    memo_saved: Option<Subscription>,
+    edited_notes: HashSet<SessionId>,
+    folder_picker: Entity<FolderPicker>,
+    folder_open: bool,
+    folder_chip_hovered: bool,
+    clock: Clock,
+    floating_bar_enabled: bool,
+    /// The window's Always on Top state, read when the menu opens; `None` when unknown.
+    always_on_top: Option<bool>,
+    /// The open "Meeting info" submenu.
+    meeting_info: Option<(Entity<MeetingInfo>, Subscription)>,
+    export: Option<(Entity<ExportModal>, Subscription)>,
+    /// A note view tab's right-click menu, at the pointer.
+    tab_menu: Option<(Point<Pixels>, TabMenu)>,
+    pending_edits: Entity<super::edit_review::PendingEdits>,
+    versions: versions::Versions,
+    /// Shown in its own window, which has no "Open in New Window" and clears the traffic lights.
+    standalone: bool,
+    /// Whether the main window's sidebar is open; when it is collapsed its toggle sits over the header.
+    sidebar_expanded: bool,
+    /// Shipping's ⌘F / ⌘H find & replace bar over the shown tab.
+    find: Entity<FindBar>,
+    /// The open note's pre-meeting brief sources, and a brief being written.
+    brief: Option<Arc<brief::Brief>>,
+    brief_job: Option<brief::BriefJob>,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// A summary tab's editor. It outlives switching tabs, so a draft whose save failed stays
+/// until it is resolved, and the note's guards and flushes see it like the memo's.
+struct SummaryEditor {
+    editor: Entity<EditorPane>,
+    /// The first line as last saved: only an edit of that line renames the note, so a save
+    /// after a header rename does not rename it back.
+    heading: Option<String>,
+    /// Highest `SaveJournal::saved().0` sequence already checked for a heading rename.
+    applied_save_seq: u64,
+    /// Mirrors the editor's save conflict for the note's banner.
+    conflict: bool,
+    _subscriptions: [Subscription; 3],
+}
+
+/// The right-click menus of the active Memos and Summary tabs.
+#[derive(Clone, Debug, PartialEq)]
+enum TabMenu {
+    Memo,
+    Summary(Arc<str>),
+}
+
+impl EventEmitter<WorkspaceEvent> for NoteView {}
+/// A summary editor's links, mentions and task chips, routed like the memo's.
+impl EventEmitter<EditorEvent> for NoteView {}
+impl EventEmitter<EditorRequest> for NoteView {}
+
+#[derive(Clone)]
+pub enum NoteEvent {
+    Opened(Arc<OpenSession>),
+    Failed,
+    TitleUpdated(Arc<OpenSession>),
+    RenameFailed,
+    /// A library operation (move, delete, open in window) started from the note header.
+    Request(OpenNote),
+    /// The summary template picker's "See all templates" and "Create new template".
+    OpenTemplates,
+    /// A route opened in a new tab, like a participant's contact or "See all folders".
+    Open(Route),
+    /// "Open floating panel" brings the live meeting's floating bar forward.
+    OpenFloatingPanel,
+    /// The pending-edits banner's "Review memo" / "Review summary".
+    OpenReview(Arc<str>),
+}
+
+impl EventEmitter<NoteEvent> for NoteView {}
+
+/// What the open note's header needs beyond the session row, kept live by one watch.
+#[derive(Default)]
+struct Details {
+    folder: String,
+    folder_path: Arc<str>,
+    folder_icon: Option<Glyph>,
+    /// The memo document's stored body and format, for its tab's Copy.
+    memo: (String, String),
+    event_ended: bool,
+    has_transcript: bool,
+    summaries: Vec<DocumentSnapshot>,
+    /// Each visible summary's stored title and template, for its tab.
+    summary_meta: HashMap<Arc<str>, (Arc<str>, Arc<str>)>,
+    /// The calendar event's title and description, and its participant count, which pick
+    /// the memo's suggested templates.
+    event_text: String,
+    participants: usize,
+    is_welcome: Option<bool>,
+    lock_row: Option<(&'static str, &'static str, bool)>,
+}
+
+/// The note's views, in shipping's switcher order: summaries, memos, transcript.
+#[derive(Clone, Debug, Eq, PartialEq)]
+enum NoteTab {
+    Summary(Arc<str>),
+    Memos,
+    Transcript,
+}
+
+fn value_has_non_empty_text(node: &Value) -> bool {
+    node.get("text")
+        .and_then(Value::as_str)
+        .is_some_and(|text| !text.trim().is_empty())
+        || node
+            .get("content")
+            .and_then(Value::as_array)
+            .is_some_and(|children| children.iter().any(value_has_non_empty_text))
+}
+
+fn snapshot_has_content(snapshot: &DocumentSnapshot) -> bool {
+    if snapshot.body_format.as_ref() == "prosemirror_json" {
+        serde_json::from_str::<Value>(snapshot.body.as_ref())
+            .is_ok_and(|doc| value_has_non_empty_text(&doc))
+    } else {
+        !snapshot.body.trim().is_empty()
+    }
+}
+
+fn note_tabs(summaries: &[Arc<str>], transcript: bool) -> Vec<NoteTab> {
+    let mut tabs: Vec<NoteTab> = summaries.iter().cloned().map(NoteTab::Summary).collect();
+    tabs.push(NoteTab::Memos);
+    if transcript {
+        tabs.push(NoteTab::Transcript);
+    }
+    tabs
+}
+
+/// Shipping's `computeCurrentNoteTab`: a missing choice opens the first summary, and a
+/// live recording only keeps a choice that is still available.
+fn current_tab(chosen: Option<&NoteTab>, live: bool, tabs: &[NoteTab]) -> NoteTab {
+    let first_summary = tabs
+        .iter()
+        .find(|tab| matches!(tab, NoteTab::Summary(_)))
+        .cloned();
+    match chosen {
+        Some(tab) if tabs.contains(tab) => tab.clone(),
+        Some(NoteTab::Summary(_)) if !live => first_summary.unwrap_or(NoteTab::Memos),
+        Some(_) => NoteTab::Memos,
+        None if live => NoteTab::Memos,
+        None => first_summary.unwrap_or(NoteTab::Memos),
+    }
+}
+
+/// Mirrors shipping's `visibleSummaryDocuments` and `defaultSummaryDocumentId`: untouched
+/// placeholder summaries hide behind real ones, and a finished transcript always offers one.
+fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) -> Vec<Arc<str>> {
+    let placeholder = |row: &Value| {
+        row["kind"] == "summary"
+            && row["template_id"] == ""
+            && row["body"] == ""
+            && row["title"] == "Summary"
+            && row["created_at"] == row["updated_at"]
+            && row["generation_metadata_json"] == "{}"
+    };
+    let ids: Vec<Arc<str>> = details
+        .iter()
+        .filter(|row| !placeholder(row) || details.iter().all(&placeholder))
+        .filter_map(|row| row["id"].as_str().map(Into::into))
+        .collect();
+    if ids.is_empty() && transcript_done {
+        vec![format!("summary:{}", session.0).into()]
+    } else {
+        ids
+    }
+}
+
+/// Shipping's `hasSummaryContent`: text or non-text content beyond a synthesized title heading.
+pub(crate) fn summary_has_content(body: &str, title: &str) -> bool {
+    const TEXT_CONTAINER_TYPES: &[&str] = &[
+        "doc",
+        "heading",
+        "paragraph",
+        "text",
+        "codeBlock",
+        "blockquote",
+        "bulletList",
+        "orderedList",
+        "listItem",
+    ];
+    fn collect_text(node: &Value) -> String {
+        let own = node["text"].as_str().unwrap_or_default();
+        let children = node["content"]
+            .as_array()
+            .map(|children| children.iter().map(collect_text).collect::<String>())
+            .unwrap_or_default();
+        format!("{own}{children}")
+    }
+    fn has_meaningful_content(node: &Value) -> bool {
+        if node["text"]
+            .as_str()
+            .is_some_and(|text| !text.trim().is_empty())
+        {
+            return true;
+        }
+        let Some(node_type) = node["type"].as_str() else {
+            return true;
+        };
+        if !TEXT_CONTAINER_TYPES.contains(&node_type) {
+            return true;
+        }
+        node["content"]
+            .as_array()
+            .is_some_and(|children| children.iter().any(has_meaningful_content))
+    }
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    if !trimmed.starts_with('{') {
+        return true;
+    }
+    let Ok(doc) = serde_json::from_str::<Value>(trimmed) else {
+        return true;
+    };
+    if !doc.is_object() || doc["type"] != "doc" {
+        return true;
+    }
+    let blocks = doc["content"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let synthesized_title = blocks.first().is_some_and(|first| {
+        !title.trim().is_empty()
+            && first["type"] == "heading"
+            && first["attrs"].as_object().is_some_and(|attrs| {
+                attrs.len() == 1 && attrs.get("level").and_then(Value::as_i64) == Some(1)
+            })
+            && collect_text(first).trim() == title.trim()
+            && !first["content"].as_array().is_some_and(|children| {
+                children.iter().any(|child| {
+                    child["type"] != "text"
+                        || child["text"].as_str().is_none_or(|t| t.trim().is_empty())
+                        || child["marks"]
+                            .as_array()
+                            .is_some_and(|marks| !marks.is_empty())
+                })
+            })
+    });
+    blocks[usize::from(synthesized_title)..]
+        .iter()
+        .any(has_meaningful_content)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MenuAction {
+    MeetingInfo,
+    VersionHistory,
+    Listen,
+    Retranscribe,
+    UploadAudio,
+    UploadTranscript,
+    ShowAudio,
+    Export,
+    OpenWindow,
+    FloatingPanel,
+    AlwaysOnTop,
+    Delete,
+    Lock,
+}
+
+struct MenuItem {
+    action: MenuAction,
+    icon: &'static str,
+    label: &'static str,
+    disabled: bool,
+    /// Shows a trailing check (Always on Top).
+    checked: bool,
+    separator_before: bool,
+}
+
+impl MenuItem {
+    fn new(action: MenuAction, icon: &'static str, label: &'static str) -> Self {
+        Self {
+            action,
+            icon,
+            label,
+            disabled: false,
+            checked: false,
+            separator_before: false,
+        }
+    }
+
+    fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+/// Shipping's overflow menu groups, in order; an empty group adds no separator.
+fn menu_rows(groups: Vec<Vec<MenuItem>>) -> Vec<MenuItem> {
+    let mut rows = Vec::new();
+    for group in groups.into_iter().filter(|group| !group.is_empty()) {
+        let separator = !rows.is_empty();
+        for (index, mut item) in group.into_iter().enumerate() {
+            item.separator_before = separator && index == 0;
+            rows.push(item);
+        }
+    }
+    rows
+}
+
+/// Shipping's `getStoredNoteMarkdown`: stored Markdown as is, TipTap JSON converted.
+fn stored_markdown(body: &str, format: &str) -> String {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if format == "markdown" || !trimmed.starts_with('{') {
+        return trimmed.to_owned();
+    }
+    serde_json::from_str::<Value>(trimmed)
+        .ok()
+        .and_then(|doc| anlg_tiptap::tiptap_json_to_md(&doc).ok())
+        .map(|markdown| markdown.trim().to_owned())
+        .unwrap_or_default()
+}
+
+/// The view `forward` (or back) from `current`, wrapping like shipping's ⌘⌥←/→.
+fn adjacent_tab(tabs: &[NoteTab], current: &NoteTab, forward: bool) -> Option<NoteTab> {
+    let index = tabs.iter().position(|tab| tab == current)?;
+    let next = if forward {
+        (index + 1) % tabs.len()
+    } else {
+        (index + tabs.len() - 1) % tabs.len()
+    };
+    tabs.get(next).cloned()
+}
+
+/// Confirms which local summary document currently represents the share's published snapshot so
+/// selection comments never reattach to an unpublished fallback summary after a local tombstone.
+fn confirm_published_summary_id(
+    cache_row: &Value,
+    journal_row: Option<&Value>,
+    summary_rows: &[Value],
+    attachment_rows: &[Value],
+    previous_key: Option<&(String, u64)>,
+    previous_summary_id: Option<&DocumentId>,
+) -> Option<DocumentId> {
+    let share_id = cache_row["share_id"].as_str()?;
+    let content_revision = cache_row["content_revision"].as_u64()?;
+
+    if let Some(journal) = journal_row
+        .and_then(|row| row["value_json"].as_str())
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        && journal["share_id"].as_str() == Some(share_id)
+        && journal["revision"].as_u64() == Some(content_revision)
+        && let Some(recorded_id) = journal["summary_id"].as_str()
+    {
+        return summary_rows
+            .iter()
+            .any(|row| row["id"].as_str() == Some(recorded_id))
+            .then(|| DocumentId(recorded_id.into()));
+    }
+
+    if previous_key.is_some_and(|(sh, rev)| sh == share_id && *rev == content_revision)
+        && let Some(prev_id) = previous_summary_id
+        && summary_rows
+            .iter()
+            .any(|row| row["id"].as_str() == Some(prev_id.0.as_ref()))
+    {
+        return Some(prev_id.clone());
+    }
+
+    let primary = summary_rows.first()?;
+    let primary_id = primary["id"].as_str()?;
+    let published_body: Value = serde_json::from_str(cache_row["body_json"].as_str()?).ok()?;
+    let published_attachments: Vec<Value> = cache_row["attachments_json"]
+        .as_str()
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    let allowed_attachment_ids: Vec<String> = published_attachments
+        .iter()
+        .filter_map(|item| item["id"].as_str().map(str::to_owned))
+        .collect();
+    let local_body_raw = primary["body"].as_str()?;
+    let local_doc: Value = match primary["body_format"].as_str().unwrap_or_default() {
+        "prosemirror_json" => serde_json::from_str(local_body_raw).ok()?,
+        "markdown" => anlg_tiptap::md_to_tiptap_json(local_body_raw).ok()?,
+        _ => return None,
+    };
+    let local_attachments: Vec<SessionShareAttachment> = attachment_rows
+        .iter()
+        .filter_map(|row| {
+            Some(SessionShareAttachment {
+                id: row["id"].as_str()?.to_owned(),
+                filename: row["filename"].as_str().unwrap_or_default().to_owned(),
+                content_type: row["content_type"].as_str().unwrap_or_default().to_owned(),
+                size_bytes: row["size_bytes"]
+                    .as_u64()
+                    .or_else(|| {
+                        row["size_bytes"]
+                            .as_i64()
+                            .and_then(|value| u64::try_from(value).ok())
+                    })
+                    .unwrap_or(0),
+                sha256: row["sha256"].as_str().unwrap_or_default().to_owned(),
+                source_type: row["source_type"].as_str().unwrap_or_default().to_owned(),
+                source_id: row["source_id"].as_str().unwrap_or_default().to_owned(),
+                cloud_sync_enabled: row["cloud_sync_enabled"].as_i64().unwrap_or(0) == 1
+                    || row["cloud_sync_enabled"].as_bool().unwrap_or(false),
+                cloud_object_key: row["cloud_object_key"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                local_present: row["local_availability"].as_str() == Some("present"),
+            })
+        })
+        .collect();
+    let projected_local = match parse_attachments(&Value::Array(published_attachments)) {
+        Ok(shared_attachments) => {
+            let local_to_shared =
+                match_shared_attachments_to_local(&local_attachments, &shared_attachments);
+            add_shared_attachment_ids(&local_doc, &local_attachments, &local_to_shared)
+        }
+        Err(_) => local_doc,
+    };
+    let canonical_local =
+        canonicalize_shared_note_document(&projected_local, &allowed_attachment_ids);
+    let canonical_published =
+        canonicalize_shared_note_document(&published_body, &allowed_attachment_ids);
+    (canonical_local == canonical_published).then(|| DocumentId(primary_id.into()))
+}
+
+impl NoteView {
+    pub fn new(runtime: RuntimeHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let title_placeholder = crate::i18n::t("Untitled", cx);
+        let title_label = crate::i18n::t("Session title", cx);
+        let title = cx.new(|cx| {
+            TextInput::new(title_placeholder, cx)
+                .inline()
+                .breadcrumb()
+                .label(title_label)
+        });
+        let input = cx.subscribe_in(&title, window, |this, _, event, window, cx| {
+            match event {
+                InputEvent::Submitted => {
+                    this.rename(cx);
+                    window.blur(cx);
+                }
+                InputEvent::Rejected => {
+                    this.message = "Title input is limited to 4096 bytes.".into()
+                }
+                InputEvent::Changed => {}
+            }
+            cx.notify();
+        });
+        let blur = cx.on_blur(&title.focus_handle(cx), window, |this, _, cx| {
+            this.rename(cx);
+        });
+        let uploads = Uploads::global(cx);
+        let summary_jobs = summary::SummaryJobs::global(cx);
+        let mut subscriptions = vec![
+            input,
+            blur,
+            cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
+                let placeholder = crate::i18n::t("Untitled", cx);
+                this.title.update(cx, |input, cx| {
+                    input.set_placeholder(placeholder);
+                    cx.notify();
+                });
+                cx.notify();
+            }),
+            cx.observe_global::<MeetingServices>(|this, cx| this.load_audio(cx)),
+            cx.observe_global::<NoteHolds>(|this, cx| this.hold_title(cx)),
+            cx.observe_global::<account::Account>(|this, cx| this.load_active_share(cx)),
+            cx.observe_global::<SharedNotesSynced>(|this, cx| this.load_active_share(cx)),
+            cx.observe(&uploads, |this, _, cx| this.sync_batch(cx)),
+            cx.subscribe(&uploads, |this, _, event, cx| match event {
+                UploadEvent::AudioChanged(session) => {
+                    if this.current.as_ref().map(|current| &current.summary.id) == Some(session) {
+                        this.load_audio(cx);
+                    }
+                }
+                UploadEvent::Transcribed(session) => this.transcribed(session.clone(), cx),
+            }),
+            cx.observe(&summary_jobs, |_, _, cx| cx.notify()),
+            cx.subscribe(&summary_jobs, |this, _, event, cx| match event {
+                summary::SummaryEvent::AutoStarted(session) => {
+                    if this.session_id() == Some(session) && this.view != Some(NoteTab::Transcript)
+                    {
+                        this.view = None;
+                        cx.notify();
+                    }
+                }
+                summary::SummaryEvent::Completed {
+                    session, document, ..
+                } => {
+                    if this.session_id() == Some(session) {
+                        if this
+                            .summary_editors
+                            .get(document)
+                            .is_some_and(|summary| !summary.editor.read(cx).is_dirty())
+                        {
+                            this.summary_editors.remove(document);
+                        }
+                        cx.notify();
+                    }
+                }
+            }),
+        ];
+        if let Some(live) = LiveState::global(cx) {
+            subscriptions.push(cx.observe(&live, |this, _, cx| this.live_changed(cx)));
+        }
+        let folder_picker = cx.new(|cx| FolderPicker::new(runtime.clone(), cx));
+        subscriptions.push(cx.subscribe_in(
+            &folder_picker,
+            window,
+            |this, _, event, window, cx| this.folder_picked(event, window, cx),
+        ));
+        let pending_edits = cx.new(|cx| super::edit_review::PendingEdits::new(runtime.clone(), cx));
+        subscriptions.push(cx.subscribe(
+            &pending_edits,
+            |_, _, event: &super::edit_review::OpenReview, cx| {
+                cx.emit(NoteEvent::OpenReview(event.0.clone()))
+            },
+        ));
+        let templates_cancel = CancellationToken::new();
+        resource_list::watch(
+            &runtime,
+            templates::LIBRARY_SQL,
+            templates_cancel.clone(),
+            cx,
+            |this, rows, cx| {
+                if let Ok(rows) = rows {
+                    this.templates = Arc::new(templates::decode_library(&rows));
+                    cx.notify();
+                }
+            },
+        );
+        Self {
+            runtime,
+            title,
+            current: None,
+            content: None,
+            message: "Select a note from your local library.".into(),
+            busy: false,
+            loading: false,
+            generation: Generation::default(),
+            cancellation: CancellationToken::new(),
+            rename_pending: false,
+            rename_error: false,
+            rename_waiters: Vec::new(),
+            newer_session: None,
+            mode: SessionMode::Inactive,
+            audio: None,
+            batch: None,
+            menu_note_content: false,
+            transcript_events: None,
+            player: None,
+            menu: false,
+            menu_index: None,
+            menu_focus: cx.focus_handle(),
+            return_focus: None,
+            details: Details::default(),
+            view: None,
+            summary_editors: HashMap::new(),
+            summaries_read_only: false,
+            transcript: None,
+            details_task: None,
+            compact_folder: false,
+            share: None,
+            share_comments: None,
+            published_share_summary_id: None,
+            published_share_key: None,
+            deferred_share_reconciliation: None,
+            comments_open: false,
+            comments_popover: None,
+            share_lookup_cancel: CancellationToken::new(),
+            model: None,
+            picker: None,
+            templates: Arc::default(),
+            templates_cancel,
+            memo_template: None,
+            memo_saved: None,
+            edited_notes: HashSet::new(),
+            folder_picker,
+            folder_open: false,
+            folder_chip_hovered: false,
+            clock: Clock::default(),
+            floating_bar_enabled: true,
+            always_on_top: None,
+            meeting_info: None,
+            export: None,
+            tab_menu: None,
+            pending_edits,
+            versions: Default::default(),
+            standalone: false,
+            sidebar_expanded: true,
+            find: cx.new(FindBar::new),
+            brief: None,
+            brief_job: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn set_standalone(&mut self) {
+        self.standalone = true;
+    }
+
+    pub fn set_sidebar_expanded(&mut self, expanded: bool) {
+        self.sidebar_expanded = expanded;
+    }
+
+    /// Shipping's `SessionShareButton` toggles its popover under the button.
+    fn toggle_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
+            return;
+        };
+        if self.share.take().is_some() {
+            cx.notify();
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let popover = cx.new(|cx| SharePopover::new(session.clone(), runtime, window, cx));
+        let subscription = cx.subscribe(&popover, |this, _, event, cx| {
+            this.share = None;
+            if let SharePopoverEvent::Open(route) = event {
+                cx.emit(WorkspaceEvent::Product(route.clone()));
+            }
+            this.load_active_share(cx);
+            cx.notify();
+        });
+        self.share = Some((session, popover, subscription));
+        cx.notify();
+    }
+
+    fn toggle_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.share_comments.is_none() {
+            return;
+        }
+        self.comments_open = !self.comments_open;
+        if self.comments_open {
+            self.ensure_comments_popover(window, cx);
+            if let Some((_, _, controller, _)) = &self.share_comments {
+                controller.update(cx, |ctrl, cx| ctrl.refresh(cx));
+            }
+        } else {
+            self.comments_popover = None;
+        }
+        cx.notify();
+    }
+
+    fn ensure_comments_popover(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.comments_open {
+            self.comments_popover = None;
+            return;
+        }
+        if self.comments_popover.is_some() {
+            return;
+        }
+        let Some((_, _, controller, _)) = &self.share_comments else {
+            return;
+        };
+        let controller = controller.clone();
+        let popover = cx.new(|cx| CommentsPopover::new(controller, window, cx));
+        let sub = cx.subscribe(&popover, |this, _, event: &CommentsPopoverEvent, cx| {
+            if matches!(event, CommentsPopoverEvent::Dismiss) {
+                this.comments_open = false;
+                this.comments_popover = None;
+                cx.notify();
+            }
+        });
+        self.comments_popover = Some((popover, sub));
+    }
+
+    fn clear_share_comments(&mut self, cx: &mut Context<Self>) {
+        if let Some((_, _, controller, _)) = self.share_comments.take() {
+            controller.update(cx, |ctrl, cx| ctrl.detach_editor(cx));
+        }
+        self.published_share_summary_id = None;
+        self.published_share_key = None;
+        self.deferred_share_reconciliation = None;
+        self.comments_open = false;
+        self.comments_popover = None;
+    }
+
+    fn attach_share_comments_to_summary(&mut self, cx: &mut Context<Self>) {
+        let Some((_, _, controller, _)) = &self.share_comments else {
+            return;
+        };
+        let editor = self
+            .published_share_summary_id
+            .as_ref()
+            .filter(|id| {
+                self.details
+                    .summaries
+                    .iter()
+                    .any(|summary| &summary.id == *id)
+            })
+            .and_then(|id| self.summary_editors.get(id))
+            .map(|summary| summary.editor.clone());
+        match editor {
+            Some(editor) => controller.update(cx, |ctrl, cx| ctrl.attach_editor(&editor, cx)),
+            None => controller.update(cx, |ctrl, cx| ctrl.detach_editor(cx)),
+        }
+    }
+
+    fn load_active_share(&mut self, cx: &mut Context<Self>) {
+        self.share_lookup_cancel.cancel();
+        let Some(session_id) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
+            self.clear_share_comments(cx);
+            return;
+        };
+        let Some(viewer) = account::current(cx).user.map(|u| u.id) else {
+            self.clear_share_comments(cx);
+            return;
+        };
+        let cached_managed = sharing::managed(&session_id, cx).map(|m| m.share_id.to_string());
+        self.share_lookup_cancel = CancellationToken::new();
+        let cancel = self.share_lookup_cancel.clone();
+        let session_for_sql = session_id.clone();
+        let viewer_for_sql = viewer.clone();
+        let journal_key = format!("gpui.share.{}.{}", viewer.as_ref(), session_id.0.as_ref());
+        let reply = self.runtime.read(cancel.clone(), move |services| async move {
+            let cache_rows = services
+                .executor
+                .execute(
+                    "SELECT share_id, workspace_id, content_revision, title, body_json, attachments_json,
+                            web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json
+                     FROM shared_session_cache
+                     WHERE viewer_user_id = ? AND session_id = ? AND manage_access = 1
+                     LIMIT 1"
+                        .into(),
+                    vec![json!(viewer_for_sql), json!(session_for_sql)],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            let journal_rows = services
+                .executor
+                .execute(
+                    "SELECT value_json FROM app_settings WHERE id = ? LIMIT 1".into(),
+                    vec![json!(journal_key)],
+                )
+                .await
+                .unwrap_or_default();
+            let summary_rows = services
+                .executor
+                .execute(
+                    "SELECT id, body, body_format
+                     FROM session_documents
+                     WHERE session_id = ? AND kind IN ('summary', 'template_output') AND deleted_at IS NULL
+                     ORDER BY sort_order, id"
+                        .into(),
+                    vec![json!(session_for_sql)],
+                )
+                .await
+                .unwrap_or_default();
+            let attachment_rows = services
+                .executor
+                .execute(
+                    "SELECT
+                       attachment.id,
+                       attachment.filename,
+                       attachment.content_type,
+                       attachment.size_bytes,
+                       attachment.sha256,
+                       attachment.source_type,
+                       attachment.source_id,
+                       attachment.cloud_sync_enabled,
+                       attachment.cloud_object_key,
+                       COALESCE(local.availability, 'absent') AS local_availability
+                     FROM session_attachments AS attachment
+                     LEFT JOIN attachment_local_state AS local
+                       ON local.attachment_id = attachment.id
+                     WHERE attachment.session_id = ?
+                       AND attachment.deleted_at IS NULL
+                     ORDER BY attachment.source_type = 'session_audio' DESC,
+                       attachment.filename COLLATE NOCASE,
+                       attachment.id"
+                        .into(),
+                    vec![json!(session_for_sql)],
+                )
+                .await
+                .unwrap_or_default();
+            Ok((cache_rows, journal_rows, summary_rows, attachment_rows))
+        });
+        cx.spawn(async move |this, cx| {
+            let loaded = match reply {
+                Ok(reply) => reply.receive().await.ok(),
+                Err(_) => None,
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                if this.current.as_ref().map(|s| &s.summary.id) != Some(&session_id) {
+                    return;
+                }
+                if account::current(cx).user.as_ref().map(|u| u.id.as_ref())
+                    != Some(viewer.as_ref())
+                {
+                    return;
+                }
+                let (row, journal_row, summary_rows, attachment_rows) = match loaded {
+                    Some((cache_rows, journal_rows, summary_rows, attachment_rows)) => (
+                        cache_rows.into_iter().next(),
+                        journal_rows.into_iter().next(),
+                        summary_rows,
+                        attachment_rows,
+                    ),
+                    None => (None, None, Vec::new(), Vec::new()),
+                };
+                let resolved = if let Some(ref row) = row {
+                    row["share_id"]
+                        .as_str()
+                        .map(|id| (id.to_owned(), row["content_revision"].as_u64()))
+                } else {
+                    cached_managed.map(|id| (id, None))
+                };
+
+                if let Some((share_id, content_revision)) = resolved {
+                    let same = this
+                        .share_comments
+                        .as_ref()
+                        .is_some_and(|(sid, sh, _, _)| sid == &session_id && sh == &share_id);
+                    if same {
+                        if let Some((_, _, controller, _)) = &this.share_comments {
+                            controller.update(cx, |ctrl, cx| {
+                                ctrl.update_access(true, true, content_revision, cx);
+                            });
+                        }
+                    } else {
+                        this.clear_share_comments(cx);
+                        let controller = cx.new(|cx| {
+                            CommentsController::new(
+                                share_id.clone(),
+                                true,
+                                true,
+                                content_revision,
+                                cx,
+                            )
+                        });
+                        let sub =
+                            cx.subscribe(&controller, |this, _, event: &CommentsEvent, cx| {
+                                if matches!(event, CommentsEvent::OpenRequested) {
+                                    this.comments_open = true;
+                                    cx.notify();
+                                }
+                            });
+                        this.share_comments =
+                            Some((session_id.clone(), share_id.clone(), controller, sub));
+                        this.comments_popover = None;
+                    }
+
+                    let confirmed_summary_id = row.as_ref().and_then(|row| {
+                        confirm_published_summary_id(
+                            row,
+                            journal_row.as_ref(),
+                            &summary_rows,
+                            &attachment_rows,
+                            this.published_share_key.as_ref(),
+                            this.published_share_summary_id.as_ref(),
+                        )
+                    });
+                    this.published_share_summary_id = confirmed_summary_id;
+                    this.published_share_key = this
+                        .published_share_summary_id
+                        .as_ref()
+                        .map(|_| (share_id.clone(), content_revision.unwrap_or(0)));
+                    this.attach_share_comments_to_summary(cx);
+
+                    if let Some(row) = row
+                        && let Some(body) = row["body_json"]
+                            .as_str()
+                            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        && let Some(cloud) = cx.try_global::<SharingCloud>().map(|c| c.0.clone())
+                    {
+                        let web_edit_base = if row["web_edit_base_content_revision"].is_null() {
+                            Some(None)
+                        } else if let Some(base_rev) =
+                            row["web_edit_base_content_revision"].as_u64()
+                            && let Some(base_title) = row["web_edit_base_title"].as_str()
+                            && let Some(base_body) = row["web_edit_base_body_json"]
+                                .as_str()
+                                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                        {
+                            Some(Some(WebEditBase {
+                                content_revision: base_rev,
+                                title: base_title.to_owned(),
+                                body: base_body,
+                            }))
+                        } else {
+                            None
+                        };
+                        if let Some(web_edit_base) = web_edit_base {
+                            let attachments = row["attachments_json"]
+                                .as_str()
+                                .and_then(|s| serde_json::from_str::<Vec<Value>>(s).ok())
+                                .unwrap_or_default();
+                            let input = ManagedShareSnapshotInput {
+                                account_id: viewer.to_string(),
+                                share_id: row["share_id"].as_str().unwrap_or_default().to_owned(),
+                                session_id: session_id.0.to_string(),
+                                workspace_id: row["workspace_id"]
+                                    .as_str()
+                                    .unwrap_or_default()
+                                    .to_owned(),
+                                content_revision: row["content_revision"]
+                                    .as_u64()
+                                    .unwrap_or(1)
+                                    .max(1),
+                                title: row["title"].as_str().unwrap_or_default().to_owned(),
+                                body,
+                                attachments,
+                                web_edit_base,
+                            };
+                            let reconcile_session = session_id.clone();
+                            let reconcile_viewer = viewer.clone();
+                            cx.spawn(async move |this, cx| {
+                                let outcome = cloud.reconcile_managed_share_snapshot(input).await;
+                                let _ = this.update(cx, |this, cx| {
+                                    if this.current.as_ref().map(|s| &s.summary.id)
+                                        != Some(&reconcile_session)
+                                        || account::current(cx).user.as_ref().map(|u| u.id.as_ref())
+                                            != Some(reconcile_viewer.as_ref())
+                                    {
+                                        return;
+                                    }
+                                    match outcome {
+                                        Ok(ReconciliationOutcome::Deferred) => {
+                                            this.deferred_share_reconciliation =
+                                                Some(reconcile_session);
+                                        }
+                                        Ok(ReconciliationOutcome::Imported) => {
+                                            if this.deferred_share_reconciliation.as_ref()
+                                                == Some(&reconcile_session)
+                                            {
+                                                this.deferred_share_reconciliation = None;
+                                            }
+                                            this.load_active_share(cx);
+                                        }
+                                        Ok(_) => {
+                                            if this.deferred_share_reconciliation.as_ref()
+                                                == Some(&reconcile_session)
+                                            {
+                                                this.deferred_share_reconciliation = None;
+                                            }
+                                        }
+                                        Err(_) => {}
+                                    }
+                                });
+                            })
+                            .detach();
+                        }
+                    }
+                } else {
+                    this.clear_share_comments(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn retry_deferred_share_reconciliation(
+        &mut self,
+        session_id: &SessionId,
+        cx: &mut Context<Self>,
+    ) {
+        if self.deferred_share_reconciliation.as_ref() == Some(session_id) {
+            self.deferred_share_reconciliation = None;
+            self.load_active_share(cx);
+        }
+    }
+
+    fn schedule_owner_auto_publish(&self, session_id: SessionId, cx: &mut Context<Self>) {
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|c| c.0.clone()) else {
+            return;
+        };
+        cloud.schedule_managed_share_auto_publish(session_id, Duration::from_millis(1000));
+    }
+
+    pub fn has_unsaved_title(&self, cx: &gpui::App) -> bool {
+        self.busy
+            || self.current.as_ref().is_some_and(|session| {
+                self.title.read(cx).buffer.text.as_str() != session.summary.title.as_ref()
+            })
+    }
+
+    fn live_changed(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = &self.current else {
+            return;
+        };
+        let mode = LiveState::mode(cx, &session.summary.id);
+        let ended = mode == SessionMode::Inactive && self.mode != SessionMode::Inactive;
+        if mode != self.mode || mode != SessionMode::Inactive {
+            self.mode = mode;
+            cx.notify();
+        }
+        if ended {
+            // A resumed recording appends to the same file, so the player must reopen it.
+            self.player = None;
+            self.load_audio(cx);
+        }
+    }
+
+    fn sync_batch(&mut self, cx: &mut Context<Self>) {
+        let batch = self.current.as_ref().and_then(|session| {
+            Uploads::global(cx)
+                .read(cx)
+                .job(&session.summary.id)
+                .cloned()
+        });
+        if batch != self.batch {
+            self.batch = batch;
+            cx.notify();
+        }
+    }
+
+    /// Shipping's `useAudioExists`: looks for the session's saved recording.
+    fn load_audio(&mut self, cx: &mut Context<Self>) {
+        let (Some(session), Some(services)) = (&self.current, cx.try_global::<MeetingServices>())
+        else {
+            return;
+        };
+        let id = session.summary.id.clone();
+        let Ok(reply) = services.capture.audio_path(id.clone()) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let path = reply.await.ok().and_then(Result::ok);
+            let _ = this.update(cx, |this, cx| {
+                if this.current.as_ref().map(|session| &session.summary.id) != Some(&id)
+                    || this.audio == path
+                {
+                    return;
+                }
+                this.audio = path;
+                this.player = None;
+                if let Some(transcript) = &this.transcript {
+                    let audio = this.audio.clone();
+                    transcript.update(cx, |transcript, cx| transcript.set_audio(audio, cx));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_content(
+        &mut self,
+        session_id: &SessionId,
+        content: AnyView,
+        cx: &mut Context<Self>,
+    ) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|session| &session.summary.id == session_id)
+        {
+            if let Ok(editor) = content.clone().downcast::<EditorPane>() {
+                self.adopt_brief_editor(&editor, cx);
+                if let Some(service) = editor.read(cx).attachment_service() {
+                    for summary in self.summary_editors.values() {
+                        summary.editor.update(cx, |summary, cx| {
+                            summary.set_attachment_service(service.clone(), cx)
+                        });
+                    }
+                }
+            }
+            self.memo_saved = content.clone().downcast::<EditorPane>().ok().map(|editor| {
+                let session = session_id.clone();
+                cx.subscribe(&editor, move |this, _, event: &EditorEvent, cx| {
+                    if let EditorEvent::Saved(snapshot) = event {
+                        if session.0.as_ref() != "anarlog-onboarding-demo-v1"
+                            && this.details.is_welcome == Some(false)
+                            && snapshot_has_content(snapshot)
+                            && this.edited_notes.insert(session.clone())
+                        {
+                            crate::telemetry::track("note_edited", &[("has_content", json!(true))]);
+                        }
+                        this.memo_saved(&session, cx);
+                    }
+                })
+            });
+            self.observe_memo(&content, cx);
+            self.content = Some(content);
+            if !self.rename_error {
+                self.message.clear();
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn cancel_open(&mut self) {
+        self.cancellation.cancel();
+        self.generation.advance();
+        self.loading = false;
+    }
+
+    pub fn remove_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
+        let _ = self.cancel_brief(ids, &[], cx);
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|session| ids.contains(&session.summary.id))
+        {
+            self.resolve_rename_waiters(|| Err(desktop_runtime::ServiceError::Cancelled));
+            self.cancel_open();
+            self.current = None;
+            self.reset_details();
+            self.content = None;
+            self.message.clear();
+            self.title
+                .update(cx, |title, cx| title.set_text(String::new(), cx));
+            cx.notify();
+        }
+    }
+
+    fn reset_details(&mut self) {
+        self.folder_open = false;
+        self.meeting_info = None;
+        self.export = None;
+        self.tab_menu = None;
+        self.details = Details::default();
+        self.details_task = None;
+        self.view = None;
+        self.summary_editors.clear();
+        self.transcript = None;
+        self.audio = None;
+        self.player = None;
+        self.picker = None;
+        self.versions = Default::default();
+        self.brief = None;
+        self.share_lookup_cancel.cancel();
+        self.share_comments = None;
+        self.published_share_summary_id = None;
+        self.published_share_key = None;
+        self.deferred_share_reconciliation = None;
+        self.comments_open = false;
+        self.comments_popover = None;
+    }
+
+    fn restore_title(&mut self, cx: &mut Context<Self>) {
+        if self.busy || self.loading {
+            return;
+        }
+        if self.rename_error {
+            self.reload_title(cx);
+            return;
+        }
+        if let Some((base, newer)) = self.newer_session.take()
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &base))
+        {
+            self.current = Some(newer.clone());
+            cx.emit(NoteEvent::TitleUpdated(newer));
+        }
+        if let Some(session) = &self.current {
+            self.title.update(cx, |title, cx| {
+                title.set_text(session.summary.title.to_string(), cx)
+            });
+            self.message.clear();
+            self.rename_error = false;
+            cx.notify();
+        }
+    }
+
+    fn reload_title(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = &self.current else {
+            return;
+        };
+        let draft = self.title.read(cx).buffer.text.clone();
+        self.cancellation.cancel();
+        self.cancellation = CancellationToken::new();
+        let generation = self.generation.advance();
+        let reply = self
+            .runtime
+            .open_session(session.summary.id.clone(), self.cancellation.clone());
+        self.loading = true;
+        self.message = "Loading saved title…".into();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if generation != this.generation {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(session) => {
+                        if this.title.read(cx).buffer.text == draft {
+                            this.title.update(cx, |title, cx| {
+                                title.set_text(session.summary.title.to_string(), cx)
+                            });
+                        }
+                        let session = Arc::new(session);
+                        this.current = Some(session.clone());
+                        this.rename_error = false;
+                        this.message.clear();
+                        cx.emit(NoteEvent::TitleUpdated(session));
+                    }
+                    Err(error) => {
+                        this.message = format!(
+                            "Could not load the saved title: {error}. Your input is preserved."
+                        );
+                        cx.emit(NoteEvent::RenameFailed);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        if self.has_unsaved_title(cx) {
+            self.message = "Save or restore your title before changing notes.".into();
+            cx.notify();
+            return;
+        }
+        if self.has_unsaved_summary(cx) {
+            self.message = "Save or restore your summary edits before changing notes.".into();
+            cx.notify();
+            return;
+        }
+        self.cancellation.cancel();
+        self.cancellation = CancellationToken::new();
+        let generation = self.generation.advance();
+        let reply = self.runtime.open_session(id, self.cancellation.clone());
+        self.loading = true;
+        self.message.clear();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                if generation != this.generation {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(session) => {
+                        if this.has_unsaved_title(cx) || this.has_unsaved_summary(cx) {
+                            this.message =
+                                "The note changed while opening another. Save or restore it first."
+                                    .into();
+                            cx.emit(NoteEvent::Failed);
+                            cx.notify();
+                        } else {
+                            this.show(session, cx);
+                        }
+                    }
+                    Err(error) => {
+                        this.message = error.to_string();
+                        cx.emit(NoteEvent::Failed);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn show(&mut self, session: OpenSession, cx: &mut Context<Self>) {
+        self.resolve_rename_waiters(|| Err(desktop_runtime::ServiceError::Cancelled));
+        self.find.update(cx, |find, cx| find.close(cx));
+        self.content = None;
+        self.menu = false;
+        self.rename_pending = false;
+        self.rename_error = false;
+        self.reset_details();
+        self.details.folder = folder_label(&session.summary.folder_path);
+        self.details.folder_path = session.summary.folder_path.clone();
+        self.watch_details(session.summary.id.clone(), cx);
+        self.watch_conflicts(session.summary.id.clone(), cx);
+        let session = Arc::new(session);
+        cx.emit(NoteEvent::Opened(session.clone()));
+        // A note without a memo shows shipping's empty editor; its first edit creates it.
+        cx.emit(WorkspaceEvent::OpenEditor {
+            session_id: session.summary.id.clone(),
+            document: session
+                .note
+                .clone()
+                .unwrap_or_else(|| DocumentSnapshot::unsaved_note(session.summary.id.clone())),
+        });
+        self.title.update(cx, |title, cx| {
+            title.set_text(session.summary.title.to_string(), cx)
+        });
+        self.message.clear();
+        self.mode = LiveState::mode(cx, &session.summary.id);
+        let id = session.summary.id.0.clone();
+        self.pending_edits
+            .update(cx, |banner, cx| banner.set_session(Some(id), cx));
+        self.current = Some(session);
+        self.hold_title(cx);
+        self.sync_batch(cx);
+        self.load_audio(cx);
+        self.load_model(cx);
+        self.load_brief(cx);
+        self.load_active_share(cx);
+        cx.notify();
+    }
+
+    fn load_model(&mut self, cx: &mut Context<Self>) {
+        let Ok(reply) = summary::load_model(&self.runtime) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if let Ok(model) = reply.receive().await {
+                let _ = this.update(cx, |this, cx| {
+                    this.model = Some(model);
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn watch_details(&mut self, id: SessionId, cx: &mut Context<Self>) {
+        self.details_task = None;
+        let reply = self.runtime.watch_query(
+            "SELECT s.folder_path, s.event_json,
+               EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
+                 AND CASE WHEN json_valid(t.words_json) THEN json_array_length(t.words_json) ELSE 0 END > 0
+               ) AS has_transcript,
+               (SELECT icon_json FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
+                 LIMIT 1) AS folder_icon,
+               (SELECT json_object('body', m.body, 'body_format', m.body_format)
+                FROM session_documents m WHERE m.session_id = s.id AND m.kind = 'note'
+                  AND m.deleted_at IS NULL
+                ORDER BY m.id = m.session_id DESC, m.created_at, m.id LIMIT 1
+               ) AS memo,
+               (SELECT json_group_array(json_object(
+                  'id', d.id, 'session_id', d.session_id, 'kind', d.kind, 'title', d.title,
+                  'template_id', d.template_id, 'body_format', d.body_format, 'body', d.body,
+                  'created_at', d.created_at, 'updated_at', d.updated_at,
+                  'generation_metadata_json', d.generation_metadata_json))
+                FROM (SELECT * FROM session_documents WHERE session_id = s.id
+                  AND kind IN ('summary', 'template_output') AND deleted_at IS NULL
+                  ORDER BY sort_order, id) d
+               ) AS summaries
+             FROM sessions s WHERE s.id = ? AND s.deleted_at IS NULL"
+                .into(),
+            vec![json!(id)],
+        );
+        self.details_task = Some(cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let mut watch = match result {
+                Ok(watch) => watch,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.message = format!("Note details unavailable: {error}");
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            loop {
+                let rows = watch.snapshots.borrow_and_update().rows.clone();
+                let error = watch
+                    .terminal_error()
+                    .or_else(|| watch.errors.try_recv().ok());
+                let terminal = error.is_some();
+                if this
+                    .update(cx, |this, cx| {
+                        if !this
+                            .current
+                            .as_ref()
+                            .is_some_and(|session| session.summary.id == id)
+                        {
+                            return;
+                        }
+                        if let Some(error) = error {
+                            this.message = format!("Note details unavailable: {error}");
+                        } else if let Some(row) = rows.first() {
+                            this.apply_details(row);
+                            this.attach_share_comments_to_summary(cx);
+                        }
+                        cx.notify();
+                    })
+                    .is_err()
+                    || terminal
+                    || watch.snapshots.changed().await.is_err()
+                {
+                    break;
+                }
+            }
+            let _ = watch.unsubscribe().await;
+        }));
+    }
+
+    fn apply_details(&mut self, row: &Value) {
+        let summaries: Vec<Value> = row["summaries"]
+            .as_str()
+            .and_then(|json| serde_json::from_str(json).ok())
+            .unwrap_or_default();
+        // A deleted summary's editor has nothing left to show or save.
+        self.summary_editors.retain(|id, _| {
+            summaries
+                .iter()
+                .any(|row| row["id"].as_str() == Some(id.0.as_ref()))
+        });
+        let visible = summary_ids(&summaries, &SessionId("".into()), false);
+        let summary_meta = summaries
+            .iter()
+            .filter_map(|row| {
+                let text = |key: &str| Arc::<str>::from(row[key].as_str().unwrap_or_default());
+                Some((
+                    row["id"].as_str()?.into(),
+                    (text("title"), text("template_id")),
+                ))
+            })
+            .collect();
+        let event = row["event_json"]
+            .as_str()
+            .and_then(|event| serde_json::from_str::<Value>(event).ok())
+            .unwrap_or_default();
+        let memo = row["memo"]
+            .as_str()
+            .and_then(|memo| serde_json::from_str::<Value>(memo).ok())
+            .unwrap_or_default();
+        let folder_path: Arc<str> = row["folder_path"].as_str().unwrap_or_default().into();
+        self.details = Details {
+            folder_icon: (!folder_path.is_empty()).then(|| {
+                row["folder_icon"]
+                    .as_str()
+                    .map_or_else(Glyph::folder_default, Glyph::folder)
+            }),
+            folder_path,
+            memo: (
+                memo["body"].as_str().unwrap_or_default().to_owned(),
+                memo["body_format"].as_str().unwrap_or_default().to_owned(),
+            ),
+            summary_meta,
+            event_text: format!(
+                "{} {}",
+                event["title"].as_str().unwrap_or_default(),
+                event["description"].as_str().unwrap_or_default()
+            ),
+            participants: event["participants"].as_array().map_or(0, Vec::len),
+            is_welcome: Some(event["tracking_id"].as_str() == Some("anarlog-onboarding-demo-v1")),
+            lock_row: self.details.lock_row,
+            folder: folder_label(row["folder_path"].as_str().unwrap_or_default()),
+            event_ended: row["event_json"]
+                .as_str()
+                .and_then(|event| serde_json::from_str::<Value>(event).ok())
+                .and_then(|event| {
+                    chrono::DateTime::parse_from_rfc3339(event["ended_at"].as_str()?).ok()
+                })
+                .is_some_and(|ended| ended <= chrono::Utc::now()),
+            has_transcript: row["has_transcript"].as_i64().unwrap_or(0) != 0
+                || row["has_transcript"].as_bool().unwrap_or(false),
+            summaries: summaries
+                .into_iter()
+                .filter(|row| {
+                    row["id"]
+                        .as_str()
+                        .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
+                })
+                .filter_map(|row| serde_json::from_value(row).ok())
+                .collect(),
+        };
+    }
+
+    fn tabs(&self) -> Vec<NoteTab> {
+        let Some(session) = &self.current else {
+            return Vec::new();
+        };
+        let ids: Vec<Arc<str>> = self
+            .details
+            .summaries
+            .iter()
+            .map(|summary| summary.id.0.clone())
+            .collect();
+        let inactive = self.mode == SessionMode::Inactive;
+        let ids = if ids.is_empty() && self.details.has_transcript && inactive {
+            summary_ids(&[], &session.summary.id, true)
+        } else {
+            ids
+        };
+        // Shipping's `getCanShowTranscript`.
+        let transcript = self.details.has_transcript
+            || self.audio.is_some()
+            || !inactive
+            || self.batch.is_some();
+        note_tabs(&ids, transcript)
+    }
+
+    pub fn session_id(&self) -> Option<&SessionId> {
+        self.current.as_ref().map(|session| &session.summary.id)
+    }
+
+    /// The shown note's memo and summary editors.
+    fn editors(&self) -> Vec<Entity<EditorPane>> {
+        self.content
+            .clone()
+            .and_then(|content| content.downcast::<EditorPane>().ok())
+            .into_iter()
+            .chain(
+                self.summary_editors
+                    .values()
+                    .map(|summary| summary.editor.clone()),
+            )
+            .collect()
+    }
+
+    fn resolve_rename_waiters(&mut self, result: impl Fn() -> desktop_runtime::Result<()>) {
+        for waiter in self.rename_waiters.drain(..) {
+            let _ = waiter.send(result());
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn edit_title_draft(&mut self, title: String, cx: &mut Context<Self>) {
+        self.title.update(cx, |input, cx| input.set_text(title, cx));
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_summary_editor_for_test(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<EditorPane>> {
+        if let Some(summary) = self.summary_editors.get(&DocumentId(id.into())) {
+            return Some(summary.editor.clone());
+        }
+        let session = self.current.as_ref()?.clone();
+        let document = self
+            .details
+            .summaries
+            .iter()
+            .find(|summary| summary.id.0.as_ref() == id)?
+            .clone();
+        Some(self.open_summary_editor(
+            &session.summary.id,
+            document,
+            session.summary.title.to_string(),
+            window,
+            cx,
+        ))
+    }
+
+    #[cfg(test)]
+    pub(super) fn memo_editor_for_test(&self) -> Option<Entity<EditorPane>> {
+        self.memo_editor()
+    }
+
+    pub fn dirty_memo(&self, cx: &gpui::App) -> Option<(SessionId, Entity<EditorPane>)> {
+        self.session_id().cloned().zip(
+            self.memo_editor()
+                .filter(|editor| editor.read(cx).is_dirty()),
+        )
+    }
+
+    /// When the shown note is one of `ids`, starts saving its title and unsaved editor drafts,
+    /// so they land before a deletion's tombstone, which rejects later saves.
+    pub fn flush_drafts(
+        &mut self,
+        ids: &[SessionId],
+        dirty_memos: &[(SessionId, Entity<EditorPane>)],
+        cx: &mut Context<Self>,
+    ) -> Vec<Flush> {
+        let mut flushes = Vec::new();
+        if let Some(flush) = self.cancel_brief(ids, dirty_memos, cx) {
+            flushes.push(flush);
+        }
+        if !self.session_id().is_some_and(|id| ids.contains(id)) {
+            return flushes;
+        }
+        self.rename(cx);
+        if self.busy {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            self.rename_waiters.push(tx);
+            flushes.push(rx);
+        }
+        flushes.extend(self.editors().into_iter().filter_map(|editor| {
+            editor.update(cx, |editor, _| editor.is_dirty().then(|| editor.flush()))
+        }));
+        flushes
+    }
+
+    fn apply_saved_summary_headings(&mut self, allow_held: bool, cx: &mut Context<Self>) {
+        if !allow_held && self.session_id().is_some_and(|id| NoteHolds::held(cx, id)) {
+            return;
+        }
+        let mut next_title = None;
+        for summary in self.summary_editors.values_mut() {
+            let Some((save_seq, snapshot)) = summary.editor.read(cx).saved_snapshot() else {
+                continue;
+            };
+            if save_seq <= summary.applied_save_seq {
+                continue;
+            }
+            summary.applied_save_seq = save_seq;
+            let heading = first_line_title(&snapshot.body);
+            if summary.heading != heading {
+                summary.heading = heading.clone();
+                if let Some(title) = heading {
+                    next_title = Some(title);
+                }
+            }
+        }
+        if let Some(title) = next_title
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|session| session.summary.title.as_ref() != title)
+        {
+            self.title.update(cx, |input, cx| input.set_text(title, cx));
+            self.rename(cx);
+        }
+    }
+
+    /// Starts any note rename implied by saved summary headings before tombstoning.
+    pub fn flush_summary_renames(
+        &mut self,
+        ids: &[SessionId],
+        cx: &mut Context<Self>,
+    ) -> Vec<Flush> {
+        if !self.session_id().is_some_and(|id| ids.contains(id)) {
+            return Vec::new();
+        }
+        self.apply_saved_summary_headings(true, cx);
+        if self.busy {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            self.rename_waiters.push(tx);
+            vec![rx]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The title, like the editors, takes no edits while a deletion holds the shown note.
+    fn hold_title(&mut self, cx: &mut Context<Self>) {
+        let held = self.session_id().is_some_and(|id| NoteHolds::held(cx, id));
+        self.title
+            .update(cx, |title, cx| title.set_read_only(held, cx));
+        if let Some(id) = self
+            .brief_job
+            .as_ref()
+            .map(|job| job.session.clone())
+            .filter(|id| NoteHolds::held(cx, id))
+        {
+            let _ = self.cancel_brief(std::slice::from_ref(&id), &[], cx);
+        }
+        if !held {
+            self.apply_saved_summary_headings(false, cx);
+        }
+    }
+
+    /// The summary the note shows, which chat edits and corrections target by default.
+    pub fn shown_summary(&self) -> Option<Arc<str>> {
+        self.current.as_ref()?;
+        let tabs = self.tabs();
+        match current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs) {
+            NoteTab::Summary(id) => Some(id),
+            _ => None,
+        }
+    }
+
+    /// Shipping's `useHasEditableSummary`: the shown view is a summary with content.
+    pub fn editable_summary_shown(&self) -> bool {
+        let Some(session) = &self.current else {
+            return false;
+        };
+        let tabs = self.tabs();
+        let NoteTab::Summary(id) =
+            current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs)
+        else {
+            return false;
+        };
+        self.details
+            .summaries
+            .iter()
+            .find(|summary| summary.id.0 == id)
+            .is_some_and(|summary| summary_has_content(&summary.body, &session.summary.title))
+    }
+
+    fn meeting_over(&self) -> bool {
+        self.mode != SessionMode::Active
+            && (self.details.event_ended || self.details.has_transcript || self.audio.is_some())
+    }
+
+    pub(crate) fn rename(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            self.rename_pending = true;
+            return;
+        }
+        if self.loading {
+            return;
+        }
+        let Some(session) = &self.current else {
+            return;
+        };
+        let title: Arc<str> = self.title.read(cx).buffer.text.as_str().into();
+        if title == session.summary.title {
+            return;
+        }
+        let reply = self.runtime.rename_session(RenameSession {
+            base: session.summary.clone(),
+            title: title.clone(),
+        });
+        self.busy = true;
+        self.rename_error = false;
+        self.message.clear();
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(session) => {
+                        let session_id = session.summary.id.clone();
+                        this.current = Some(Arc::new(session));
+                        cx.emit(NoteEvent::TitleUpdated(
+                            this.current.as_ref().unwrap().clone(),
+                        ));
+                        this.message.clear();
+                        this.retry_deferred_share_reconciliation(&session_id, cx);
+                        this.schedule_owner_auto_publish(session_id, cx);
+                        if std::mem::take(&mut this.rename_pending) {
+                            this.rename(cx);
+                        }
+                        if !this.busy {
+                            this.resolve_rename_waiters(|| Ok(()));
+                        }
+                    }
+                    Err(error) => {
+                        this.rename_pending = false;
+                        this.rename_error = true;
+                        this.message =
+                            format!("Title not saved: {error}. Your input is preserved.");
+                        cx.emit(NoteEvent::RenameFailed);
+                        let reason: Arc<str> = error.to_string().into();
+                        this.resolve_rename_waiters(|| {
+                            Err(desktop_runtime::ServiceError::Failed(reason.clone()))
+                        });
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Shipping's `OverflowButton`, group by group. Other note actions add rows to their group.
+    fn menu_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
+        use MenuAction::*;
+        let live = self.mode != SessionMode::Inactive;
+        let (listen_icon, listen_label) = if live {
+            (
+                "editor/MicOff01Icon.svg",
+                crate::i18n::t("Stop listening", cx),
+            )
+        } else if self.details.has_transcript || self.audio.is_some() {
+            ("editor/Mic01Icon.svg", "Resume listening")
+        } else {
+            ("editor/Mic01Icon.svg", "Start listening")
+        };
+        let mut always_on_top = MenuItem::new(
+            AlwaysOnTop,
+            "editor/PinIcon.svg",
+            crate::i18n::t("Always on Top", cx),
+        )
+        .disabled(self.always_on_top.is_none());
+        always_on_top.checked = self.always_on_top == Some(true);
+        menu_rows(vec![
+            vec![
+                MenuItem::new(
+                    MeetingInfo,
+                    "editor/Calendar04Icon.svg",
+                    crate::i18n::t("Meeting info", cx),
+                ),
+                MenuItem::new(
+                    VersionHistory,
+                    "editor/HistoryIcon.svg",
+                    crate::i18n::t("Version history", cx),
+                ),
+            ],
+            // Shipping's recording rows follow Listen in its group.
+            std::iter::once(
+                MenuItem::new(Listen, listen_icon, listen_label)
+                    .disabled(self.mode == SessionMode::Finalizing),
+            )
+            .chain(self.recording_menu_items(cx))
+            .collect(),
+            vec![MenuItem::new(
+                Export,
+                "editor/FileDownloadIcon.svg",
+                crate::i18n::t("Export", cx),
+            )],
+            [
+                // A standalone note window has no "Open in New Window".
+                (!self.standalone).then(|| {
+                    MenuItem::new(
+                        OpenWindow,
+                        "editor/AppWindowIcon.svg",
+                        crate::i18n::t("Open in New Window", cx),
+                    )
+                }),
+                // Shipping's `canOpenFloatingPanel`.
+                (self.floating_bar_enabled && self.mode == SessionMode::Active).then(|| {
+                    MenuItem::new(
+                        FloatingPanel,
+                        "chat/PictureInPictureIcon.svg",
+                        crate::i18n::t("Open floating panel", cx),
+                    )
+                }),
+                Some(always_on_top),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+            // Shipping's Lock Note shares Delete's group.
+            self.details
+                .lock_row
+                .map(|(icon, label, disabled)| MenuItem::new(Lock, icon, label).disabled(disabled))
+                .into_iter()
+                .chain([MenuItem::new(
+                    Delete,
+                    "editor/TrashIcon.svg",
+                    crate::i18n::t("Delete", cx),
+                )])
+                .collect(),
+        ])
+    }
+
+    pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
+        self.clock = clock;
+        if let Some((info, _)) = &self.meeting_info {
+            info.update(cx, |info, cx| info.set_clock(clock, cx));
+        }
+    }
+
+    pub fn set_floating_bar_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.floating_bar_enabled != enabled {
+            self.floating_bar_enabled = enabled;
+            cx.notify();
+        }
+    }
+
+    /// Shipping's ⌘⌥←/→: the previous or next of Summary, Memos and Transcript, wrapping.
+    pub fn step_view(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let tabs = self.tabs();
+        let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        if let Some(tab) = adjacent_tab(&tabs, &current, forward) {
+            self.picker = None;
+            self.select_tab(tab, cx);
+        }
+    }
+
+    fn open_meeting_info(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.current.as_ref().map(|s| s.summary.id.clone()) else {
+            return;
+        };
+        if self.meeting_info.is_some() {
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let clock = self.clock;
+        let info = cx.new(|cx| MeetingInfo::new(runtime, session, clock, cx));
+        let subscription = cx.subscribe(&info, |this, _, event, cx| match event {
+            MeetingInfoEvent::OpenContact(human) => {
+                this.menu = false;
+                this.meeting_info = None;
+                cx.emit(NoteEvent::Open(Route::Human(human.clone())));
+                cx.notify();
+            }
+            MeetingInfoEvent::DateChanged => this.refresh_session(cx),
+        });
+        self.meeting_info = Some((info, subscription));
+        cx.notify();
+    }
+
+    /// Takes the stored session after a write that moved its revision, so the next rename's
+    /// conditional update does not report a conflict.
+    fn refresh_session(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.session_id().cloned() else {
+            return;
+        };
+        let reply = self
+            .runtime
+            .open_session(id.clone(), CancellationToken::new());
+        cx.spawn(async move |this, cx| {
+            let Ok(session) = async { reply?.receive().await }.await else {
+                return;
+            };
+            let _ = this.update(cx, |this, cx| {
+                // A rename in flight brings its own session back.
+                if this.busy || this.session_id() != Some(&id) {
+                    return;
+                }
+                let previous = this.current.as_ref().map(|s| s.summary.title.clone());
+                let stored = session.summary.title.clone();
+                if previous.as_ref() != Some(&stored) {
+                    // Another window renamed the note. A draft keeps the old base, so saving it
+                    // reports the conflict instead of overwriting the new title; discarding it
+                    // shows the new title.
+                    let input = this.title.read(cx).buffer.text.clone();
+                    if input != *stored {
+                        if previous.as_deref() != Some(input.as_str()) {
+                            this.newer_session =
+                                this.current.clone().map(|base| (base, Arc::new(session)));
+                            return;
+                        }
+                        this.title
+                            .update(cx, |title, cx| title.set_text(stored.to_string(), cx));
+                    }
+                    let session = Arc::new(session);
+                    this.current = Some(session.clone());
+                    cx.emit(NoteEvent::TitleUpdated(session));
+                } else {
+                    this.current = Some(Arc::new(session));
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_always_on_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(previous) = self.always_on_top else {
+            return;
+        };
+        let levels = crate::platform::window_level::window_level(cx);
+        match levels.set_always_on_top(window, !previous) {
+            Ok(()) => self.always_on_top = Some(!previous),
+            Err(error) => tracing::warn!(%error, "always on top failed"),
+        }
+        cx.notify();
+    }
+
+    fn open_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.current.clone() else {
+            return;
+        };
+        let tabs = self.tabs();
+        let summary = match current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs)
+        {
+            NoteTab::Summary(id)
+                if self
+                    .details
+                    .summaries
+                    .iter()
+                    .any(|summary| summary.id.0 == id) =>
+            {
+                Some(DocumentId(id))
+            }
+            _ => None,
+        };
+        let runtime = self.runtime.clone();
+        let editors = self
+            .editors()
+            .iter()
+            .map(|editor| editor.downgrade())
+            .collect();
+        let modal = cx.new(|cx| {
+            ExportModal::new(
+                runtime,
+                session.summary.id.clone(),
+                session.summary.title.clone(),
+                summary,
+                editors,
+                window,
+                cx,
+            )
+        });
+        let subscription = cx.subscribe_in(&modal, window, |this, _, event, window, cx| {
+            let ExportEvent::Close = event;
+            this.export = None;
+            if let Some(focus) = this.return_focus.take() {
+                focus.focus(window, cx);
+            }
+            cx.notify();
+        });
+        self.export = Some((modal, subscription));
+        cx.notify();
+    }
+
+    fn folder_picked(
+        &mut self,
+        event: &FolderPickerEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.folder_open = false;
+        match event {
+            FolderPickerEvent::Choose { path, create } => {
+                if let Some(session) = &self.current {
+                    cx.emit(NoteEvent::Request(OpenNote::Move {
+                        ids: vec![session.summary.id.clone()].into(),
+                        folder: path.clone(),
+                        create: *create,
+                    }));
+                }
+            }
+            FolderPickerEvent::SeeAll => {
+                let path = self.details.folder_path.clone();
+                cx.emit(NoteEvent::Open(if path.is_empty() {
+                    Route::Folders
+                } else {
+                    Route::Folder(path)
+                }));
+            }
+            FolderPickerEvent::Dismiss => {}
+        }
+        if let Some(focus) = self.return_focus.take() {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn tab_menu_items(&self, menu: &TabMenu, cx: &gpui::App) -> Vec<(&'static str, bool, bool)> {
+        match menu {
+            TabMenu::Memo => {
+                let (body, format) = &self.details.memo;
+                vec![("Copy", stored_markdown(body, format).is_empty(), false)]
+            }
+            TabMenu::Summary(id) => {
+                let generating = self
+                    .current
+                    .as_ref()
+                    .zip(summary::SummaryJobs::try_global(cx))
+                    .and_then(|(session, jobs)| {
+                        jobs.read(cx)
+                            .job(&session.summary.id)
+                            .map(|job| (job.shows(id), job.running()))
+                    })
+                    .is_some_and(|(shows, running)| shows && running);
+                let empty = self
+                    .details
+                    .summaries
+                    .iter()
+                    .find(|summary| &summary.id.0 == id)
+                    .is_none_or(|summary| {
+                        stored_markdown(&summary.body, &summary.body_format).is_empty()
+                    });
+                let primary = self.tabs().into_iter().find_map(|tab| match tab {
+                    NoteTab::Summary(id) => Some(id),
+                    _ => None,
+                });
+                let mut items = vec![("Copy", empty, false), ("Regenerate", generating, false)];
+                if primary.as_ref() != Some(id) {
+                    items.push(("Remove", generating, true));
+                }
+                items
+            }
+        }
+    }
+
+    fn choose_tab_menu(&mut self, menu: TabMenu, label: &str, cx: &mut Context<Self>) {
+        self.tab_menu = None;
+        match (menu, label) {
+            (TabMenu::Memo, "Copy") => {
+                let (body, format) = &self.details.memo;
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(stored_markdown(
+                    body, format,
+                )));
+                toasts::success("Memo copied to clipboard", cx);
+            }
+            (TabMenu::Summary(id), "Copy") => {
+                if let Some(summary) = self.details.summaries.iter().find(|s| s.id.0 == id) {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(stored_markdown(
+                        &summary.body,
+                        &summary.body_format,
+                    )));
+                    let title = self.summary_title(&id, cx);
+                    toasts::success(format!("{title} copied to clipboard"), cx);
+                }
+            }
+            (TabMenu::Summary(_), "Regenerate") => self.regenerate(cx),
+            (TabMenu::Summary(id), "Remove") => self.remove_summary(id, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+
+    fn summary_template(&self, template_id: &str) -> Option<&Template> {
+        self.templates
+            .templates
+            .iter()
+            .find(|template| &*template.id == template_id && !template_id.is_empty())
+    }
+
+    /// Shipping's `useEnhancedViewTitle`: the template's title, else the stored title.
+    fn summary_title(&self, id: &str, cx: &gpui::App) -> SharedString {
+        let (raw, template_id) = self
+            .details
+            .summary_meta
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        summary::tab_title_for_locale(
+            &raw,
+            self.summary_template(&template_id),
+            &template_id,
+            crate::i18n::current_locale(cx),
+        )
+    }
+
+    /// Shipping's `deleteEnhancedNote`; the removed tab hands over to the one before it.
+    fn remove_summary(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        let tabs = self.tabs();
+        let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        if current == NoteTab::Summary(id.clone())
+            && let Some(index) = tabs.iter().position(|tab| *tab == current)
+            && index > 0
+        {
+            self.view = Some(tabs[index - 1].clone());
+        }
+        let reply = self.runtime.submit(move |services| async move {
+            let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+            services
+                .executor
+                .execute(
+                    "UPDATE session_documents SET deleted_at = ?, updated_at = ? WHERE id = ?
+                     AND kind IN ('summary', 'template_output') AND deleted_at IS NULL"
+                        .into(),
+                    vec![json!(now), json!(now), json!(id)],
+                )
+                .await
+                .map_err(super::mutations::failure)?;
+            Ok(())
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = async { reply?.receive().await }.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.message = format!("Could not remove the summary: {error}");
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Shipping's overflow recording rows: Re-transcribe saved audio, upload into an empty
+    /// note, and reveal the audio folder.
+    fn recording_menu_items(&self, cx: &gpui::App) -> Vec<MenuItem> {
+        let row = MenuItem::new;
+        let running = matches!(self.batch, Some(Job::Running { .. }));
+        let inactive = self.mode == SessionMode::Inactive && !running;
+        let mut items = Vec::new();
+        if self.audio.is_some() && inactive {
+            items.push(row(
+                MenuAction::Retranscribe,
+                "editor/RefreshIcon.svg",
+                crate::i18n::t("Re-transcribe", cx),
+            ));
+        }
+        if self.audio.is_none()
+            && !self.details.has_transcript
+            && !self.menu_note_content
+            && self.mode == SessionMode::Inactive
+        {
+            items.push(row(
+                MenuAction::UploadAudio,
+                "editor/AudioWaveformIcon.svg",
+                crate::i18n::t("Upload audio", cx),
+            ));
+            items.push(row(
+                MenuAction::UploadTranscript,
+                "editor/FileTextIcon.svg",
+                crate::i18n::t("Upload transcript", cx),
+            ));
+        }
+        if self.audio.is_some() {
+            items.push(row(
+                MenuAction::ShowAudio,
+                "meeting/FolderOpenIcon.svg",
+                if cfg!(target_os = "macos") {
+                    crate::i18n::t("Show Audio in Finder", cx)
+                } else if cfg!(target_os = "windows") {
+                    crate::i18n::t("Show Audio in Explorer", cx)
+                } else {
+                    crate::i18n::t("Show Audio in Folder", cx)
+                },
+            ));
+        }
+        items
+    }
+
+    fn current_note_has_content(&self, cx: &gpui::App) -> bool {
+        let tabs = self.tabs();
+        match current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs) {
+            NoteTab::Summary(_) => self.editable_summary_shown(),
+            NoteTab::Transcript => self.details.has_transcript,
+            NoteTab::Memos => self
+                .memo_editor()
+                .is_some_and(|editor| !editor.read(cx).is_pristine()),
+        }
+    }
+
+    fn step_menu(&mut self, forward: bool, cx: &gpui::App) {
+        let items = self.menu_items(cx);
+        let enabled: Vec<usize> = (0..items.len())
+            .filter(|index| !items[*index].disabled)
+            .collect();
+        let position = self
+            .menu_index
+            .and_then(|index| enabled.iter().position(|candidate| *candidate == index));
+        self.menu_index = match position {
+            Some(position) if forward => enabled.get((position + 1) % enabled.len()).copied(),
+            Some(position) => enabled
+                .get((position + enabled.len() - 1) % enabled.len())
+                .copied(),
+            None if forward => enabled.first().copied(),
+            None => enabled.last().copied(),
+        };
+    }
+
+    fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = false;
+        // Participants edited in Meeting info decide whether a brief is offered.
+        if self.meeting_info.take().is_some() {
+            self.load_brief(cx);
+        }
+        if self.menu_focus.is_focused(window)
+            && let Some(focus) = self.return_focus.take()
+        {
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn choose_menu(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
+        // Meeting info opens its submenu, and Always on Top toggles in place, like shipping.
+        match action {
+            MenuAction::MeetingInfo => return self.open_meeting_info(cx),
+            MenuAction::AlwaysOnTop => return self.toggle_always_on_top(window, cx),
+            _ => {}
+        }
+        let keep_focus = action == MenuAction::Export;
+        let return_focus = keep_focus.then(|| self.return_focus.clone()).flatten();
+        self.close_menu(window, cx);
+        if keep_focus {
+            self.return_focus = return_focus;
+        }
+        let Some(session) = &self.current else {
+            return;
+        };
+        let id = session.summary.id.clone();
+        match action {
+            MenuAction::Listen => self.toggle_recording(cx),
+            MenuAction::Retranscribe => {
+                let runtime = self.runtime.clone();
+                Uploads::global(cx)
+                    .update(cx, |uploads, cx| uploads.retranscribe(&runtime, id, cx));
+            }
+            MenuAction::UploadAudio => {
+                let runtime = self.runtime.clone();
+                Uploads::global(cx)
+                    .update(cx, |uploads, cx| uploads.upload_audio(&runtime, id, cx));
+            }
+            MenuAction::UploadTranscript => {
+                let runtime = self.runtime.clone();
+                Uploads::global(cx).update(cx, |uploads, cx| {
+                    uploads.upload_transcript(&runtime, id, cx)
+                });
+            }
+            MenuAction::ShowAudio => {
+                Uploads::global(cx).update(cx, |uploads, cx| uploads.show_audio(id, cx));
+            }
+            MenuAction::Export => self.open_export(window, cx),
+            MenuAction::OpenWindow => cx.emit(NoteEvent::Request(OpenNote::Window(id))),
+            MenuAction::FloatingPanel => cx.emit(NoteEvent::OpenFloatingPanel),
+            MenuAction::VersionHistory => self.open_history(window, cx),
+            MenuAction::Delete => cx.emit(NoteEvent::Request(OpenNote::Delete(vec![id].into()))),
+            MenuAction::Lock => super::note_lock::toggle_from_menu(id, cx),
+            MenuAction::MeetingInfo | MenuAction::AlwaysOnTop => {}
+        }
+    }
+
+    fn toggle_recording(&mut self, cx: &mut Context<Self>) {
+        if let Some(session) = &self.current {
+            cx.emit(WorkspaceEvent::Meeting(
+                if self.mode != SessionMode::Inactive {
+                    MeetingIntent::Stop
+                } else {
+                    MeetingIntent::Start {
+                        session_id: session.summary.id.clone(),
+                    }
+                },
+            ));
+        }
+    }
+
+    fn select_tab(&mut self, tab: NoteTab, cx: &mut Context<Self>) {
+        if self.view.as_ref() != Some(&tab) {
+            self.find.update(cx, |find, cx| find.close(cx));
+        }
+        self.view = Some(tab);
+        cx.notify();
+    }
+
+    fn searchable(&self) -> bool {
+        let tab = current_tab(
+            self.view.as_ref(),
+            self.mode == SessionMode::Active,
+            &self.tabs(),
+        );
+        self.current.is_some() && self.find_target(&tab).is_some()
+    }
+
+    /// Shipping's note search keys (`note-input/search/context.tsx`): ⌘F toggles the find bar
+    /// and ⌘H opens it with replace. Returns whether the note took the key; a taken ⌘H never
+    /// reaches the app menu's Hide.
+    pub(crate) fn find_shortcut(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let modifiers = event.keystroke.modifiers;
+        let replace = match event.keystroke.key.as_str() {
+            "f" => false,
+            "h" => true,
+            _ => return false,
+        };
+        if !modifiers.secondary(cx) || modifiers.shift || modifiers.alt || !self.searchable() {
+            return false;
+        }
+        self.find.update(cx, |find, cx| {
+            if replace {
+                find.toggle_replace(window, cx)
+            } else {
+                find.toggle(window, cx)
+            }
+        });
+        true
+    }
+
+    /// What the find bar searches on `tab`, and whether it may replace there.
+    fn find_target(&self, tab: &NoteTab) -> Option<(FindTarget, bool)> {
+        match tab {
+            NoteTab::Summary(id) => self
+                .summary_editors
+                .get(&DocumentId(id.clone()))
+                .map(|summary| (FindTarget::Editor(summary.editor.downgrade()), true)),
+            NoteTab::Memos => self
+                .content
+                .clone()
+                .and_then(|content| content.downcast::<EditorPane>().ok())
+                .map(|editor| (FindTarget::Editor(editor.downgrade()), true)),
+            NoteTab::Transcript => self
+                .transcript
+                .as_ref()
+                .filter(|_| self.current.is_some())
+                .map(|view| (FindTarget::Transcript(view.downgrade()), false)),
+        }
+    }
+
+    fn summary_view(
+        &mut self,
+        id: &Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let session = self.current.clone()?;
+        let colors = theme(window);
+        let document = self
+            .details
+            .summaries
+            .iter()
+            .find(|summary| &summary.id.0 == id)
+            .cloned();
+        let has_content = document.as_ref().is_some_and(|document| {
+            if document.body_format.as_ref() == "markdown" {
+                !document.body.trim().is_empty()
+            } else {
+                first_line_title(&document.body).is_some()
+            }
+        });
+        let title = session.summary.title.to_string();
+        if let Some(state) = self.summary_state(
+            document.as_ref().map(|document| &document.id),
+            has_content,
+            &title,
+            colors,
+            cx,
+        ) {
+            return Some(state);
+        }
+        let document = document?;
+        // A clean editor opened before a generated revision landed reopens on it.
+        let editor = match self.summary_editors.get(&document.id) {
+            Some(summary)
+                if summary.editor.read(cx).is_dirty()
+                    || summary.editor.read(cx).init.document.updated_at >= document.updated_at =>
+            {
+                summary.editor.clone()
+            }
+            _ => self.open_summary_editor(&session.summary.id, document, title, window, cx),
+        };
+        Some(
+            div()
+                .debug_selector(|| "summary-editor".into())
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(editor)
+                .into_any_element(),
+        )
+    }
+
+    fn open_summary_editor(
+        &mut self,
+        session_id: &SessionId,
+        document: DocumentSnapshot,
+        title: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<EditorPane> {
+        let init = EditorInit {
+            session_id: session_id.clone(),
+            document: document.clone(),
+            return_focus: self.title.focus_handle(cx),
+        };
+        let runtime = self.runtime.clone();
+        // The memo's session-scoped attachments, so previews, drops and pasted images work.
+        let attachments = self
+            .memo()
+            .and_then(|memo| memo.read(cx).attachment_service());
+        let read_only = self.summaries_read_only;
+        // Shipping's summary editor leads with the note title and shows no other placeholder.
+        let editor = cx.new(|cx| {
+            let mut editor = EditorPane::titled(
+                LaneContext { runtime },
+                init,
+                title.clone().into(),
+                window,
+                cx,
+            );
+            editor.set_placeholder(None);
+            if read_only {
+                editor.set_read_only(true, cx);
+            }
+            if let Some(service) = attachments {
+                editor.set_attachment_service(service, cx);
+            }
+            editor
+        });
+        let id = document.id.clone();
+        let subscriptions = [
+            cx.subscribe(&editor, {
+                let id = id.clone();
+                move |this, _, event: &EditorEvent, cx| this.summary_event(&id, event, cx)
+            }),
+            cx.subscribe(&editor, |_, _, request: &EditorRequest, cx| {
+                cx.emit(request.clone())
+            }),
+            cx.observe(&editor, {
+                let id = id.clone();
+                move |this, editor, cx| {
+                    let conflict = editor.read(cx).save_conflict();
+                    if let Some(summary) = this.summary_editors.get_mut(&id)
+                        && summary.conflict != conflict
+                    {
+                        summary.conflict = conflict;
+                        cx.notify();
+                    }
+                }
+            }),
+        ];
+        // The editor shows the note title as its first line whenever the note has one.
+        let heading = match title.trim() {
+            "" => first_line_title(&document.body),
+            title => Some(title.to_owned()),
+        };
+        self.summary_editors.insert(
+            id,
+            SummaryEditor {
+                editor: editor.clone(),
+                heading,
+                applied_save_seq: 0,
+                conflict: false,
+                _subscriptions: subscriptions,
+            },
+        );
+        self.attach_share_comments_to_summary(cx);
+        editor
+    }
+
+    fn summary_event(&mut self, _id: &DocumentId, event: &EditorEvent, cx: &mut Context<Self>) {
+        match event {
+            // Shipping renames the note from the summary's first line when it is edited.
+            EditorEvent::Saved(_) => {
+                self.apply_saved_summary_headings(false, cx);
+                if let Some(session_id) = self.current.as_ref().map(|s| s.summary.id.clone()) {
+                    self.retry_deferred_share_reconciliation(&session_id, cx);
+                    self.schedule_owner_auto_publish(session_id, cx);
+                }
+                cx.notify();
+            }
+            EditorEvent::Dirty { .. } | EditorEvent::SaveFailed { .. } => cx.notify(),
+            event => cx.emit(event.clone()),
+        }
+    }
+
+    /// A summary editor's edits that are not saved yet, which keep the note open.
+    pub fn has_unsaved_summary(&self, cx: &gpui::App) -> bool {
+        self.summary_editors
+            .values()
+            .any(|summary| summary.editor.read(cx).is_dirty())
+    }
+
+    /// Saves the summary editors' edits, as quitting and closing a window do the memo's;
+    /// `read_only` holds the editors until `resume_summaries`.
+    pub fn flush_summaries(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
+        if read_only {
+            self.summaries_read_only = true;
+        }
+        self.summary_editors
+            .values()
+            .filter_map(|summary| {
+                summary.editor.update(cx, |editor, cx| {
+                    if read_only {
+                        editor.set_read_only(true, cx);
+                    }
+                    editor.is_dirty().then(|| editor.flush())
+                })
+            })
+            .collect()
+    }
+
+    pub fn resume_summaries(&mut self, cx: &mut Context<Self>) {
+        self.summaries_read_only = false;
+        for summary in self.summary_editors.values() {
+            summary
+                .editor
+                .update(cx, |editor, cx| editor.set_read_only(false, cx));
+        }
+    }
+
+    /// Whether a note title rename RPC is currently in flight.
+    pub fn is_renaming(&self) -> bool {
+        self.busy
+    }
+
+    #[cfg(test)]
+    pub(crate) fn summary_editors(&self) -> Vec<Entity<EditorPane>> {
+        self.summary_editors
+            .values()
+            .map(|summary| summary.editor.clone())
+            .collect()
+    }
+
+    /// Shipping's `FolderPicker` trigger: the folder's icon and path, opening the picker under
+    /// it (`align` end when the chip sits on the right).
+    fn folder_chip(
+        &self,
+        align_end: bool,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let folder = self.details.folder.clone();
+        let compact = self.compact_folder;
+        let open = self.folder_open;
+        let glyph = self.details.folder_icon.clone();
+        div()
+            .relative()
+            .flex_shrink_0()
+            .min_w_0()
+            .child(
+                div()
+                    .id("note-folder")
+                    // Shipping's folder trigger is a combobox named by the folder path.
+                    .role(gpui::Role::ComboBox)
+                    .aria_label(if self.details.folder_path.is_empty() {
+                        crate::i18n::t("Select folder", cx).to_owned()
+                    } else {
+                        crate::i18n::tf(
+                            "Folder: {currentPath}",
+                            &[("currentPath", self.details.folder_path.as_ref())],
+                            cx,
+                        )
+                    })
+                    .aria_expanded(open)
+                    .h(px(28.))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .text_color(colors.muted_foreground)
+                    .hover(|view| view.bg(colors.accent).text_color(colors.foreground))
+                    .when(open, |view| {
+                        view.bg(colors.accent).text_color(colors.foreground)
+                    })
+                    .cursor_pointer()
+                    .map(|view| {
+                        if folder.is_empty() || compact {
+                            view.w(px(28.)).justify_center()
+                        } else {
+                            view.max_w(px(144.)).min_w_0().gap_1().px(px(6.))
+                        }
+                    })
+                    .on_hover(cx.listener(|this, hovering: &bool, _, _| {
+                        this.folder_chip_hovered = *hovering;
+                    }))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if this.folder_open {
+                            this.folder_open = false;
+                        } else if this.current.is_some() {
+                            this.return_focus = window.focused(cx);
+                            this.folder_open = true;
+                            let path = this.details.folder_path.clone();
+                            this.folder_picker
+                                .update(cx, |picker, cx| picker.open(path, window, cx));
+                        }
+                        cx.notify();
+                    }))
+                    .group("note-folder")
+                    .child(match glyph {
+                        Some(glyph) => glyph.render(16.),
+                        None => icon("workspace/Folder01Icon.svg", 16., colors.muted_foreground)
+                            .group_hover("note-folder", |style| style.text_color(colors.foreground))
+                            .when(open, |icon| icon.text_color(colors.foreground))
+                            .into_any_element(),
+                    })
+                    .when(!folder.is_empty() && !compact, |view| {
+                        view.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(neutral(colors, 0x525252, 0xd4d4d4))
+                                .child(folder),
+                        )
+                    }),
+            )
+            .when(open, |view| {
+                let select_folder = crate::i18n::t_resolved("Select folder", cx);
+                let popover = crate::i18n::locale_scope(
+                    "note-folder-picker-locale",
+                    select_folder.locale,
+                    resource_list::floating_menu(224., colors)
+                        .id("note-folder-picker")
+                        .a11y_dialog(select_folder.text)
+                        .pb_0()
+                        .occlude()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
+                            if event.keystroke.key == "escape" {
+                                cx.stop_propagation();
+                            }
+                        })
+                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                            // The chip's own click toggles it closed.
+                            if !this.folder_chip_hovered {
+                                this.folder_open = false;
+                                cx.notify();
+                            }
+                        }))
+                        .child(self.folder_picker.clone()),
+                );
+                view.child(
+                    div()
+                        .absolute()
+                        .top(px(32.))
+                        .map(|view| {
+                            if align_end {
+                                view.right_0()
+                            } else {
+                                view.left_0()
+                            }
+                        })
+                        .child(
+                            gpui::deferred(
+                                gpui::anchored()
+                                    .anchor(if align_end {
+                                        gpui::Anchor::TopRight
+                                    } else {
+                                        gpui::Anchor::TopLeft
+                                    })
+                                    .snap_to_window()
+                                    .child(popover),
+                            )
+                            .with_priority(1),
+                        ),
+                )
+            })
+    }
+
+    fn view_switcher(
+        &self,
+        tabs: &[NoteTab],
+        current: &NoteTab,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let amplitude = self
+            .current
+            .as_ref()
+            .zip(LiveState::global(cx))
+            .and_then(|(session, live)| {
+                live.read(cx)
+                    .session(&session.summary.id)
+                    .map(|live| live.amplitude)
+            })
+            .unwrap_or_default();
+        let mode = self.mode;
+        let views_label = crate::i18n::t_resolved("Session note views", cx);
+        let memos_label = crate::i18n::t_shared("Memos", cx);
+        let transcript_label = crate::i18n::t_shared("Transcript", cx);
+        div()
+            .id("note-views")
+            .a11y_group(gpui::Role::TabList, views_label.text)
+            .a11y_language(views_label.locale)
+            .flex()
+            .flex_shrink_0()
+            .h(px(28.))
+            .p(px(2.))
+            .gap(px(2.))
+            .items_center()
+            .bg(colors.foreground.opacity(0.1))
+            .children(tabs.iter().enumerate().map(|(index, tab)| {
+                let active = tab == current;
+                let summary = match tab {
+                    NoteTab::Summary(id) => {
+                        let template_id = self
+                            .details
+                            .summary_meta
+                            .get(id)
+                            .map(|(_, template_id)| template_id.clone())
+                            .unwrap_or_default();
+                        let template = self.summary_template(&template_id).cloned();
+                        let (running, failed) = self
+                            .current
+                            .as_ref()
+                            .zip(summary::SummaryJobs::try_global(cx))
+                            .and_then(|(session, jobs)| {
+                                jobs.read(cx)
+                                    .job(&session.summary.id)
+                                    .filter(|job| job.shows(id))
+                                    .map(|job| (job.running(), !job.running()))
+                            })
+                            .unwrap_or((false, false));
+                        Some((
+                            self.summary_title(id, cx),
+                            template,
+                            (!template_id.is_empty()).then_some(template_id),
+                            running,
+                            failed,
+                        ))
+                    }
+                    _ => None,
+                };
+                let (path, size, label): (&str, f32, SharedString) = match tab {
+                    NoteTab::Summary(_) => (
+                        "editor/SparkleIcon.svg",
+                        16.,
+                        summary
+                            .as_ref()
+                            .map(|summary| summary.0.clone())
+                            .unwrap_or_default(),
+                    ),
+                    NoteTab::Memos => ("editor/TextAlignLeftIcon.svg", 14., memos_label.clone()),
+                    NoteTab::Transcript => (
+                        "editor/TranscriptAudioIcon.svg",
+                        16.,
+                        transcript_label.clone(),
+                    ),
+                };
+                let target = tab.clone();
+                let transcript = matches!(tab, NoteTab::Transcript);
+                let recording = transcript && mode == SessionMode::Active;
+                // Shipping's `shouldShowTranscriptTabSpinner`: finalizing or running a batch.
+                let finalizing = transcript
+                    && (mode == SessionMode::Finalizing
+                        || matches!(self.batch, Some(Job::Running { .. })));
+                let group = SharedString::from(format!("note-tab-{index}"));
+                let generating = summary.as_ref().is_some_and(|summary| summary.3);
+                let failed = summary.as_ref().is_some_and(|summary| summary.4);
+                let summary_tab = summary.is_some();
+                // Shipping's `canEdit`: an inactive session with a transcript.
+                let editable_transcript = matches!(tab, NoteTab::Transcript)
+                    && mode == SessionMode::Inactive
+                    && self.details.has_transcript;
+                let transcript_editing = editable_transcript
+                    && self
+                        .transcript
+                        .as_ref()
+                        .is_some_and(|transcript| transcript.read(cx).edit_mode());
+                // Shipping marks the template a summary used (Auto when it has none).
+                let used = summary
+                    .as_ref()
+                    .map(|summary| summary.2.clone())
+                    .unwrap_or_default();
+                let tab_icon = if let Some((_, template, _, _, _)) = &summary {
+                    self.summary_glyph(
+                        template.as_ref(),
+                        generating,
+                        if active {
+                            colors.foreground
+                        } else {
+                            colors.muted_foreground.opacity(0.7)
+                        },
+                    )
+                } else if recording {
+                    dancing_sticks(
+                        "note-tab-live",
+                        amplitude,
+                        rgb(RECORD_RED).into(),
+                        (16., 16.),
+                        (2., 1.),
+                    )
+                    .into_any_element()
+                } else if finalizing {
+                    spinner(
+                        "note-tab-finalizing",
+                        16.,
+                        if active {
+                            colors.foreground
+                        } else {
+                            colors.muted_foreground.opacity(0.7)
+                        },
+                    )
+                    .into_any_element()
+                } else if active {
+                    icon(path, size, colors.foreground).into_any_element()
+                } else {
+                    icon(path, size, colors.muted_foreground.opacity(0.7))
+                        .group_hover(group.clone(), |style| style.text_color(colors.foreground))
+                        .into_any_element()
+                };
+                div()
+                    .id(("note-tab", index))
+                    .a11y_tab(label.clone(), active)
+                    .when(active && summary_tab, |view| {
+                        view.aria_expanded(self.picker.is_some())
+                    })
+                    .h(px(24.))
+                    .px_2()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .when_else(
+                        active,
+                        |view| {
+                            let summary_tab = matches!(tab, NoteTab::Summary(_));
+                            view.min_w(px(if summary_tab { 62. } else { 40. }))
+                                .max_w(px(if summary_tab { 224. } else { 160. }))
+                                .gap(px(6.))
+                                .bg(neutral(colors, 0xffffff, 0))
+                                .when(is_dark(colors), |view| view.bg(colors.accent))
+                                .shadow_xs()
+                                .text_color(colors.foreground)
+                        },
+                        |view| {
+                            view.text_color(colors.muted_foreground.opacity(0.7))
+                                .hover(|view| {
+                                    view.bg(colors.background.opacity(0.6))
+                                        .text_color(colors.foreground)
+                                })
+                        },
+                    )
+                    // A live transcript tab is red and wide enough for its dancing sticks.
+                    .when(active && recording, |view| {
+                        let dark = is_dark(colors);
+                        view.w(px(98.))
+                            .min_w(px(98.))
+                            .bg(if dark {
+                                Hsla::from(rgb(0x450a0a)).opacity(0.5)
+                            } else {
+                                rgb(0xfef2f2).into()
+                            })
+                            .text_color(neutral(colors, RECORD_RED, 0xfca5a5))
+                            .hover(move |view| {
+                                view.bg(neutral_rgb(dark, 0xfee2e2, 0x450a0a))
+                                    .text_color(neutral_rgb(dark, 0xdc2626, 0xfecaca))
+                            })
+                    })
+                    .when(active && generating, |view| {
+                        view.opacity(0.7).cursor_not_allowed()
+                    })
+                    .when(active && failed, |view| {
+                        let red = self.error_color(colors);
+                        view.text_color(red)
+                    })
+                    .when(
+                        active && matches!(tab, NoteTab::Summary(_) | NoteTab::Memos),
+                        |view| {
+                            let menu = match tab {
+                                NoteTab::Summary(id) => TabMenu::Summary(id.clone()),
+                                _ => TabMenu::Memo,
+                            };
+                            view.on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                    this.picker = None;
+                                    this.tab_menu = Some((event.position, menu.clone()));
+                                    cx.stop_propagation();
+                                    cx.notify();
+                                }),
+                            )
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        // The active summary tab opens shipping's template picker.
+                        if active && summary_tab {
+                            if !generating && this.picker.is_none() {
+                                this.open_picker(window, cx);
+                            }
+                        } else if active && editable_transcript {
+                            if let Some(transcript) = &this.transcript {
+                                transcript.update(cx, |transcript, cx| {
+                                    let editing = transcript.edit_mode();
+                                    transcript.set_edit_mode(!editing, cx)
+                                });
+                            }
+                            cx.notify();
+                        } else {
+                            this.select_tab(target.clone(), cx)
+                        }
+                    }))
+                    .when(active && transcript, |view| {
+                        view.on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                                if let Some(transcript) = &this.transcript {
+                                    transcript.update(cx, |transcript, cx| {
+                                        transcript.open_tab_menu(event.position, cx)
+                                    });
+                                }
+                                cx.stop_propagation();
+                            }),
+                        )
+                    })
+                    .group(group)
+                    .child(tab_icon)
+                    .when(active, |view| {
+                        view.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .child(label),
+                        )
+                    })
+                    // Shipping's transcript edit toggle: a pencil, a check while editing.
+                    .when(active && editable_transcript, |view| {
+                        view.child(icon(
+                            if transcript_editing {
+                                "editor/CheckmarkCircle02Icon.svg"
+                            } else {
+                                "editor/PencilEdit01Icon.svg"
+                            },
+                            14.,
+                            colors.foreground,
+                        ))
+                    })
+                    .when(active && summary_tab, |view| {
+                        let color = if failed {
+                            self.error_color(colors)
+                        } else {
+                            colors.foreground
+                        };
+                        view.relative()
+                            .child(icon("editor/ArrowDown01Icon.svg", 14., color))
+                            .when_some(
+                                self.template_picker(used.clone(), generating, colors, cx),
+                                |view, picker| {
+                                    view.child(
+                                        div().absolute().top(px(28.)).left_0().child(
+                                            gpui::deferred(
+                                                gpui::anchored().snap_to_window().child(picker),
+                                            )
+                                            .with_priority(1),
+                                        ),
+                                    )
+                                },
+                            )
+                    })
+            }))
+    }
+
+    /// Shipping's session top audio player, shown above the transcript once audio is saved.
+    fn top_player(&mut self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.mode != SessionMode::Inactive {
+            return None;
+        }
+        let path = self.audio.clone()?;
+        let playback = cx.try_global::<MeetingServices>()?.playback.clone();
+        let player = self
+            .player
+            .get_or_insert_with(|| {
+                let recording = self
+                    .current
+                    .as_ref()
+                    .map(|session| (self.runtime.clone(), session.summary.id.clone()));
+                cx.new(|cx| {
+                    let mut player = PlayerView::new(playback, cx);
+                    player.open(path, cx);
+                    if let Some((runtime, session)) = recording {
+                        player.set_recording(runtime, session);
+                    }
+                    player
+                })
+            })
+            .clone();
+        Some(
+            div().flex_shrink_0().px_1().pt_1().pb_2().child(
+                div()
+                    .overflow_hidden()
+                    .border_1()
+                    .border_color(colors.border.opacity(0.7))
+                    .bg(colors.card.opacity(0.8))
+                    .child(player),
+            ),
+        )
+    }
+
+    /// Shipping's `HeaderMeetingControl`: Record, Stop while live, Share once the meeting is
+    /// over, and nothing while the transcript finalizes.
+    fn meeting_control(&self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        (self.mode != SessionMode::Finalizing).then(|| self.meeting_button(colors, cx))
+    }
+
+    fn meeting_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.meeting_over() {
+            let popover = self
+                .share
+                .as_ref()
+                .filter(|(session, ..)| {
+                    self.current.as_ref().map(|s| &s.summary.id) == Some(session)
+                })
+                .map(|(_, popover, _)| popover.clone());
+            let open = popover.is_some();
+            let tint = if open {
+                colors.foreground
+            } else {
+                colors.muted_foreground
+            };
+            let share = crate::i18n::t_resolved("Share", cx);
+            return div()
+                .relative()
+                .flex_shrink_0()
+                .child(
+                    div()
+                        .id("record-note")
+                        .a11y_button(share.text)
+                        .a11y_language(share.locale)
+                        .aria_expanded(open)
+                        .size(px(28.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(tint)
+                        .when(open, |view| view.bg(colors.accent))
+                        .hover(|view| view.bg(colors.accent).text_color(colors.foreground))
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_share(window, cx)))
+                        .group("note-share")
+                        .child(
+                            icon("editor/Share08Icon.svg", 16., tint)
+                                .group_hover("note-share", |style| {
+                                    style.text_color(colors.foreground)
+                                }),
+                        ),
+                )
+                .when_some(popover, |view, popover| {
+                    view.child(sharing::anchor(popover))
+                })
+                .into_any_element();
+        }
+        let recording = self.mode == SessionMode::Active;
+        let control = crate::i18n::t_resolved(if recording { "Stop" } else { "Record" }, cx);
+        div()
+            .id("record-note")
+            .mx_1()
+            .h(px(28.))
+            .pl(px(6.))
+            .pr(px(10.))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(6.))
+            .border_1()
+            .border_color(colors.border)
+            .when(recording, |view| view.bg(colors.card))
+            .hover(|view| view.bg(colors.accent))
+            .text_sm()
+            .line_height(px(20.))
+            .font_weight(crate::ui::theme::MEDIUM)
+            .text_color(colors.foreground)
+            .cursor_pointer()
+            .a11y_button(control.text)
+            .a11y_language(control.locale)
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)))
+            .map(|view| {
+                if recording {
+                    view.child(icon("editor/SquareIcon.svg", 12., rgb(RECORD_RED).into()))
+                        .child(control.text)
+                } else {
+                    view.child(record_mark()).child(control.text)
+                }
+            })
+            .into_any_element()
+    }
+
+    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.ensure_comments_popover(window, cx);
+        let colors = theme(window);
+        let has_share_comments = self.share_comments.is_some();
+        let comment_count = self
+            .share_comments
+            .as_ref()
+            .map_or(0, |(_, _, ctrl, _)| ctrl.read(cx).count());
+        let comments_open = self.comments_open;
+        let comments_popover = self
+            .comments_popover
+            .as_ref()
+            .map(|(popover, _)| popover.clone());
+        let tabs = self.tabs();
+        let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        let switcher = tabs.len() > 1;
+        let breadcrumb = !switcher && self.mode == SessionMode::Inactive && !self.meeting_over();
+        // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
+        // `max-w-56`; the input itself draws 14px text.
+        let title_width = {
+            let font = window.text_style().font();
+            let measure = |text: &str| {
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: font.clone(),
+                    color: colors.foreground,
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                window
+                    .text_system()
+                    .shape_line(text.to_owned().into(), px(14.), &[run], None)
+                    .width
+            };
+            let title = self.title.read(cx).buffer.text.clone();
+            let untitled = crate::i18n::t("Untitled", cx);
+            (measure(&title).max(measure(untitled)) + px(2.)).min(px(224.))
+        };
+        div()
+            .flex()
+            .h(px(48.))
+            .flex_shrink_0()
+            .pb(px(2.))
+            // A standalone window's header starts after the macOS traffic lights.
+            .pl(if !cfg!(target_os = "macos") {
+                px(12.)
+            } else if self.standalone {
+                crate::zoom::window_controls_gutter(cx) + px(4.)
+            } else if !self.sidebar_expanded {
+                // Shipping's header gutter clears the collapsed sidebar's toggle.
+                crate::zoom::window_controls_gutter(cx) + px(36.)
+            } else {
+                px(12.)
+            })
+            .pr(px(8.))
+            .items_center()
+            .gap(px(2.))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
+            .when(switcher, |view| {
+                view.child(self.view_switcher(&tabs, &current, colors, cx))
+            })
+            .when(breadcrumb, |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap_1()
+                        .child(self.folder_chip(false, colors, cx))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(colors.muted_foreground)
+                                .child("/"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .w(title_width)
+                                .child(self.title.clone()),
+                        ),
+                )
+            })
+            .child(div().flex_1().min_w_0())
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .when(!breadcrumb, |view| {
+                        view.child(self.folder_chip(true, colors, cx))
+                    })
+                    .when(has_share_comments, |view| {
+                        let tint = if comments_open {
+                            colors.foreground
+                        } else {
+                            colors.muted_foreground
+                        };
+                        view.child(
+                            div()
+                                .relative()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id("note-comments")
+                                        .a11y_button("Comments")
+                                        .aria_expanded(comments_open)
+                                        .h(px(28.))
+                                        .px(px(6.))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.))
+                                        .text_xs()
+                                        .text_color(tint)
+                                        .when(comments_open, |btn| btn.bg(colors.accent))
+                                        .hover(|btn| {
+                                            btn.bg(colors.accent).text_color(colors.foreground)
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_comments(window, cx)
+                                        }))
+                                        .child(icon("editor/QuotesIcon.svg", 15., tint))
+                                        .when(comment_count > 0, |btn| {
+                                            btn.child(comment_count.to_string())
+                                        }),
+                                )
+                                .when_some(comments_popover, |holder, popover| {
+                                    holder.child(anchor_comments(popover))
+                                }),
+                        )
+                    })
+                    .children(self.meeting_control(colors, cx))
+                    .child({
+                        let more = crate::i18n::t_resolved("More", cx);
+                        div()
+                            .id("note-more")
+                            .a11y_button(more.text)
+                            .a11y_language(more.locale)
+                            .aria_expanded(self.menu)
+                            .size(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(colors.muted_foreground)
+                            .hover(|view| view.bg(colors.accent).text_color(colors.foreground))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                if this.menu {
+                                    this.close_menu(window, cx);
+                                } else {
+                                    this.return_focus = window.focused(cx);
+                                    this.menu_note_content = this.current_note_has_content(cx);
+                                    this.menu = true;
+                                    this.menu_index = None;
+                                    this.always_on_top =
+                                        crate::platform::window_level::window_level(cx)
+                                            .always_on_top(window)
+                                            .ok();
+                                    this.menu_focus.focus(window, cx);
+                                    cx.notify();
+                                }
+                            }))
+                            .group("note-more")
+                            .child(
+                                icon(
+                                    "editor/MoreHorizontalIcon.svg",
+                                    16.,
+                                    colors.muted_foreground,
+                                )
+                                .group_hover("note-more", |style| {
+                                    style.text_color(colors.foreground)
+                                }),
+                            )
+                    }),
+            )
+    }
+
+    fn menu(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let items = self.menu_items(cx);
+        let more = crate::i18n::t_resolved("More", cx);
+        let red = neutral(colors, 0xdc2626, 0xf87171);
+        let submenu = self.meeting_info.as_ref().map(|(info, _)| info.clone());
+        div()
+            .id("note-actions")
+            .a11y_group(gpui::Role::Menu, more.text)
+            .a11y_language(more.locale)
+            .absolute()
+            .top(px(39.))
+            .right(px(8.))
+            .w(px(224.))
+            .occlude()
+            .p(px(2.))
+            .border_1()
+            .border_color(colors.app_floating_border)
+            .bg(colors.app_floating_chrome)
+            .shadow_lg()
+            .track_focus(&self.menu_focus)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                match event.keystroke.key.as_str() {
+                    "escape" => this.close_menu(window, cx),
+                    "up" => this.step_menu(false, cx),
+                    "down" => this.step_menu(true, cx),
+                    "right" => {
+                        let items = this.menu_items(cx);
+                        if this
+                            .menu_index
+                            .and_then(|index| items.get(index))
+                            .map(|item| item.action)
+                            == Some(MenuAction::MeetingInfo)
+                        {
+                            this.open_meeting_info(cx);
+                        }
+                    }
+                    "left" => this.meeting_info = None,
+                    "enter" => {
+                        let items = this.menu_items(cx);
+                        if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
+                            this.choose_menu(item.action, window, cx);
+                        }
+                    }
+                    _ => return,
+                }
+                cx.stop_propagation();
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .p(px(6.))
+                    .border_1()
+                    .border_color(colors.app_floating_border)
+                    .bg(colors.app_floating_panel)
+                    .text_color(colors.popover_foreground)
+                    .children(items.into_iter().enumerate().flat_map(|(index, item)| {
+                        let separator = item.separator_before.then(|| {
+                            div()
+                                .mx(px(-4.))
+                                .my_1()
+                                .h(px(1.))
+                                .bg(colors.muted)
+                                .into_any_element()
+                        });
+                        let destructive = item.action == MenuAction::Delete;
+                        let sub_open =
+                            item.action == MenuAction::MeetingInfo && self.meeting_info.is_some();
+                        let highlighted = self.menu_index == Some(index) || sub_open;
+                        let action = item.action;
+                        let row = div()
+                            .id(("note-action", index))
+                            .map(|row| {
+                                if item.action == MenuAction::AlwaysOnTop {
+                                    row.a11y_menu_check(item.label, item.checked)
+                                } else {
+                                    row.a11y_menu_item(item.label)
+                                }
+                            })
+                            .a11y_disabled(item.disabled)
+                            .when(item.action == MenuAction::MeetingInfo, |row| {
+                                row.aria_expanded(sub_open)
+                            })
+                            .when(self.menu_index == Some(index), |row| {
+                                row.aria_active_descendant()
+                            })
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .px_2()
+                            .py(px(6.))
+                            .text_sm()
+                            .line_height(px(20.))
+                            .when(destructive, |view| view.text_color(red))
+                            // Radix opens a submenu on hover and closes it over any other row.
+                            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
+                                if !*hovering {
+                                    return;
+                                }
+                                if action == MenuAction::MeetingInfo {
+                                    this.open_meeting_info(cx);
+                                } else if this.meeting_info.take().is_some() {
+                                    cx.notify();
+                                }
+                            }))
+                            .when_else(
+                                item.disabled,
+                                |view| view.opacity(0.5),
+                                |view| {
+                                    view.cursor_pointer()
+                                        .when(highlighted, |view| {
+                                            view.bg(if destructive {
+                                                neutral(colors, 0xfef2f2, 0x450a0a)
+                                            } else {
+                                                colors.accent
+                                            })
+                                        })
+                                        .hover(|view| {
+                                            view.bg(if destructive {
+                                                neutral(colors, 0xfef2f2, 0x450a0a)
+                                            } else {
+                                                colors.accent
+                                            })
+                                        })
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.choose_menu(action, window, cx)
+                                        }))
+                                },
+                            )
+                            .child(icon(
+                                item.icon,
+                                16.,
+                                if destructive {
+                                    red
+                                } else {
+                                    colors.popover_foreground
+                                },
+                            ))
+                            .child(div().flex_1().child(item.label))
+                            .when(item.action == MenuAction::MeetingInfo, |view| {
+                                view.child(icon(
+                                    "editor/ArrowRight01Icon.svg",
+                                    16.,
+                                    colors.popover_foreground,
+                                ))
+                            })
+                            .when(item.checked, |view| {
+                                view.child(icon(
+                                    "editor/CheckIcon.svg",
+                                    16.,
+                                    colors.popover_foreground,
+                                ))
+                            })
+                            .into_any_element();
+                        separator.into_iter().chain([row])
+                    })),
+            )
+            // Shipping's `w-72` submenu flips to the menu's left, level with its first row.
+            .when_some(submenu, |view, info| {
+                let meeting_info = crate::i18n::t_resolved("Meeting info", cx);
+                view.child(
+                    div()
+                        .id("meeting-info-submenu")
+                        .a11y_group(gpui::Role::Group, meeting_info.text)
+                        .a11y_language(meeting_info.locale)
+                        .absolute()
+                        .top(px(9.))
+                        .right(px(217.))
+                        .w(px(288.))
+                        .occlude()
+                        .p(px(2.))
+                        .border_1()
+                        .border_color(colors.app_floating_border)
+                        .bg(colors.app_floating_chrome)
+                        .shadow_lg()
+                        .child(info),
+                )
+            })
+    }
+
+    /// Radix menus are modal: a press outside closes the menu and goes nowhere else.
+    fn menu_backdrop(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        gpui::deferred(
+            gpui::anchored()
+                .position(gpui::point(px(0.), px(0.)))
+                .child(
+                    div()
+                        .id("note-actions-backdrop")
+                        .w(window.viewport_size().width)
+                        .h(window.viewport_size().height)
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| this.close_menu(window, cx)),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, _, window, cx| this.close_menu(window, cx)),
+                        ),
+                ),
+        )
+        .with_priority(1)
+    }
+
+    /// The Memos and Summary tabs' right-click menus (shipping shows them as native menus).
+    fn tab_menu_view(
+        &self,
+        position: Point<Pixels>,
+        menu: TabMenu,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let items = self.tab_menu_items(&menu, cx);
+        gpui::deferred(
+            gpui::anchored().position(position).snap_to_window().child(
+                resource_list::context_menu(colors)
+                    .id("note-tab-menu")
+                    .role(gpui::Role::Menu)
+                    .occlude()
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                        this.tab_menu = None;
+                        cx.notify();
+                    }))
+                    .children(items.into_iter().flat_map(|(msgid, disabled, separated)| {
+                        let menu = menu.clone();
+                        let label = crate::i18n::t_resolved(msgid, cx);
+                        let separator = separated
+                            .then(|| div().my_1().h(px(1.)).bg(colors.border).into_any_element());
+                        let row = crate::i18n::locale_scope(
+                            SharedString::from(format!("note-tab-menu-locale-{msgid}")),
+                            label.locale,
+                            div()
+                                .id(SharedString::from(format!("note-tab-menu-{msgid}")))
+                                .a11y_menu_item(label.text)
+                                .a11y_disabled(disabled)
+                                .h(px(30.))
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .text_sm()
+                                .when_else(
+                                    disabled,
+                                    |row| row.opacity(0.5),
+                                    |row| {
+                                        row.cursor_pointer()
+                                            .hover(|style| style.bg(colors.accent))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.choose_tab_menu(menu.clone(), msgid, cx)
+                                            }))
+                                    },
+                                )
+                                .child(label.text),
+                        )
+                        .into_any_element();
+                        separator.into_iter().chain([row])
+                    })),
+            ),
+        )
+        .with_priority(1)
+    }
+}
+
+/// Shipping's `RecordingIcon`: a red squircle dot over a halo running Tailwind's
+/// `animate-ping` (scale to 2x and fade out over the first 75% of each second).
+fn record_mark() -> impl IntoElement {
+    let red = gpui::Hsla::from(rgb(RECORD_RED));
+    div()
+        .size(px(12.))
+        .relative()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .child(div().absolute().bg(red.opacity(0.4)).with_animation(
+            "record-ping",
+            Animation::new(Duration::from_secs(1)).repeat(),
+            |halo, delta| {
+                let progress = 1. - (1. - (delta / 0.75).min(1.)).powi(3);
+                let size = 10. * (1. + progress);
+                halo.size(px(size))
+                    .top(px(6. - size / 2.))
+                    .left(px(6. - size / 2.))
+                    .opacity(1. - progress)
+            },
+        ))
+        .child(div().size(px(8.)).bg(red))
+}
+
+/// GPUI svgs do not inherit text color, so every icon names its own.
+fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
+    svg()
+        .path(path)
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
+fn is_dark(colors: Theme) -> bool {
+    colors.background.l < 0.5
+}
+
+/// A fixed Tailwind neutral that shipping uses instead of a theme token.
+fn neutral(colors: Theme, light: u32, dark: u32) -> Hsla {
+    neutral_rgb(is_dark(colors), light, dark)
+}
+
+fn neutral_rgb(dark: bool, light: u32, dark_value: u32) -> Hsla {
+    rgb(if dark { dark_value } else { light }).into()
+}
+
+/// Shipping's `SessionContentLoading` bars, without the pulse.
+fn loading_skeleton(colors: Theme) -> impl IntoElement {
+    div()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .px_4()
+        .py_5()
+        .child(div().h_5().w(gpui::relative(0.6)).bg(colors.muted))
+        .child(
+            div()
+                .h_4()
+                .w(gpui::relative(0.8))
+                .bg(colors.muted.opacity(0.8)),
+        )
+        .child(
+            div()
+                .h_4()
+                .w(gpui::relative(2. / 3.))
+                .bg(colors.muted.opacity(0.7)),
+        )
+}
+
+impl Drop for NoteView {
+    fn drop(&mut self) {
+        self.cancellation.cancel();
+        self.templates_cancel.cancel();
+    }
+}
+
+impl Render for NoteView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let summary = self.current.as_ref().map(|session| &session.summary);
+        if let Some(gate) = super::note_lock::gate(summary, window, cx) {
+            return gate;
+        }
+        self.details.lock_row =
+            summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
+        let colors = theme(window);
+        let compact_folder = self.compact_folder;
+        let entity = cx.entity().downgrade();
+        let ready = self.current.is_some() && !self.loading;
+        let tabs = self.tabs();
+        let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        let body = match &current {
+            NoteTab::Summary(id) if ready => self.summary_view(&id.clone(), window, cx),
+            NoteTab::Transcript if ready => self.current.clone().map(|session| {
+                let runtime = self.runtime.clone();
+                let audio = self.audio.clone();
+                let transcript = match &self.transcript {
+                    Some(transcript) => transcript.clone(),
+                    None => {
+                        let transcript = cx.new(|cx| {
+                            let mut view =
+                                TranscriptView::new(runtime, session.summary.id.clone(), cx);
+                            view.set_audio(audio, cx);
+                            view
+                        });
+                        self.transcript_events =
+                            Some(cx.subscribe(&transcript, |this, _, event, cx| match event {
+                                TranscriptEvent::ResumeListening => {
+                                    if this.mode == SessionMode::Inactive {
+                                        this.toggle_recording(cx)
+                                    }
+                                }
+                            }));
+                        self.transcript = Some(transcript.clone());
+                        transcript
+                    }
+                };
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .when_some(self.top_player(colors, cx), |view, player| {
+                        view.child(player)
+                    })
+                    .child(div().flex_1().min_h_0().child(transcript))
+                    .into_any_element()
+            }),
+            _ => self.content.clone().map(|content| {
+                div()
+                    .relative()
+                    .size_full()
+                    .child(content)
+                    .children(self.memo_templates_overlay(colors, cx))
+                    .into_any_element()
+            }),
+        };
+        // Shipping's `AudioDropTarget` wraps the memo and summary editors.
+        let body = match (body, &self.current) {
+            (Some(content), Some(session)) if current != NoteTab::Transcript => Some(
+                upload::audio_drop_target(
+                    content,
+                    colors,
+                    self.runtime.clone(),
+                    session.summary.id.clone(),
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            ),
+            (body, _) => body,
+        };
+        let target = ready.then(|| self.find_target(&current)).flatten();
+        let searchable = target.is_some();
+        self.find.update(cx, |find, cx| {
+            let replace = target.as_ref().is_some_and(|(_, replace)| *replace);
+            find.set_target(target.map(|(target, _)| target), replace, cx)
+        });
+        let find_shown = searchable && self.find.read(cx).visible();
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                let handled = if event.keystroke.key == "escape" {
+                    let find = this.find.clone();
+                    let close = this.searchable() && find.read(cx).visible();
+                    if close {
+                        find.update(cx, |find, cx| find.dismiss(window, cx));
+                    }
+                    close
+                } else {
+                    this.find_shortcut(event, window, cx)
+                };
+                if handled {
+                    cx.stop_propagation();
+                }
+            }))
+            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape"
+                    && this.title.focus_handle(cx).is_focused(window)
+                    && this.title.read(cx).buffer.marked.is_none()
+                    && this.has_unsaved_title(cx)
+                {
+                    this.restore_title(cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .when(ready, |view| view.child(self.header(window, cx)))
+            .when(ready, |view| view.child(self.pending_edits.clone()))
+            .when(find_shown, |view| {
+                view.child(div().px_3().pt_1().child(self.find.clone()))
+            })
+            .when(self.loading, |view| view.child(loading_skeleton(colors)))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let compact = bounds.size.width < px(480.);
+                        if compact != compact_folder {
+                            window.defer(cx, move |_, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    if this.compact_folder != compact {
+                                        this.compact_folder = compact;
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
+            .when(!self.message.is_empty(), |view| {
+                view.child(
+                    div()
+                        .id("note-message")
+                        .a11y_status(self.message.clone(), self.rename_error)
+                        .px_3()
+                        .py_1()
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(self.message.clone())
+                        .when(self.rename_error, |view| {
+                            let retry = crate::i18n::t_resolved("Retry", cx);
+                            let restore = crate::i18n::t_resolved("Restore", cx);
+                            view.child(
+                                div()
+                                    .flex()
+                                    .gap_3()
+                                    .child(
+                                        div()
+                                            .id("retry-title")
+                                            .a11y_button(retry.text)
+                                            .a11y_language(retry.locale)
+                                            .cursor_pointer()
+                                            .child(retry.text)
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.rename(cx)),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("restore-title")
+                                            .a11y_button(restore.text)
+                                            .a11y_language(restore.locale)
+                                            .cursor_pointer()
+                                            .child(restore.text)
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.restore_title(cx)
+                                                }),
+                                            ),
+                                    ),
+                            )
+                        }),
+                )
+            })
+            .children(ready.then(|| self.conflict_banner(colors, cx)).flatten())
+            .when_some(body, |view, content| {
+                view.child(div().flex().flex_col().flex_1().min_h_0().child(content))
+            })
+            .when(self.menu, |view| {
+                view.child(self.menu_backdrop(window, cx))
+                    .child(gpui::deferred(self.menu(colors, cx)).with_priority(2))
+            })
+            .when_some(self.tab_menu.clone(), |view, (position, menu)| {
+                view.child(self.tab_menu_view(position, menu, colors, cx))
+            })
+            .when_some(
+                self.export.as_ref().map(|(modal, _)| modal.clone()),
+                |view, modal| view.child(modal),
+            )
+            .children(self.history_dialog(colors, window, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_tabs_follow_shipping_switcher_rules() {
+        let summary: Arc<str> = "summary-1".into();
+        let tabs = note_tabs(std::slice::from_ref(&summary), true);
+        assert_eq!(
+            tabs,
+            [
+                NoteTab::Summary(summary.clone()),
+                NoteTab::Memos,
+                NoteTab::Transcript
+            ]
+        );
+        assert_eq!(
+            current_tab(None, false, &tabs),
+            NoteTab::Summary(summary.clone())
+        );
+        assert_eq!(current_tab(None, true, &tabs), NoteTab::Memos);
+        let gone = NoteTab::Summary("removed".into());
+        assert_eq!(
+            current_tab(Some(&gone), false, &tabs),
+            NoteTab::Summary(summary)
+        );
+        assert_eq!(
+            current_tab(Some(&NoteTab::Transcript), false, &note_tabs(&[], false)),
+            NoteTab::Memos
+        );
+    }
+
+    #[test]
+    fn overflow_menu_separates_only_groups_that_have_rows() {
+        let row = |action| MenuItem::new(action, "", "");
+        let rows = menu_rows(vec![
+            vec![row(MenuAction::MeetingInfo)],
+            vec![],
+            vec![row(MenuAction::Export), row(MenuAction::OpenWindow)],
+        ]);
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.action, row.separator_before))
+                .collect::<Vec<_>>(),
+            [
+                (MenuAction::MeetingInfo, false),
+                (MenuAction::Export, true),
+                (MenuAction::OpenWindow, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn command_option_arrows_cycle_the_note_views() {
+        let tabs = note_tabs(&["summary".into()], true);
+        assert_eq!(
+            adjacent_tab(&tabs, &NoteTab::Transcript, true),
+            Some(NoteTab::Summary("summary".into()))
+        );
+        assert_eq!(
+            adjacent_tab(&tabs, &NoteTab::Memos, false),
+            Some(NoteTab::Summary("summary".into()))
+        );
+    }
+
+    struct FakeLevel(std::cell::Cell<bool>);
+
+    impl crate::platform::window_level::WindowLevel for FakeLevel {
+        fn always_on_top(&self, _: &Window) -> desktop_runtime::Result<bool> {
+            Ok(self.0.get())
+        }
+
+        fn set_always_on_top(&self, _: &Window, on: bool) -> desktop_runtime::Result<()> {
+            self.0.set(on);
+            Ok(())
+        }
+    }
+
+    #[gpui::test]
+    fn always_on_top_sets_the_window_level_and_stays_open(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let level = std::rc::Rc::new(FakeLevel(std::cell::Cell::new(false)));
+        cx.update(|cx| cx.set_global(crate::platform::window_level::WindowLevels(level.clone())));
+        let window = cx.add_window(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        window
+            .update(cx, |note, window, cx| {
+                note.menu = true;
+                note.always_on_top = crate::platform::window_level::window_level(cx)
+                    .always_on_top(window)
+                    .ok();
+                note.choose_menu(MenuAction::AlwaysOnTop, window, cx);
+                assert!(note.menu);
+                let item = note
+                    .menu_items(cx)
+                    .into_iter()
+                    .find(|item| item.action == MenuAction::AlwaysOnTop)
+                    .unwrap();
+                assert!(item.checked && !item.disabled);
+            })
+            .unwrap();
+        assert!(level.0.get());
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The audio drop target around the note body once collapsed the summary editor, so the
+    /// Summary tab rendered blank below its tabs.
+    #[gpui::test]
+    fn summary_editor_is_not_collapsed_by_the_audio_drop_target(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Design critique".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        let body = json!({"type": "doc", "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Decisions"}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": "Keep the calendar step optional."}]}
+        ]})
+        .to_string();
+        let id = session.clone();
+        let insert = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                         VALUES ('critique-summary', ?, 'summary', '', 'prosemirror_json', ?, 0)"
+                            .into(),
+                        vec![json!(id), json!(body)],
+                    )
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap();
+        futures::executor::block_on(insert.receive()).unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session, cx));
+        let mut summary = None;
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            summary = cx.debug_bounds("summary-editor");
+            if summary.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let summary = summary.expect("the Summary tab shows its editor");
+        assert!(
+            summary.size.height > px(200.),
+            "summary editor collapsed to {summary:?}"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A note with a memo and real summaries, shown in a test window.
+    struct SummaryFixture {
+        runtime: RuntimeHandle,
+        open: OpenSession,
+        note: Entity<NoteView>,
+        _directory: tempfile::TempDir,
+    }
+
+    fn summary_body(title: &str, text: &str) -> String {
+        json!({"type": "doc", "content": [
+            {"type": "heading", "attrs": {"level": 1}, "content": [{"type": "text", "text": title}]},
+            {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+        ]})
+        .to_string()
+    }
+
+    fn execute(runtime: &RuntimeHandle, sql: &'static str, params: Vec<Value>) -> Vec<Value> {
+        let reply = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(sql.into(), params)
+                    .await
+                    .map_err(|error| {
+                        desktop_runtime::ServiceError::Failed(error.to_string().into())
+                    })
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap()
+    }
+
+    fn stored_body(runtime: &RuntimeHandle, id: &str) -> String {
+        execute(
+            runtime,
+            "SELECT body FROM session_documents WHERE id = ?",
+            vec![json!(id)],
+        )[0]["body"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..600 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the note did not settle");
+    }
+
+    fn summary_fixture<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        title: &str,
+        summaries: &[&'static str],
+    ) -> (SummaryFixture, &'a mut gpui::VisualTestContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note(title.into()).unwrap().receive())
+                .unwrap();
+        for (order, id) in summaries.iter().enumerate() {
+            execute(
+                &runtime,
+                "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                 VALUES (?, ?, 'summary', '', 'prosemirror_json', ?, ?)",
+                vec![
+                    json!(id),
+                    json!(open.summary.id),
+                    json!(summary_body(title, "Body")),
+                    json!(order),
+                ],
+            );
+        }
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
+        let first = DocumentId(summaries[0].into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&first))
+        });
+        let fixture = SummaryFixture {
+            runtime,
+            open,
+            note,
+            _directory: directory,
+        };
+        (fixture, cx)
+    }
+
+    fn summary_editor(
+        note: &Entity<NoteView>,
+        id: &str,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Entity<EditorPane> {
+        note.read_with(cx, |note, _| {
+            note.summary_editors[&DocumentId(id.into())].editor.clone()
+        })
+    }
+
+    /// Replaces a summary's content once its editor has loaded it.
+    fn edit_summary(editor: &Entity<EditorPane>, body: String, cx: &mut gpui::VisualTestContext) {
+        settle(cx, |cx| {
+            editor.update(cx, |editor, cx| {
+                if !editor.is_dirty() {
+                    editor.replace_content(&body, cx)
+                }
+            });
+            editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+    }
+
+    /// Switching summaries once dropped a summary whose save had lost to another revision,
+    /// and its conflict loaded the memo, so neither the banner nor the guards saw it.
+    #[gpui::test]
+    fn a_summary_draft_that_lost_its_save_survives_switching_summaries(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Sync", &["first", "second"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let memo = stored_body(&runtime, &fixture.open.summary.id.0);
+        let editor = summary_editor(&note, "first", cx);
+        edit_summary(&editor, summary_body("Sync", "Mine"), cx);
+        // Another device saves the summary before the draft's debounced save runs.
+        execute(
+            &runtime,
+            "UPDATE session_documents SET body = ?,
+               updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+1 second')
+             WHERE id = 'first'",
+            vec![json!(summary_body("Sync", "Theirs"))],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| !note.conflicted_editors(cx).is_empty())
+        });
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        let second = DocumentId("second".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&second))
+        });
+        let other =
+            futures::executor::block_on(runtime.create_note("Other".into()).unwrap().receive())
+                .unwrap();
+        note.update(cx, |note, cx| note.open(other.summary.id, cx));
+        cx.run_until_parked();
+        assert_eq!(
+            note.read_with(cx, |note, _| note.session_id().cloned()),
+            Some(fixture.open.summary.id.clone()),
+            "the unsaved summary holds the note open"
+        );
+        note.update(cx, |note, cx| note.keep_this_version(cx));
+        settle(cx, |cx| {
+            stored_body(&runtime, "first").contains("Mine")
+                && !note.read_with(cx, |note, cx| note.has_unsaved_summary(cx))
+        });
+        assert_eq!(stored_body(&runtime, &fixture.open.summary.id.0), memo);
+    }
+
+    /// A summary saved after a header rename once renamed the note back to the old title its
+    /// first line still showed.
+    #[gpui::test]
+    fn a_summary_save_after_a_header_rename_keeps_the_new_title(cx: &mut gpui::TestAppContext) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
+        let note = fixture.note.clone();
+        let title = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, _| {
+                note.current.as_ref().unwrap().summary.title.to_string()
+            })
+        };
+        note.update(cx, |note, cx| {
+            note.title
+                .update(cx, |title, cx| title.set_text("New".into(), cx));
+            note.rename(cx);
+        });
+        settle(cx, |cx| title(cx) == "New");
+        let editor = summary_editor(&note, "summary", cx);
+        edit_summary(&editor, summary_body("Old", "Edited"), cx);
+        settle(cx, |cx| {
+            stored_body(&fixture.runtime, "summary").contains("Edited")
+                && !editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+        cx.run_until_parked();
+        assert_eq!(title(cx), "New");
+        // Editing the first line itself still names the note.
+        edit_summary(&editor, summary_body("Newest", "Edited"), cx);
+        settle(cx, |cx| title(cx) == "Newest");
+    }
+
+    /// Summary editors once had no attachment service, so local images never resolved, and
+    /// their links, mentions and chips went nowhere.
+    #[gpui::test]
+    fn summary_editors_share_the_memo_attachments_and_route_their_links(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Sync", &["summary"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        let init = EditorInit {
+            session_id: session.clone(),
+            document: fixture.open.note.clone().unwrap(),
+            return_focus: cx.update(|_, cx| cx.focus_handle()),
+        };
+        let runtime = fixture.runtime.clone();
+        let vault = fixture._directory.path().join("vault");
+        let memo = cx.update(|window, cx| {
+            cx.new(|cx| {
+                let mut memo = EditorPane::new(LaneContext { runtime }, init, window, cx);
+                memo.configure_attachments(vault, cx);
+                memo
+            })
+        });
+        note.update(cx, |note, cx| note.set_content(&session, memo.into(), cx));
+        let summary = summary_editor(&note, "summary", cx);
+        assert!(summary.read_with(cx, |summary, _| summary.attachment_service().is_some()));
+        let mentioned = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let mentioned = mentioned.clone();
+            cx.subscribe(&note, move |_, event: &EditorEvent, _| {
+                if let EditorEvent::MentionHuman(id) = event {
+                    mentioned.borrow_mut().push(id.clone());
+                }
+            })
+            .detach();
+        });
+        summary.update(cx, |_, cx| {
+            cx.emit(EditorEvent::MentionHuman(desktop_runtime::HumanId(
+                "maya".into(),
+            )))
+        });
+        cx.run_until_parked();
+        assert_eq!(mentioned.borrow().len(), 1);
+    }
+
+    #[test]
+    fn untouched_summary_placeholders_hide_behind_real_summaries() {
+        let placeholder = json!({"id":"p","kind":"summary","template_id":"","body":"","title":"Summary",
+            "created_at":"t","updated_at":"t","generation_metadata_json":"{}"});
+        let real = json!({"id":"r","kind":"summary","template_id":"","body":"{}","title":"",
+            "created_at":"t","updated_at":"u","generation_metadata_json":"{}"});
+        let session = SessionId("s".into());
+        assert_eq!(
+            summary_ids(&[placeholder.clone(), real], &session, false),
+            [Arc::<str>::from("r")]
+        );
+        assert_eq!(
+            summary_ids(&[placeholder], &session, false),
+            [Arc::<str>::from("p")]
+        );
+        assert_eq!(
+            summary_ids(&[], &session, true),
+            [Arc::<str>::from("summary:s")]
+        );
+    }
+
+    #[test]
+    fn snapshot_has_content_checks_saved_body() {
+        let session = SessionId("s".into());
+        assert!(!snapshot_has_content(&DocumentSnapshot::unsaved_note(
+            session.clone()
+        )));
+        let whitespace_pm = DocumentSnapshot {
+            id: DocumentId("d1".into()),
+            session_id: session.clone(),
+            body_format: "prosemirror_json".into(),
+            body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"   \n\t "}]}]}"#.into(),
+            updated_at: "t".into(),
+        };
+        assert!(!snapshot_has_content(&whitespace_pm));
+        let populated_pm = DocumentSnapshot {
+            id: DocumentId("d2".into()),
+            session_id: session.clone(),
+            body_format: "prosemirror_json".into(),
+            body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello"}]}]}"#.into(),
+            updated_at: "t".into(),
+        };
+        assert!(snapshot_has_content(&populated_pm));
+        let whitespace_md = DocumentSnapshot {
+            id: DocumentId("d3".into()),
+            session_id: session.clone(),
+            body_format: "markdown".into(),
+            body: "   \n ".into(),
+            updated_at: "t".into(),
+        };
+        assert!(!snapshot_has_content(&whitespace_md));
+        let populated_md = DocumentSnapshot {
+            id: DocumentId("d4".into()),
+            session_id: session,
+            body_format: "markdown".into(),
+            body: "# Notes".into(),
+            updated_at: "t".into(),
+        };
+        assert!(snapshot_has_content(&populated_md));
+    }
+
+    #[gpui::test]
+    fn anchored_comments_attach_only_to_published_primary_summary_and_detach_on_change(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        let (fixture, cx) = summary_fixture(cx, "Shared Sync", &["first", "second"]);
+        let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+
+        // Give each summary distinct content so only the actually published snapshot matches.
+        let alpha_body = summary_body("Shared Sync", "Published alpha body");
+        let beta_body = summary_body("Shared Sync", "Unpublished beta body");
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = ? WHERE id = 'first'",
+            vec![json!(alpha_body)],
+        );
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET body = ? WHERE id = 'second'",
+            vec![json!(beta_body)],
+        );
+        execute(
+            &fixture.runtime,
+            "INSERT INTO shared_session_cache
+              (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+               title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at)
+             VALUES (?, ?, ?, ?, 1, 1, 'Shared Sync', ?, '[]', 'editor', 1, 1, 1, '2026-07-21T10:00:00Z')",
+            vec![
+                json!(SHARE),
+                json!(ACCOUNT),
+                json!(ACCOUNT),
+                json!(session.0.as_ref()),
+                json!(alpha_body),
+            ],
+        );
+
+        // Open the secondary summary tab so its editor exists, then drop the primary summary
+        // editor from the map to simulate only the secondary summary being open when the share loads.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+        });
+        let second_id = DocumentId("second".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&second_id))
+        });
+        note.update(cx, |note, _| {
+            note.summary_editors.remove(&DocumentId("first".into()));
+        });
+        cx.update(|_, cx| {
+            cx.set_global(account::Account {
+                user: Some(account::User {
+                    id: ACCOUNT.into(),
+                    email: Some("owner@example.invalid".into()),
+                    created_at: None,
+                }),
+                ..account::Account::default()
+            });
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.published_share_summary_id
+                    .as_ref()
+                    .map(|d| d.0.as_ref())
+                    == Some("first")
+            })
+        });
+
+        // Having ONLY the secondary summary open must NOT attach comments to it.
+        let second = summary_editor(&note, "second", cx);
+        assert!(
+            !second.read_with(cx, |e, _| e.can_comment()),
+            "secondary summary must not receive anchored comment controls"
+        );
+
+        // Opening the confirmed published summary attaches comments to it, leaving secondary detached.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("first".into()), cx);
+        });
+        let first_id = DocumentId("first".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&first_id))
+        });
+        let first = summary_editor(&note, "first", cx);
+        assert!(first.read_with(cx, |e, _| e.can_comment()));
+        assert!(!second.read_with(cx, |e, _| e.can_comment()));
+
+        // When the published summary is soft-deleted locally BEFORE `second` is published,
+        // comments MUST detach from `first` and remain DISABLED on `second`.
+        execute(
+            &fixture.runtime,
+            "UPDATE session_documents SET deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = 'first'",
+            vec![],
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                !note
+                    .details
+                    .summaries
+                    .iter()
+                    .any(|s| s.id.0.as_ref() == "first")
+            })
+        });
+        assert!(
+            !first.read_with(cx, |e, _| e.can_comment()),
+            "removed published summary must be detached from share comments"
+        );
+        assert!(
+            !second.read_with(cx, |e, _| e.can_comment()),
+            "unpublished fallback summary must NOT receive selection comments before it is published"
+        );
+
+        // Re-running active-share lookup while `shared_session_cache` still holds alpha keeps
+        // selection comments disabled on `second`.
+        cx.update(|_, cx| cx.set_global(SharedNotesSynced(1)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.published_share_summary_id.is_none())
+        });
+        assert!(!second.read_with(cx, |e, _| e.can_comment()));
+
+        // Once `second` is actually published (cache advances to rev 2 with beta's body),
+        // selection comments reattach to `second`.
+        execute(
+            &fixture.runtime,
+            "UPDATE shared_session_cache
+             SET content_revision = 2, body_json = ?
+             WHERE viewer_user_id = ? AND share_id = ?",
+            vec![json!(beta_body), json!(ACCOUNT), json!(SHARE)],
+        );
+        cx.update(|_, cx| cx.set_global(SharedNotesSynced(2)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.published_share_summary_id
+                    .as_ref()
+                    .map(|d| d.0.as_ref())
+                    == Some("second")
+            })
+        });
+        assert!(
+            second.read_with(cx, |e, _| e.can_comment()),
+            "summary must receive selection comments once its published snapshot matches"
+        );
+    }
+
+    #[gpui::test]
+    fn deferred_reconciliation_retries_after_editor_flush_recovers_on_save(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{
+            collections::HashMap,
+            sync::{
+                Arc,
+                atomic::{AtomicBool, Ordering},
+            },
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        use futures::future::BoxFuture;
+        use tokio::sync::Mutex;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_json, method, path},
+        };
+        use zeroize::Zeroizing;
+
+        use crate::product::cloud::{
+            CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        #[derive(Clone, Default)]
+        struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
+
+        impl SecureStore for MemoryStore {
+            fn read(
+                &self,
+                key: String,
+            ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>>
+            {
+                let this = self.clone();
+                Box::pin(async move { Ok(this.0.lock().await.get(&key).cloned()) })
+            }
+            fn write(
+                &self,
+                key: String,
+                value: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.insert(key, value);
+                    Ok(())
+                })
+            }
+            fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.remove(&key);
+                    Ok(())
+                })
+            }
+        }
+
+        struct ToggleFlushHost(Arc<AtomicBool>);
+
+        impl CloudHost for ToggleFlushHost {
+            fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn copy_text(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn export_recovery(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn flush_editor(
+                &self,
+                _: SessionId,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let fail = self.0.load(Ordering::SeqCst);
+                Box::pin(async move {
+                    if fail {
+                        Err(desktop_runtime::ServiceError::Failed(
+                            "Finish composition before flushing".into(),
+                        ))
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+        }
+
+        let (fixture, cx) = summary_fixture(cx, "Base Title", &["summary"]);
+        let note = fixture.note.clone();
+        let runtime = fixture.runtime.clone();
+        let session_id = fixture.open.summary.id.clone();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let store = Arc::new(MemoryStore::default());
+        let expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let session = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "expires_in": 3600,
+            "user": {
+                "id": ACCOUNT,
+                "email": "fixture@example.invalid",
+                "is_anonymous": false,
+                "aud": "authenticated",
+                "role": "authenticated",
+                "app_metadata": {},
+                "user_metadata": {},
+                "created_at": "2026-01-01T00:00:00Z"
+            }
+        });
+        futures::executor::block_on(store.write(
+            "fixture:session".into(),
+            Zeroizing::new(session.to_string()),
+        ))
+        .unwrap();
+
+        let fail_flush = Arc::new(AtomicBool::new(true));
+        let cloud = futures::executor::block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(ToggleFlushHost(fail_flush.clone())),
+        ))
+        .unwrap();
+
+        let base_body = stored_body(&runtime, "summary");
+        let web_body = summary_body("Web Edited Title", "Collaborator imported edit");
+        execute(
+            &runtime,
+            "INSERT OR IGNORE INTO workspaces (id, owner_user_id) VALUES (?, ?)",
+            vec![json!(ACCOUNT), json!(ACCOUNT)],
+        );
+        execute(
+            &runtime,
+            "UPDATE sessions SET workspace_id = ?, owner_user_id = ? WHERE id = ?",
+            vec![json!(ACCOUNT), json!(ACCOUNT), json!(session_id.0.as_ref())],
+        );
+        execute(
+            &runtime,
+            "INSERT INTO shared_session_cache
+              (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+               title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+               web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json, published_at)
+             VALUES (?, ?, ?, ?, 1, 2, 'Web Edited Title', ?, '[]', 'editor', 1, 1, 1,
+                     1, 'Base Title', ?, '2026-07-21T12:00:00Z')",
+            vec![
+                json!(SHARE),
+                json!(ACCOUNT),
+                json!(ACCOUNT),
+                json!(session_id.0.as_ref()),
+                json!(web_body),
+                json!(base_body),
+            ],
+        );
+
+        let ack_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+                .and(body_json(json!({
+                    "p_share_id": SHARE,
+                    "p_expected_content_revision": 2
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                    "share_id": SHARE,
+                    "acknowledged_content_revision": 2,
+                    "was_pending": true
+                }])))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+
+        // First load hits failing flush (simulating active IME composition) -> Deferred without ack.
+        cx.update(|_, cx| {
+            cx.set_global(SharingCloud(cloud));
+            cx.set_global(account::Account {
+                user: Some(account::User {
+                    id: ACCOUNT.into(),
+                    email: Some("fixture@example.invalid".into()),
+                    created_at: None,
+                }),
+                ..account::Account::default()
+            });
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |n, _| {
+                n.deferred_share_reconciliation.as_ref() == Some(&session_id)
+            })
+        });
+        assert!(stored_body(&runtime, "summary").contains("Body"));
+
+        // Flush recovers; next summary save event retries reconciliation against the current
+        // cached snapshot and imports + acknowledges the deferred web revision cleanly.
+        fail_flush.store(false, Ordering::SeqCst);
+        let snap = note.read_with(cx, |n, _| n.details.summaries[0].clone());
+        note.update(cx, |n, cx| {
+            n.summary_event(&DocumentId("summary".into()), &EditorEvent::Saved(snap), cx);
+        });
+        settle(cx, |cx| {
+            let web_base_cleared = execute(
+                &runtime,
+                "SELECT web_edit_base_content_revision FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+                vec![json!(ACCOUNT), json!(SHARE)],
+            )
+            .first()
+            .is_some_and(|row| row["web_edit_base_content_revision"].is_null());
+            stored_body(&runtime, "summary").contains("Collaborator imported edit")
+                && web_base_cleared
+                && note.read_with(cx, |n, _| n.deferred_share_reconciliation.is_none())
+        });
+        drop(ack_mock);
+    }
+
+    #[gpui::test]
+    fn standalone_title_rename_schedules_auto_publish_without_comments_lookup_and_survives_note_switch(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::{
+            collections::HashMap,
+            sync::Arc,
+            time::{SystemTime, UNIX_EPOCH},
+        };
+
+        use futures::future::BoxFuture;
+        use tokio::sync::Mutex;
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_partial_json, method, path},
+        };
+        use zeroize::Zeroizing;
+
+        use crate::product::cloud::{
+            CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+        };
+
+        const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+        const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+
+        #[derive(Clone, Default)]
+        struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
+
+        impl SecureStore for MemoryStore {
+            fn read(
+                &self,
+                key: String,
+            ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>>
+            {
+                let this = self.clone();
+                Box::pin(async move { Ok(this.0.lock().await.get(&key).cloned()) })
+            }
+            fn write(
+                &self,
+                key: String,
+                value: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.insert(key, value);
+                    Ok(())
+                })
+            }
+            fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                let this = self.clone();
+                Box::pin(async move {
+                    this.0.lock().await.remove(&key);
+                    Ok(())
+                })
+            }
+        }
+
+        struct NoopHost;
+
+        impl CloudHost for NoopHost {
+            fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn copy_text(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn export_recovery(
+                &self,
+                _: Zeroizing<String>,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn flush_editor(
+                &self,
+                _: SessionId,
+            ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+
+        let (fixture, cx) = summary_fixture(cx, "Initial Title", &["summary"]);
+        let note = fixture.note.clone();
+        let runtime = fixture.runtime.clone();
+        let session_a = fixture.open.summary.id.clone();
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let store = Arc::new(MemoryStore::default());
+        let expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let session = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "expires_in": 3600,
+            "user": {
+                "id": ACCOUNT,
+                "email": "fixture@example.invalid",
+                "is_anonymous": false,
+                "aud": "authenticated",
+                "role": "authenticated",
+                "app_metadata": {},
+                "user_metadata": {},
+                "created_at": "2026-01-01T00:00:00Z"
+            }
+        });
+        futures::executor::block_on(store.write(
+            "fixture:session".into(),
+            Zeroizing::new(session.to_string()),
+        ))
+        .unwrap();
+        let cloud = futures::executor::block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(NoopHost),
+        ))
+        .unwrap();
+        cx.update(|_, cx| cx.set_global(SharingCloud(cloud)));
+
+        // Seed owner workspace, managed share cache, and clean sync state at rev 1.
+        let body_raw = stored_body(&runtime, "summary");
+        let body_val: Value = serde_json::from_str(&body_raw).unwrap();
+        let baseline_hash =
+            crate::product::sharing::comments::hash_share_projection("Initial Title", &body_val);
+        execute(
+            &runtime,
+            "INSERT OR IGNORE INTO workspaces (id, owner_user_id) VALUES (?, ?)",
+            vec![json!(ACCOUNT), json!(ACCOUNT)],
+        );
+        execute(
+            &runtime,
+            "UPDATE sessions SET workspace_id = ?, owner_user_id = ? WHERE id = ?",
+            vec![json!(ACCOUNT), json!(ACCOUNT), json!(session_a.0.as_ref())],
+        );
+        execute(
+            &runtime,
+            "INSERT INTO shared_session_cache
+              (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+               title, body_json, attachments_json, capability, manage_access, access_version, web_editable, published_at)
+             VALUES (?, ?, ?, ?, 1, 1, 'Initial Title', ?, '[]', 'editor', 1, 1, 1, '2026-07-21T10:00:00Z')",
+            vec![
+                json!(SHARE),
+                json!(ACCOUNT),
+                json!(ACCOUNT),
+                json!(session_a.0.as_ref()),
+                json!(body_raw),
+            ],
+        );
+        execute(
+            &runtime,
+            "INSERT INTO session_share_sync_state
+               (viewer_user_id, share_id, session_id, acknowledged_content_revision, baseline_source_hash, status, updated_at)
+             VALUES (?, ?, ?, 1, ?, 'clean', '2026-07-21T10:00:00Z')",
+            vec![
+                json!(ACCOUNT),
+                json!(SHARE),
+                json!(session_a.0.as_ref()),
+                json!(baseline_hash),
+            ],
+        );
+
+        let publish_mock = rt.block_on(
+            Mock::given(method("PUT"))
+                .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+                .and(body_partial_json(json!({
+                    "title": "Renamed Shared Title"
+                })))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "shareId": SHARE,
+                    "schemaVersion": 1,
+                    "contentRevision": 2,
+                    "title": "Renamed Shared Title",
+                    "body": body_val,
+                    "attachments": [],
+                    "webEditable": true,
+                    "accessVersion": 1,
+                    "publishedAt": "2026-07-21T12:00:00Z"
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+
+        // NoteView has `share_comments == None` (simulating save/rename before lookup completes).
+        assert!(note.read_with(cx, |n, _| n.share_comments.is_none()));
+
+        // Perform a standalone title rename, wait for rename RPC to commit, then immediately
+        // switch to a second note within the 1-second auto-publish debounce window.
+        note.update(cx, |n, cx| {
+            n.title
+                .update(cx, |t, cx| t.set_text("Renamed Shared Title".into(), cx));
+            n.rename(cx);
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |n, _| {
+                n.current
+                    .as_ref()
+                    .is_some_and(|s| s.summary.title.as_ref() == "Renamed Shared Title")
+            })
+        });
+
+        let other = futures::executor::block_on(
+            runtime.create_note("Other Note".into()).unwrap().receive(),
+        )
+        .unwrap();
+        note.update(cx, |n, cx| n.open(other.summary.id.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |n, _| n.session_id() == Some(&other.summary.id))
+        });
+
+        // Wait for the out-of-view 1-second debounced auto-publish to complete.
+        let deadline = std::time::Instant::now() + Duration::from_secs(4);
+        loop {
+            let rev: i64 = futures::executor::block_on(
+                runtime
+                    .service(|services| async move {
+                        Ok(sqlx::query_scalar(
+                            "SELECT content_revision FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
+                        )
+                        .bind(ACCOUNT)
+                        .bind(SHARE)
+                        .fetch_one(services.db.pool())
+                        .await
+                        .unwrap())
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+            if rev == 2 {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "standalone rename auto-publish did not survive switching notes"
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        drop(publish_mock);
+    }
+
+    #[test]
+    fn confirm_published_summary_id_matches_editor_attachment_with_distinct_source_id() {
+        const ATT_SHARED: &str = "55555555-5555-4555-8555-555555555555";
+        let sha = "a".repeat(64);
+        let published_body = json!({
+            "type": "doc",
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Shared note"}]},
+                {"type": "image", "attrs": {"sharedAttachmentId": ATT_SHARED}}
+            ]
+        });
+        let local_body = json!({
+            "type": "doc",
+            "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": "Shared note"}]},
+                {"type": "image", "attrs": {"attachmentId": "diagram.png", "alt": "Architecture", "width": 640}}
+            ]
+        });
+        let cache_row = json!({
+            "share_id": "73d1e15a-9117-4260-8c78-5081a0c5012e",
+            "content_revision": 1,
+            "body_json": published_body.to_string(),
+            "attachments_json": json!([{
+                "id": ATT_SHARED,
+                "filename": "diagram.png",
+                "contentType": "image/png",
+                "sizeBytes": 2048,
+                "sha256": sha
+            }]).to_string()
+        });
+        let summary_rows = vec![json!({
+            "id": "sum-1",
+            "body": local_body.to_string(),
+            "body_format": "prosemirror_json"
+        })];
+        let attachment_rows = vec![json!({
+            "id": "att-row-1",
+            "filename": "diagram.png",
+            "content_type": "image/png",
+            "size_bytes": 2048,
+            "sha256": sha,
+            "source_type": "note_upload",
+            "source_id": "diagram.png",
+            "cloud_sync_enabled": 1,
+            "cloud_object_key": "owner/obj.anb1",
+            "local_availability": "present"
+        })];
+
+        assert_eq!(
+            confirm_published_summary_id(
+                &cache_row,
+                None,
+                &summary_rows,
+                &attachment_rows,
+                None,
+                None
+            ),
+            Some(DocumentId("sum-1".into()))
+        );
+    }
+
+    #[gpui::test]
+    fn summary_completion_invalidates_only_completed_clean_editor_and_preserves_locks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Sync", &["first", "second"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let first_doc = DocumentId("first".into());
+        let second_doc = DocumentId("second".into());
+
+        let first_editor = summary_editor(&note, "first", cx);
+        let first_id = first_editor.entity_id();
+
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("second".into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&second_doc))
+        });
+        let second_editor = summary_editor(&note, "second", cx);
+        let second_id = second_editor.entity_id();
+
+        // Edit and autosave the second summary so it is clean with live undo history.
+        edit_summary(&second_editor, summary_body("Sync", "Saved decision"), cx);
+        settle(cx, |cx| {
+            stored_body(&runtime, "second").contains("Saved decision")
+                && !second_editor.read_with(cx, |editor, _| editor.is_dirty())
+        });
+
+        // Pause writers as `pause_writers` does while displaying the clean second summary.
+        note.update(cx, |note, cx| {
+            let _ = note.flush_summaries(true, cx);
+        });
+        assert!(first_editor.read_with(cx, |editor, _| editor.is_read_only()));
+        assert!(second_editor.read_with(cx, |editor, _| editor.is_read_only()));
+
+        // Completing the first summary evicts only its clean editor, leaving the second intact.
+        let session = fixture.open.summary.id.clone();
+        cx.update(|_, cx| {
+            SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(SummaryEvent::Completed {
+                    session: session.clone(),
+                    document: first_doc.clone(),
+                    title: "Sync".into(),
+                });
+            });
+        });
+        cx.run_until_parked();
+
+        assert!(
+            !note.read_with(cx, |note, _| note.summary_editors.contains_key(&first_doc)),
+            "completed clean summary editor should be evicted so it reloads fresh"
+        );
+        let kept_second = summary_editor(&note, "second", cx);
+        assert_eq!(
+            kept_second.entity_id(),
+            second_id,
+            "unrelated clean summary editor must stay intact"
+        );
+        assert!(
+            kept_second.read_with(cx, |editor, _| editor.is_read_only()),
+            "unrelated clean summary editor must remain locked while writers are paused"
+        );
+
+        // Recreating the completed summary while writers remain paused also starts read-only.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("first".into()), cx)
+        });
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.summary_editors.contains_key(&first_doc))
+        });
+        let reopened_first = summary_editor(&note, "first", cx);
+        assert_ne!(reopened_first.entity_id(), first_id);
+        assert!(
+            reopened_first.read_with(cx, |editor, _| editor.is_read_only()),
+            "recreated summary editor must inherit active pause lock"
+        );
+
+        // Resuming unlocks both editors and undo still reverses the saved edit on the second tab.
+        note.update(cx, |note, cx| {
+            note.resume_summaries(cx);
+            note.select_tab(NoteTab::Summary("second".into()), cx);
+        });
+        cx.run_until_parked();
+        assert!(!reopened_first.read_with(cx, |editor, _| editor.is_read_only()));
+        assert!(!kept_second.read_with(cx, |editor, _| editor.is_read_only()));
+
+        cx.update(|window, cx| {
+            kept_second.focus_handle(cx).focus(window, cx);
+        });
+        cx.simulate_keystrokes("secondary-z");
+        settle(cx, |cx| {
+            stored_body(&runtime, "second").contains("Body")
+                && !kept_second.read_with(cx, |editor, _| editor.is_dirty())
+        });
+
+        // A dirty editor for the completed document is preserved instead of discarded.
+        note.update(cx, |note, cx| {
+            note.select_tab(NoteTab::Summary("first".into()), cx)
+        });
+        edit_summary(&reopened_first, summary_body("Sync", "Local draft"), cx);
+        let dirty_first_id = reopened_first.entity_id();
+        cx.update(|_, cx| {
+            SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(SummaryEvent::Completed {
+                    session,
+                    document: first_doc.clone(),
+                    title: "Sync".into(),
+                });
+            });
+        });
+        cx.run_until_parked();
+        let kept_first = summary_editor(&note, "first", cx);
+        assert_eq!(kept_first.entity_id(), dirty_first_id);
+        assert!(kept_first.read_with(cx, |editor, _| editor.is_dirty()));
+    }
+}

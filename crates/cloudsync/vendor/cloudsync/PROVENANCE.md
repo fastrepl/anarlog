@@ -34,5 +34,5 @@ The `scripts/rebuild-*.sh` scripts build the same revision from source; a releas
 
 ## Notices
 
-- The desktop bundle ships `LICENSE` as `sqlite-sync-LICENSE.txt` (`apps/desktop/src-tauri/tauri.conf.json`).
+- The desktop bundle ships `LICENSE` as `sqlite-sync-LICENSE.txt` (`apps/desktop-gpui/packaging/config/desktop.conf.json`).
 - Not done yet: the mobile apps do not surface the license, and upstream's binaries statically link libcurl 8.12.1 (and OpenSSL 3.6.0 on Android) whose notices are not collected here.

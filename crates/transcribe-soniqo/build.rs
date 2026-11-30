@@ -539,7 +539,7 @@ fn desktop_resource_metallib_path() -> Option<PathBuf> {
         manifest_dir
             .parent()?
             .parent()?
-            .join("apps/desktop/src-tauri/resources/mlx.metallib"),
+            .join("apps/desktop-gpui/packaging/resources/mlx.metallib"),
     )
 }
 

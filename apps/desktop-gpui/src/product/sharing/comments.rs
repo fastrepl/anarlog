@@ -1,0 +1,1276 @@
+use std::{collections::HashSet, sync::Arc};
+
+use desktop_runtime::CancellationToken;
+use gpui::{
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, Render,
+    SharedString, Subscription, WeakEntity, Window, anchored, deferred, div, prelude::*, px,
+};
+use serde_json::Value;
+
+use super::{
+    SharingCloud,
+    popover::{button, icon},
+};
+use crate::{
+    editor::{
+        EditorPane,
+        comment_anchors::{
+            CommentAnchor, EditorCommentEvent, ResolvedCommentAnchor, resolve_comment_anchors,
+        },
+    },
+    ui::{
+        a11y::Accessible,
+        input::{InputEvent, TextInput},
+        theme::{Theme, theme},
+    },
+};
+
+pub const MAX_COMMENT_BODY_BYTES: usize = 16 * 1024;
+
+pub fn hash_share_projection(title: &str, body: &Value) -> String {
+    use sha2::{Digest, Sha256};
+
+    fn write_canonical(value: &Value, out: &mut String) {
+        match value {
+            Value::Array(items) => {
+                out.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    write_canonical(item, out);
+                }
+                out.push(']');
+            }
+            Value::Object(map) => {
+                let mut keys: Vec<&String> = map.keys().collect();
+                keys.sort();
+                out.push('{');
+                for (index, key) in keys.into_iter().enumerate() {
+                    if index > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                    out.push(':');
+                    write_canonical(&map[key], out);
+                }
+                out.push('}');
+            }
+            other => {
+                out.push_str(&serde_json::to_string(other).unwrap_or_default());
+            }
+        }
+    }
+
+    let payload = serde_json::json!({
+        "body": body,
+        "title": title.trim(),
+    });
+    let mut canonical = String::new();
+    write_canonical(&payload, &mut canonical);
+    Sha256::digest(canonical.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareComment {
+    pub comment_id: Arc<str>,
+    pub is_author: bool,
+    pub snapshot_content_revision: u64,
+    pub body: String,
+    pub anchor: Option<CommentAnchor>,
+    pub created_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PublishedShareSnapshot {
+    pub share_id: String,
+    pub schema_version: u64,
+    pub content_revision: u64,
+    pub title: String,
+    pub body: Value,
+    pub attachments: Vec<Value>,
+    pub web_editable: bool,
+    pub access_version: u64,
+    pub published_at: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum WebEditOutcome {
+    Saved(PublishedShareSnapshot),
+    Conflict(PublishedShareSnapshot),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct WebEditBase {
+    pub content_revision: u64,
+    pub title: String,
+    pub body: Value,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ManagedShareSnapshotInput {
+    pub account_id: String,
+    pub share_id: String,
+    pub session_id: String,
+    pub workspace_id: String,
+    pub content_revision: u64,
+    pub title: String,
+    pub body: Value,
+    pub attachments: Vec<Value>,
+    pub web_edit_base: Option<WebEditBase>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedNoteDraft {
+    pub title: String,
+    pub body: Value,
+    pub attachment_ids: Vec<String>,
+    pub editor_revision: Option<u64>,
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SharedNoteConflictRecovery {
+    pub draft: SharedNoteDraft,
+    pub remote: PublishedShareSnapshot,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SharedNoteSaveSnapshot {
+    pub saving: bool,
+    pub pending_draft: Option<SharedNoteDraft>,
+    pub conflict: Option<SharedNoteConflictRecovery>,
+    pub error: Option<(String, SharedNoteDraft)>,
+    pub latest_revision: Option<u64>,
+    pub latest_generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SharedNoteSaveUpdate {
+    Saving,
+    Saved {
+        snapshot: PublishedShareSnapshot,
+        editor_revision: Option<u64>,
+        generation: u64,
+        has_more_pending: bool,
+    },
+    Conflict(SharedNoteConflictRecovery),
+    Error {
+        message: String,
+        draft: SharedNoteDraft,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReconciliationOutcome {
+    Imported,
+    Conflict,
+    UpToDate,
+    Deferred,
+    Skipped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoPublishOutcome {
+    Published,
+    Unchanged,
+    Conflict,
+    Skipped,
+}
+
+#[derive(Clone, Debug)]
+pub enum CommentsEvent {
+    OpenRequested,
+    Updated,
+    Submitted { draft: String },
+}
+
+pub struct CommentsController {
+    share_id: String,
+    can_comment: bool,
+    manage_access: bool,
+    content_revision: Option<u64>,
+    comments: Vec<ShareComment>,
+    resolved_ids: HashSet<Arc<str>>,
+    active_comment_id: Option<Arc<str>>,
+    draft_anchor: Option<CommentAnchor>,
+    loading: bool,
+    submitting: bool,
+    deleting_id: Option<Arc<str>>,
+    error: Option<SharedString>,
+    editor: Option<WeakEntity<EditorPane>>,
+    editor_sub: Option<Subscription>,
+    cancel: CancellationToken,
+}
+
+impl EventEmitter<CommentsEvent> for CommentsController {}
+
+impl CommentsController {
+    pub fn new(
+        share_id: String,
+        can_comment: bool,
+        manage_access: bool,
+        content_revision: Option<u64>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self {
+            share_id,
+            can_comment,
+            manage_access,
+            content_revision,
+            comments: Vec::new(),
+            resolved_ids: HashSet::new(),
+            active_comment_id: None,
+            draft_anchor: None,
+            loading: false,
+            submitting: false,
+            deleting_id: None,
+            error: None,
+            editor: None,
+            editor_sub: None,
+            cancel: CancellationToken::new(),
+        };
+        this.refresh(cx);
+        this
+    }
+
+    pub fn share_id(&self) -> &str {
+        &self.share_id
+    }
+
+    pub fn can_comment(&self) -> bool {
+        self.can_comment
+    }
+
+    pub fn manage_access(&self) -> bool {
+        self.manage_access
+    }
+
+    pub fn comments(&self) -> &[ShareComment] {
+        &self.comments
+    }
+
+    pub fn count(&self) -> usize {
+        self.comments.len()
+    }
+
+    pub fn active_comment_id(&self) -> Option<&Arc<str>> {
+        self.active_comment_id.as_ref()
+    }
+
+    pub fn draft_anchor(&self) -> Option<&CommentAnchor> {
+        self.draft_anchor.as_ref()
+    }
+
+    pub fn is_resolved(&self, comment_id: &str) -> bool {
+        self.resolved_ids.contains(comment_id)
+    }
+
+    pub fn update_access(
+        &mut self,
+        can_comment: bool,
+        manage_access: bool,
+        content_revision: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let changed = self.can_comment != can_comment
+            || self.manage_access != manage_access
+            || self.content_revision != content_revision;
+        self.can_comment = can_comment;
+        self.manage_access = manage_access;
+        self.content_revision = content_revision;
+        if changed {
+            self.sync_editor_anchors(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn attach_editor(&mut self, editor: &Entity<EditorPane>, cx: &mut Context<Self>) {
+        if self
+            .editor
+            .as_ref()
+            .and_then(WeakEntity::upgrade)
+            .is_some_and(|existing| existing == *editor)
+        {
+            self.sync_editor_anchors(cx);
+            return;
+        }
+        self.detach_editor(cx);
+        let sub = cx.subscribe(
+            editor,
+            |this, _, event: &EditorCommentEvent, cx| match event {
+                EditorCommentEvent::CommentSelectionRequested(anchor) => {
+                    if this.can_comment {
+                        this.draft_anchor = Some(anchor.clone());
+                        this.error = None;
+                        cx.emit(CommentsEvent::OpenRequested);
+                        cx.notify();
+                    }
+                }
+                EditorCommentEvent::AnchorClicked { comment_ids, .. } => {
+                    this.active_comment_id = comment_ids.first().cloned();
+                    cx.emit(CommentsEvent::OpenRequested);
+                    cx.notify();
+                }
+            },
+        );
+        self.editor = Some(editor.downgrade());
+        self.editor_sub = Some(sub);
+        self.sync_editor_anchors(cx);
+    }
+
+    pub fn detach_editor(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.take().and_then(|weak| weak.upgrade()) {
+            editor.update(cx, |editor, cx| {
+                editor.set_can_comment(false, cx);
+                editor.set_comment_anchors(Vec::new(), cx);
+                editor.set_active_comment_id(None, cx);
+            });
+        }
+        self.editor_sub = None;
+        self.resolved_ids.clear();
+    }
+
+    pub fn sync_editor_anchors(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_ref().and_then(WeakEntity::upgrade) else {
+            return;
+        };
+        let can_comment = self.can_comment;
+        let active = self.active_comment_id.clone();
+        let resolved: Vec<ResolvedCommentAnchor> =
+            editor.read(cx).document().map_or_else(Vec::new, |doc| {
+                resolve_comment_anchors(
+                    doc,
+                    self.content_revision,
+                    self.comments.iter().filter_map(|comment| {
+                        comment.anchor.as_ref().map(|anchor| {
+                            (
+                                comment.comment_id.clone(),
+                                anchor,
+                                Some(comment.snapshot_content_revision),
+                            )
+                        })
+                    }),
+                )
+            });
+        self.resolved_ids = resolved
+            .iter()
+            .map(|anchor| anchor.comment_id.clone())
+            .collect();
+        editor.update(cx, |editor, cx| {
+            editor.set_can_comment(can_comment, cx);
+            editor.set_comment_anchors(resolved, cx);
+            editor.set_active_comment_id(active, cx);
+        });
+    }
+
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            return;
+        };
+        self.cancel.cancel();
+        self.cancel = CancellationToken::new();
+        let cancel = self.cancel.clone();
+        let share_id = self.share_id.clone();
+        self.loading = true;
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cloud.list_comments(share_id).await;
+            if cancel.is_cancelled() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.loading = false;
+                match result {
+                    Ok(comments) => {
+                        this.comments = comments;
+                        if this.active_comment_id.as_ref().is_some_and(|active| {
+                            !this.comments.iter().any(|c| c.comment_id == *active)
+                        }) {
+                            this.active_comment_id = None;
+                        }
+                        this.error = None;
+                        this.sync_editor_anchors(cx);
+                        cx.emit(CommentsEvent::Updated);
+                    }
+                    Err(error) => {
+                        this.error = Some(error.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_draft_anchor(&mut self, anchor: Option<CommentAnchor>, cx: &mut Context<Self>) {
+        self.draft_anchor = anchor;
+        self.error = None;
+        cx.notify();
+    }
+
+    pub fn select_comment(&mut self, comment_id: Option<Arc<str>>, cx: &mut Context<Self>) {
+        self.active_comment_id = comment_id.clone();
+        if let Some(editor) = self.editor.as_ref().and_then(WeakEntity::upgrade) {
+            editor.update(cx, |editor, cx| {
+                if let Some(id) = &comment_id {
+                    if !editor.scroll_to_comment(id, cx) {
+                        editor.set_active_comment_id(Some(id.clone()), cx);
+                    }
+                } else {
+                    editor.set_active_comment_id(None, cx);
+                }
+            });
+        }
+        cx.notify();
+    }
+
+    pub fn submit_comment(
+        &mut self,
+        body: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), SharedString> {
+        if !self.can_comment || self.submitting {
+            return Err("Commenting is not available.".into());
+        }
+        let trimmed = body.trim().to_owned();
+        if trimmed.is_empty() {
+            let err: SharedString = "Write a comment before posting.".into();
+            self.error = Some(err.clone());
+            cx.notify();
+            return Err(err);
+        }
+        if trimmed.len() > MAX_COMMENT_BODY_BYTES {
+            let err: SharedString = "Comments must be 16 KB or shorter.".into();
+            self.error = Some(err.clone());
+            cx.notify();
+            return Err(err);
+        }
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            let err: SharedString = "Sign in to post comments.".into();
+            self.error = Some(err.clone());
+            cx.notify();
+            return Err(err);
+        };
+        self.submitting = true;
+        self.error = None;
+        let share_id = self.share_id.clone();
+        let anchor = self.draft_anchor.clone();
+        let submitted_draft = body;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cloud.create_comment(share_id, trimmed, anchor).await;
+            let _ = this.update(cx, |this, cx| {
+                this.submitting = false;
+                match result {
+                    Ok(comment) => {
+                        let id = comment.comment_id.clone();
+                        this.comments.push(comment);
+                        this.draft_anchor = None;
+                        this.active_comment_id = Some(id);
+                        this.error = None;
+                        this.sync_editor_anchors(cx);
+                        cx.emit(CommentsEvent::Submitted {
+                            draft: submitted_draft,
+                        });
+                        cx.emit(CommentsEvent::Updated);
+                    }
+                    Err(error) => {
+                        this.error = Some(error.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    pub fn delete_comment(&mut self, comment_id: Arc<str>, cx: &mut Context<Self>) {
+        if self.deleting_id.is_some() {
+            return;
+        }
+        let allowed = self
+            .comments
+            .iter()
+            .find(|c| c.comment_id == comment_id)
+            .is_some_and(|c| c.is_author || self.manage_access);
+        if !allowed {
+            return;
+        }
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            return;
+        };
+        self.deleting_id = Some(comment_id.clone());
+        self.error = None;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cloud.delete_comment(comment_id.to_string()).await;
+            let _ = this.update(cx, |this, cx| {
+                this.deleting_id = None;
+                match result {
+                    Ok(()) => {
+                        this.comments.retain(|c| c.comment_id != comment_id);
+                        if this.active_comment_id.as_ref() == Some(&comment_id) {
+                            this.active_comment_id = None;
+                        }
+                        this.sync_editor_anchors(cx);
+                        cx.emit(CommentsEvent::Updated);
+                    }
+                    Err(error) => {
+                        this.error = Some(error.to_string().into());
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+impl Drop for CommentsController {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum CommentsPopoverEvent {
+    Dismiss,
+}
+
+pub struct CommentsPopover {
+    controller: Entity<CommentsController>,
+    composer: Entity<TextInput>,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<CommentsPopoverEvent> for CommentsPopover {}
+
+impl Focusable for CommentsPopover {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl CommentsPopover {
+    pub fn new(
+        controller: Entity<CommentsController>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let composer = cx.new(|cx| TextInput::new("Add a comment…", cx).multiline());
+        let focus = cx.focus_handle();
+        let sub_ctrl = cx.observe(&controller, |_, _, cx| cx.notify());
+        let sub_input = cx.subscribe(&composer, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Submitted) {
+                this.submit(cx);
+            }
+        });
+        let sub_ctrl_events = cx.subscribe(&controller, |this, _, event: &CommentsEvent, cx| {
+            if let CommentsEvent::Submitted { draft } = event
+                && this.composer.read(cx).buffer.text == *draft
+            {
+                this.composer
+                    .update(cx, |input, cx| input.set_text(String::new(), cx));
+            }
+        });
+        focus.focus(window, cx);
+        Self {
+            controller,
+            composer,
+            focus,
+            _subscriptions: vec![sub_ctrl, sub_input, sub_ctrl_events],
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let body = self.composer.read(cx).buffer.text.clone();
+        let _ = self
+            .controller
+            .update(cx, |ctrl, cx| ctrl.submit_comment(body, cx));
+        cx.notify();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_comment(
+        &self,
+        comment: &ShareComment,
+        active: bool,
+        resolved: bool,
+        can_delete: bool,
+        deleting: bool,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let id = comment.comment_id.clone();
+        let click_id = id.clone();
+        let delete_id = id.clone();
+        let quote = comment.anchor.as_ref().map(|a| a.quote_exact.clone());
+        let orphaned = comment.anchor.is_some() && !resolved;
+        let amber_bg = gpui::hsla(43. / 360., 0.96, 0.56, 0.16);
+        let amber_border = gpui::hsla(38. / 360., 0.92, 0.50, 0.55);
+
+        div()
+            .id(SharedString::from(format!("share-comment-{id}")))
+            .p(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .border_1()
+            .border_color(if active {
+                amber_border
+            } else {
+                colors.border.opacity(0.6)
+            })
+            .bg(if active {
+                colors.accent.opacity(0.45)
+            } else {
+                colors.card
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.controller.update(cx, |ctrl, cx| {
+                    ctrl.select_comment(Some(click_id.clone()), cx)
+                });
+            }))
+            .when_some(quote, |card, quote| {
+                card.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .border_l_2()
+                        .border_color(amber_border)
+                        .bg(amber_bg)
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.foreground)
+                                .child(truncate_quote(&quote, 120)),
+                        )
+                        .when(orphaned, |pill| {
+                            pill.child(
+                                div()
+                                    .text_size(px(10.))
+                                    .line_height(px(14.))
+                                    .text_color(colors.muted_foreground)
+                                    .child("Orphaned quote · passage edited"),
+                            )
+                        }),
+                )
+            })
+            .child(
+                div()
+                    .text_sm()
+                    .line_height(px(19.))
+                    .text_color(colors.foreground)
+                    .child(comment.body.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .text_color(colors.muted_foreground)
+                            .child(format!(
+                                "{}{}",
+                                if comment.is_author { "You · " } else { "" },
+                                short_timestamp(&comment.created_at)
+                            )),
+                    )
+                    .when(can_delete, |row| {
+                        let delete_comment = crate::i18n::t_resolved("Delete comment", cx);
+                        row.child(
+                            div()
+                                .id(SharedString::from(format!("delete-comment-{delete_id}")))
+                                .a11y_button(delete_comment.text)
+                                .a11y_language(delete_comment.locale)
+                                .size(px(22.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .hover(|style| style.bg(colors.accent))
+                                .when(!deleting, |btn| {
+                                    btn.on_click(cx.listener(move |this, _, _, cx| {
+                                        this.controller.update(cx, |ctrl, cx| {
+                                            ctrl.delete_comment(delete_id.clone(), cx)
+                                        });
+                                        cx.stop_propagation();
+                                    }))
+                                })
+                                .child(icon("sharing/TrashIcon.svg", 13., colors.muted_foreground)),
+                        )
+                    }),
+            )
+            .into_any_element()
+    }
+}
+
+impl Render for CommentsPopover {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let colors = theme(window);
+        let ctrl = self.controller.read(cx);
+        let comments = ctrl.comments.clone();
+        let active_id = ctrl.active_comment_id.clone();
+        let resolved_ids = ctrl.resolved_ids.clone();
+        let draft_anchor = ctrl.draft_anchor.clone();
+        let can_comment = ctrl.can_comment;
+        let manage_access = ctrl.manage_access;
+        let loading = ctrl.loading;
+        let submitting = ctrl.submitting;
+        let deleting_id = ctrl.deleting_id.clone();
+        let error = ctrl.error.clone();
+        let count = comments.len();
+        let amber_bg = gpui::hsla(43. / 360., 0.96, 0.56, 0.16);
+        let amber_border = gpui::hsla(38. / 360., 0.92, 0.50, 0.55);
+
+        div()
+            .id("comments-popover")
+            .a11y_group(gpui::Role::Dialog, "Comments")
+            .w(px(340.))
+            .max_h(px(480.))
+            .flex()
+            .flex_col()
+            .occlude()
+            .border_1()
+            .border_color(colors.app_floating_border)
+            .bg(colors.app_floating_panel)
+            .text_color(colors.popover_foreground)
+            .shadow_lg()
+            .track_focus(&self.focus)
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_key_down(cx.listener(|_, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.emit(CommentsPopoverEvent::Dismiss);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(
+                div()
+                    .h(px(40.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(colors.border.opacity(0.6))
+                    .child(div().text_sm().font_weight(crate::ui::theme::MEDIUM).child(
+                        if count == 0 {
+                            SharedString::from("Comments")
+                        } else {
+                            SharedString::from(format!("Comments ({count})"))
+                        },
+                    ))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .id("comments-refresh")
+                                    .a11y_button("Refresh comments")
+                                    .size(px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(colors.accent))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.controller.update(cx, |ctrl, cx| ctrl.refresh(cx));
+                                    }))
+                                    .child(icon(
+                                        "sharing/RefreshIcon.svg",
+                                        14.,
+                                        colors.muted_foreground,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .id("comments-close")
+                                    .a11y_button("Close comments")
+                                    .size(px(24.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(colors.accent))
+                                    .on_click(cx.listener(|_, _, _, cx| {
+                                        cx.emit(CommentsPopoverEvent::Dismiss);
+                                    }))
+                                    .child(icon("sharing/XIcon.svg", 14., colors.muted_foreground)),
+                            ),
+                    ),
+            )
+            .when_some(error, |panel, error| {
+                panel.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .border_b_1()
+                        .border_color(colors.destructive.opacity(0.3))
+                        .bg(colors.destructive.opacity(0.1))
+                        .text_xs()
+                        .text_color(colors.destructive)
+                        .child(error),
+                )
+            })
+            .child(
+                div()
+                    .id("comments-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_3()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .when(loading && comments.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .py_4()
+                                .text_center()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child("Loading comments…"),
+                        )
+                    })
+                    .when(!loading && comments.is_empty(), |list| {
+                        list.child(
+                            div()
+                                .py_6()
+                                .text_center()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(if can_comment {
+                                    "No comments yet. Select text in the note or add one below."
+                                } else {
+                                    "No comments yet."
+                                }),
+                        )
+                    })
+                    .children(comments.iter().map(|comment| {
+                        let active = active_id.as_ref() == Some(&comment.comment_id);
+                        let resolved = resolved_ids.contains(&comment.comment_id);
+                        let can_delete = comment.is_author || manage_access;
+                        let deleting = deleting_id.as_ref() == Some(&comment.comment_id);
+                        self.render_comment(
+                            comment, active, resolved, can_delete, deleting, colors, cx,
+                        )
+                    })),
+            )
+            .when(can_comment, |panel| {
+                panel.child(
+                    div()
+                        .p_3()
+                        .border_t_1()
+                        .border_color(colors.border.opacity(0.6))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .when_some(draft_anchor, |composer_box, anchor| {
+                            composer_box.child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .border_l_2()
+                                    .border_color(amber_border)
+                                    .bg(amber_bg)
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_xs()
+                                            .line_height(px(16.))
+                                            .text_color(colors.foreground)
+                                            .child(truncate_quote(&anchor.quote_exact, 90)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("clear-draft-anchor")
+                                            .a11y_button("Remove quote anchor")
+                                            .size(px(18.))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .hover(|style| style.bg(colors.accent))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.controller.update(cx, |ctrl, cx| {
+                                                    ctrl.set_draft_anchor(None, cx)
+                                                });
+                                            }))
+                                            .child(icon(
+                                                "sharing/XIcon.svg",
+                                                12.,
+                                                colors.muted_foreground,
+                                            )),
+                                    ),
+                            )
+                        })
+                        .child(
+                            div()
+                                .min_h(px(56.))
+                                .max_h(px(120.))
+                                .px_2()
+                                .py(px(6.))
+                                .border_1()
+                                .border_color(colors.border)
+                                .bg(colors.background)
+                                .child(self.composer.clone()),
+                        )
+                        .child(
+                            div().flex().items_center().justify_end().gap_2().child(
+                                button("comment-submit", true, !submitting, colors)
+                                    .h(px(28.))
+                                    .px_3()
+                                    .text_xs()
+                                    .when(!submitting, |btn| {
+                                        btn.on_click(cx.listener(|this, _, _, cx| this.submit(cx)))
+                                    })
+                                    .child(if submitting {
+                                        crate::i18n::t("Posting…", cx)
+                                    } else {
+                                        crate::i18n::t("Comment", cx)
+                                    }),
+                            ),
+                        ),
+                )
+            })
+    }
+}
+
+pub fn anchor_comments(popover: Entity<CommentsPopover>) -> impl IntoElement {
+    div().absolute().top_full().right_0().child(
+        deferred(
+            anchored()
+                .anchor(gpui::Anchor::TopRight)
+                .snap_to_window_with_margin(px(8.))
+                .child(div().pt(px(8.)).child(popover)),
+        )
+        .with_priority(2),
+    )
+}
+
+fn truncate_quote(quote: &str, max_chars: usize) -> String {
+    let single_line = quote.replace(['\r', '\n'], " ");
+    let mut chars = single_line.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("“{collected}…”")
+    } else {
+        format!("“{collected}”")
+    }
+}
+
+fn short_timestamp(ts: &str) -> String {
+    ts.get(..16)
+        .map(|prefix| prefix.replace('T', " "))
+        .unwrap_or_else(|| ts.to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::HashMap,
+        sync::Arc,
+        time::{Duration, SystemTime, UNIX_EPOCH},
+    };
+
+    use desktop_runtime::{Profile, RuntimeHandle, SessionId};
+    use futures::{executor::block_on, future::BoxFuture};
+    use serde_json::{Value, json};
+    use tokio::sync::Mutex;
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{method, path},
+    };
+    use zeroize::Zeroizing;
+
+    use super::*;
+    use crate::product::cloud::{
+        CloudConfig, CloudHost, CloudServices, SecretNames, auth::SecureStore,
+    };
+
+    const ACCOUNT: &str = "180dc97e-633a-4766-9184-799f89db530b";
+    const SHARE: &str = "73d1e15a-9117-4260-8c78-5081a0c5012e";
+    const COMMENT_1: &str = "11111111-1111-4111-8111-111111111111";
+    const COMMENT_2: &str = "22222222-2222-4222-8222-222222222222";
+    const COMMENT_3: &str = "33333333-3333-4333-8333-333333333333";
+
+    #[derive(Clone, Default)]
+    struct MemoryStore(Arc<Mutex<HashMap<String, Zeroizing<String>>>>);
+
+    impl SecureStore for MemoryStore {
+        fn read(
+            &self,
+            key: String,
+        ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+            let this = self.clone();
+            Box::pin(async move { Ok(this.0.lock().await.get(&key).cloned()) })
+        }
+        fn write(
+            &self,
+            key: String,
+            value: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let this = self.clone();
+            Box::pin(async move {
+                this.0.lock().await.insert(key, value);
+                Ok(())
+            })
+        }
+        fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let this = self.clone();
+            Box::pin(async move {
+                this.0.lock().await.remove(&key);
+                Ok(())
+            })
+        }
+    }
+
+    struct NoopHost;
+
+    impl CloudHost for NoopHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    fn settle(
+        cx: &mut gpui::VisualTestContext,
+        done: impl Fn(&mut gpui::VisualTestContext) -> bool,
+    ) {
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("comments popover did not settle");
+    }
+
+    fn comment_row(id: &str, body: &str) -> Value {
+        json!({
+            "comment_id": id,
+            "is_author": true,
+            "snapshot_content_revision": 1,
+            "body": body,
+            "anchor_quote_exact": null,
+            "anchor_quote_prefix": null,
+            "anchor_quote_suffix": null,
+            "anchor_from_hint": null,
+            "anchor_to_hint": null,
+            "created_at": "2026-07-21T10:00:00Z"
+        })
+    }
+
+    #[gpui::test]
+    fn comments_popover_preserves_draft_across_refresh_delete_error_and_concurrent_typing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let server = rt.block_on(MockServer::start());
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("comments_popover.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+
+        let store = Arc::new(MemoryStore::default());
+        let expiry = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600;
+        let session = json!({
+            "access_token": "fixture-token",
+            "refresh_token": "fixture-refresh",
+            "token_type": "bearer",
+            "expires_at": expiry,
+            "expires_in": 3600,
+            "user": {
+                "id": ACCOUNT,
+                "email": "fixture@example.invalid",
+                "is_anonymous": false,
+                "aud": "authenticated",
+                "role": "authenticated",
+                "app_metadata": {},
+                "user_metadata": {},
+                "created_at": "2026-01-01T00:00:00Z"
+            }
+        });
+        block_on(store.write(
+            "fixture:session".into(),
+            Zeroizing::new(session.to_string()),
+        ))
+        .unwrap();
+        let cloud = block_on(CloudServices::new(
+            runtime.clone(),
+            CloudConfig {
+                supabase: server.uri().parse().unwrap(),
+                api: server.uri().parse().unwrap(),
+                web: server.uri().parse().unwrap(),
+                anon_key: "fixture-anon".into(),
+                callback: "anarlog-dev://auth/callback".parse().unwrap(),
+                secrets: SecretNames::Sandbox("fixture".into()),
+                device_fingerprint: "fixture-device".into(),
+                device_name: "Fixture device".into(),
+            },
+            store,
+            Arc::new(NoopHost),
+        ))
+        .unwrap();
+        cx.update(|cx| cx.set_global(SharingCloud(cloud)));
+
+        let list_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/list_session_share_comments"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!([comment_row(COMMENT_1, "Existing")])),
+                )
+                .mount_as_scoped(&server),
+        );
+
+        let controller =
+            cx.new(|cx| CommentsController::new(SHARE.into(), true, true, Some(1), cx));
+        let (popover, cx) =
+            cx.add_window_view(|window, cx| CommentsPopover::new(controller.clone(), window, cx));
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.loading));
+
+        let composer_text = |cx: &mut gpui::VisualTestContext| {
+            popover.read_with(cx, |p, cx| p.composer.read(cx).buffer.text.clone())
+        };
+
+        // 1. Refresh must not erase an unsent draft.
+        popover.update(cx, |p, cx| {
+            p.composer.update(cx, |input, cx| {
+                input.set_text("Half-written draft".into(), cx)
+            });
+        });
+        controller.update(cx, |c, cx| c.refresh(cx));
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.loading));
+        assert_eq!(composer_text(cx), "Half-written draft");
+
+        // 2. Delete must not erase an unsent draft.
+        let delete_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/delete_session_share_comment"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+                    "comment_id": COMMENT_1,
+                    "deleted_at": "2026-07-21T10:10:00Z"
+                }])))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        controller.update(cx, |c, cx| c.delete_comment(COMMENT_1.into(), cx));
+        settle(cx, |cx| {
+            controller.read_with(cx, |c, _| c.deleting_id.is_none())
+        });
+        assert_eq!(composer_text(cx), "Half-written draft");
+        drop(delete_mock);
+
+        // 3. Failed submit must keep the draft in the composer for retry.
+        let fail_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/create_session_share_comment"))
+                .respond_with(ResponseTemplate::new(500).set_body_json(json!({
+                    "message": "server error"
+                })))
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        popover.update(cx, |p, cx| p.submit(cx));
+        assert_eq!(
+            composer_text(cx),
+            "Half-written draft",
+            "draft must remain while submission is in flight"
+        );
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.submitting));
+        assert!(controller.read_with(cx, |c, _| c.error.is_some()));
+        assert_eq!(composer_text(cx), "Half-written draft");
+        drop(fail_mock);
+
+        // 4. Editing while submission is in flight preserves the newer text after success.
+        let delayed_ok = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/create_session_share_comment"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_delay(Duration::from_millis(80))
+                        .set_body_json(json!([comment_row(COMMENT_2, "Half-written draft")])),
+                )
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        popover.update(cx, |p, cx| p.submit(cx));
+        popover.update(cx, |p, cx| {
+            p.composer.update(cx, |input, cx| {
+                input.set_text("Next follow-up comment".into(), cx)
+            });
+        });
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.submitting));
+        assert_eq!(composer_text(cx), "Next follow-up comment");
+        drop(delayed_ok);
+
+        // 5. Successful submission with unchanged composer clears the submitted draft.
+        let ok_mock = rt.block_on(
+            Mock::given(method("POST"))
+                .and(path("/rest/v1/rpc/create_session_share_comment"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!([comment_row(COMMENT_3, "Next follow-up comment")])),
+                )
+                .expect(1)
+                .mount_as_scoped(&server),
+        );
+        popover.update(cx, |p, cx| p.submit(cx));
+        settle(cx, |cx| controller.read_with(cx, |c, _| !c.submitting));
+        assert_eq!(composer_text(cx), "");
+        drop(ok_mock);
+        drop(list_mock);
+
+        drop(popover);
+        drop(controller);
+        block_on(runtime.shutdown()).unwrap();
+    }
+}

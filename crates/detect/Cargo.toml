@@ -8,7 +8,6 @@ default = []
 mic = []
 language = []
 list = []
-app = []
 zoom = []
 sleep = []
 screen = ["dep:xcap", "dep:image"]
@@ -19,25 +18,35 @@ thiserror = { workspace = true }
 url = { workspace = true }
 
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }
+tokio-util = { workspace = true }
 tracing = { workspace = true }
+uuid = { workspace = true, features = ["v4"] }
 
 serde = { workspace = true, features = ["derive"] }
 specta = { workspace = true, features = ["derive"] }
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "sqlite-unbundled"] }
 sys-locale = { workspace = true }
 
+anlg-audio = { workspace = true }
+anlg-db-app = { workspace = true }
 anlg-language = { workspace = true }
 
 image = { workspace = true, features = ["jpeg"], optional = true }
 
+[dev-dependencies]
+anlg-db-core = { workspace = true }
+tempfile = { workspace = true }
+
 [target."cfg(target_os = \"macos\")".dependencies]
 anlg-bundle = { workspace = true }
+anlg-overlay-kit = { workspace = true }
 
 plist = "1.7"
 cidre = { workspace = true, features = ["ax"] }
 block2 = { workspace = true }
 
-objc2-foundation = { workspace = true, features = ["NSArray", "NSString"] }
-objc2-app-kit = { workspace = true, features = ["NSWorkspace", "NSRunningApplication", "libc"] }
+objc2-foundation = { workspace = true, features = ["NSArray", "NSData", "NSString"] }
+objc2-app-kit = { workspace = true, features = ["NSPasteboard", "NSRunningApplication", "NSWorkspace", "libc"] }
 objc2 = { workspace = true }
 objc2-core-foundation = { workspace = true }
 objc2-application-services = { workspace = true }
@@ -45,7 +54,7 @@ macos-accessibility-client = { workspace = true }
 
 [[example]]
 name = "detector"
-required-features = ["mic", "list", "zoom", "sleep", "app", "language"]
+required-features = ["mic", "list", "zoom", "sleep", "language"]
 
 # xcap's Linux backend links libgbm/EGL/PipeWire; Linux capture is not supported yet.
 [target."cfg(any(target_os = \"macos\", target_os = \"windows\"))".dependencies]
@@ -53,8 +62,9 @@ xcap = { workspace = true, optional = true }
 
 [target."cfg(target_os = \"linux\")".dependencies]
 libpulse-binding = "2.30"
-atspi = { version = "0.25", default-features = false, features = ["tokio"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+# Keep zbus on async-io so Cargo feature unification does not force a Tokio reactor on GPUI/AccessKit worker threads.
+atspi = { version = "0.25", default-features = false, features = ["async-std"] }
+zbus = { version = "5", default-features = false, features = ["async-io"] }
 
 [target."cfg(target_os = \"windows\")".dependencies]
 winreg = "0.55"

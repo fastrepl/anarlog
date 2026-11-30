@@ -31,8 +31,7 @@ const USER_ERROR_MARKERS: &[&str] = &[
 ];
 
 // Archived Sentry issue types. Local error logs stay; Sentry should not reopen
-// or bill for issues that were already solved. Keep in sync with
-// `IGNORED_ERROR_MARKERS` in apps/desktop/src/error-reporting.ts.
+// or bill for issues that were already solved.
 const IGNORED_ERROR_MARKERS: &[&str] = &[
     "[runbatch]",
     "post-stop transcript repair failed",

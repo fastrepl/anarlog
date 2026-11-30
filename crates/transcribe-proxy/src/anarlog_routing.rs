@@ -102,15 +102,26 @@ impl AnarlogRouter {
             })
             .collect();
 
+        let default_soniox_deepgram = priorities.first() == Some(&Provider::Soniox)
+            && priorities.get(1) == Some(&Provider::Deepgram);
+        let pinned_rank = |provider: Provider| -> u8 {
+            if mode == RoutingMode::Batch || priorities.first() == Some(&Provider::Soniox) {
+                match provider {
+                    Provider::Soniox => 0,
+                    Provider::Deepgram if default_soniox_deepgram => 1,
+                    _ => 2,
+                }
+            } else {
+                2
+            }
+        };
+
         candidates.sort_by(|a, b| {
             let (p1, s1) = a;
             let (p2, s2) = b;
-            if mode == RoutingMode::Batch || priorities.first() == Some(&Provider::Soniox) {
-                match (*p1 == Provider::Soniox, *p2 == Provider::Soniox) {
-                    (true, false) => return std::cmp::Ordering::Less,
-                    (false, true) => return std::cmp::Ordering::Greater,
-                    _ => {}
-                }
+            match pinned_rank(*p1).cmp(&pinned_rank(*p2)) {
+                std::cmp::Ordering::Equal => {}
+                other => return other,
             }
 
             match s2.cmp(s1) {
@@ -620,5 +631,32 @@ mod tests {
             router.select_provider_chain_with_mode(RoutingMode::Batch, &languages, &available),
             vec![Provider::Soniox, Provider::Deepgram]
         );
+    }
+
+    #[test]
+    fn default_routing_ranks_soniox_first_and_deepgram_second_with_other_providers() {
+        let router = AnarlogRouter::default();
+        let available: HashSet<Provider> = [
+            Provider::Soniox,
+            Provider::Deepgram,
+            Provider::AssemblyAI,
+            Provider::Gladia,
+            Provider::ElevenLabs,
+            Provider::OpenAI,
+        ]
+        .into_iter()
+        .collect();
+
+        for code in [ISO639::En, ISO639::Ja, ISO639::Zh, ISO639::Th] {
+            let languages = langs(&[code]);
+            for mode in [RoutingMode::Live, RoutingMode::Batch] {
+                let chain = router.select_provider_chain_with_mode(mode, &languages, &available);
+                assert_eq!(
+                    &chain[..2],
+                    &[Provider::Soniox, Provider::Deepgram],
+                    "expected [Soniox, Deepgram, ...] for {code:?} in {mode:?}, got {chain:?}"
+                );
+            }
+        }
     }
 }

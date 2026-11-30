@@ -242,6 +242,8 @@ pub async fn upsert_attachment_local_state_by_path(
           session_id,
           relative_path,
           availability,
+          absent_sha256,
+          pending_unlink,
           updated_at
         )
         SELECT
@@ -249,6 +251,8 @@ pub async fn upsert_attachment_local_state_by_path(
           attachment.session_id,
           attachment.relative_path,
           'present',
+          '',
+          0,
           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         FROM session_attachments AS attachment
         WHERE attachment.session_id = ?
@@ -260,6 +264,8 @@ pub async fn upsert_attachment_local_state_by_path(
           session_id = excluded.session_id,
           relative_path = excluded.relative_path,
           availability = excluded.availability,
+          absent_sha256 = '',
+          pending_unlink = 0,
           updated_at = excluded.updated_at",
     )
     .bind(session_id)
@@ -280,6 +286,8 @@ pub async fn upsert_attachment_local_state_by_id(
           session_id,
           relative_path,
           availability,
+          absent_sha256,
+          pending_unlink,
           updated_at
         )
         SELECT
@@ -287,6 +295,8 @@ pub async fn upsert_attachment_local_state_by_id(
           attachment.session_id,
           attachment.relative_path,
           'present',
+          '',
+          0,
           strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
         FROM session_attachments AS attachment
         WHERE attachment.id = ?
@@ -296,6 +306,8 @@ pub async fn upsert_attachment_local_state_by_id(
           session_id = excluded.session_id,
           relative_path = excluded.relative_path,
           availability = excluded.availability,
+          absent_sha256 = '',
+          pending_unlink = 0,
           updated_at = excluded.updated_at",
     )
     .bind(attachment_id)
@@ -504,6 +516,26 @@ pub async fn complete_attachment_delete_jobs(
     Ok(result.rows_affected())
 }
 
+pub async fn complete_failed_attachment_delete_jobs(
+    conn: &mut SqliteConnection,
+    now: &str,
+    attachment_id: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE attachment_transfer_jobs
+        SET phase = 'completed', completed_at = ?, updated_at = ?, last_error = ''
+        WHERE attachment_id = ?
+          AND direction = 'delete'
+          AND phase = 'failed'",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(attachment_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 pub async fn complete_attachment_upload_download_jobs(
     conn: &mut SqliteConnection,
     now: &str,
@@ -636,6 +668,97 @@ pub async fn enqueue_attachment_delete_job_disabled(
     .execute(&mut *conn)
     .await?;
     Ok(result.rows_affected())
+}
+
+pub async fn set_attachment_cloud_sync_enabled(
+    pool: &sqlx::SqlitePool,
+    session_id: &str,
+    attachment_id: &str,
+    enabled: bool,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let now: String = sqlx::query_scalar("SELECT strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
+        .fetch_one(&mut *transaction)
+        .await?;
+    let updated = set_attachment_cloud_sync_enabled_in_tx(
+        &mut transaction,
+        session_id,
+        attachment_id,
+        enabled,
+        &now,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(updated)
+}
+
+pub async fn set_attachment_cloud_sync_enabled_at(
+    pool: &sqlx::SqlitePool,
+    session_id: &str,
+    attachment_id: &str,
+    enabled: bool,
+    now: &str,
+) -> Result<bool, sqlx::Error> {
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let updated = set_attachment_cloud_sync_enabled_in_tx(
+        &mut transaction,
+        session_id,
+        attachment_id,
+        enabled,
+        now,
+    )
+    .await?;
+    transaction.commit().await?;
+    Ok(updated)
+}
+
+async fn set_attachment_cloud_sync_enabled_in_tx(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    attachment_id: &str,
+    enabled: bool,
+    now: &str,
+) -> Result<bool, sqlx::Error> {
+    let updated =
+        set_attachment_cloud_sync_flag(conn, i64::from(enabled), now, attachment_id, session_id)
+            .await?;
+
+    if enabled {
+        complete_attachment_delete_jobs(conn, now, attachment_id).await?;
+        enqueue_attachment_upload_by_id(
+            conn,
+            &uuid::Uuid::new_v4().to_string(),
+            session_id,
+            attachment_id,
+        )
+        .await?;
+        enqueue_attachment_download_job_enabled(
+            conn,
+            &uuid::Uuid::new_v4().to_string(),
+            attachment_id,
+            session_id,
+        )
+        .await?;
+    } else {
+        complete_attachment_upload_download_jobs(conn, now, attachment_id).await?;
+        complete_failed_attachment_delete_jobs(conn, now, attachment_id).await?;
+        enqueue_attachment_download_job_disabled(
+            conn,
+            &uuid::Uuid::new_v4().to_string(),
+            attachment_id,
+            session_id,
+        )
+        .await?;
+        enqueue_attachment_delete_job_disabled(
+            conn,
+            &uuid::Uuid::new_v4().to_string(),
+            attachment_id,
+            session_id,
+        )
+        .await?;
+    }
+
+    Ok(updated == 1)
 }
 
 pub async fn tombstone_session_audio_attachment(

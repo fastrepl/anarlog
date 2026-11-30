@@ -557,3 +557,268 @@ async fn attachment_transfer_jobs_require_complete_ciphertext_metadata() {
     .await;
     assert!(oversized.is_err());
 }
+
+#[tokio::test]
+async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
+    let db = test_db().await;
+    let sha256 = "a".repeat(64);
+
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id, title)
+         VALUES ('session-1', 'workspace-1', 'Meeting')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO session_attachments (
+            id, workspace_id, session_id, filename, relative_path,
+            content_type, size_bytes, sha256, storage_kind,
+            cloud_object_key, cloud_sync_enabled, source_type, source_id
+         ) VALUES (
+            'att-local', 'workspace-1', 'session-1', 'deck.pdf', 'attachments/deck.pdf',
+            'application/pdf', 128, ?, 'local_file', '', 0, 'note_upload', 's1'
+         )",
+    )
+    .bind(&sha256)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO attachment_local_state (
+            attachment_id, session_id, relative_path, availability
+         ) VALUES ('att-local', 'session-1', 'attachments/deck.pdf', 'present')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+            id, attachment_id, session_id, workspace_id, direction,
+            expected_sha256, expected_size_bytes, object_key, phase
+         ) VALUES ('job-del', 'att-local', 'session-1', 'workspace-1', 'delete', ?, 128, 'old/key', 'queued')",
+    )
+    .bind(&sha256)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let updated = set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-local", true)
+        .await
+        .unwrap();
+    assert!(updated);
+
+    let enabled: i64 = sqlx::query_scalar(
+        "SELECT cloud_sync_enabled FROM session_attachments WHERE id = 'att-local'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(enabled, 1);
+
+    let delete_phase: String =
+        sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del'")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(delete_phase, "completed");
+
+    let upload_jobs: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-local' AND direction = 'upload' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(upload_jobs, 1);
+
+    // Simulate uploaded attachment, then disable cloud sync.
+    sqlx::query(
+        "UPDATE session_attachments
+         SET cloud_object_key = 'private/obj-1', storage_kind = 'cloud_backed'
+         WHERE id = 'att-local'",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    let disabled = set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-local", false)
+        .await
+        .unwrap();
+    assert!(disabled);
+
+    let enabled_after: i64 = sqlx::query_scalar(
+        "SELECT cloud_sync_enabled FROM session_attachments WHERE id = 'att-local'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(enabled_after, 0);
+
+    let queued_uploads: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-local' AND direction = 'upload' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_uploads, 0);
+
+    let queued_deletes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-local' AND direction = 'delete' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_deletes, 1);
+
+    // Cloud-only absent attachment schedules preservation download when disabling sync.
+    sqlx::query(
+        "INSERT INTO session_attachments (
+            id, workspace_id, session_id, filename, relative_path,
+            content_type, size_bytes, sha256, storage_kind,
+            cloud_object_key, cloud_sync_enabled, source_type, source_id
+         ) VALUES (
+            'att-cloud-only', 'workspace-1', 'session-1', 'notes.pdf', 'attachments/notes.pdf',
+            'application/pdf', 256, ?, 'cloud_backed', 'private/obj-2', 1, 'note_upload', 's2'
+         )",
+    )
+    .bind(&sha256)
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    assert!(
+        set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-cloud-only", false)
+            .await
+            .unwrap()
+    );
+    let queued_downloads: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-cloud-only' AND direction = 'download' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_downloads, 1);
+
+    let queued_cloud_deletes: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-cloud-only' AND direction = 'delete' AND phase = 'queued'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(queued_cloud_deletes, 0);
+
+    // Missing attachment returns false.
+    assert!(
+        !set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-missing", true)
+            .await
+            .unwrap()
+    );
+}
+
+#[tokio::test]
+async fn attachment_local_state_absent_version_migration_is_plain_and_downgrade_safe() {
+    let id = "20261129120000_attachment_local_state_absent_version";
+    let migration = APP_MIGRATION_STEPS
+        .iter()
+        .find(|step| step.id == id)
+        .unwrap();
+    assert_eq!(migration.scope, anlg_db_migrate::MigrationScope::Plain);
+
+    let db = Db::connect_memory_plain().await.unwrap();
+    anlg_db_migrate::migrate(
+        &db,
+        anlg_db_migrate::DbSchema {
+            steps: migration_steps_before(id),
+            validate_cloudsync_table: cloudsync_alter_guard_required,
+        },
+    )
+    .await
+    .unwrap();
+
+    let sha_evicted = "a".repeat(64);
+    let sha_preserving = "b".repeat(64);
+    let sha_note = "c".repeat(64);
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES
+           ('session-audio:evicted', 'ws1', 'evicted', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            128, ?, 'private_cloud', 'ws1/evicted.anb1', 1, 'session_audio', 'primary'),
+           ('session-audio:preserving', 'ws1', 'preserving', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+            128, ?, 'private_cloud', 'ws1/preserving.anb1', 0, 'session_audio', 'primary'),
+           ('att-note', 'ws1', 'note', 'deck.pdf', 'attachments/deck.pdf', 'application/pdf',
+            128, ?, 'private_cloud', 'ws1/deck.anb1', 1, 'note_upload', 'deck.pdf')",
+    )
+    .bind(&sha_evicted)
+    .bind(&sha_preserving)
+    .bind(&sha_note)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, phase
+         ) VALUES (
+           'job-preserve', 'session-audio:preserving', 'preserving', 'ws1', 'download',
+           ?, 128, 'ws1/preserving.anb1', 'queued'
+         )",
+    )
+    .bind(&sha_preserving)
+    .execute(db.pool())
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+         VALUES
+           ('session-audio:s1', 's1', 'audio.mp3', 'absent'),
+           ('session-audio:evicted', 'evicted', 'audio.mp3', 'absent'),
+           ('session-audio:preserving', 'preserving', 'audio.mp3', 'absent'),
+           ('att-note', 'note', 'attachments/deck.pdf', 'absent')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
+    prepare_schema(&db).await.unwrap();
+
+    // Uncataloged rows, ordinary note uploads, and preservation downloads stay blank, while
+    // legacy retention-evicted primary session audio backfills its catalog sha256.
+    let states: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT attachment_id, absent_sha256, pending_unlink
+         FROM attachment_local_state
+         ORDER BY attachment_id",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(
+        states,
+        vec![
+            ("att-note".to_string(), "".to_string(), 0),
+            ("session-audio:evicted".to_string(), sha_evicted, 0),
+            ("session-audio:preserving".to_string(), "".to_string(), 0),
+            ("session-audio:s1".to_string(), "".to_string(), 0),
+        ]
+    );
+
+    // Older builds inserting without specifying `absent_sha256` or `pending_unlink` continue to
+    // succeed via column defaults.
+    sqlx::query(
+        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+         VALUES ('session-audio:s2', 's2', 'audio.mp3', 'present')",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+}

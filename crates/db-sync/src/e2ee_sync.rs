@@ -59,6 +59,13 @@ fn warn_parked_records(stats: &anlg_db_app::E2eeReplicaStats) {
     }
 }
 
+fn replica_stats_transferred(stats: &anlg_db_app::E2eeReplicaStats) -> bool {
+    stats.encrypted_fields > 0
+        || stats.applied_fields > 0
+        || stats.merged_fields > 0
+        || stats.recorded_conflicts > 0
+}
+
 fn ordered_witness_workspace_ids(
     keys: &HashMap<String, anlg_e2ee::WorkspaceKeyring>,
     witnesses: &HashMap<String, E2eeWitnessClient>,
@@ -87,11 +94,42 @@ struct E2eeRuntimeConfig {
     transport: E2eeTransport,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplicaSyncTrigger {
+    Manual,
+    Background,
+}
+
+impl ReplicaSyncTrigger {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Manual => "manual",
+            Self::Background => "background",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReplicaSyncEvent {
+    Completed { trigger: ReplicaSyncTrigger },
+    Failed { trigger: ReplicaSyncTrigger },
+}
+
+struct ReplicaEventBus(tokio::sync::broadcast::Sender<ReplicaSyncEvent>);
+
+impl Default for ReplicaEventBus {
+    fn default() -> Self {
+        Self(tokio::sync::broadcast::channel(32).0)
+    }
+}
+
 #[derive(Default)]
 pub struct E2eeSyncHook {
     config: std::sync::RwLock<E2eeRuntimeConfig>,
     pub witness_changed: tokio::sync::Notify,
     pub replica_sync_requested: tokio::sync::Notify,
+    manual_sync_requested: std::sync::atomic::AtomicBool,
+    replica_events: ReplicaEventBus,
     replica_status: std::sync::Mutex<ReplicaSyncStatus>,
     activities: std::sync::RwLock<HashSet<CloudsyncActivity>>,
     activity_epoch: std::sync::atomic::AtomicU64,
@@ -102,6 +140,10 @@ pub struct E2eeSyncHook {
     active_sync_cancellation: std::sync::Mutex<Option<(u64, E2eeWitnessCancellation)>>,
     pub received_apply_cancellation_checks: std::sync::atomic::AtomicU64,
     pub full_resync_control_waits: std::sync::atomic::AtomicU64,
+    config_generation: std::sync::atomic::AtomicU64,
+    witness_watch_healthy: std::sync::atomic::AtomicBool,
+    pub watch_health_changed: tokio::sync::Notify,
+    last_snapshot_sequence: std::sync::Mutex<HashMap<String, u64>>,
 }
 
 struct ActiveE2eeSync<'a> {
@@ -133,6 +175,8 @@ impl E2eeSyncHook {
             workspace_id.to_string(),
             anlg_e2ee::WorkspaceKeyring::new(key),
         )]);
+        self.config_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.request_reconciliation();
         Ok(())
     }
@@ -148,6 +192,8 @@ impl E2eeSyncHook {
             anlg_e2ee::WorkspaceKeyring::new(recovery_key.workspace_key(personal_workspace_id)?),
         );
         self.config.write().unwrap().keys = shared_keyrings;
+        self.config_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.request_reconciliation();
         Ok(())
     }
@@ -167,8 +213,14 @@ impl E2eeSyncHook {
 
     pub fn clear(&self) {
         self.cancel_active_sync();
+        self.set_witness_watch_healthy(false);
+        self.last_snapshot_sequence.lock().unwrap().clear();
         *self.config.write().unwrap() = E2eeRuntimeConfig::default();
+        self.config_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.witness_changed.notify_waiters();
+        self.manual_sync_requested
+            .store(false, std::sync::atomic::Ordering::Release);
         self.replica_sync_requested.notify_waiters();
         *self.replica_status.lock().unwrap() = ReplicaSyncStatus::default();
         let requested = self
@@ -222,13 +274,60 @@ impl E2eeSyncHook {
         transport: E2eeTransport,
     ) {
         self.cancel_active_sync();
+        self.set_witness_watch_healthy(false);
         {
             let mut config = self.config.write().unwrap();
             config.witnesses = witnesses;
             config.transport = transport;
         }
+        self.config_generation
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.witness_changed.notify_waiters();
         self.request_reconciliation();
+    }
+
+    pub(crate) fn config_generation(&self) -> u64 {
+        self.config_generation
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub(crate) async fn has_local_replica_work(&self, pool: &sqlx::SqlitePool) -> bool {
+        let config = self.config_snapshot();
+        if config.transport != E2eeTransport::Replica || config.keys.is_empty() {
+            return false;
+        }
+        if self.reconciliation_requested() {
+            return true;
+        }
+        if anlg_db_app::has_pending_e2ee_dirty_rows_deferring_active_captures(pool, &config.keys)
+            .await
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        for workspace_id in config.keys.keys() {
+            if anlg_db_app::has_pending_e2ee_cloud_work(pool, workspace_id)
+                .await
+                .unwrap_or(false)
+            {
+                return true;
+            }
+        }
+        false
+    }
+
+    pub fn set_witness_watch_healthy(&self, healthy: bool) {
+        let prev = self
+            .witness_watch_healthy
+            .swap(healthy, std::sync::atomic::Ordering::AcqRel);
+        if prev != healthy {
+            self.watch_health_changed.notify_waiters();
+        }
+    }
+
+    pub fn witness_watch_healthy(&self) -> bool {
+        self.witness_watch_healthy
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     pub fn replica_transport_configured(&self) -> bool {
@@ -241,6 +340,25 @@ impl E2eeSyncHook {
 
     pub fn request_replica_sync(&self) {
         self.replica_sync_requested.notify_one();
+    }
+
+    pub fn request_manual_replica_sync(&self) {
+        self.manual_sync_requested
+            .store(true, std::sync::atomic::Ordering::Release);
+        self.request_replica_sync();
+    }
+
+    pub fn subscribe_replica_events(&self) -> tokio::sync::broadcast::Receiver<ReplicaSyncEvent> {
+        self.replica_events.0.subscribe()
+    }
+
+    pub(crate) fn take_manual_sync_requested(&self) -> bool {
+        self.manual_sync_requested
+            .swap(false, std::sync::atomic::Ordering::AcqRel)
+    }
+
+    pub(crate) fn emit_replica_event(&self, event: ReplicaSyncEvent) {
+        let _ = self.replica_events.0.send(event);
     }
 
     pub fn replica_sync_started(&self) {
@@ -455,15 +573,30 @@ impl E2eeSyncHook {
         &self,
         pool: &sqlx::SqlitePool,
     ) -> std::io::Result<ReplicaSyncOutcome> {
+        self.sync_replica_transport_with_activity(pool)
+            .await
+            .map(|(outcome, _)| outcome)
+    }
+
+    pub(crate) async fn sync_replica_transport_with_activity(
+        &self,
+        pool: &sqlx::SqlitePool,
+    ) -> std::io::Result<(ReplicaSyncOutcome, bool)> {
         let config = self.config_snapshot();
         if config.transport != E2eeTransport::Replica {
-            return Ok(ReplicaSyncOutcome::Settled);
+            return Ok((ReplicaSyncOutcome::Settled, false));
         }
         let keys = config.keys;
         let witnesses = config.witnesses;
         let active_sync = self.begin_sync();
         let cancellation = active_sync.cancellation.clone();
         let operation = async {
+            let transferred = std::sync::atomic::AtomicBool::new(false);
+            let record_transfer = |stats: &anlg_db_app::E2eeReplicaStats| {
+                if replica_stats_transferred(stats) {
+                    transferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
+            };
             cancellation.check()?;
             if witnesses.is_empty() {
                 return Err(std::io::Error::other(
@@ -472,50 +605,75 @@ impl E2eeSyncHook {
             }
             let workspace_ids = ordered_witness_workspace_ids(&keys, &witnesses)?;
             for workspace_id in &workspace_ids {
-                witnesses[workspace_id]
-                    .initialize_keyring_with_page_handler_cancellable(
+                let published = witnesses[workspace_id]
+                    .initialize_keyring_with_page_handler_counting_cancellable(
                         pool,
                         &keys[workspace_id],
                         || async {
-                            self.hydrate_replica_changes(pool, &keys, &cancellation)
-                                .await
-                                .map(|_| ())
+                            let (_, page_transferred) = self
+                                .hydrate_replica_changes(pool, &keys, &cancellation)
+                                .await?;
+                            if page_transferred {
+                                transferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                            }
+                            Ok(())
                         },
                         &cancellation,
                     )
                     .await?;
+                if published > 0 {
+                    transferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                }
                 cancellation.check()?;
             }
-            let hydrated = self
+            let (hydrated, hydrated_transferred) = self
                 .hydrate_replica_changes(pool, &keys, &cancellation)
                 .await?;
+            if hydrated_transferred {
+                transferred.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
             // A partial transcript contains placeholder arrays, not edits to publish.
             if hydrated.incomplete_chunk_columns > 0 {
-                return Ok(ReplicaSyncOutcome::WaitingForRemote);
+                return Ok((
+                    ReplicaSyncOutcome::WaitingForRemote,
+                    transferred.load(std::sync::atomic::Ordering::Relaxed),
+                ));
             }
-            anlg_db_app::encrypt_e2ee_replica_changes_bounded_deferring_active_captures_cancellable(
-                pool,
-                &keys,
-                E2EE_CLOUDSYNC_DIRTY_ROW_LIMIT,
-                || cancellation.is_cancelled(),
-            )
-            .await
-            .map_err(|error| {
-                std::io::Error::other(format!("E2EE replica encryption failed: {error}"))
-            })?;
+            let encrypted =
+                anlg_db_app::encrypt_e2ee_replica_changes_bounded_deferring_active_captures_cancellable(
+                    pool,
+                    &keys,
+                    E2EE_CLOUDSYNC_DIRTY_ROW_LIMIT,
+                    || cancellation.is_cancelled(),
+                )
+                .await
+                .map_err(|error| {
+                    std::io::Error::other(format!("E2EE replica encryption failed: {error}"))
+                })?;
+            record_transfer(&encrypted);
             cancellation.check()?;
             for workspace_id in &workspace_ids {
-                witnesses[workspace_id]
-                    .publish_and_refresh_keyring_notifying_cancellable(
-                        pool,
-                        &keys[workspace_id],
-                        || {
-                            self.request_reconciliation();
-                        },
-                        &cancellation,
-                    )
-                    .await?;
-                cancellation.check()?;
+                if anlg_db_app::has_pending_e2ee_cloud_work(pool, workspace_id)
+                    .await
+                    .map_err(|error| {
+                        std::io::Error::other(format!(
+                            "failed to inspect pending E2EE cloud work: {error}"
+                        ))
+                    })?
+                {
+                    witnesses[workspace_id]
+                        .publish_accepted_or_refresh_keyring_notifying_cancellable(
+                            pool,
+                            &keys[workspace_id],
+                            || {
+                                self.request_reconciliation();
+                            },
+                            &cancellation,
+                        )
+                        .await?;
+                    transferred.store(true, std::sync::atomic::Ordering::Relaxed);
+                    cancellation.check()?;
+                }
             }
             let reconciliation_epoch = self.request_reconciliation();
             let stats = anlg_db_app::apply_received_e2ee_replica_changes_with_witness_cancellable(
@@ -528,6 +686,7 @@ impl E2eeSyncHook {
             .map_err(|error| {
                 std::io::Error::other(format!("E2EE replica application failed: {error}"))
             })?;
+            record_transfer(&stats);
             cancellation.check()?;
             warn_parked_records(&stats);
             if stats.remaining_replica_changes {
@@ -544,13 +703,63 @@ impl E2eeSyncHook {
                         ))
                     })?;
             cancellation.check()?;
-            Ok(if stats.incomplete_chunk_columns > 0 {
-                ReplicaSyncOutcome::WaitingForRemote
-            } else if local_work_remaining {
-                ReplicaSyncOutcome::MoreWork
-            } else {
-                ReplicaSyncOutcome::Settled
-            })
+            if stats.incomplete_chunk_columns > 0 {
+                return Ok((
+                    ReplicaSyncOutcome::WaitingForRemote,
+                    transferred.load(std::sync::atomic::Ordering::Relaxed),
+                ));
+            }
+            if local_work_remaining {
+                return Ok((
+                    ReplicaSyncOutcome::MoreWork,
+                    transferred.load(std::sync::atomic::Ordering::Relaxed),
+                ));
+            }
+            for workspace_id in &workspace_ids {
+                if anlg_db_app::e2ee_cloud_authority_enabled(pool, workspace_id)
+                    .await
+                    .unwrap_or(false)
+                {
+                    let last = self
+                        .last_snapshot_sequence
+                        .lock()
+                        .unwrap()
+                        .get(workspace_id)
+                        .copied();
+                    match witnesses[workspace_id]
+                        .maybe_publish_snapshot_cancellable(
+                            pool,
+                            &keys[workspace_id],
+                            crate::witness::SNAPSHOT_PUBLISH_MIN_DELTA,
+                            last,
+                            &cancellation,
+                        )
+                        .await
+                    {
+                        Ok(Some(seq)) => {
+                            self.last_snapshot_sequence
+                                .lock()
+                                .unwrap()
+                                .insert(workspace_id.clone(), seq);
+                        }
+                        Ok(None) => {}
+                        Err(error) => {
+                            cancellation.check()?;
+                            tracing::debug!(
+                                workspace_id,
+                                %error,
+                                "opportunistic E2EE snapshot publication deferred"
+                            );
+                        }
+                    }
+                }
+                cancellation.check()?;
+            }
+            cancellation.check()?;
+            Ok((
+                ReplicaSyncOutcome::Settled,
+                transferred.load(std::sync::atomic::Ordering::Relaxed),
+            ))
         };
         tokio::pin!(operation);
         tokio::select! {
@@ -558,7 +767,7 @@ impl E2eeSyncHook {
             _ = self.wait_until_activity_paused() => {
                 cancellation.cancel();
                 let _ = operation.await;
-                Ok(ReplicaSyncOutcome::Paused)
+                Ok((ReplicaSyncOutcome::Paused, false))
             }
             result = &mut operation => result,
         }
@@ -569,7 +778,8 @@ impl E2eeSyncHook {
         pool: &sqlx::SqlitePool,
         keys: &HashMap<String, anlg_e2ee::WorkspaceKeyring>,
         cancellation: &E2eeWitnessCancellation,
-    ) -> std::io::Result<anlg_db_app::E2eeReplicaStats> {
+    ) -> std::io::Result<(anlg_db_app::E2eeReplicaStats, bool)> {
+        let mut transferred = false;
         loop {
             cancellation.check()?;
             let stats = anlg_db_app::apply_received_e2ee_replica_changes_with_witness_cancellable(
@@ -583,12 +793,13 @@ impl E2eeSyncHook {
                 std::io::Error::other(format!("E2EE witness hydration failed: {error}"))
             })?;
             cancellation.check()?;
+            transferred |= replica_stats_transferred(&stats);
             warn_parked_records(&stats);
             // Drain ready records before yielding stalled records to later pages or local encryption.
             if !stats.remaining_replica_changes
                 || (stats.skipped_local_changes > 0 && stats.applied_fields == 0)
             {
-                return Ok(stats);
+                return Ok((stats, transferred));
             }
         }
     }
@@ -661,7 +872,7 @@ impl anlg_db_core::CloudsyncSyncHook for E2eeSyncHook {
                 );
                 for workspace_id in &workspace_ids {
                     witnesses[workspace_id]
-                        .publish_and_refresh_keyring_notifying_cancellable(
+                        .publish_accepted_or_refresh_keyring_notifying_cancellable(
                             pool,
                             &keys[workspace_id],
                             || {

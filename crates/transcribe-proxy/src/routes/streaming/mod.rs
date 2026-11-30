@@ -8,15 +8,23 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::{
-    extract::{FromRequestParts, State, WebSocketUpgrade},
+    extract::{
+        FromRequestParts, State, WebSocketUpgrade,
+        ws::{CloseFrame, Message as WsMessage, WebSocket},
+    },
     http::{HeaderName, StatusCode, header::RETRY_AFTER, request::Parts},
     response::{IntoResponse, Response},
 };
 use owhisper_client::Provider;
+use sentry::SentryFutureExt;
 
-use crate::anarlog_routing::should_use_anarlog_routing;
+use crate::anarlog_routing::{RoutingMode, should_use_anarlog_routing};
+use crate::provider_selector::SelectedProvider;
 use crate::query_params::{QueryParams, QueryValue};
-use crate::relay::OnCloseCallback;
+use crate::relay::{
+    OnCloseCallback, StartupFailoverMode, StreamingProxy, StreamingRunOutcome,
+    TerminalProviderError,
+};
 use crate::session_gate::SessionPermit;
 
 use super::AppState;
@@ -41,6 +49,7 @@ pub fn parse_param<T: std::str::FromStr>(params: &QueryParams, key: &str, defaul
         .unwrap_or(default)
 }
 
+#[derive(Clone)]
 pub struct AnalyticsContext {
     pub fingerprint: Option<String>,
     pub user_id: Option<String>,
@@ -123,6 +132,357 @@ where
     }
 }
 
+enum LiveCandidate {
+    Ready {
+        provider: Provider,
+        proxy: Box<StreamingProxy>,
+    },
+    Deferred {
+        selected: SelectedProvider,
+    },
+}
+
+impl LiveCandidate {
+    fn provider(&self) -> Provider {
+        match self {
+            Self::Ready { provider, .. } => *provider,
+            Self::Deferred { selected } => selected.provider(),
+        }
+    }
+}
+
+fn record_session_observability(
+    span: &tracing::Span,
+    provider: Provider,
+    is_anarlog_routing: bool,
+    params: &QueryParams,
+) {
+    let provider_name = format!("{:?}", provider).to_lowercase();
+    let routing_strategy = if is_anarlog_routing {
+        "anarlog"
+    } else {
+        "direct"
+    };
+    let model = params.get_first("model").unwrap_or("default");
+    let sample_rate: u32 = parse_param(params, "sample_rate", 16000);
+    let channels: u8 = parse_param(params, "channels", 1);
+    let languages = params.get_languages();
+    let languages_str = languages
+        .iter()
+        .map(|l| l.iso639().to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+
+    span.record("anarlog.stt.provider.name", provider_name.as_str());
+    span.record("anarlog.stt.routing_strategy", routing_strategy);
+    span.record("anarlog.stt.model", model);
+    span.record("anarlog.audio.sample_rate_hz", sample_rate);
+    span.record("anarlog.audio.channel_count", channels as i64);
+    if !languages_str.is_empty() {
+        span.record("anarlog.stt.language_codes", languages_str.as_str());
+    }
+
+    tracing::info!(
+        parent: span,
+        anarlog.stt.provider.name = %provider_name,
+        anarlog.stt.routing_strategy = %routing_strategy,
+        anarlog.stt.model = %model,
+        anarlog.audio.sample_rate_hz = sample_rate,
+        anarlog.audio.channel_count = channels,
+        "stt_ws_session_started"
+    );
+
+    sentry::configure_scope(|scope| {
+        scope.set_tag("anarlog.stt.provider.name", &provider_name);
+        scope.set_tag("anarlog.stt.routing_strategy", routing_strategy);
+        scope.set_tag("anarlog.stt.model", model);
+        let languages: Vec<_> = languages.iter().map(|l| l.iso639().to_string()).collect();
+        if !languages.is_empty() {
+            scope.set_tag("anarlog.stt.language_codes", languages.join(","));
+        }
+
+        let keywords = params
+            .get("keyword")
+            .or_else(|| params.get("keywords"))
+            .map(|v| match v {
+                QueryValue::Single(s) => s.split(',').count(),
+                QueryValue::Multi(vec) => vec.len(),
+            })
+            .unwrap_or(0);
+
+        let mut ctx = BTreeMap::new();
+        ctx.insert("anarlog.audio.sample_rate_hz".into(), sample_rate.into());
+        ctx.insert("anarlog.audio.channel_count".into(), channels.into());
+        ctx.insert("anarlog.stt.keyword_count".into(), keywords.into());
+        ctx.insert("anarlog.stt.language_count".into(), languages.len().into());
+        scope.set_context("anarlog.stt.request", sentry::protocol::Context::Other(ctx));
+    });
+}
+
+fn record_selection_failure(span: &tracing::Span, resp: Response) -> Response {
+    span.record("http.response.status_code", resp.status().as_u16() as i64);
+    anlg_observability::mark_span_as_error(span, "provider_selection_failed");
+    tracing::warn!(
+        parent: span,
+        error.type = "provider_selection_failed",
+        "stt_provider_selection_failed"
+    );
+    resp
+}
+
+fn record_session_init_failure(span: &tracing::Span, provider: Provider) -> Response {
+    span.record(
+        "http.response.status_code",
+        StatusCode::BAD_GATEWAY.as_u16() as i64,
+    );
+    anlg_observability::mark_span_as_error(span, "session_init_failed");
+    tracing::error!(
+        parent: span,
+        error.type = "session_init_failed",
+        anarlog.stt.provider.name = ?provider,
+        "session_init_failed"
+    );
+    sentry::configure_scope(|scope| {
+        scope.set_tag("error.type", "session_init_failed");
+    });
+    (StatusCode::BAD_GATEWAY, "provider session unavailable").into_response()
+}
+
+fn proxy_error_terminal_error(err: &crate::ProxyError) -> TerminalProviderError {
+    match err {
+        crate::ProxyError::ConnectionTimeout => {
+            TerminalProviderError::synthetic(504, "provider connection timed out")
+        }
+        crate::ProxyError::ConnectionFailed(_) => {
+            TerminalProviderError::synthetic(502, "provider connection failed")
+        }
+        crate::ProxyError::InvalidRequest(_) => {
+            TerminalProviderError::synthetic(400, "invalid provider request")
+        }
+    }
+}
+
+async fn send_terminal_provider_error(
+    mut socket: WebSocket,
+    provider: &str,
+    error: TerminalProviderError,
+) {
+    let payload = error.serialized_payload(provider);
+    let _ = socket.send(WsMessage::Text(payload.into())).await;
+    let _ = socket
+        .send(WsMessage::Close(Some(CloseFrame {
+            code: error.close_code,
+            reason: error.close_reason.into(),
+        })))
+        .await;
+}
+
+fn handle_upgrade_with_failover(
+    ws: WebSocketUpgrade,
+    permit: SessionPermit,
+    candidates: Vec<LiveCandidate>,
+    state: AppState,
+    params: QueryParams,
+    analytics_ctx: AnalyticsContext,
+) -> Response {
+    let hub = sentry::Hub::current();
+    ws.on_upgrade(move |socket| {
+        async move {
+            let _permit = permit;
+            let total = candidates.len();
+            let mut client_socket = Some(socket);
+            let mut replay_messages = Vec::new();
+            let mut withheld_error: Option<(String, TerminalProviderError)> = None;
+            let mut last_failure: Option<(String, TerminalProviderError)> = None;
+
+            for (attempt, candidate) in candidates.into_iter().enumerate() {
+                let remaining = total - attempt - 1;
+                let (provider, proxy) = match candidate {
+                    LiveCandidate::Ready { provider, proxy } => (provider, *proxy),
+                    LiveCandidate::Deferred { selected } => {
+                        let provider = selected.provider();
+                        let provider_name = format!("{:?}", provider).to_lowercase();
+                        match anarlog::build_proxy(
+                            &state,
+                            &selected,
+                            &params,
+                            analytics_ctx.clone(),
+                        )
+                        .await
+                        {
+                            Ok(proxy) => (provider, proxy),
+                            Err(ProxyBuildError::SessionInitFailed(_)) => {
+                                tracing::warn!(
+                                    error.type = "session_init_failed",
+                                    anarlog.stt.provider.name = %provider_name,
+                                    anarlog.attempt.number = attempt + 1,
+                                    anarlog.remaining_provider_count = remaining,
+                                    "streaming_session_init_failed_trying_next"
+                                );
+                                last_failure = Some((
+                                    provider_name,
+                                    TerminalProviderError::synthetic(
+                                        502,
+                                        "provider session unavailable",
+                                    ),
+                                ));
+                                continue;
+                            }
+                            Err(ProxyBuildError::ProxyError(_)) => {
+                                tracing::warn!(
+                                    error.type = "invalid_provider_request",
+                                    anarlog.stt.provider.name = %provider_name,
+                                    anarlog.attempt.number = attempt + 1,
+                                    anarlog.remaining_provider_count = remaining,
+                                    "streaming_candidate_build_failed_trying_next"
+                                );
+                                last_failure = Some((
+                                    provider_name,
+                                    TerminalProviderError::synthetic(
+                                        400,
+                                        "invalid provider request",
+                                    ),
+                                ));
+                                continue;
+                            }
+                        }
+                    }
+                };
+
+                let provider_name = format!("{:?}", provider).to_lowercase();
+                match proxy.connect().await {
+                    Ok(connected) => {
+                        if attempt > 0 {
+                            tracing::info!(
+                                anarlog.stt.provider.name = %provider_name,
+                                anarlog.attempt.number = attempt + 1,
+                                "streaming_upstream_fallback_succeeded"
+                            );
+                            sentry::configure_scope(|scope| {
+                                scope.set_tag("anarlog.stt.provider.name", &provider_name);
+                            });
+                        }
+                        let Some(socket) = client_socket.take() else {
+                            return;
+                        };
+                        let failover_mode = if remaining > 0 {
+                            StartupFailoverMode::FailoverWithReplay
+                        } else if withheld_error.is_some() || last_failure.is_some() {
+                            StartupFailoverMode::ReportPreCommitFailure
+                        } else {
+                            StartupFailoverMode::Disabled
+                        };
+                        match connected
+                            .run_with_failover(
+                                socket,
+                                std::mem::take(&mut replay_messages),
+                                failover_mode,
+                            )
+                            .await
+                        {
+                            StreamingRunOutcome::Finished => return,
+                            StreamingRunOutcome::RetryableStartupFailure {
+                                client_socket: recovered_socket,
+                                replay_messages: recovered_messages,
+                                error_type,
+                                terminal_error,
+                            } => {
+                                if remaining > 0 {
+                                    tracing::warn!(
+                                        error.type = error_type,
+                                        anarlog.stt.provider.name = %provider_name,
+                                        anarlog.attempt.number = attempt + 1,
+                                        anarlog.remaining_provider_count = remaining,
+                                        "streaming_upstream_startup_failed_trying_next"
+                                    );
+                                } else {
+                                    tracing::warn!(
+                                        error.type = error_type,
+                                        anarlog.stt.provider.name = %provider_name,
+                                        anarlog.attempt.number = attempt + 1,
+                                        anarlog.remaining_provider_count = remaining,
+                                        "streaming_upstream_startup_failed"
+                                    );
+                                }
+                                if let Some(error) = terminal_error {
+                                    withheld_error = Some((provider_name, error));
+                                } else {
+                                    last_failure = Some((
+                                        provider_name,
+                                        TerminalProviderError::synthetic(
+                                            503,
+                                            "provider unavailable",
+                                        ),
+                                    ));
+                                }
+                                client_socket = Some(*recovered_socket);
+                                replay_messages = recovered_messages;
+                                continue;
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        let error_type = match err {
+                            crate::ProxyError::ConnectionTimeout => "upstream_connect_timeout",
+                            crate::ProxyError::ConnectionFailed(_) => "upstream_connect_failed",
+                            crate::ProxyError::InvalidRequest(_) => "invalid_provider_request",
+                        };
+                        let can_failover = matches!(
+                            err,
+                            crate::ProxyError::ConnectionFailed(_)
+                                | crate::ProxyError::ConnectionTimeout
+                        );
+                        let connect_error = proxy_error_terminal_error(&err);
+
+                        if can_failover && remaining > 0 {
+                            tracing::warn!(
+                                error.type = error_type,
+                                anarlog.stt.provider.name = %provider_name,
+                                anarlog.attempt.number = attempt + 1,
+                                anarlog.remaining_provider_count = remaining,
+                                "streaming_upstream_connect_failed_trying_next"
+                            );
+                            last_failure = Some((provider_name, connect_error));
+                            continue;
+                        }
+
+                        tracing::error!(
+                            error.type = "websocket_proxy_error",
+                            anarlog.stt.provider.name = %provider_name,
+                            anarlog.attempt.number = attempt + 1,
+                            "websocket_proxy_error"
+                        );
+                        if let Some(socket) = client_socket.take() {
+                            let (err_provider, terminal_error) =
+                                withheld_error.unwrap_or((provider_name, connect_error));
+                            send_terminal_provider_error(socket, &err_provider, terminal_error)
+                                .await;
+                        }
+                        return;
+                    }
+                }
+            }
+
+            tracing::error!(
+                error.type = "all_streaming_providers_failed",
+                "all_streaming_providers_failed"
+            );
+            if let Some(socket) = client_socket.take() {
+                let (err_provider, terminal_error) =
+                    withheld_error.or(last_failure).unwrap_or_else(|| {
+                        (
+                            "anarlog".to_string(),
+                            TerminalProviderError::synthetic(503, "provider unavailable"),
+                        )
+                    });
+                send_terminal_provider_error(socket, &err_provider, terminal_error).await;
+            }
+        }
+        .bind_hub(sentry::Hub::new_from_top(hub))
+    })
+    .into_response()
+}
+
 #[tracing::instrument(
     name = "stt.ws.upgrade",
     skip(state, permit, analytics_ctx, ws, params),
@@ -151,118 +511,120 @@ pub async fn handler(
 
     let is_anarlog_routing = should_use_anarlog_routing(params.get_first("provider"));
 
-    let selected = match state.resolve_provider(&mut params) {
-        Ok(v) => v,
-        Err(resp) => {
-            span.record("http.response.status_code", resp.status().as_u16() as i64);
-            anlg_observability::mark_span_as_error(&span, "provider_selection_failed");
-            tracing::warn!(
-                parent: &span,
-                error.type = "provider_selection_failed",
-                "stt_provider_selection_failed"
+    if is_anarlog_routing {
+        if state.router.is_none() {
+            tracing::warn!(parent: &span, "anarlog_routing_not_configured");
+            return record_selection_failure(
+                &span,
+                (StatusCode::BAD_REQUEST, "anarlog routing is not configured").into_response(),
             );
-            return resp;
-        }
-    };
-
-    let provider = selected.provider();
-    let provider_name = format!("{:?}", provider).to_lowercase();
-    let model = params.get_first("model").unwrap_or("default");
-    let sample_rate: u32 = parse_param(&params, "sample_rate", 16000);
-    let channels: u8 = parse_param(&params, "channels", 1);
-    let languages = params.get_languages();
-    let languages_str = languages
-        .iter()
-        .map(|l| l.iso639().to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-
-    span.record("anarlog.stt.provider.name", provider_name.as_str());
-    span.record(
-        "anarlog.stt.routing_strategy",
-        if is_anarlog_routing {
-            "anarlog"
-        } else {
-            "direct"
-        },
-    );
-    span.record("anarlog.stt.model", model);
-    span.record("anarlog.audio.sample_rate_hz", sample_rate);
-    span.record("anarlog.audio.channel_count", channels as i64);
-    if !languages_str.is_empty() {
-        span.record("anarlog.stt.language_codes", languages_str.as_str());
-    }
-
-    tracing::info!(
-        parent: &span,
-        anarlog.stt.provider.name = %provider_name,
-        anarlog.stt.routing_strategy = %(if is_anarlog_routing { "anarlog" } else { "direct" }),
-        anarlog.stt.model = %model,
-        anarlog.audio.sample_rate_hz = sample_rate,
-        anarlog.audio.channel_count = channels,
-        "stt_ws_session_started"
-    );
-
-    sentry::configure_scope(|scope| {
-        scope.set_tag("anarlog.stt.provider.name", &provider_name);
-        scope.set_tag(
-            "anarlog.stt.routing_strategy",
-            if is_anarlog_routing {
-                "anarlog"
-            } else {
-                "direct"
-            },
-        );
-
-        scope.set_tag("anarlog.stt.model", model);
-        let languages: Vec<_> = languages.iter().map(|l| l.iso639().to_string()).collect();
-        if !languages.is_empty() {
-            scope.set_tag("anarlog.stt.language_codes", languages.join(","));
         }
 
-        let keywords = params
-            .get("keyword")
-            .or_else(|| params.get("keywords"))
-            .map(|v| match v {
-                QueryValue::Single(s) => s.split(',').count(),
-                QueryValue::Multi(vec) => vec.len(),
-            })
-            .unwrap_or(0);
+        params.remove_first("provider");
+        let mut provider_chain =
+            state.resolve_anarlog_provider_chain_for_mode(RoutingMode::Live, &params);
+        if provider_chain.is_empty() {
+            // Preserve live primary-language fallback when no provider supports the full
+            // multi-language set (e.g., Deepgram-only deployments receiving en + ko).
+            match state.selector.select(None) {
+                Ok(default_provider) => provider_chain.push(default_provider),
+                Err(_) => {
+                    tracing::warn!(
+                        parent: &span,
+                        anarlog.stt.language_codes = ?params.get_languages(),
+                        "anarlog_routing_failed"
+                    );
+                    return record_selection_failure(
+                        &span,
+                        (StatusCode::BAD_REQUEST, "provider unavailable").into_response(),
+                    );
+                }
+            }
+        }
 
-        let mut ctx = BTreeMap::new();
-        ctx.insert("anarlog.audio.sample_rate_hz".into(), sample_rate.into());
-        ctx.insert("anarlog.audio.channel_count".into(), channels.into());
-        ctx.insert("anarlog.stt.keyword_count".into(), keywords.into());
-        ctx.insert("anarlog.stt.language_count".into(), languages.len().into());
-        scope.set_context("anarlog.stt.request", sentry::protocol::Context::Other(ctx));
-    });
+        let total = provider_chain.len();
+        let mut candidates = Vec::with_capacity(total);
+        let mut last_session_init_failure: Option<Provider> = None;
 
-    let proxy_result = if is_anarlog_routing {
-        anarlog::build_proxy(&state, &selected, &params, analytics_ctx).await
-    } else {
-        passthrough::build_proxy(&state, &selected, &params, analytics_ctx)
-            .await
-            .map(crate::relay::StreamingProxy::single)
-    };
+        for (idx, selected) in provider_chain.into_iter().enumerate() {
+            let provider = selected.provider();
+            let remaining = total - idx - 1;
+            let needs_remote_session_init =
+                session::session_init_url(&state.config, &selected).is_some();
 
-    let proxy = match proxy_result {
-        Ok(p) => p,
-        Err(ProxyBuildError::SessionInitFailed(_e)) => {
+            // Defer remote session init for fallback candidates so normal sessions do not
+            // open unused upstream sessions on providers we never fall back to.
+            if needs_remote_session_init && !candidates.is_empty() {
+                candidates.push(LiveCandidate::Deferred { selected });
+                continue;
+            }
+
+            match anarlog::build_proxy(&state, &selected, &params, analytics_ctx.clone()).await {
+                Ok(proxy) => {
+                    candidates.push(LiveCandidate::Ready {
+                        provider,
+                        proxy: Box::new(proxy),
+                    });
+                }
+                Err(ProxyBuildError::SessionInitFailed(_)) => {
+                    last_session_init_failure = Some(provider);
+                    if remaining > 0 {
+                        tracing::warn!(
+                            parent: &span,
+                            error.type = "session_init_failed",
+                            anarlog.stt.provider.name = ?provider,
+                            anarlog.attempt.number = idx + 1,
+                            anarlog.remaining_provider_count = remaining,
+                            "streaming_session_init_failed_trying_next"
+                        );
+                    }
+                }
+                Err(ProxyBuildError::ProxyError(_)) => {
+                    if remaining > 0 {
+                        tracing::warn!(
+                            parent: &span,
+                            error.type = "invalid_provider_request",
+                            anarlog.stt.provider.name = ?provider,
+                            anarlog.attempt.number = idx + 1,
+                            anarlog.remaining_provider_count = remaining,
+                            "streaming_candidate_build_failed_trying_next"
+                        );
+                    }
+                }
+            }
+        }
+
+        if candidates.is_empty() {
+            if let Some(provider) = last_session_init_failure {
+                return record_session_init_failure(&span, provider);
+            }
             span.record(
                 "http.response.status_code",
-                StatusCode::BAD_GATEWAY.as_u16() as i64,
+                StatusCode::BAD_REQUEST.as_u16() as i64,
             );
-            anlg_observability::mark_span_as_error(&span, "session_init_failed");
-            tracing::error!(
-                parent: &span,
-                error.type = "session_init_failed",
-                anarlog.stt.provider.name = ?selected.provider(),
-                "session_init_failed"
-            );
-            sentry::configure_scope(|scope| {
-                scope.set_tag("error.type", "session_init_failed");
-            });
-            return (StatusCode::BAD_GATEWAY, "provider session unavailable").into_response();
+            return (StatusCode::BAD_REQUEST, "invalid provider request").into_response();
+        }
+
+        let primary_provider = candidates[0].provider();
+        record_session_observability(&span, primary_provider, true, &params);
+
+        return handle_upgrade_with_failover(ws, permit, candidates, state, params, analytics_ctx);
+    }
+
+    let selected = match state.resolve_provider(&mut params) {
+        Ok(v) => v,
+        Err(resp) => return record_selection_failure(&span, resp),
+    };
+
+    record_session_observability(&span, selected.provider(), false, &params);
+
+    let proxy = match passthrough::build_proxy(&state, &selected, &params, analytics_ctx)
+        .await
+        .map(StreamingProxy::single)
+    {
+        Ok(p) => p,
+        Err(ProxyBuildError::SessionInitFailed(_e)) => {
+            return record_session_init_failure(&span, selected.provider());
         }
         Err(ProxyBuildError::ProxyError(_e)) => {
             span.record(

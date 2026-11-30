@@ -13,10 +13,11 @@ Do not turn a release review into an unrelated telemetry migration.
 
 ## Implementation map
 
-- Desktop product events: `apps/desktop/src/analytics.ts`,
-  `plugins/analytics/`, and `crates/analytics/`.
-- Desktop errors and consent: `apps/desktop/src-tauri/src/lib.rs`,
-  `plugins/tracing/`, and current privacy/settings wiring.
+- Desktop product events: `apps/desktop-gpui/src/telemetry/analytics.rs` and
+  `crates/analytics/`.
+- Desktop errors and consent: `apps/desktop-gpui/src/telemetry/sentry.rs`,
+  `apps/desktop-gpui/src/telemetry/mod.rs`, `apps/desktop-gpui/src/main.rs`,
+  and current privacy/settings wiring.
 - Website: `apps/web/src/providers/posthog.tsx`, analytics/privacy helpers under
   `apps/web/src/lib/`, and `apps/web/src/telemetry.ts` for browser tracing.
 - Hosted services: `apps/api/src/main.rs`, affected API/proxy instrumentation,

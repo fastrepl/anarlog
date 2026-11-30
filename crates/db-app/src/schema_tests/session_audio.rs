@@ -94,7 +94,7 @@ async fn logically_deleted_session_audio_is_listed_until_marked_absent() {
             .unwrap()
     );
 
-    mark_session_audio_absent(pool, "idle").await.unwrap();
+    mark_session_audio_absent(pool, "idle", "").await.unwrap();
 
     assert!(
         list_logically_deleted_session_audio(pool)
@@ -107,4 +107,210 @@ async fn logically_deleted_session_audio_is_listed_until_marked_absent() {
             .await
             .unwrap()
     );
+}
+
+#[tokio::test]
+async fn mark_session_audio_absent_skips_unrecorded_notes_records_version_and_invalidates_transferring_downloads()
+ {
+    let db = test_db().await;
+    let pool = db.pool();
+    let sha = "a".repeat(64);
+    sqlx::query(
+        "INSERT INTO sessions (id, workspace_id) VALUES ('text-only', 'ws1'), ('recorded', 'ws1')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES (
+           'session-audio:recorded', 'ws1', 'recorded', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+           128, ?, 'private_cloud', 'ws1/audio.anb1', 1, 'session_audio', 'primary'
+         )",
+    )
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+         ) VALUES (
+           'job-dl', 'session-audio:recorded', 'recorded', 'ws1', 'download',
+           ?, 128, 'ws1/audio.anb1', 'cache-1', 'transferring', 2
+         )",
+    )
+    .bind(&sha)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Notes with no cataloged recording must not receive an `absent` marker.
+    mark_session_audio_absent(pool, "text-only", &sha)
+        .await
+        .unwrap();
+    let text_only_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM attachment_local_state WHERE session_id = 'text-only'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(text_only_rows, 0);
+
+    // Recorded note records the evicted sha256 and invalidates the in-flight transferring download.
+    mark_session_audio_absent(pool, "recorded", &sha)
+        .await
+        .unwrap();
+    let (availability, absent_sha, pending_unlink): (String, String, i64) = sqlx::query_as(
+        "SELECT availability, absent_sha256, pending_unlink FROM attachment_local_state
+         WHERE attachment_id = 'session-audio:recorded'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(availability, "absent");
+    assert_eq!(absent_sha, sha);
+    assert_eq!(pending_unlink, 0);
+
+    let (phase, attempt_count, cache_id): (String, i64, String) = sqlx::query_as(
+        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-dl'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(phase, "completed");
+    assert_eq!(attempt_count, 3);
+    assert_eq!(cache_id, "");
+}
+
+#[tokio::test]
+async fn begin_session_audio_unlink_keeps_failed_unlink_retryable_and_scopes_to_evicted_version() {
+    let db = test_db().await;
+    let pool = db.pool();
+    let sha_a = "a".repeat(64);
+    let sha_b = "b".repeat(64);
+    sqlx::query("INSERT INTO sessions (id, workspace_id) VALUES ('s1', 'ws1')")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id, deleted_at
+         ) VALUES (
+           'session-audio:s1', 'ws1', 's1', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+           128, ?, 'private_cloud', 'ws1/a.anb1', 1, 'session_audio', 'primary',
+           '2026-07-18T00:00:00.000Z'
+         )",
+    )
+    .bind(&sha_a)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+         ) VALUES (
+           'job-dl-a', 'session-audio:s1', 's1', 'ws1', 'download',
+           ?, 128, 'ws1/a.anb1', 'cache-a', 'transferring', 1
+         )",
+    )
+    .bind(&sha_a)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Pre-unlink fence marks absent + pending_unlink = 1 and invalidates in-flight download A,
+    // while keeping the session selectable for retry until unlink succeeds.
+    assert!(
+        begin_session_audio_unlink(pool, "s1", &sha_a)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        list_logically_deleted_session_audio(pool).await.unwrap(),
+        vec!["s1".to_string()]
+    );
+    assert!(
+        session_audio_is_logically_deleted(pool, "s1")
+            .await
+            .unwrap()
+    );
+    let (phase_a, attempt_a): (String, i64) = sqlx::query_as(
+        "SELECT phase, attempt_count FROM attachment_transfer_jobs WHERE id = 'job-dl-a'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(phase_a, "completed");
+    assert_eq!(attempt_a, 2);
+
+    // Completing unlink clears pending_unlink and removes it from future tombstone sweeps.
+    assert!(
+        finish_session_audio_unlink(pool, "s1", &sha_a)
+            .await
+            .unwrap()
+    );
+    assert!(
+        list_logically_deleted_session_audio(pool)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !session_audio_is_logically_deleted(pool, "s1")
+            .await
+            .unwrap()
+    );
+
+    // Newer version B syncs under the same attachment id with a queued download.
+    sqlx::query(
+        "UPDATE session_attachments
+         SET sha256 = ?, cloud_object_key = 'ws1/b.anb1', deleted_at = NULL
+         WHERE id = 'session-audio:s1'",
+    )
+    .bind(&sha_b)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, phase
+         ) VALUES (
+           'job-dl-b', 'session-audio:s1', 's1', 'ws1', 'download',
+           ?, 128, 'ws1/b.anb1', 'queued'
+         )",
+    )
+    .bind(&sha_b)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    // Evicting version A (or an empty sweep with empty expected_sha256) must NEVER overwrite
+    // version A's absence marker with version B's hash or cancel version B's download.
+    mark_session_audio_absent(pool, "s1", &sha_a).await.unwrap();
+    mark_session_audio_absent(pool, "s1", "").await.unwrap();
+    let (absent_sha, pending_unlink): (String, i64) = sqlx::query_as(
+        "SELECT absent_sha256, pending_unlink FROM attachment_local_state
+         WHERE attachment_id = 'session-audio:s1'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(absent_sha, sha_a);
+    assert_eq!(pending_unlink, 0);
+
+    let phase_b: String =
+        sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-dl-b'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(phase_b, "queued");
 }

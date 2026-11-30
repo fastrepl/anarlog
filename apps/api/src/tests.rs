@@ -73,6 +73,7 @@ async fn service_roles_only_expose_owned_routes() {
         let app = app_with_env(Box::leak(Box::new(config))).await;
         for (owner, method, path) in [
             ("ai", Method::POST, "/llm/chat/completions"),
+            ("ai", Method::GET, "/llm/models"),
             ("ai", Method::GET, "/listen"),
             ("sync", Method::GET, "/v1/cloud-api/settings"),
             ("sync", Method::PUT, "/v1/sync-snapshots/session"),
@@ -150,15 +151,8 @@ fn test_sync_rate_limit(burst: u32) -> rate_limit::RateLimitState {
 }
 
 fn test_sync_state(server: &MockServer) -> anlg_api_sync::AppState {
-    let config = anlg_api_sync::SyncConfig::new(server.uri(), "anon-key", "service-role-key")
-        .unwrap()
-        .with_sqlitecloud(
-            anlg_api_sync::SqliteCloudMode::Enabled,
-            "https://test.sqlite.cloud",
-            "issuer-key",
-            "database-id",
-        )
-        .unwrap();
+    let config =
+        anlg_api_sync::SyncConfig::new(server.uri(), "anon-key", "service-role-key").unwrap();
     anlg_api_sync::AppState::new(config)
 }
 
@@ -214,12 +208,7 @@ fn api_env(with_hosted_integrations: bool) -> &'static crate::env::RuntimeConfig
 }
 
 fn api_env_with_subsystems() -> &'static crate::env::RuntimeConfig {
-    let env = deserialize_api_env([
-        ("SQLITECLOUD_PROJECT_URL", "https://test.sqlite.cloud"),
-        ("SQLITECLOUD_TOKEN_ISSUER_API_KEY", "issuer-key"),
-        ("ANARLOG_CLOUDSYNC_E2EE_DATABASE_ID", "database-id"),
-        ("DEEPGRAM_API_KEY", "deepgram-key"),
-    ]);
+    let env = deserialize_api_env([("DEEPGRAM_API_KEY", "deepgram-key")]);
     let config = crate::env::RuntimeConfig::resolve(env)
         .unwrap_or_else(|error| panic!("environment should validate: {error}"));
     Box::leak(Box::new(config))
@@ -271,7 +260,7 @@ fn subsystem_health_app(
             integrations_configured: false,
             billing_configured: false,
             billing_webhooks: false,
-            sqlitecloud_mode: sync_configured.then_some(anlg_api_sync::SqliteCloudMode::Retired),
+            sync_configured,
             transcription_configured,
             llm_configured,
             session_gate,
@@ -320,10 +309,7 @@ async fn boots_with_minimal_self_hosted_configuration() {
     }
     let (sync_status, sync_body) = request_json(&app, "/health/sync").await;
     assert_eq!(sync_status, StatusCode::OK);
-    assert_eq!(
-        sync_body,
-        json!({"status": "ok", "configured": true, "sqlitecloud_mode": "retired"})
-    );
+    assert_eq!(sync_body, json!({"status": "ok", "configured": true}));
     for (method, path) in [
         (Method::POST, "/research/search"),
         (Method::POST, "/pyannote/v1/diarize"),
@@ -346,10 +332,7 @@ async fn subsystem_health_routes_are_mounted_unauthenticated_and_secret_free() {
 
     let (sync_status, sync_body) = request_json(&app, "/health/sync").await;
     assert_eq!(sync_status, StatusCode::OK);
-    assert_eq!(
-        sync_body,
-        json!({"status": "ok", "configured": true, "sqlitecloud_mode": "enabled"})
-    );
+    assert_eq!(sync_body, json!({"status": "ok", "configured": true}));
 
     let (transcription_status, transcription_body) =
         request_json(&app, "/health/transcription").await;
@@ -365,10 +348,10 @@ async fn subsystem_health_routes_are_mounted_unauthenticated_and_secret_free() {
 
     let bodies = format!("{sync_body}{transcription_body}{llm_body}");
     for secret in [
-        "issuer-key",
-        "database-id",
         "deepgram-key",
         "openrouter-key",
+        "anon-key",
+        "service-role-key",
     ] {
         assert!(!bodies.contains(secret), "health response leaked {secret}");
     }
@@ -377,17 +360,17 @@ async fn subsystem_health_routes_are_mounted_unauthenticated_and_secret_free() {
 #[tokio::test]
 async fn subsystem_health_handlers_report_unavailable_states() {
     let app = subsystem_health_app(
-        true,
+        false,
         false,
         false,
         anlg_transcribe_proxy::SessionGate::new(),
     );
 
     let (sync_status, sync_body) = request_json(&app, "/health/sync").await;
-    assert_eq!(sync_status, StatusCode::OK);
+    assert_eq!(sync_status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         sync_body,
-        json!({"status": "ok", "configured": true, "sqlitecloud_mode": "retired"})
+        json!({"status": "not_configured", "configured": false})
     );
 
     let (transcription_status, transcription_body) =
@@ -815,6 +798,70 @@ async fn sync_composition_keeps_devices_and_sharing_available_when_credentials_a
 }
 
 #[tokio::test]
+async fn llm_models_bypasses_completion_rate_limit() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/auth/v1/.well-known/jwks.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "keys": [{
+                "kty": "EC",
+                "use": "sig",
+                "crv": "P-256",
+                "kid": TEST_KEY_ID,
+                "x": "w7JAoU_gJbZJvV-zCOvU9yFJq0FNC_edCMRM78P8eQQ",
+                "y": "wQg1EytcsEmGrM70Gb53oluoDbVhCZ3Uq3hHMslHVb4",
+                "alg": "ES256"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let mut env = deserialize_api_env([("ANARLOG_SERVICE", "ai")]);
+    env.supabase.supabase_url = server.uri();
+    let config = crate::env::RuntimeConfig::resolve(env).unwrap();
+    let app = routes::build_ai_routes(
+        &config,
+        anlg_transcribe_proxy::SessionGate::new(),
+        build_analytics_client(&config),
+        routes::llm_rate_limit_builder().enforce_in_debug().build(),
+    );
+
+    let free_token = token_with_entitlements(&[]);
+    for expected in [
+        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::TOO_MANY_REQUESTS,
+    ] {
+        let completion = app
+            .clone()
+            .oneshot(
+                Request::post("/llm/chat/completions")
+                    .header(header::AUTHORIZATION, format!("Bearer {free_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(completion.status(), expected);
+    }
+
+    let models_response = app
+        .oneshot(
+            Request::get("/llm/models")
+                .header(header::AUTHORIZATION, format!("Bearer {free_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(models_response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn readiness_requires_the_expected_role_configuration_and_accepting_state() {
     for service in [
         Service::Ai,
@@ -829,7 +876,7 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
             integrations_configured: true,
             billing_configured: true,
             billing_webhooks: false,
-            sqlitecloud_mode: Some(anlg_api_sync::SqliteCloudMode::Enabled),
+            sync_configured: true,
             transcription_configured: true,
             llm_configured: true,
             session_gate: gate.clone(),
@@ -856,7 +903,7 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
         let mut incomplete = state;
         match service {
             Service::Ai | Service::All => incomplete.transcription_configured = false,
-            Service::Sync => incomplete.sqlitecloud_mode = None,
+            Service::Sync => incomplete.sync_configured = false,
             Service::Core => incomplete.integrations_configured = false,
             Service::Billing => incomplete.billing_configured = false,
         }

@@ -13,8 +13,12 @@ pub(super) enum SplitEvent {
         channel: usize,
         code: u16,
         reason: String,
+        retryable_startup: bool,
     },
-    Fatal(ShutdownSignal),
+    Fatal {
+        signal: ShutdownSignal,
+        retryable_startup: bool,
+    },
     ClientClosed,
 }
 
@@ -50,6 +54,12 @@ pub(super) struct SplitCoordinator {
 impl SplitCoordinator {
     pub(super) fn handle_finalize_requested(&mut self) {
         self.current_finalize_generation += 1;
+    }
+
+    pub(super) fn has_committing_pending_finalize(&self) -> bool {
+        self.pending_finalize
+            .as_ref()
+            .is_some_and(|pending| pending.response.commits_upstream())
     }
 
     pub(super) fn handle_text(
@@ -164,6 +174,11 @@ impl SplitCoordinator {
             ShutdownSignal::Abort => {
                 actions.push(CoordinatorAction::AbortDownstream);
                 actions.push(CoordinatorAction::ShutdownUpstreams(ShutdownSignal::Abort));
+            }
+            ShutdownSignal::Failover => {
+                actions.push(CoordinatorAction::ShutdownUpstreams(
+                    ShutdownSignal::Failover,
+                ));
             }
         }
         actions

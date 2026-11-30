@@ -76,7 +76,6 @@ setup_toolchains() {
 if [[ "$OSTYPE" == "linux-gnu"* ]]; then
   setup_toolchains
   bash "$SCRIPT_DIR/setup-linux-others.sh"
-  bash "$SCRIPT_DIR/setup-linux-tauri.sh"
   bash "$SCRIPT_DIR/setup-devtools.sh"
 elif [[ "$OSTYPE" == "darwin"* ]]; then
   echo "Error: macOS is not supported by this script"
