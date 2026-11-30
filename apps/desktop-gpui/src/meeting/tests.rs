@@ -4015,6 +4015,14 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         nim.params.transcription_mode,
         anlg_listener_core::TranscriptionMode::Live
     );
+    fixture
+        .setting("spoken_languages", json!(["en", "de"]))
+        .await;
+    assert!(matches!(
+        services.capture(fixture.session.clone()).await,
+        Err(ServiceError::Unsupported(_))
+    ));
+    fixture.setting("spoken_languages", json!(["en"])).await;
 
     // 9. Real ModelService local resolver validates availability/install without opening a sidecar slot
     let models_dir = tempfile::tempdir().unwrap();

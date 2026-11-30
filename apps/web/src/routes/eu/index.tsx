@@ -84,7 +84,7 @@ function EuPage() {
                 </EnterpriseCtaLink>
               </div>
             </div>
-            <p className="text-fg-muted mt-3 text-xs">
+            <p className="text-fg-secondary mt-3 text-xs">
               MIT-licensed client. Source-visible enterprise controls. No
               meeting bots.
             </p>
@@ -149,7 +149,7 @@ function EuPage() {
                   key={point.title}
                   className="border-border-subtle bg-surface-subtle border px-5 py-4"
                 >
-                  <p className="text-fg-muted text-xs tracking-[0.04em]">
+                  <p className="text-fg-secondary text-xs tracking-[0.04em]">
                     {String(index + 1).padStart(2, "0")}
                   </p>
                   <h3 className="text-fg mt-1 text-base font-medium">

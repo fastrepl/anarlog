@@ -71,7 +71,7 @@ Anarlog distinguishes transport disclosure from legal consent:
 Deploy one of these fail-closed files beside `app.db` (see [Managed deployment and MDM](/enterprise/managed-deployment) for full schema validation rules). If the file is malformed, Anarlog refuses to start rather than falling back to unlocked defaults.
 
 <Note>
-  `"audio_retention": "none"` requires a live-streaming transcription provider and model (batch-only providers such as Azure Speech, Speechmatics, and `local_file` require a retention window like `"oneDay"`). Shortening `audio_retention` also applies to existing recordings on disk on the next 60-second retention sweep, so roll out tighter retention to a pilot group first.
+  `"audio_retention": "none"` requires a live-streaming transcription provider and model (batch-only providers such as Azure Speech, Speechmatics, and `local_file` require a retention window like `"oneDay"`). Shortening `audio_retention` also applies to eligible existing recordings on disk on the next 60-second retention sweep (trashed sessions and in-progress transcriptions are skipped, and `"none"` removes audio only once a transcript with words exists), so roll out tighter retention to a pilot group first.
 </Note>
 
 ### 1. Fully local (Soniqo on-device STT + Ollama + zero audio kept)

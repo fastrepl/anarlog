@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use anlg_listener_core::{TranscriptionMode, actors::SessionParams};
 use anlg_listener2_core::{BatchParams, BatchProvider};
-use desktop_runtime::{Result, RuntimeHandle, SessionId};
+use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
@@ -298,6 +298,12 @@ impl ProviderServices {
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);
         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
+        let languages = preferences.languages()?;
+        if connection.provider == "nvidia" && languages.len() > 1 {
+            return Err(ServiceError::Unsupported(
+                "NVIDIA Speech NIM live transcription supports at most one spoken language.".into(),
+            ));
+        }
         let mut base_url = connection.base_url;
         if connection.provider == "nvidia"
             && let Ok(mut parsed) = reqwest::Url::parse(&base_url)
@@ -309,7 +315,7 @@ impl ProviderServices {
         let mut params = SessionParams {
             session_id: session.0.to_string(),
             retain_audio: Some(retention != Retention::Never),
-            languages: preferences.languages()?,
+            languages,
             onboarding: false,
             transcription_mode: if connection.provider == "local_file"
                 || connection.model == "local-file"

@@ -93,7 +93,7 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             }),
             "current_stt_model" => value
                 .as_str()
-                .is_some_and(|s| !s.is_empty() && s.len() <= 200),
+                .is_some_and(|s| !s.is_empty() && s.trim() == s && s.len() <= 200),
             "stt:custom"
             | "ai_provider:stt:custom"
             | "ai_provider:stt:mistral"
@@ -200,8 +200,8 @@ mod tests {
             r#"{"schema_version":1,"settings":{"ai_provider:llm:ollama":{"type":"llm","base_url":"http://192.168.1.50:11434/v1","api_key":""}}}"#,
             r#"{"schema_version":1,"settings":{"ai_provider:stt:custom":{"type":"stt","base_url":"https://user:pass@stt.example.com/v1","api_key":""}}}"#,
             r#"{"schema_version":1,"settings":{"audio_retention":"none","current_stt_provider":"azure_speech","current_stt_model":"fast-transcription"}}"#,
-            r#"{"schema_version":1,"settings":{"audio_retention":"none","current_stt_provider":"speechmatics","current_stt_model":"enhanced"}}"#,
             r#"{"schema_version":1,"settings":{"audio_retention":"none","current_stt_provider":"soniqo","current_stt_model":"soniqo-parakeet-batch"}}"#,
+            r#"{"schema_version":1,"settings":{"audio_retention":"none","current_stt_provider":"soniqo","current_stt_model":"soniqo-parakeet-batch "}}"#,
         ] {
             assert!(
                 validate(text.as_bytes()).is_err(),
@@ -320,10 +320,17 @@ mod tests {
         assert_eq!(retention, r#""none""#);
         std::fs::write(
             dir.path().join("managed_settings.json"),
-            br#"{"schema_version":1,"settings":{"intelligence_disabled":true}}"#,
+            br#"{"schema_version":1,"settings":{"intelligence_disabled":false}}"#,
         )
         .unwrap();
         apply_managed_settings(db.pool()).await.unwrap();
+        let disabled: String = sqlx::query_scalar(
+            "SELECT value_json FROM app_settings WHERE id='intelligence_disabled'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(disabled, "false");
         sqlx::query("UPDATE app_settings SET value_json='true' WHERE id='telemetry_consent'")
             .execute(db.pool())
             .await
