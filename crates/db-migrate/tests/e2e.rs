@@ -97,7 +97,22 @@ const CLOUDSYNC_ALTER_STEPS: &[MigrationStep] = &[
 ];
 
 const ADD_SLUG_THEN_FAIL_SQL: &str = r#"
+-- breaking
 ALTER TABLE widgets ADD COLUMN slug TEXT NOT NULL DEFAULT '';
+ALTER TABLE missing_table ADD COLUMN broken TEXT;
+"#;
+
+const NO_TX_ADD_SLUG_THEN_FAIL_SQL: &str = r#"
+-- no-transaction
+-- breaking
+ALTER TABLE widgets ADD COLUMN slug TEXT NOT NULL DEFAULT '';
+ALTER TABLE missing_table ADD COLUMN broken TEXT;
+"#;
+
+const NO_TX_TORN_SAVEPOINT_THEN_FAIL_SQL: &str = r#"
+-- no-transaction
+ALTER TABLE widgets ADD COLUMN slug TEXT NOT NULL DEFAULT '';
+RELEASE SAVEPOINT cloudsync_alter;
 ALTER TABLE missing_table ADD COLUMN broken TEXT;
 "#;
 
@@ -113,6 +128,36 @@ const CLOUDSYNC_FAILING_ALTER_STEPS: &[MigrationStep] = &[
             table_name: "widgets",
         },
         sql: ADD_SLUG_THEN_FAIL_SQL,
+    },
+];
+
+const CLOUDSYNC_NO_TX_FAILING_ALTER_STEPS: &[MigrationStep] = &[
+    MigrationStep {
+        id: "20260415030101_create_widgets",
+        scope: MigrationScope::Plain,
+        sql: CREATE_CLOUDSYNC_WIDGETS_SQL,
+    },
+    MigrationStep {
+        id: "20260415030102_add_slug",
+        scope: MigrationScope::CloudsyncAlter {
+            table_name: "widgets",
+        },
+        sql: NO_TX_ADD_SLUG_THEN_FAIL_SQL,
+    },
+];
+
+const CLOUDSYNC_NO_TX_TORN_SAVEPOINT_STEPS: &[MigrationStep] = &[
+    MigrationStep {
+        id: "20260415030101_create_widgets",
+        scope: MigrationScope::Plain,
+        sql: CREATE_CLOUDSYNC_WIDGETS_SQL,
+    },
+    MigrationStep {
+        id: "20260415030102_add_slug",
+        scope: MigrationScope::CloudsyncAlter {
+            table_name: "widgets",
+        },
+        sql: NO_TX_TORN_SAVEPOINT_THEN_FAIL_SQL,
     },
 ];
 
@@ -377,11 +422,29 @@ async fn failed_cloudsync_alter_leaves_no_partial_schema_and_can_be_retried() {
         .await
         .unwrap_err();
 
+    let compat_floor: i64 =
+        sqlx::query_scalar("SELECT min_supported_version FROM _anlg_schema_compat WHERE id = 0")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(compat_floor, 0);
     assert_eq!(applied_versions(&db).await, vec![20260415030101]);
     assert_eq!(
         widget_columns(&db).await,
         vec!["id".to_string(), "name".to_string()]
     );
+    assert!(
+        anlg_db_core::cloudsync_is_enabled_on(db.pool(), "widgets")
+            .await
+            .unwrap()
+    );
+    let trigger_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'widgets'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(trigger_count > 0);
 
     migrate(&db, schema(CLOUDSYNC_ALTER_STEPS, widgets_synced))
         .await
@@ -395,4 +458,130 @@ async fn failed_cloudsync_alter_leaves_no_partial_schema_and_can_be_retried() {
         widget_columns(&db).await,
         vec!["id".to_string(), "name".to_string(), "slug".to_string()]
     );
+    assert!(
+        anlg_db_core::cloudsync_is_enabled_on(db.pool(), "widgets")
+            .await
+            .unwrap()
+    );
+}
+
+#[cfg(any(
+    all(test, target_os = "macos", target_arch = "aarch64"),
+    all(test, target_os = "macos", target_arch = "x86_64"),
+    all(test, target_os = "linux", target_env = "gnu", target_arch = "aarch64"),
+    all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"),
+    all(
+        test,
+        target_os = "linux",
+        target_env = "musl",
+        target_arch = "aarch64"
+    ),
+    all(test, target_os = "linux", target_env = "musl", target_arch = "x86_64"),
+    all(test, target_os = "windows", target_arch = "x86_64"),
+))]
+#[tokio::test]
+async fn failed_no_transaction_cloudsync_alter_aborts_window_and_allows_retry() {
+    let db = Db::connect_memory().await.unwrap();
+
+    migrate(&db, schema(CLOUDSYNC_BASE_STEPS, widgets_synced))
+        .await
+        .unwrap();
+
+    db.cloudsync_init("widgets", None, None).await.unwrap();
+
+    let err = migrate(
+        &db,
+        schema(CLOUDSYNC_NO_TX_FAILING_ALTER_STEPS, widgets_synced),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::ExecuteMigration(
+            _,
+            20260415030102
+        ))
+    ));
+
+    let compat_floor: i64 =
+        sqlx::query_scalar("SELECT min_supported_version FROM _anlg_schema_compat WHERE id = 0")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+    assert_eq!(compat_floor, 0);
+    assert_eq!(applied_versions(&db).await, vec![20260415030101]);
+    assert_eq!(
+        widget_columns(&db).await,
+        vec!["id".to_string(), "name".to_string()]
+    );
+    assert!(
+        anlg_db_core::cloudsync_is_enabled_on(db.pool(), "widgets")
+            .await
+            .unwrap()
+    );
+    let trigger_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger' AND tbl_name = 'widgets'",
+    )
+    .fetch_one(db.pool())
+    .await
+    .unwrap();
+    assert!(trigger_count > 0);
+
+    migrate(&db, schema(CLOUDSYNC_ALTER_STEPS, widgets_synced))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        applied_versions(&db).await,
+        vec![20260415030101, 20260415030102]
+    );
+    assert_eq!(
+        widget_columns(&db).await,
+        vec!["id".to_string(), "name".to_string(), "slug".to_string()]
+    );
+    assert!(
+        anlg_db_core::cloudsync_is_enabled_on(db.pool(), "widgets")
+            .await
+            .unwrap()
+    );
+}
+
+#[cfg(any(
+    all(test, target_os = "macos", target_arch = "aarch64"),
+    all(test, target_os = "macos", target_arch = "x86_64"),
+    all(test, target_os = "linux", target_env = "gnu", target_arch = "aarch64"),
+    all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"),
+    all(
+        test,
+        target_os = "linux",
+        target_env = "musl",
+        target_arch = "aarch64"
+    ),
+    all(test, target_os = "linux", target_env = "musl", target_arch = "x86_64"),
+    all(test, target_os = "windows", target_arch = "x86_64"),
+))]
+#[tokio::test]
+async fn torn_no_transaction_cloudsync_alter_surfaces_abort_failure() {
+    let db = Db::connect_memory().await.unwrap();
+
+    migrate(&db, schema(CLOUDSYNC_BASE_STEPS, widgets_synced))
+        .await
+        .unwrap();
+
+    db.cloudsync_init("widgets", None, None).await.unwrap();
+
+    let err = migrate(
+        &db,
+        schema(CLOUDSYNC_NO_TX_TORN_SAVEPOINT_STEPS, widgets_synced),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        MigrateError::CloudsyncAlterAbortFailed {
+            version: 20260415030102,
+            table_name: "widgets",
+            ..
+        }
+    ));
 }
