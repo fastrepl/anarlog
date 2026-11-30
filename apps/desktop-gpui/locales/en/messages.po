@@ -6152,6 +6152,10 @@ msgstr "Suggested templates"
 msgid "Summaries and chat"
 msgstr "Summaries and chat"
 
+#: src/product/pages.rs
+msgid "Summarize meetings automatically"
+msgstr "Summarize meetings automatically"
+
 #: src/contacts/details.tsx
 #: src/edit/tab-content.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx

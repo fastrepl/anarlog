@@ -222,14 +222,19 @@ pub(super) enum AutoSummary {
 }
 
 /// Shipping's enhancer after a transcript lands: `queueAutoEnhanceIfSummaryEmpty` after audio
-/// (`if_empty`) and `enhance` after a subtitle import. Without a usable model, or (`if_empty`)
-/// with a summary that has content, nothing is generated.
+/// (`if_empty`) and `enhance` after a subtitle import. With "Summarize meetings automatically"
+/// off, without a usable model, or (`if_empty`) with a summary that has content, nothing is
+/// generated.
 pub(super) async fn auto_summary(
     runtime: &RuntimeHandle,
     session: SessionId,
     if_empty: bool,
     pro: bool,
 ) -> Result<AutoSummary> {
+    let settings = crate::meeting::config::preferences(runtime).await?;
+    if settings.value("auto_summarize_meetings") == &Value::Bool(false) {
+        return Ok(AutoSummary::Skip);
+    }
     let model = load_model(runtime)?.receive().await?;
     if !model.configured || (model.hosted && !pro) {
         return Ok(AutoSummary::Skip);
@@ -4773,6 +4778,66 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("summary jobs did not settle");
+    }
+
+    #[gpui::test]
+    fn switching_off_automatic_summaries_skips_claims_but_not_manual_runs(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::product::settings;
+
+        let (_dir, runtime, jobs, events) =
+            summary_fixture(cx, |_| vec![Script::Text("# Manual summary")]);
+        let session = SessionId("s1".into());
+        // The Meetings switch saves through `settings::save` against the decoded snapshot.
+        let key = "auto_summarize_meetings";
+        let rows =
+            futures::executor::block_on(settings::read(&runtime).unwrap().receive()).unwrap();
+        let base = settings::decode(&rows).unwrap().remove(key).unwrap();
+        assert_eq!(base.value, Value::Bool(true));
+        futures::executor::block_on(
+            settings::save(&runtime, key.into(), base, Value::Bool(false))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        cx.update(|cx| {
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.capture_transcribed(session.clone(), cx)
+            });
+            jobs.update(cx, |jobs, cx| {
+                jobs.claim_auto_summary(runtime.clone(), session.clone(), cx);
+                assert!(jobs.slots.contains_key(&session), "the claim is checked");
+            });
+        });
+        settle(cx, |cx| {
+            cx.read(|cx| !jobs.read(cx).slots.contains_key(&session))
+        });
+        let count = |matches: fn(&SummaryEvent) -> bool| {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches(event))
+                .count()
+        };
+        assert_eq!(
+            count(|event| matches!(event, SummaryEvent::AutoStarted(_))),
+            0
+        );
+
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                let target = Some(DocumentId("d1".into()));
+                assert!(jobs.start_manual_for_test(runtime.clone(), session.clone(), target, cx));
+            })
+        });
+        settle(cx, |_| {
+            count(|event| matches!(event, SummaryEvent::Completed { .. })) > 0
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

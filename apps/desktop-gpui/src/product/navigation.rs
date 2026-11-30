@@ -100,6 +100,7 @@ pub const PAGES: &[Page] = &[
             "Capture shared screens in Memos",
             "Show the floating recording bar",
             "Show floating bar",
+            "Summarize meetings automatically",
             "Recording shortcut",
             "Microphone",
             "Ask after the microphone is in use for",
