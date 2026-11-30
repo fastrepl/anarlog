@@ -9,8 +9,16 @@ use super::LanguageSupport;
 pub struct AssemblyAIAdapter;
 
 impl AssemblyAIAdapter {
-    pub fn language_support_live(languages: &[anlg_language::Language]) -> LanguageSupport {
-        LanguageSupport::min(languages.iter().map(language::single_language_support_live))
+    pub fn language_support_live(
+        languages: &[anlg_language::Language],
+        model: Option<&str>,
+    ) -> LanguageSupport {
+        let supported = language::streaming_languages(model);
+        LanguageSupport::min(
+            languages
+                .iter()
+                .map(|language| language::single_language_support_live(language, supported)),
+        )
     }
 
     pub fn language_support_batch(languages: &[anlg_language::Language]) -> LanguageSupport {
@@ -21,8 +29,11 @@ impl AssemblyAIAdapter {
         )
     }
 
-    pub fn is_supported_languages_live(languages: &[anlg_language::Language]) -> bool {
-        Self::language_support_live(languages).is_supported()
+    pub fn is_supported_languages_live(
+        languages: &[anlg_language::Language],
+        model: Option<&str>,
+    ) -> bool {
+        Self::language_support_live(languages, model).is_supported()
     }
 
     pub fn is_supported_languages_batch(languages: &[anlg_language::Language]) -> bool {
@@ -31,7 +42,7 @@ impl AssemblyAIAdapter {
 }
 
 pub(super) fn documented_language_codes_live() -> &'static [&'static str] {
-    language::STREAMING_LANGUAGES
+    language::STREAMING_LANGUAGES_U36
 }
 
 pub(super) fn documented_language_codes_batch() -> &'static [&'static str] {
