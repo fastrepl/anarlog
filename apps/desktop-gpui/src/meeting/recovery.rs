@@ -31,10 +31,21 @@ pub struct InterruptedCapture {
     pub result: Result<()>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TranscriptPresence {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RecoveryTargetState {
     Present,
-    Missing,
+    MissingTranscript,
+    LockedSession,
+    DeletedSession,
+    DeletedTranscript,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InheritedTargetsState {
+    HasLive,
+    NoneLive,
+    LockedSession,
+    DeletedSession,
 }
 
 pub(super) const LEGACY_PRE_START_TOLERANCE_MS: i64 = 5_000;
@@ -198,21 +209,27 @@ async fn check_transcript(
     runtime: &RuntimeHandle,
     session: &SessionId,
     transcript: &Arc<str>,
-) -> Result<TranscriptPresence> {
+) -> Result<RecoveryTargetState> {
     let session = session.clone();
     let transcript = transcript.clone();
     runtime
         .submit(move |services| async move {
-            let accessible = services
+            let session_rows = services
                 .executor
                 .execute(
-                    "SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))".into(),
-                    vec![json!(session), super::access::param()],
+                    "SELECT deleted_at, (locked = 0 OR id IN (SELECT value FROM json_each(?))) AS accessible FROM sessions WHERE id = ?".into(),
+                    vec![super::access::param(), json!(session)],
                 )
                 .await
                 .map_err(failure)?;
-            if accessible.is_empty() {
-                return Err(ServiceError::Conflict);
+            let Some(session_row) = session_rows.first() else {
+                return Ok(RecoveryTargetState::DeletedSession);
+            };
+            if !session_row["deleted_at"].is_null() {
+                return Ok(RecoveryTargetState::DeletedSession);
+            }
+            if session_row["accessible"].as_i64().unwrap_or(0) == 0 {
+                return Ok(RecoveryTargetState::LockedSession);
             }
             let rows = services
                 .executor
@@ -224,18 +241,41 @@ async fn check_transcript(
                 .map_err(failure)?;
             match rows.first() {
                 Some(row) => {
-                    if row["session_id"].as_str() != Some(session.0.as_ref())
-                        || !row["deleted_at"].is_null()
-                    {
+                    if row["session_id"].as_str() != Some(session.0.as_ref()) {
                         return Err(ServiceError::Conflict);
                     }
-                    Ok(TranscriptPresence::Present)
+                    if !row["deleted_at"].is_null() {
+                        return Ok(RecoveryTargetState::DeletedTranscript);
+                    }
+                    Ok(RecoveryTargetState::Present)
                 }
-                None => Ok(TranscriptPresence::Missing),
+                None => Ok(RecoveryTargetState::MissingTranscript),
             }
         })?
         .receive()
         .await
+}
+
+async fn check_inherited_targets(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    inherited: &[CaptureTarget],
+) -> Result<InheritedTargetsState> {
+    for target in inherited {
+        match check_transcript(runtime, session, &target.transcript).await? {
+            RecoveryTargetState::Present | RecoveryTargetState::MissingTranscript => {
+                return Ok(InheritedTargetsState::HasLive);
+            }
+            RecoveryTargetState::DeletedTranscript => {}
+            RecoveryTargetState::LockedSession => {
+                return Ok(InheritedTargetsState::LockedSession);
+            }
+            RecoveryTargetState::DeletedSession => {
+                return Ok(InheritedTargetsState::DeletedSession);
+            }
+        }
+    }
+    Ok(InheritedTargetsState::NoneLive)
 }
 
 pub(super) async fn ensure_transcript_ready(
@@ -244,48 +284,55 @@ pub(super) async fn ensure_transcript_ready(
     session: &SessionId,
     target: &CaptureTarget,
 ) -> Result<()> {
-    let presence = check_transcript(runtime, session, &target.transcript).await?;
-    if presence == TranscriptPresence::Missing {
-        let session = session.clone();
-        let transcript = target.transcript.clone();
-        let provider = target.provider.clone();
-        let model = target.model.clone();
-        let started = target.started;
-        let memo = target.memo.clone();
-        let created_at = target.created_at.clone();
-        runtime
-            .submit(move |services| async move {
-                services
-                    .executor
-                    .execute_transaction(vec![statement(
-                        "INSERT INTO transcripts (id, session_id, owner_user_id, workspace_id, source, provider, model, started_at_ms, memo, created_at) \
-                         SELECT ?, id, owner_user_id, workspace_id, 'live_capture', ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
-                         FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?))) \
-                         AND NOT EXISTS (SELECT 1 FROM transcripts WHERE id = ?)",
-                        vec![
-                            json!(transcript),
-                            json!(provider),
-                            json!(model),
-                            json!(started),
-                            json!(memo),
-                            json!(created_at),
-                            json!(session),
-                            super::access::param(),
-                            json!(transcript),
-                        ],
-                        Some(1),
-                    )])
-                    .await
-                    .map_err(|error| match error {
-                        anlg_db_execute::Error::UnexpectedRowsAffected { .. } => {
-                            ServiceError::Conflict
-                        }
-                        error => failure(error),
-                    })?;
-                Ok(())
-            })?
-            .receive()
-            .await?;
+    match check_transcript(runtime, session, &target.transcript).await? {
+        RecoveryTargetState::Present => {}
+        RecoveryTargetState::MissingTranscript => {
+            let session = session.clone();
+            let transcript = target.transcript.clone();
+            let provider = target.provider.clone();
+            let model = target.model.clone();
+            let started = target.started;
+            let memo = target.memo.clone();
+            let created_at = target.created_at.clone();
+            runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute_transaction(vec![statement(
+                            "INSERT INTO transcripts (id, session_id, owner_user_id, workspace_id, source, provider, model, started_at_ms, memo, created_at) \
+                             SELECT ?, id, owner_user_id, workspace_id, 'live_capture', ?, ?, ?, ?, COALESCE(?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
+                             FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?))) \
+                             AND NOT EXISTS (SELECT 1 FROM transcripts WHERE id = ?)",
+                            vec![
+                                json!(transcript),
+                                json!(provider),
+                                json!(model),
+                                json!(started),
+                                json!(memo),
+                                json!(created_at),
+                                json!(session),
+                                super::access::param(),
+                                json!(transcript),
+                            ],
+                            Some(1),
+                        )])
+                        .await
+                        .map_err(|error| match error {
+                            anlg_db_execute::Error::UnexpectedRowsAffected { .. } => {
+                                ServiceError::Conflict
+                            }
+                            error => failure(error),
+                        })?;
+                    Ok(())
+                })?
+                .receive()
+                .await?;
+        }
+        RecoveryTargetState::LockedSession
+        | RecoveryTargetState::DeletedSession
+        | RecoveryTargetState::DeletedTranscript => {
+            return Err(ServiceError::Conflict);
+        }
     }
     store.fold(target.transcript.clone())?.receive().await
 }
@@ -423,13 +470,98 @@ pub async fn recover_startup(
             ..
         } = parsed;
         let transcript = primary.transcript.clone();
+        let primary_state = match check_transcript(runtime, &session, &primary.transcript).await {
+            Ok(state) => state,
+            Err(error) => {
+                reports.push(InterruptedCapture {
+                    session,
+                    transcript,
+                    title: string(&row, "title")?.to_owned().into(),
+                    retained,
+                    result: Err(error),
+                });
+                continue;
+            }
+        };
+        let orphan_reason = match primary_state {
+            RecoveryTargetState::LockedSession => {
+                tracing::info!(
+                    session_id = %session.0,
+                    "deferring interrupted capture recovery for locked note"
+                );
+                continue;
+            }
+            RecoveryTargetState::DeletedSession => Some("deleted note"),
+            RecoveryTargetState::DeletedTranscript => {
+                match check_inherited_targets(runtime, &session, &inherited).await {
+                    Ok(InheritedTargetsState::LockedSession) => {
+                        tracing::info!(
+                            session_id = %session.0,
+                            "deferring interrupted capture recovery for locked note"
+                        );
+                        continue;
+                    }
+                    Ok(InheritedTargetsState::DeletedSession) => Some("deleted note"),
+                    Ok(InheritedTargetsState::NoneLive) => Some("deleted transcript"),
+                    Ok(InheritedTargetsState::HasLive) => None,
+                    Err(error) => {
+                        reports.push(InterruptedCapture {
+                            session,
+                            transcript,
+                            title: string(&row, "title")?.to_owned().into(),
+                            retained,
+                            result: Err(error),
+                        });
+                        continue;
+                    }
+                }
+            }
+            RecoveryTargetState::Present | RecoveryTargetState::MissingTranscript => None,
+        };
+        if let Some(reason) = orphan_reason {
+            let cleanup_result = async {
+                let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
+                let directory = session_directory(&vault, &session)?;
+                discard_all_session_recovery_files(runtime, &session, directory, retain_archive)
+                    .await?;
+                finalize_marker(
+                    runtime,
+                    session.clone(),
+                    transcript.clone(),
+                    None,
+                    false,
+                    retained,
+                )
+                .await
+            }
+            .await;
+            match cleanup_result {
+                Ok(()) => {
+                    tracing::info!(
+                        session_id = %session.0,
+                        transcript_id = %transcript,
+                        reason,
+                        "discarded orphaned interrupted capture marker"
+                    );
+                    continue;
+                }
+                Err(error) => {
+                    reports.push(InterruptedCapture {
+                        session,
+                        transcript,
+                        title: string(&row, "title")?.to_owned().into(),
+                        retained,
+                        result: Err(error),
+                    });
+                    continue;
+                }
+            }
+        }
         let result = async {
             let directory = session_directory(&vault, &session)?;
             let store = TranscriptStore(runtime.clone());
             let mut prepared = HashSet::new();
-            if check_transcript(runtime, &session, &primary.transcript).await?
-                == TranscriptPresence::Present
-            {
+            if primary_state == RecoveryTargetState::Present {
                 store.fold(primary.transcript.clone())?.receive().await?;
                 prepared.insert(primary.transcript.clone());
             }
@@ -453,7 +585,10 @@ pub async fn recover_startup(
                         continue;
                     }
                     match resolve_chunk_target(&chunk, &primary, &inherited) {
-                        Some(target) if target.transcript == primary.transcript => {
+                        Some(target)
+                            if target.transcript == primary.transcript
+                                && primary_state != RecoveryTargetState::DeletedTranscript =>
+                        {
                             if !prepared.contains(&target.transcript) {
                                 ensure_transcript_ready(runtime, &store, &session, target).await?;
                                 prepared.insert(target.transcript.clone());

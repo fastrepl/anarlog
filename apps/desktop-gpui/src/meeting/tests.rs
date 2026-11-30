@@ -4019,7 +4019,8 @@ async fn startup_recovery_creates_missing_legacy_transcript_for_speech_chunk_and
             .is_empty()
     );
 
-    // Tombstoned transcript rows must not be resurrected, and discard cleans up without a row.
+    // Tombstoned primary transcripts without live inherited targets are cleaned up silently
+    // without resurrecting the deleted transcript row, and discard also cleans up without a row.
     let deleted_transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     fixture
         .sql(
@@ -4049,10 +4050,32 @@ async fn startup_recovery_creates_missing_legacy_transcript_for_speech_chunk_and
     )
     .await
     .unwrap();
-    assert_eq!(tombstoned_reports.len(), 1);
-    assert!(tombstoned_reports[0].result.is_err());
+    assert!(
+        tombstoned_reports.is_empty(),
+        "deleted primary transcript must be cleaned up silently without an error report"
+    );
+    assert!(!chunks.exists());
+    assert!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*'",
+                vec![]
+            )
+            .await
+            .is_empty()
+    );
+    let tombstoned_row = fixture
+        .sql(
+            "SELECT deleted_at, words_json FROM transcripts WHERE id = ?",
+            vec![json!(deleted_transcript)],
+        )
+        .await;
+    assert_eq!(tombstoned_row.len(), 1);
+    assert!(!tombstoned_row[0]["deleted_at"].is_null());
 
     let absent_transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    std::fs::create_dir_all(&chunks).unwrap();
+    silent_chunk(&chunks.join(format!("{started_ms}-0-1000-0.mp3")));
     fixture
         .setting(
             &key,
@@ -4081,6 +4104,181 @@ async fn startup_recovery_creates_missing_legacy_transcript_for_speech_chunk_and
             .sql(
                 "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*'",
                 vec![]
+            )
+            .await
+            .is_empty()
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn startup_recovery_silently_cleans_up_orphaned_marker_and_chunks_for_deleted_session() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let started_ms: i64 = 1_764_149_234_123;
+    silent_chunk(&chunks.join(format!("{started_ms}-0-1000-0.mp3")));
+
+    fixture
+        .sql(
+            "UPDATE sessions SET deleted_at = '2026-11-26T01:00:00.000Z' WHERE id = ?",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    let soft_deleted_key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &soft_deleted_key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": fixture.transcript,
+                "retainAudio": true,
+                "startedAt": started_ms,
+            }),
+        )
+        .await;
+
+    let missing_session = SessionId(uuid::Uuid::new_v4().to_string().into());
+    let missing_key = format!("capture_lifecycle_pending:{}", missing_session.0);
+    fixture
+        .setting(
+            &missing_key,
+            json!({
+                "version": 1,
+                "sessionId": missing_session,
+                "transcriptId": uuid::Uuid::new_v4().to_string(),
+                "retainAudio": false,
+                "startedAt": started_ms,
+            }),
+        )
+        .await;
+
+    let resolver: super::recovery::RecoveryResolver =
+        Arc::new(|_, _| Box::pin(async { Err(super::model::failure("unused")) }));
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap();
+    assert!(
+        reports.is_empty(),
+        "deleted or missing sessions must not emit startup recovery errors"
+    );
+    assert!(!chunks.exists());
+    assert!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*'",
+                vec![]
+            )
+            .await
+            .is_empty()
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn startup_recovery_defers_locked_session_without_conflict_error_or_discard() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let started_ms: i64 = 1_764_149_234_123;
+    let chunk_path = chunks.join(format!("{started_ms}-0-1000-0.mp3"));
+    silent_chunk(&chunk_path);
+    let archive_path = directory.join("audio.mp3");
+    silent_chunk(&archive_path);
+    fixture
+        .sql(
+            "UPDATE transcripts SET started_at_ms = ? WHERE id = ?",
+            vec![json!(started_ms), json!(fixture.transcript)],
+        )
+        .await;
+    fixture
+        .sql(
+            "UPDATE sessions SET locked = 1 WHERE id = ?",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": fixture.transcript,
+                "retainAudio": true,
+                "startedAt": started_ms,
+            }),
+        )
+        .await;
+
+    let locked_reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        fixture.providers(&server.url).recovery_resolver(),
+    )
+    .await
+    .unwrap();
+    assert!(
+        locked_reports.is_empty(),
+        "locked sessions must defer quietly without reporting a conflict error"
+    );
+    assert!(
+        chunk_path.exists(),
+        "locked session recovery chunks must stay"
+    );
+    assert!(archive_path.exists(), "locked session audio must stay");
+    assert_eq!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id = ?",
+                vec![json!(&key)]
+            )
+            .await
+            .len(),
+        1,
+        "locked session pending marker must be preserved until unlocked"
+    );
+
+    // Once the locked note is revealed, recovery completes and clears the pending marker.
+    super::access::open(&fixture.session.0);
+    let unlocked_reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        fixture.providers(&server.url).recovery_resolver(),
+    )
+    .await;
+    super::access::close(&fixture.session.0);
+    let unlocked_reports = unlocked_reports.unwrap();
+    assert_eq!(unlocked_reports.len(), 1);
+    unlocked_reports[0].result.as_ref().unwrap();
+    assert!(!chunk_path.exists());
+    assert!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id = ?",
+                vec![json!(&key)]
             )
             .await
             .is_empty()

@@ -124,8 +124,13 @@ async fn tombstone_rows(
         .map_err(failure)
 }
 
-/// `finalizeSessionDeletion`: once undo has expired, removes the deleted note's folder.
-pub fn finalize(runtime: &RuntimeHandle, id: SessionId) -> Result<Reply<()>> {
+/// `finalizeSessionDeletion`: once undo has expired, removes the deleted note's folder and any
+/// orphaned interrupted-capture marker.
+fn finalize(
+    runtime: &RuntimeHandle,
+    id: SessionId,
+    clear_recovery_marker: bool,
+) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         let rows = services
             .executor
@@ -139,12 +144,27 @@ pub fn finalize(runtime: &RuntimeHandle, id: SessionId) -> Result<Reply<()>> {
             return Ok(());
         }
         let fs = super::folders::filesystem(&services.vault);
+        let session_id = id.0.clone();
         tokio::task::spawn_blocking(move || {
-            let path = fs.resolve_session_dir(&id.0).map_err(failure)?;
+            let path = fs.resolve_session_dir(&session_id).map_err(failure)?;
             anlg_fs_sync_core::session::delete_session_dir(&path).map_err(failure)
         })
         .await
-        .map_err(failure)?
+        .map_err(failure)??;
+        if clear_recovery_marker {
+            services
+                .executor
+                .execute(
+                    "DELETE FROM app_settings WHERE id = ? AND NOT EXISTS (SELECT 1 FROM sessions WHERE id = ? AND deleted_at IS NULL)".into(),
+                    vec![
+                        json!(format!("capture_lifecycle_pending:{}", id.0)),
+                        json!(id.0),
+                    ],
+                )
+                .await
+                .map_err(failure)?;
+        }
+        Ok(())
     })
 }
 
@@ -507,9 +527,17 @@ impl WorkspaceView {
             .into_iter()
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
+        for id in &ids {
+            toasts::dismiss(&format!("capture-recovery-{}", id.0), cx);
+        }
         let finalized = ids
             .iter()
-            .map(|id| finalize(&self.runtime, id.clone()))
+            .map(|id| {
+                let capture_active = cx
+                    .try_global::<crate::meeting::MeetingServices>()
+                    .is_some_and(|services| services.capture.is_active(id));
+                finalize(&self.runtime, id.clone(), !capture_active)
+            })
             .collect::<Vec<_>>();
         // After the folders, like shipping; a failure never undoes the local deletion.
         let revoked = cx

@@ -887,4 +887,38 @@ mod tests {
         assert!(toasts.dismiss("c", start + Duration::from_secs(10)));
         assert!(!toasts.dismiss("c", start + Duration::from_secs(10)));
     }
+
+    #[gpui::test]
+    fn interrupted_recovery_toast_only_offers_discard_without_dismiss_button(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let capture = crate::meeting::recovery::InterruptedCapture {
+            session: desktop_runtime::SessionId("session-1".into()),
+            transcript: "transcript-1".into(),
+            title: "".into(),
+            retained: true,
+            result: Err(desktop_runtime::ServiceError::Failed(
+                "Transcription timed out".into(),
+            )),
+        };
+        let toast =
+            cx.update(|cx| super::super::interrupted_recovery_toast(&capture, |_, _| {}, cx));
+        assert_eq!(toast.id.as_ref(), "capture-recovery-session-1");
+        assert_eq!(toast.tone, Tone::Warning);
+        assert!(toast.duration.is_none(), "recovery toast must be sticky");
+        assert!(
+            !toast.dismissible,
+            "recovery toast must not render a Dismiss button"
+        );
+        assert_eq!(
+            toast.action.as_ref().map(|action| action.label.as_ref()),
+            Some("Discard")
+        );
+        assert_eq!(
+            toast.description.as_deref(),
+            Some(
+                "Transcription timed out. Anarlog retries at the next launch, or you can discard its unrecovered audio."
+            )
+        );
+    }
 }

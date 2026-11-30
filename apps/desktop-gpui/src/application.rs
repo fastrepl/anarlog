@@ -1444,57 +1444,48 @@ impl ApplicationView {
         vault: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let error = capture
-            .result
-            .err()
-            .map(|error| error.to_string())
-            .unwrap_or_default();
-        let title = if capture.title.is_empty() {
-            crate::i18n::t("Untitled", cx)
-        } else {
-            &capture.title
-        };
         let runtime = self.runtime.clone();
         let activities = self
             .services
             .as_ref()
             .map(|services| services.capture.activities.clone())
             .unwrap_or_default();
-        let (session, transcript, retained) =
-            (capture.session, capture.transcript, capture.retained);
-        let discard_label = crate::i18n::t_resolved("Discard", cx);
+        let (session, transcript, retained) = (
+            capture.session.clone(),
+            capture.transcript.clone(),
+            capture.retained,
+        );
         toasts::show(
-            toasts::Toast::warning(format!(
-                "The interrupted recording in “{title}” could not be recovered"
-            ))
-            .id(format!("capture-recovery-{}", session.0))
-            .description(format!(
-                "{error} Anarlog retries at the next launch, or you can discard its unrecovered audio."
-            ))
-            .sticky()
-            .localized_action(discard_label, move |_, cx| {
-                let work = runtime.clone();
-                let (vault, session, transcript, activities) = (
-                    vault.clone(),
-                    session.clone(),
-                    transcript.clone(),
-                    activities.clone(),
-                );
-                let reply = runtime.service(move |_| async move {
-                    recovery::discard(&work, &vault, session, transcript, retained, activities).await
-                });
-                cx.spawn(async move |cx| {
-                    if let Err(error) = async { reply?.receive().await }.await {
-                        cx.update(|cx| {
-                            toasts::error(
-                                format!("The interrupted recording could not be discarded: {error}"),
-                                cx,
-                            )
-                        });
-                    }
-                })
-                .detach();
-            }),
+            interrupted_recovery_toast(
+                &capture,
+                move |_, cx| {
+                    let work = runtime.clone();
+                    let (vault, session, transcript, activities) = (
+                        vault.clone(),
+                        session.clone(),
+                        transcript.clone(),
+                        activities.clone(),
+                    );
+                    let reply = runtime.service(move |_| async move {
+                        recovery::discard(&work, &vault, session, transcript, retained, activities)
+                            .await
+                    });
+                    cx.spawn(async move |cx| {
+                        if let Err(error) = async { reply?.receive().await }.await {
+                            cx.update(|cx| {
+                                toasts::error(
+                                    format!(
+                                        "The interrupted recording could not be discarded: {error}"
+                                    ),
+                                    cx,
+                                )
+                            });
+                        }
+                    })
+                    .detach();
+                },
+                cx,
+            ),
             cx,
         );
     }
@@ -2433,6 +2424,43 @@ impl Render for ApplicationView {
         // in `LocalizedRoot` / resolved-language scopes.
         crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, root)
     }
+}
+
+fn interrupted_recovery_toast(
+    capture: &recovery::InterruptedCapture,
+    on_discard: impl Fn(&mut Window, &mut gpui::App) + 'static,
+    cx: &gpui::App,
+) -> toasts::Toast {
+    let error = capture
+        .result
+        .as_ref()
+        .err()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let error = error.trim();
+    let title = if capture.title.is_empty() {
+        crate::i18n::t("Untitled", cx)
+    } else {
+        &capture.title
+    };
+    let retry_guidance =
+        "Anarlog retries at the next launch, or you can discard its unrecovered audio.";
+    let description = if error.is_empty() {
+        retry_guidance.to_owned()
+    } else if error.ends_with(['.', '!', '?']) {
+        format!("{error} {retry_guidance}")
+    } else {
+        format!("{error}. {retry_guidance}")
+    };
+    let discard_label = crate::i18n::t_resolved("Discard", cx);
+    toasts::Toast::warning(format!(
+        "The interrupted recording in “{title}” could not be recovered"
+    ))
+    .id(format!("capture-recovery-{}", capture.session.0))
+    .description(description)
+    .sticky()
+    .dismissible(false)
+    .localized_action(discard_label, on_discard)
 }
 
 /// Quits after the drain, starting a requested restart first on macOS, where quitting ends
