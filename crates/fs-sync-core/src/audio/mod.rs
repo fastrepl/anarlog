@@ -933,20 +933,21 @@ mod tests {
     }
 
     #[test]
-    fn source_metadata_reads_opus_and_webm_durations() {
-        for (label, path) in [
-            ("opus", anlg_data::english_1::AUDIO_OPUS_PATH),
-            ("webm", anlg_data::english_1::AUDIO_WEBM_PATH),
-        ] {
-            let meta = source_metadata(Path::new(path)).unwrap();
-            let duration_ms = meta
-                .duration_ms
-                .unwrap_or_else(|| panic!("{label}: expected Opus duration_ms"));
-            assert!(
-                (170_000..=180_000).contains(&duration_ms),
-                "{label}: expected ~174s duration, got {duration_ms}ms"
-            );
-        }
+    fn source_metadata_reads_single_link_ogg_opus_and_defers_webm_duration() {
+        let opus_meta = source_metadata(Path::new(anlg_data::english_1::AUDIO_OPUS_PATH)).unwrap();
+        let duration_ms = opus_meta
+            .duration_ms
+            .expect("single-link Ogg Opus should report duration_ms");
+        assert!(
+            (170_000..=180_000).contains(&duration_ms),
+            "opus: expected ~174s duration, got {duration_ms}ms"
+        );
+
+        let webm_meta = source_metadata(Path::new(anlg_data::english_1::AUDIO_WEBM_PATH)).unwrap();
+        assert_eq!(
+            webm_meta.duration_ms, None,
+            "WebM must defer duration to decoded audio instead of container Info.Duration"
+        );
     }
 
     #[test]

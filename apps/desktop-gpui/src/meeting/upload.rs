@@ -556,14 +556,14 @@ async fn date_note(
         let duration = if dropped {
             0
         } else {
-            metadata
-                .duration_ms
-                .or_else(|| {
-                    normalized
-                        .as_deref()
-                        .and_then(|path| anlg_fs_sync_core::audio::source_metadata(path).ok())
-                        .and_then(|meta| meta.duration_ms)
-                })
+            // Prefer the decoded/normalized MP3's duration over container metadata so chained
+            // Ogg links and WebM/video files whose container timeline differs from the audio
+            // track date the note by the actual imported audio length.
+            normalized
+                .as_deref()
+                .and_then(|path| anlg_fs_sync_core::audio::source_metadata(path).ok())
+                .and_then(|meta| meta.duration_ms)
+                .or(metadata.duration_ms)
                 .unwrap_or(0)
         };
         let date = anchor - chrono::Duration::milliseconds(i64::try_from(duration).ok()?);
@@ -2307,6 +2307,161 @@ mod tests {
             .rows("SELECT created_at FROM sessions WHERE id = ?")
             .await;
         assert_eq!(rows[0]["created_at"].as_str(), Some(calendar_date));
+    }
+
+    #[tokio::test]
+    async fn picked_chained_opus_and_webm_use_decoded_audio_duration_for_note_date() {
+        fn ogg_crc(page: &[u8]) -> u32 {
+            let mut crc = 0u32;
+            for &byte in page {
+                crc ^= u32::from(byte) << 24;
+                for _ in 0..8 {
+                    if crc & 0x8000_0000 != 0 {
+                        crc = (crc << 1) ^ 0x04c1_1db7;
+                    } else {
+                        crc <<= 1;
+                    }
+                }
+            }
+            crc
+        }
+
+        fn rewrite_ogg_serial(bytes: &[u8], new_serial: u32) -> Vec<u8> {
+            let mut out = bytes.to_vec();
+            let mut offset = 0usize;
+            while offset + 27 <= out.len() {
+                assert_eq!(&out[offset..offset + 4], b"OggS");
+                let segment_count = usize::from(out[offset + 26]);
+                let header_len = 27 + segment_count;
+                let body_len: usize = out[offset + 27..offset + header_len]
+                    .iter()
+                    .map(|&seg| usize::from(seg))
+                    .sum();
+                let page_end = offset + header_len + body_len;
+                out[offset + 14..offset + 18].copy_from_slice(&new_serial.to_le_bytes());
+                out[offset + 22..offset + 26].fill(0);
+                let crc = ogg_crc(&out[offset..page_end]);
+                out[offset + 22..offset + 26].copy_from_slice(&crc.to_le_bytes());
+                offset = page_end;
+            }
+            assert_eq!(offset, out.len());
+            out
+        }
+
+        // 1. Chained Ogg Opus: two 3s links (~6s total decoded audio).
+        let chained_fixture = Fixture::new().await;
+        let link_1 = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/audio-norm/tests/data/opus-120ms-packets.ogg"),
+        )
+        .unwrap();
+        let link_2 = rewrite_ogg_serial(&link_1, 0x1234_5678);
+        let chained_path = chained_fixture.directory.join("chained.opus");
+        let mut combined = Vec::with_capacity(link_1.len() + link_2.len());
+        combined.extend_from_slice(&link_1);
+        combined.extend_from_slice(&link_2);
+        std::fs::write(&chained_path, combined).unwrap();
+
+        let chained_meta = read_source_metadata(chained_path.clone()).await.unwrap();
+        assert_eq!(
+            chained_meta.duration_ms, None,
+            "chained Ogg source_metadata should not report first-link-only duration"
+        );
+        let chained_audio = import_audio(
+            &chained_fixture.runtime,
+            chained_fixture.audio_directory(),
+            chained_fixture.session.clone(),
+            chained_path,
+            quiet(),
+        )
+        .await
+        .unwrap();
+        let chained_anchor = chrono::DateTime::parse_from_rfc3339(
+            chained_meta
+                .created_at
+                .as_deref()
+                .or(chained_meta.modified_at.as_deref())
+                .unwrap(),
+        )
+        .unwrap();
+        date_note(
+            &chained_fixture.runtime,
+            chained_fixture.session.clone(),
+            Some(chained_meta),
+            Some(chained_audio),
+            false,
+        )
+        .await;
+        let rows = chained_fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        let stored_chained =
+            chrono::DateTime::parse_from_rfc3339(rows[0]["created_at"].as_str().unwrap()).unwrap();
+        let chained_delta_ms = (chained_anchor - stored_chained).num_milliseconds();
+        assert!(
+            (5_500..=6_500).contains(&chained_delta_ms),
+            "expected ~6000ms full chained Opus duration subtracted, got {chained_delta_ms}ms"
+        );
+
+        // 2. WebM Opus with container Info.Duration (60s) exceeding the Opus audio track (~0.5s).
+        let webm_fixture = Fixture::new().await;
+        let mut webm_bytes = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../crates/audio-norm/tests/data/opus-5.1.webm"),
+        )
+        .unwrap();
+        let duration_pos = webm_bytes
+            .windows(3)
+            .position(|window| window == [0x44, 0x89, 0x88])
+            .expect("WebM fixture should contain an 8-byte Info.Duration element");
+        webm_bytes[duration_pos + 3..duration_pos + 11]
+            .copy_from_slice(&60_000.0_f64.to_be_bytes());
+        let webm_path = webm_fixture.directory.join("longer-video.webm");
+        std::fs::write(&webm_path, webm_bytes).unwrap();
+
+        let mut webm_meta = read_source_metadata(webm_path.clone()).await.unwrap();
+        assert_eq!(
+            webm_meta.duration_ms, None,
+            "WebM source_metadata should not trust container Info.Duration"
+        );
+        let webm_audio = import_audio(
+            &webm_fixture.runtime,
+            webm_fixture.audio_directory(),
+            webm_fixture.session.clone(),
+            webm_path,
+            quiet(),
+        )
+        .await
+        .unwrap();
+        let webm_anchor = chrono::DateTime::parse_from_rfc3339(
+            webm_meta
+                .created_at
+                .as_deref()
+                .or(webm_meta.modified_at.as_deref())
+                .unwrap(),
+        )
+        .unwrap();
+        // Even if pre-decode metadata carries a longer container duration, date_note must
+        // prefer the normalized MP3's decoded audio duration.
+        webm_meta.duration_ms = Some(60_000);
+        date_note(
+            &webm_fixture.runtime,
+            webm_fixture.session.clone(),
+            Some(webm_meta),
+            Some(webm_audio),
+            false,
+        )
+        .await;
+        let rows = webm_fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        let stored_webm =
+            chrono::DateTime::parse_from_rfc3339(rows[0]["created_at"].as_str().unwrap()).unwrap();
+        let webm_delta_ms = (webm_anchor - stored_webm).num_milliseconds();
+        assert!(
+            (200..=1_500).contains(&webm_delta_ms),
+            "expected ~500ms decoded WebM audio duration subtracted (not 60000ms), got {webm_delta_ms}ms"
+        );
     }
 
     #[test]

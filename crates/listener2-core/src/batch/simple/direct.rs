@@ -424,6 +424,14 @@ fn words_time_aligned(mic: &Word, remote: &Word) -> bool {
         && remote.start <= mic_end + BLEED_OVERLAP_TOLERANCE_SECS
 }
 
+fn word_midpoint(word: &Word) -> f64 {
+    0.5 * (word.start + word.end.max(word.start))
+}
+
+fn word_time_delta(mic: &Word, remote: &Word) -> f64 {
+    (word_midpoint(mic) - word_midpoint(remote)).abs()
+}
+
 /// Suppresses remote call audio that leaked through speakers into the direct
 /// microphone (channel 0) and was transcribed identically alongside channel 1.
 /// Requires a time-aligned monotonic run of at least two matching words so
@@ -477,6 +485,20 @@ fn suppress_cross_channel_bleed(channels: &mut [Channel]) {
         }
         for ri in matching_ris.into_iter().rev() {
             let pos = tails.partition_point(|&pair_idx| pairs[pair_idx].1 < ri);
+            // When two microphone words compete for the same remote word at the
+            // same run length, keep the pairing with tighter midpoint timing so
+            // a closer echo is suppressed instead of an immediate human repeat.
+            if let Some(&existing_idx) = tails.get(pos) {
+                let (existing_mi, existing_ri) = pairs[existing_idx];
+                let new_delta = word_time_delta(mic_word, &remote_words[ri]);
+                let existing_delta =
+                    word_time_delta(&mic_words[existing_mi], &remote_words[existing_ri]);
+                if existing_ri == ri
+                    && new_delta.partial_cmp(&existing_delta) != Some(std::cmp::Ordering::Less)
+                {
+                    continue;
+                }
+            }
             let parent = pos.checked_sub(1).map(|idx| tails[idx]);
             let pair_idx = pairs.len();
             pairs.push((mi, ri));
@@ -510,7 +532,11 @@ fn suppress_cross_channel_bleed(channels: &mut [Channel]) {
             let (next_mi, next_ri) = matched[run_end];
             let prev_end = mic_words[prev_mi].end.max(mic_words[prev_mi].start);
             let gap = mic_words[next_mi].start - prev_end;
-            if next_mi - prev_mi <= 2 && next_ri - prev_ri <= 2 && gap <= BLEED_MAX_GAP_SECS {
+            // Only exact contiguous lexical duplicate runs (allowing standalone
+            // punctuation tokens between matched words) qualify as bleed.
+            let mic_contiguous = ((prev_mi + 1)..next_mi).all(|idx| mic_norm[idx].is_empty());
+            let remote_contiguous = ((prev_ri + 1)..next_ri).all(|idx| remote_norm[idx].is_empty());
+            if mic_contiguous && remote_contiguous && gap <= BLEED_MAX_GAP_SECS {
                 run_end += 1;
             } else {
                 break;
@@ -523,14 +549,10 @@ fn suppress_cross_channel_bleed(channels: &mut [Channel]) {
                 suppress[mi] = true;
             }
             for pair in run.windows(2) {
-                let (prev_mi, prev_ri) = pair[0];
-                let (next_mi, next_ri) = pair[1];
-                if next_mi - prev_mi == 2 {
-                    let mid_mi = prev_mi + 1;
-                    let is_punctuation = mic_norm[mid_mi].is_empty();
-                    let is_single_substitution = next_ri - prev_ri == 2
-                        && words_time_aligned(&mic_words[mid_mi], &remote_words[prev_ri + 1]);
-                    if is_punctuation || is_single_substitution {
+                let (prev_mi, _) = pair[0];
+                let (next_mi, _) = pair[1];
+                for mid_mi in (prev_mi + 1)..next_mi {
+                    if mic_norm[mid_mi].is_empty() {
                         suppress[mid_mi] = true;
                     }
                 }

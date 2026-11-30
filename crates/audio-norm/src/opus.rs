@@ -1,6 +1,6 @@
 use std::ffi::c_int;
 use std::fs::File;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read, Seek, SeekFrom};
 use std::num::{NonZeroU16, NonZeroU32};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -10,7 +10,7 @@ use anlg_audio_utils::Source;
 use symphonia::core::codecs::{CODEC_TYPE_OPUS, CodecParameters};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::{FormatOptions, FormatReader, Packet};
-use symphonia::core::io::MediaSourceStream;
+use symphonia::core::io::{MediaSource, MediaSourceStream, ReadBytes};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
@@ -19,6 +19,16 @@ use crate::Error;
 const OPUS_SAMPLE_RATE_HZ: u32 = 48_000;
 const OPUS_MAX_FRAME_SAMPLES_PER_CHANNEL: usize = OPUS_SAMPLE_RATE_HZ as usize * 120 / 1000;
 const OPUS_HEAD_MAGIC: &[u8; 8] = b"OpusHead";
+const OGG_PAGE_MAGIC: &[u8; 4] = b"OggS";
+const EBML_HEADER_MAGIC: &[u8; 4] = b"\x1A\x45\xDF\xA3";
+const OGG_PAGE_HEADER_LEN: usize = 27;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpusContainer {
+    Ogg,
+    Matroska,
+    Other,
+}
 
 pub(crate) enum OpusOpen {
     Opened(OpusSource),
@@ -29,7 +39,8 @@ pub(crate) enum OpusOpen {
 // Symphonia (and therefore rodio) ships no Opus decoder, so Ogg/WebM Opus files such as
 // WhatsApp voice notes and 5.1 WebM soundtracks are demuxed here and decoded with libopus.
 pub(crate) struct OpusSource {
-    format: Box<dyn FormatReader>,
+    format: Option<Box<dyn FormatReader>>,
+    container: OpusContainer,
     decoder: OpusMultistreamDecoder,
     track_id: u32,
     channels: NonZeroU16,
@@ -42,8 +53,8 @@ pub(crate) struct OpusSource {
 
 impl OpusSource {
     pub(crate) fn open(path: &Path) -> OpusOpen {
-        let format = match probe_format(path) {
-            Ok(Some(format)) => format,
+        let ProbedFormat { format, container } = match probe_format(path) {
+            Ok(Some(probed)) => probed,
             Ok(None) => return OpusOpen::NotOpus,
             Err(error) => return OpusOpen::Error(error),
         };
@@ -70,7 +81,8 @@ impl OpusSource {
         };
 
         OpusOpen::Opened(Self {
-            format,
+            format: Some(format),
+            container,
             decoder,
             track_id,
             channels,
@@ -94,8 +106,10 @@ impl OpusSource {
     }
 
     fn reset_stream(&mut self) -> Result<(), Error> {
-        let track = self
-            .format
+        let Some(format) = self.format.as_ref() else {
+            return Err(Error::Opus("Opus stream closed unexpectedly".to_string()));
+        };
+        let track = format
             .tracks()
             .iter()
             .find(|track| track.codec_params.codec == CODEC_TYPE_OPUS)
@@ -120,9 +134,25 @@ impl OpusSource {
 
     fn decode_next_packet(&mut self) -> bool {
         loop {
-            let packet = match self.format.next_packet() {
+            let Some(format) = self.format.as_mut() else {
+                return false;
+            };
+            let packet = match format.next_packet() {
                 Ok(packet) => packet,
                 Err(SymphoniaError::IoError(err)) if err.kind() == ErrorKind::UnexpectedEof => {
+                    // Symphonia's Ogg demuxer uses UnexpectedEof for both clean
+                    // end-of-stream and mid-page short reads; verify page framing
+                    // so truncated files fail instead of committing prefix audio.
+                    if self.container == OpusContainer::Ogg
+                        && let Some(format) = self.format.take()
+                    {
+                        let mut stream = format.into_inner();
+                        if let Err(err) = inspect_ogg_pages(&mut stream) {
+                            self.record_error(err);
+                        }
+                    } else {
+                        self.format = None;
+                    }
                     return false;
                 }
                 Err(SymphoniaError::ResetRequired) => {
@@ -192,16 +222,136 @@ impl Source for OpusSource {
 }
 
 pub(crate) fn probe_duration(path: &Path) -> Option<Duration> {
-    let format = probe_format(path).ok()??;
-    let track = format
+    let ProbedFormat { format, container } = probe_format(path).ok()??;
+    // Matroska/WebM populates track n_frames from segment Info.Duration (the
+    // container/video timeline), which can exceed the Opus audio track length.
+    if container != OpusContainer::Ogg {
+        return None;
+    }
+    let duration = format
         .tracks()
         .iter()
-        .find(|track| track.codec_params.codec == CODEC_TYPE_OPUS)?;
-    duration_from_params(&track.codec_params)
+        .find(|track| track.codec_params.codec == CODEC_TYPE_OPUS)
+        .and_then(|track| duration_from_params(&track.codec_params))?;
+    // Symphonia's Ogg probe only measures the first physical link; chained Ogg
+    // streams defer to the decoded audio duration instead of under-reporting.
+    let mut stream = format.into_inner();
+    let framing = inspect_ogg_pages(&mut stream).ok()?;
+    if framing.chained {
+        return None;
+    }
+    Some(duration)
 }
 
-fn probe_format(path: &Path) -> Result<Option<Box<dyn FormatReader>>, Error> {
-    let file = File::open(path)?;
+fn sniff_container(file: &mut File) -> Result<OpusContainer, Error> {
+    let mut magic = [0u8; 4];
+    let read = file.read(&mut magic)?;
+    file.seek(SeekFrom::Start(0))?;
+    if read == 4 {
+        if &magic == OGG_PAGE_MAGIC {
+            return Ok(OpusContainer::Ogg);
+        }
+        if &magic == EBML_HEADER_MAGIC {
+            return Ok(OpusContainer::Matroska);
+        }
+    }
+    Ok(OpusContainer::Other)
+}
+
+struct OggStreamFraming {
+    chained: bool,
+}
+
+fn inspect_ogg_pages(stream: &mut MediaSourceStream) -> Result<OggStreamFraming, Error> {
+    let Some(file_len) = stream.byte_len() else {
+        return Err(Error::Opus(
+            "cannot verify Ogg Opus stream length".to_string(),
+        ));
+    };
+    stream
+        .seek(SeekFrom::Start(0))
+        .map_err(|err| Error::Opus(format!("failed to verify Ogg Opus stream: {err}")))?;
+
+    let mut offset = 0u64;
+    let mut header = [0u8; OGG_PAGE_HEADER_LEN];
+    let mut segments = [0u8; 255];
+    let mut saw_page = false;
+    let mut saw_non_bos = false;
+    let mut saw_eos = false;
+    let mut chained = false;
+    let mut last_page_eos = false;
+
+    while offset < file_len {
+        let remaining = file_len - offset;
+        if remaining < OGG_PAGE_HEADER_LEN as u64 {
+            return Err(Error::Opus("truncated Ogg Opus page header".to_string()));
+        }
+        stream
+            .read_exact(&mut header)
+            .map_err(|err| Error::Opus(format!("truncated Ogg Opus page header: {err}")))?;
+        if &header[..4] != OGG_PAGE_MAGIC || header[4] != 0 || (header[5] & 0xf8) != 0 {
+            return Err(Error::Opus(
+                "truncated or malformed Ogg Opus page".to_string(),
+            ));
+        }
+        let flags = header[5];
+        let is_bos = (flags & 0x02) != 0;
+        let is_eos = (flags & 0x04) != 0;
+        if is_bos {
+            if saw_non_bos || saw_eos {
+                chained = true;
+            }
+        } else {
+            saw_non_bos = true;
+        }
+        if is_eos {
+            saw_eos = true;
+        }
+        let n_segments = usize::from(header[26]);
+        let header_and_segments = (OGG_PAGE_HEADER_LEN + n_segments) as u64;
+        if remaining < header_and_segments {
+            return Err(Error::Opus(
+                "truncated Ogg Opus page segment table".to_string(),
+            ));
+        }
+        stream
+            .read_exact(&mut segments[..n_segments])
+            .map_err(|err| Error::Opus(format!("truncated Ogg Opus page segment table: {err}")))?;
+        let body_len: u64 = segments[..n_segments]
+            .iter()
+            .map(|&seg| u64::from(seg))
+            .sum();
+        let page_len = header_and_segments + body_len;
+        if remaining < page_len {
+            return Err(Error::Opus("truncated Ogg Opus page body".to_string()));
+        }
+        if body_len > 0 {
+            stream
+                .ignore_bytes(body_len)
+                .map_err(|err| Error::Opus(format!("truncated Ogg Opus page body: {err}")))?;
+        }
+        saw_page = true;
+        last_page_eos = is_eos;
+        offset += page_len;
+    }
+
+    if !saw_page || !last_page_eos {
+        return Err(Error::Opus(
+            "truncated Ogg Opus stream (missing end-of-stream page)".to_string(),
+        ));
+    }
+
+    Ok(OggStreamFraming { chained })
+}
+
+struct ProbedFormat {
+    format: Box<dyn FormatReader>,
+    container: OpusContainer,
+}
+
+fn probe_format(path: &Path) -> Result<Option<ProbedFormat>, Error> {
+    let mut file = File::open(path)?;
+    let container = sniff_container(&mut file)?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
@@ -220,7 +370,10 @@ fn probe_format(path: &Path) -> Result<Option<Box<dyn FormatReader>>, Error> {
             &MetadataOptions::default(),
         )
         .ok()
-        .map(|probed| probed.format))
+        .map(|probed| ProbedFormat {
+            format: probed.format,
+            container,
+        }))
 }
 
 fn duration_from_params(params: &CodecParameters) -> Option<Duration> {
@@ -702,5 +855,88 @@ mod tests {
             "expected explicit Opus error for unsupported mapping family, got {error:?}"
         );
         assert!(!target_path.exists());
+    }
+
+    #[test]
+    fn truncated_ogg_opus_page_fails_normalization_without_committing_partial_mp3() {
+        let mut bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/opus-120ms-packets.ogg"
+        ))
+        .unwrap();
+        // Chop the final audio page inside its declared body so earlier pages decode before EOF.
+        bytes.truncate(bytes.len() - 64);
+
+        let temp = TempDir::new().unwrap();
+        let truncated_path = temp.path().join("truncated.opus");
+        std::fs::write(&truncated_path, bytes).unwrap();
+
+        let tmp_path = temp.path().join("tmp.mp3");
+        let target_path = temp.path().join("target.mp3");
+        let error = normalize_file(
+            &truncated_path,
+            &tmp_path,
+            &target_path,
+            None,
+            None::<fn(f64)>,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(error, Error::Opus(_)),
+            "expected explicit Opus truncation error, got {error:?}"
+        );
+        assert!(
+            !target_path.exists(),
+            "partial MP3 must not be committed on truncated Ogg page"
+        );
+        assert!(!tmp_path.exists(), "temporary MP3 must be cleaned up");
+    }
+
+    #[test]
+    fn probe_duration_defers_chained_ogg_and_webm_with_longer_container_duration() {
+        let single_path = Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/opus-120ms-packets.ogg"
+        ));
+        let single_duration = probe_duration(single_path).expect("single-link Ogg duration");
+        assert!(
+            (2_900..=3_100).contains(&single_duration.as_millis()),
+            "expected ~3000ms for single-link Ogg Opus, got {}ms",
+            single_duration.as_millis()
+        );
+
+        let temp = TempDir::new().unwrap();
+        let link_1 = std::fs::read(single_path).unwrap();
+        let link_2 = rewrite_ogg_serial(&link_1, 0x3456_789a);
+        let chained_path = temp.path().join("chained.opus");
+        let mut combined = Vec::with_capacity(link_1.len() + link_2.len());
+        combined.extend_from_slice(&link_1);
+        combined.extend_from_slice(&link_2);
+        std::fs::write(&chained_path, combined).unwrap();
+        assert_eq!(
+            probe_duration(&chained_path),
+            None,
+            "chained Ogg must defer to decoded audio duration instead of first-link duration"
+        );
+
+        let mut webm_bytes = std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/data/opus-5.1.webm"
+        ))
+        .unwrap();
+        // Patch Matroska Info.Duration (EBML element 0x4489, 8-byte f64) to 60s while audio is ~0.5s.
+        let duration_pos = webm_bytes
+            .windows(3)
+            .position(|window| window == [0x44, 0x89, 0x88])
+            .expect("WebM fixture should contain an 8-byte Info.Duration element");
+        webm_bytes[duration_pos + 3..duration_pos + 11]
+            .copy_from_slice(&60_000.0_f64.to_be_bytes());
+        let webm_path = temp.path().join("longer-video.webm");
+        std::fs::write(&webm_path, webm_bytes).unwrap();
+        assert_eq!(
+            probe_duration(&webm_path),
+            None,
+            "WebM must defer to decoded audio duration instead of container Info.Duration"
+        );
     }
 }

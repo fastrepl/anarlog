@@ -19,9 +19,24 @@ pub fn probe_duration(path: &Path) -> Option<Duration> {
 
     if let Ok(file) = File::open(path)
         && let Ok(decoder) = rodio::Decoder::try_from(file)
-        && let Some(duration) = decoder.total_duration()
     {
-        return Some(duration);
+        if let Some(duration) = decoder.total_duration() {
+            return Some(duration);
+        }
+        // Symphonia's MP3 demuxer only estimates duration after scanning >16 frames
+        // (~612 ms at 16 kHz), so short CBR normalized MP3s report None. Decode tiny
+        // files directly to measure their exact duration.
+        if std::fs::metadata(path).is_ok_and(|meta| meta.len() <= 64 * 1024) {
+            let channels = usize::from(u16::from(decoder.channels())).max(1);
+            let sample_rate = u32::from(decoder.sample_rate());
+            let frames = decoder.count() / channels;
+            if frames > 0 {
+                return Some(Duration::from_secs_f64(
+                    frames as f64 / f64::from(sample_rate),
+                ));
+            }
+        }
+        return None;
     }
 
     opus::probe_duration(path)
