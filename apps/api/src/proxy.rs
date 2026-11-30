@@ -1,11 +1,11 @@
 use std::{sync::Arc, time::Duration};
 
-use anlg_transcribe_proxy::SessionGate;
+use anlg_transcribe_proxy::{SessionGate, SessionPermit};
 use axum::{
     Router,
     body::Body,
     extract::{Request, State},
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
 };
@@ -109,28 +109,99 @@ fn strip_hop_headers(headers: &mut HeaderMap) {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProxyRequestKind {
+    WebSocketUpgrade,
+    EventStream,
+    Http,
+}
+
+impl ProxyRequestKind {
+    fn from_headers(headers: &HeaderMap) -> Self {
+        if headers
+            .get(header::UPGRADE)
+            .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"))
+        {
+            Self::WebSocketUpgrade
+        } else if is_event_stream_request(headers) {
+            Self::EventStream
+        } else {
+            Self::Http
+        }
+    }
+
+    fn rejects_when_draining(self) -> bool {
+        matches!(self, Self::WebSocketUpgrade | Self::EventStream)
+    }
+}
+
+enum ProxyAdmission {
+    /// Accepted while the server is accepting traffic; the permit stays held
+    /// until the proxied WebSocket closes or the response stream finishes.
+    Tracked(SessionPermit),
+    /// Residual plain HTTP request received after cordoning; completed without
+    /// replaying writes while Axum graceful shutdown waits for in-flight bodies.
+    ResidualHttp,
+    /// New long-lived connection (WebSocket or SSE) rejected during drain so
+    /// Fly Proxy replays it to a non-draining machine.
+    RejectDraining,
+}
+
+impl ProxyAdmission {
+    fn admit(gate: &SessionGate, kind: ProxyRequestKind) -> Self {
+        match gate.try_acquire() {
+            Ok(permit) => Self::Tracked(permit),
+            Err(_) if kind.rejects_when_draining() => Self::RejectDraining,
+            Err(_) => Self::ResidualHttp,
+        }
+    }
+}
+
+pub(crate) fn is_event_stream_request(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| {
+            value
+                .split(',')
+                .map(|part| part.split(';').next().unwrap_or("").trim())
+                .any(|media| media.eq_ignore_ascii_case("text/event-stream"))
+        })
+}
+
+pub(crate) fn draining_replay_response() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [
+            (header::RETRY_AFTER, "2"),
+            (HeaderName::from_static("fly-replay"), "elsewhere=true"),
+        ],
+        "Server is draining",
+    )
+        .into_response()
+}
+
+pub(crate) fn attach_permit_to_response(response: Response, permit: SessionPermit) -> Response {
+    let (parts, body) = response.into_parts();
+    let stream = futures_util::stream::unfold(
+        (body.into_data_stream(), permit),
+        |(mut stream, permit)| async move { stream.next().await.map(|item| (item, (stream, permit))) },
+    );
+    Response::from_parts(parts, Body::from_stream(stream))
+}
+
 async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request, _next: Next) -> Response {
     if request.headers().contains_key("x-anarlog-proxy-hop") {
         return (StatusCode::LOOP_DETECTED, "Upstream routing loop").into_response();
     }
-    let websocket = request
-        .headers()
-        .get(header::UPGRADE)
-        .is_some_and(|value| value.as_bytes().eq_ignore_ascii_case(b"websocket"));
-    let permit = match proxy.gate.try_acquire() {
-        Ok(permit) => Some(permit),
-        Err(_) if websocket => {
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                [("fly-replay", "elsewhere=true")],
-                "Server is draining",
-            )
-                .into_response();
-        }
-        // Axum waits for accepted HTTP responses during graceful shutdown. Residual
-        // requests may still arrive after cordoning; complete them without replaying writes.
-        Err(_) => None,
+    let kind = ProxyRequestKind::from_headers(request.headers());
+    let permit = match ProxyAdmission::admit(&proxy.gate, kind) {
+        ProxyAdmission::Tracked(permit) => Some(permit),
+        ProxyAdmission::ResidualHttp => None,
+        ProxyAdmission::RejectDraining => return draining_replay_response(),
     };
+    let websocket = kind == ProxyRequestKind::WebSocketUpgrade;
     let upgrade = websocket.then(|| hyper::upgrade::on(&mut request));
     let url = format!(
         "{}{}",

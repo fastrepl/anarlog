@@ -5,7 +5,8 @@ use axum::{
         Path, Query, State,
         ws::{Message as WsMessage, WebSocket, WebSocketUpgrade},
     },
-    response::Response,
+    http::{HeaderName, StatusCode, header::RETRY_AFTER},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -120,10 +121,26 @@ async fn live_socket(
     )
     .filter(|ticket| ticket.share_id == share_id)
     .ok_or(SyncError::SnapshotPublicationForbidden)?;
+    let permit = match state.try_acquire_live_session() {
+        Ok(permit) => permit,
+        Err(crate::LiveSessionDraining) => {
+            tracing::info!(%share_id, "live_doc_ws_rejected_draining");
+            return Ok((
+                StatusCode::SERVICE_UNAVAILABLE,
+                [
+                    (RETRY_AFTER, "2"),
+                    (HeaderName::from_static("fly-replay"), "elsewhere=true"),
+                ],
+                "server is draining existing sessions",
+            )
+                .into_response());
+        }
+    };
     Ok(ws
         .max_message_size(MAX_LIVE_UPDATE_BYTES + 1024)
         .max_frame_size(MAX_LIVE_UPDATE_BYTES + 1024)
-        .on_upgrade(move |socket| {
+        .on_upgrade(move |socket| async move {
+            let _permit = permit;
             run_socket(
                 state,
                 socket,
@@ -132,6 +149,7 @@ async fn live_socket(
                 ticket.capability,
                 ticket.content_revision,
             )
+            .await;
         }))
 }
 

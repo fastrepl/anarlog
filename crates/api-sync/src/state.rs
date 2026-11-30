@@ -305,6 +305,20 @@ impl ReplicaState {
     }
 }
 
+/// Error returned when a live-document WebSocket cannot be admitted because the
+/// hosting server is draining existing sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveSessionDraining;
+
+/// Opaque permit held for the lifetime of an active live-document WebSocket session.
+pub type LiveSessionPermit = Box<dyn std::any::Any + Send + Sync>;
+
+/// Admission gate integrating live-document WebSockets with the hosting server's
+/// graceful drain lifecycle without coupling `api-sync` to `transcribe-proxy`.
+pub trait LiveSessionGate: Send + Sync {
+    fn try_acquire(&self) -> std::result::Result<LiveSessionPermit, LiveSessionDraining>;
+}
+
 #[derive(Clone)]
 pub struct AppState {
     pub config: SyncConfig,
@@ -313,6 +327,7 @@ pub struct AppState {
     pub storage: anlg_supabase_storage::SupabaseStorage,
     pub attachment_verification_slots: Arc<Semaphore>,
     pub(crate) live_docs: LiveDocs,
+    pub(crate) live_session_gate: Option<Arc<dyn LiveSessionGate>>,
 }
 
 impl AppState {
@@ -330,6 +345,21 @@ impl AppState {
                 ATTACHMENT_VERIFICATION_CONCURRENCY,
             )),
             live_docs: LiveDocs::default(),
+            live_session_gate: None,
+        }
+    }
+
+    pub fn with_live_session_gate(mut self, gate: Arc<dyn LiveSessionGate>) -> Self {
+        self.live_session_gate = Some(gate);
+        self
+    }
+
+    pub(crate) fn try_acquire_live_session(
+        &self,
+    ) -> std::result::Result<Option<LiveSessionPermit>, LiveSessionDraining> {
+        match &self.live_session_gate {
+            Some(gate) => gate.try_acquire().map(Some),
+            None => Ok(None),
         }
     }
 

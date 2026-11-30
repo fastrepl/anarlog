@@ -329,6 +329,81 @@ async fn new_websocket_handshakes_are_replayed_before_forwarding_during_drain() 
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()["fly-replay"], "elsewhere=true");
+    assert_eq!(response.headers()[header::RETRY_AFTER], "2");
     assert_eq!(gate.active(), 0);
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn event_stream_requests_hold_permits_and_are_replayed_during_drain() {
+    let stop = CancellationToken::new();
+    let (send, recv) = tokio::sync::mpsc::channel::<Result<&'static str, std::io::Error>>(4);
+    let recv = Arc::new(std::sync::Mutex::new(Some(recv)));
+    let upstream = serve(
+        Router::new().route(
+            "/llm/chat/completions",
+            any(move || {
+                let recv = recv.lock().unwrap().take();
+                async move {
+                    let Some(recv) = recv else {
+                        return (StatusCode::INTERNAL_SERVER_ERROR, "unexpected replay")
+                            .into_response();
+                    };
+                    (
+                        [(header::CONTENT_TYPE, "text/event-stream")],
+                        Body::from_stream(futures_util::stream::unfold(recv, |mut recv| async {
+                            recv.recv().await.map(|item| (item, recv))
+                        })),
+                    )
+                        .into_response()
+                }
+            }),
+        ),
+        stop.clone(),
+    )
+    .await;
+
+    let gate = SessionGate::new();
+    let base = gateway(&upstream, &gate, stop.clone()).await;
+    let client = reqwest::Client::new();
+    send.send(Ok("data: chunk1\n\n")).await.unwrap();
+    let mut active_stream = client
+        .post(format!("{base}/llm/chat/completions"))
+        .header(header::ACCEPT, "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(active_stream.status(), StatusCode::OK);
+    assert_eq!(
+        active_stream.chunk().await.unwrap().unwrap(),
+        "data: chunk1\n\n"
+    );
+
+    gate.begin_drain();
+    assert_eq!(gate.active(), 1);
+
+    // New SSE streams arriving during drain must be rejected before hitting upstream.
+    let rejected = client
+        .post(format!("{base}/llm/chat/completions"))
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(rejected.headers()["fly-replay"], "elsewhere=true");
+    assert_eq!(rejected.headers()[header::RETRY_AFTER], "2");
+    assert_eq!(gate.active(), 1);
+
+    // Active SSE stream finishes cleanly and releases its drain permit.
+    send.send(Ok("data: [DONE]\n\n")).await.unwrap();
+    drop(send);
+    assert_eq!(
+        active_stream.chunk().await.unwrap().unwrap(),
+        "data: [DONE]\n\n"
+    );
+    assert!(active_stream.chunk().await.unwrap().is_none());
+    tokio::time::timeout(Duration::from_secs(2), gate.wait_until_idle())
+        .await
+        .unwrap();
     stop.cancel();
 }

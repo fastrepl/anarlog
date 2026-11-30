@@ -5,19 +5,40 @@ use tokio::sync::watch;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServerDraining;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DrainPhase {
+    Accepting,
+    Draining,
+}
+
 #[derive(Clone)]
 pub struct SessionGate {
     inner: Arc<Inner>,
 }
 
 struct Inner {
-    state: watch::Sender<State>,
+    state: watch::Sender<GateState>,
 }
 
-#[derive(Clone, Copy)]
-struct State {
-    draining: bool,
-    active: usize,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GateState {
+    Accepting { active: usize },
+    Draining { active: usize },
+}
+
+impl GateState {
+    fn phase(self) -> DrainPhase {
+        match self {
+            Self::Accepting { .. } => DrainPhase::Accepting,
+            Self::Draining { .. } => DrainPhase::Draining,
+        }
+    }
+
+    fn active(self) -> usize {
+        match self {
+            Self::Accepting { active } | Self::Draining { active } => active,
+        }
+    }
 }
 
 pub struct SessionPermit {
@@ -28,42 +49,42 @@ impl SessionGate {
     pub fn new() -> Self {
         Self {
             inner: Arc::new(Inner {
-                state: watch::channel(State {
-                    draining: false,
-                    active: 0,
-                })
-                .0,
+                state: watch::channel(GateState::Accepting { active: 0 }).0,
             }),
         }
     }
 
     pub fn begin_drain(&self) {
-        self.inner.state.send_if_modified(|state| {
-            if state.draining {
-                return false;
+        self.inner.state.send_if_modified(|state| match *state {
+            GateState::Accepting { active } => {
+                *state = GateState::Draining { active };
+                true
             }
-            state.draining = true;
-            true
+            GateState::Draining { .. } => false,
         });
     }
 
+    pub fn phase(&self) -> DrainPhase {
+        self.inner.state.borrow().phase()
+    }
+
     pub fn is_draining(&self) -> bool {
-        self.inner.state.borrow().draining
+        self.phase() == DrainPhase::Draining
     }
 
     pub fn active(&self) -> usize {
-        self.inner.state.borrow().active
+        self.inner.state.borrow().active()
     }
 
     pub fn try_acquire(&self) -> Result<SessionPermit, ServerDraining> {
         let mut acquired = false;
-        self.inner.state.send_if_modified(|state| {
-            if state.draining {
-                return false;
+        self.inner.state.send_if_modified(|state| match *state {
+            GateState::Accepting { active } => {
+                *state = GateState::Accepting { active: active + 1 };
+                acquired = true;
+                true
             }
-            state.active += 1;
-            acquired = true;
-            true
+            GateState::Draining { .. } => false,
         });
         if !acquired {
             return Err(ServerDraining);
@@ -76,7 +97,7 @@ impl SessionGate {
 
     pub async fn wait_until_idle(&self) {
         let mut state = self.inner.state.subscribe();
-        while state.borrow_and_update().active != 0 {
+        while state.borrow_and_update().active() != 0 {
             if state.changed().await.is_err() {
                 return;
             }
@@ -98,9 +119,11 @@ impl Drop for SessionPermit {
 
 impl Inner {
     fn release(&self) {
-        self.state.send_modify(|state| {
-            debug_assert!(state.active > 0);
-            state.active -= 1;
+        self.state.send_modify(|state| match state {
+            GateState::Accepting { active } | GateState::Draining { active } => {
+                debug_assert!(*active > 0);
+                *active -= 1;
+            }
         });
     }
 }

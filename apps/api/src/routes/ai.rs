@@ -1,10 +1,31 @@
-use crate::{PAID_ENTITLEMENTS, rate_limit};
+use crate::{PAID_ENTITLEMENTS, proxy, rate_limit};
 use crate::{
     auth::{self, AuthState},
     env::RuntimeConfig,
 };
-use axum::{Router, middleware};
+use axum::{
+    Router,
+    extract::{Request, State},
+    middleware::{self, Next},
+    response::Response,
+};
 use std::{num::NonZeroU32, sync::Arc, time::Duration};
+
+pub(crate) async fn track_event_stream_session(
+    State(gate): State<anlg_transcribe_proxy::SessionGate>,
+    request: Request,
+    next: Next,
+) -> Response {
+    if !proxy::is_event_stream_request(request.headers()) {
+        return next.run(request).await;
+    }
+    let permit = match gate.try_acquire() {
+        Ok(permit) => permit,
+        Err(_) => return proxy::draining_replay_response(),
+    };
+    let response = next.run(request).await;
+    proxy::attach_permit_to_response(response, permit)
+}
 
 pub(crate) fn llm_rate_limit_builder() -> rate_limit::RateLimitStateBuilder {
     rate_limit::RateLimitState::builder()
@@ -118,6 +139,10 @@ pub(crate) fn build_ai_routes(
         .route_layer(middleware::from_fn_with_state(
             llm_rate_limit,
             rate_limit::rate_limit,
+        ))
+        .route_layer(middleware::from_fn_with_state(
+            session_gate,
+            track_event_stream_session,
         ));
     let llm_models_route = Router::new().nest("/llm", anlg_llm_proxy::models_router(llm_config));
 
