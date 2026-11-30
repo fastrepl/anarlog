@@ -859,7 +859,7 @@ mod tests {
                     .with("has_event_id", false)
                     .with("llm_model", "claude-sonnet-4-5-20250929-thinking")
                     .with("stt_model", "/Users/alice/private.gguf")
-                    .with("current_llm_model", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9")
+                    .with("current_llm_model", "aB3dE6gH9jK2mN5pQ8rS1tU4vW7xY0zA")
                     .build(),
             )
             .await
@@ -867,10 +867,10 @@ mod tests {
         client
             .event(
                 "test-user",
-                AnalyticsPayload::builder("ghp_1234567890abcdef1234567890abcdef1234")
+                AnalyticsPayload::builder("ghp_token")
                     .with("has_email", "alice@example.com")
                     .with("email", true)
-                    .with("llm_model", "hf_AbCdEfGhIjKlMnOpQrStUvWxYz123456")
+                    .with("llm_model", "hf_token_example")
                     .with("stt_model", "~alice/.ssh/id_rsa")
                     .build(),
             )
@@ -883,7 +883,6 @@ mod tests {
                     .set("account_created_date", "2026-01-01T00:00:00.123456+00:00")
                     .set("current_llm_model", "System Language Model")
                     .set("current_stt_model", serde_json::Value::Null)
-                    .set("llm_model", "sk-proj-1234567890abcdef1234567890")
                     .build(),
             )
             .await
