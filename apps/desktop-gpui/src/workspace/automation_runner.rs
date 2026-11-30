@@ -7,8 +7,9 @@ use std::{
 };
 
 use anlg_agent_access::MeetingExport;
-use desktop_runtime::{Reply, Result, RuntimeHandle, ServiceError, Services, SessionId};
-use futures::future::BoxFuture;
+use desktop_runtime::{
+    CancellationToken, Reply, Result, RuntimeHandle, ServiceError, Services, SessionId,
+};
 use reqwest::{Client, Method, Url};
 use serde_json::{Value, json};
 
@@ -362,7 +363,15 @@ pub fn run(
             let result = if quitting() {
                 Err(failure("Anarlog quit before this step"))
             } else {
-                execute_step(step, &export, client.as_ref(), None).await
+                execute_step(
+                    step,
+                    &export,
+                    client.as_ref(),
+                    None,
+                    &database.shutdown_requested,
+                    &database.shutdown_cutoff,
+                )
+                .await
             };
             match result {
                 Ok(detail) => results.push(detail),
@@ -460,24 +469,124 @@ pub fn allow_retry(
     })
 }
 
-/// Runs one step. `reserve` marks a starter's note delivered; it runs after every check that
-/// can fail without reaching the destination, so a signed-out or not-yet-ready run can retry.
+async fn cancellable_request<T>(
+    cancel: &CancellationToken,
+    message: &'static str,
+    request: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => Err(failure(message)),
+        result = request => result,
+    }
+}
+
+struct StarterReservation {
+    runtime: Services,
+    key: &'static str,
+    session: SessionId,
+}
+
+impl StarterReservation {
+    async fn reserve(&self) -> Result<()> {
+        reserve_starter(&self.runtime, self.key, self.session.clone()).await
+    }
+
+    async fn release(&self) -> Result<()> {
+        release_starter(&self.runtime, self.key, self.session.clone()).await
+    }
+}
+
+#[cfg(test)]
+type AfterReserveHook = (
+    std::sync::mpsc::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+fn after_reserve_hooks() -> &'static Mutex<std::collections::HashMap<SessionId, AfterReserveHook>> {
+    static HOOKS: OnceLock<Mutex<std::collections::HashMap<SessionId, AfterReserveHook>>> =
+        OnceLock::new();
+    HOOKS.get_or_init(Mutex::default)
+}
+
+#[cfg(test)]
+pub(super) struct AfterReserveGuard(SessionId);
+
+#[cfg(test)]
+impl Drop for AfterReserveGuard {
+    fn drop(&mut self) {
+        if let Ok(mut hooks) = after_reserve_hooks().lock() {
+            hooks.remove(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn pause_after_reserve_for_test(
+    session: SessionId,
+) -> (
+    std::sync::mpsc::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+    AfterReserveGuard,
+) {
+    let (reserved_tx, reserved_rx) = std::sync::mpsc::channel();
+    let (continue_tx, continue_rx) = tokio::sync::oneshot::channel();
+    after_reserve_hooks()
+        .lock()
+        .unwrap()
+        .insert(session.clone(), (reserved_tx, continue_rx));
+    (reserved_rx, continue_tx, AfterReserveGuard(session))
+}
+
+async fn reserve_or_abort(
+    reservation: Option<&StarterReservation>,
+    shutdown_requested: &CancellationToken,
+) -> Result<()> {
+    if shutdown_requested.is_cancelled() {
+        return Err(failure("Anarlog quit before this step"));
+    }
+    let Some(reservation) = reservation else {
+        return Ok(());
+    };
+    reservation.reserve().await?;
+    #[cfg(test)]
+    if let Some((reserved_tx, continue_rx)) = after_reserve_hooks()
+        .lock()
+        .ok()
+        .and_then(|mut hooks| hooks.remove(&reservation.session))
+    {
+        let _ = reserved_tx.send(());
+        let _ = continue_rx.await;
+    }
+    if shutdown_requested.is_cancelled() {
+        if let Err(error) = reservation.release().await {
+            tracing::warn!(
+                %error,
+                key = reservation.key,
+                "failed to release cancelled starter reservation"
+            );
+        }
+        return Err(failure("Anarlog quit before this step"));
+    }
+    Ok(())
+}
+
+/// Runs one step. `reservation` marks a starter's note delivered; it runs after every check that
+/// can fail without reaching the destination, and releases if shutdown stops dispatch before the
+/// first destination request so an unsent run can retry.
 async fn execute_step(
     step: &Value,
     export: &MeetingExport,
     client: Option<&AutomationClient>,
-    reserve: Option<BoxFuture<'static, Result<()>>>,
+    reservation: Option<StarterReservation>,
+    shutdown_requested: &CancellationToken,
+    shutdown_cutoff: &CancellationToken,
 ) -> Result<String> {
     let kind = step["type"].as_str().unwrap_or("");
     if kind == "markdown_export" {
         return write_export(step, export);
     }
-    let reserve = async move {
-        match reserve {
-            Some(reserve) => reserve.await,
-            None => Ok(()),
-        }
-    };
     let client = client.ok_or_else(|| failure("Sign in to run this automation"))?;
     let target = step["target"]["id"]
         .as_str()
@@ -501,20 +610,37 @@ async fn execute_step(
             let suffix = format!("\n\n_Sent by {} via Anarlog_", client.sender);
             let budget = 40000usize.saturating_sub(prefix.chars().count() + suffix.chars().count());
             let body = summary.markdown.chars().take(budget).collect::<String>();
-            reserve.await?;
-            client
-                .request(
+            reserve_or_abort(reservation.as_ref(), shutdown_requested).await?;
+            cancellable_request(
+                shutdown_cutoff,
+                "Anarlog quit before this step finished",
+                client.request(
                     Method::POST,
                     "/messenger/slack/messages",
                     Some(json!({"channel":target,"text":format!("{prefix}{body}{suffix}")})),
-                )
-                .await?;
+                ),
+            )
+            .await?;
         }
         "notion_update" => {
             let summary = summary.ok_or_else(|| failure("No meeting summary is available yet"))?;
-            let connection = client.connection("notion").await?;
-            reserve.await?;
-            client.request(Method::POST,"/notion/append-update",Some(json!({"connection_id":connection,"page_id":target,"heading":format!("{date} — {}",export.meeting.title),"markdown":summary.markdown}))).await?;
+            let connection = cancellable_request(
+                shutdown_requested,
+                "Anarlog quit before this step",
+                client.connection("notion"),
+            )
+            .await?;
+            reserve_or_abort(reservation.as_ref(), shutdown_requested).await?;
+            cancellable_request(
+                shutdown_cutoff,
+                "Anarlog quit before this step finished",
+                client.request(
+                    Method::POST,
+                    "/notion/append-update",
+                    Some(json!({"connection_id":connection,"page_id":target,"heading":format!("{date} — {}",export.meeting.title),"markdown":summary.markdown})),
+                ),
+            )
+            .await?;
         }
         "linear_issues" => {
             let items = export
@@ -531,10 +657,54 @@ async fn execute_step(
             if items.is_empty() {
                 return Ok("no action items found for this meeting".into());
             }
-            let connection = client.connection("linear").await?;
-            reserve.await?;
-            for item in &items {
-                client.request(Method::POST,"/ticket/linear/create-issue",Some(json!({"connection_id":connection,"team_id":target,"title":item.text,"description":format!("Action item from the Anarlog meeting \"{}\" ({date}).",export.meeting.title)}))).await?;
+            let connection = cancellable_request(
+                shutdown_requested,
+                "Anarlog quit before this step",
+                client.connection("linear"),
+            )
+            .await?;
+            reserve_or_abort(reservation.as_ref(), shutdown_requested).await?;
+            for (created, item) in items.iter().enumerate() {
+                if shutdown_requested.is_cancelled() {
+                    if created == 0
+                        && let Some(reservation) = &reservation
+                        && let Err(error) = reservation.release().await
+                    {
+                        tracing::warn!(
+                            %error,
+                            key = reservation.key,
+                            "failed to release cancelled starter reservation"
+                        );
+                    }
+                    return Err(failure(if created == 0 {
+                        "Anarlog quit before this step".to_owned()
+                    } else {
+                        format!(
+                            "Anarlog quit after creating {created} of {} Linear issues",
+                            items.len()
+                        )
+                    }));
+                }
+                cancellable_request(
+                    shutdown_cutoff,
+                    "Anarlog quit before this step finished",
+                    client.request(
+                        Method::POST,
+                        "/ticket/linear/create-issue",
+                        Some(json!({"connection_id":connection,"team_id":target,"title":item.text,"description":format!("Action item from the Anarlog meeting \"{}\" ({date}).",export.meeting.title)})),
+                    ),
+                )
+                .await
+                .map_err(|error| {
+                    if created == 0 {
+                        error
+                    } else {
+                        failure(format!(
+                            "{error} after creating {created} of {} Linear issues",
+                            items.len()
+                        ))
+                    }
+                })?;
             }
             let team = step["target"]["name"].as_str().unwrap_or(target);
             return Ok(match items.len() {
@@ -677,8 +847,20 @@ pub fn run_starters(
                         .await?,
                 );
             }
-            let reserve = processed.map(|key| reserve_starter(&database, key, session.clone()));
-            let result = execute_step(&step, export.as_ref().unwrap(), client.as_ref(), reserve).await;
+            let reservation = processed.map(|key| StarterReservation {
+                runtime: database.clone(),
+                key,
+                session: session.clone(),
+            });
+            let result = execute_step(
+                &step,
+                export.as_ref().unwrap(),
+                client.as_ref(),
+                reservation,
+                &database.shutdown_requested,
+                &database.shutdown_cutoff,
+            )
+            .await;
             let (status, detail) = match &result {
                 Ok(detail) => ("success", detail.clone()),
                 Err(error) => ("error", error.to_string()),
@@ -727,41 +909,64 @@ fn delivered(processed: &Value, session: &SessionId) -> bool {
 
 /// Adds the note to a starter's delivered list, re-read in the same job so concurrent runs for
 /// other notes keep their entries.
-fn reserve_starter(
-    runtime: &Services,
-    key: &'static str,
-    session: SessionId,
-) -> BoxFuture<'static, Result<()>> {
-    let runtime = runtime.clone();
-    Box::pin(async move {
-        runtime
-            .submit(move |services| async move {
-                let rows = services
-                    .executor
-                    .execute(
-                        "SELECT id, value_json FROM app_settings WHERE id=?".into(),
-                        vec![json!(key)],
-                    )
-                    .await
-                    .map_err(failure)?;
-                let processed = starter_setting(&rows, key);
-                if delivered(&processed, &session) {
-                    return Err(failure("This automation already ran for the note"));
-                }
-                let mut seen = nested(processed).as_array().cloned().unwrap_or_default();
-                seen.push(json!(session.0));
-                if seen.len() > 50 {
-                    seen.drain(..seen.len() - 50);
-                }
-                super::automations::set_settings(
-                    &services.executor,
-                    vec![(key, json!(Value::Array(seen).to_string()))],
+async fn reserve_starter(runtime: &Services, key: &'static str, session: SessionId) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT id, value_json FROM app_settings WHERE id=?".into(),
+                    vec![json!(key)],
                 )
                 .await
-            })?
-            .receive()
+                .map_err(failure)?;
+            let processed = starter_setting(&rows, key);
+            if delivered(&processed, &session) {
+                return Err(failure("This automation already ran for the note"));
+            }
+            let mut seen = nested(processed).as_array().cloned().unwrap_or_default();
+            seen.push(json!(session.0));
+            if seen.len() > 50 {
+                seen.drain(..seen.len() - 50);
+            }
+            super::automations::set_settings(
+                &services.executor,
+                vec![(key, json!(Value::Array(seen).to_string()))],
+            )
             .await
-    })
+        })?
+        .receive()
+        .await
+}
+
+/// Removes an unsent starter reservation so a note whose delivery was cancelled by shutdown
+/// before any destination request can retry after relaunch.
+async fn release_starter(runtime: &Services, key: &'static str, session: SessionId) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            let rows = services
+                .executor
+                .execute(
+                    "SELECT id, value_json FROM app_settings WHERE id=?".into(),
+                    vec![json!(key)],
+                )
+                .await
+                .map_err(failure)?;
+            let processed = starter_setting(&rows, key);
+            let mut seen = nested(processed).as_array().cloned().unwrap_or_default();
+            let before = seen.len();
+            seen.retain(|id| id.as_str() != Some(&session.0));
+            if seen.len() == before {
+                return Ok(());
+            }
+            super::automations::set_settings(
+                &services.executor,
+                vec![(key, json!(Value::Array(seen).to_string()))],
+            )
+            .await
+        })?
+        .receive()
+        .await
 }
 
 fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {

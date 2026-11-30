@@ -182,6 +182,11 @@ impl ProductPane {
         this
     }
 
+    #[cfg(test)]
+    pub(crate) fn search(&self) -> &Entity<TextInput> {
+        &self.search
+    }
+
     pub fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         if self.scope != scope {
             self.preferences = None;

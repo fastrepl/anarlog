@@ -24,14 +24,12 @@ pub fn runtime_handle() -> Option<tokio::runtime::Handle> {
         .or_else(|| RUNTIME.get().cloned())
 }
 
-pub(crate) fn spawn_background(fut: impl std::future::Future<Output = ()> + Send + 'static) {
+pub(crate) fn spawn_background(
+    fut: impl std::future::Future<Output = ()> + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
     match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            handle.spawn(fut);
-        }
-        Err(_) => {
-            RUNTIME.get().expect("db-sync runtime handle").spawn(fut);
-        }
+        Ok(handle) => handle.spawn(fut),
+        Err(_) => RUNTIME.get().expect("db-sync runtime handle").spawn(fut),
     }
 }
 

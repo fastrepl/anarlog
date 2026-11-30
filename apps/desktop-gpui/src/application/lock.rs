@@ -412,6 +412,13 @@ pub fn main_shown(cx: &mut App) {
     }
 }
 
+/// Whether the app lock gate currently hides the main window content.
+pub fn is_gated(cx: &App) -> bool {
+    read(cx, |lock| {
+        (lock.available && lock.enabled.is_none()) || (lock.should_lock() && !lock.unlocked)
+    })
+}
+
 /// Replaces the main window's content while locked, or while the setting is still unknown.
 pub fn gate(window: &Window, cx: &App) -> Option<Div> {
     let lock = cx.try_global::<AppLock>()?;

@@ -204,7 +204,7 @@ impl ApplicationView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if cfg!(target_os = "macos") {
+        if !self.has_window_chrome() {
             return false;
         }
         let key = &event.keystroke;
@@ -337,11 +337,15 @@ impl ApplicationView {
                     .h_full()
                     .min_w(px(16.))
                     .id("window-drag")
+                    .debug_selector(|| "window-drag".into())
                     .on_mouse_down(MouseButton::Left, |event, window, _| {
                         if event.click_count == 2 {
                             crate::platform::windows::toggle_maximize(window);
                         } else {
+                            #[cfg(not(test))]
                             window.start_window_move();
+                            #[cfg(test)]
+                            let _ = window;
                         }
                     }),
             )
@@ -409,6 +413,9 @@ impl ApplicationView {
                     .child(
                         div()
                             .id("application-menu-popup")
+                            .debug_selector(move || {
+                                format!("application-menu-{}", MENUS[menu].0.to_ascii_lowercase())
+                            })
                             .a11y_group(gpui::Role::Menu, menu_title.text)
                             .a11y_language(menu_title.locale)
                             .w(px(224.))

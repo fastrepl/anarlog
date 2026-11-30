@@ -278,7 +278,7 @@ impl ApplicationView {
             ShutdownPhase::StopServices,
             Box::new(move || {
                 Box::pin(async move {
-                    close_watermark.close();
+                    let _ = tokio::task::spawn_blocking(move || close_watermark.close()).await;
                     Ok(())
                 })
             }),
@@ -303,8 +303,17 @@ impl ApplicationView {
             .push(self.spawn_extension_start_handler(starts, start_rx, cx));
 
         let enable_bridge = bridge.clone();
-        let _ = self.runtime.service(move |_| async move {
-            if let Err(error) = enable_bridge.enable().await {
+        let _ = self.runtime.service(move |services| async move {
+            let shutdown = services.shutdown_requested.clone();
+            if shutdown.is_cancelled() {
+                return Ok(());
+            }
+            let result = tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => return Err(ServiceError::Cancelled),
+                result = enable_bridge.enable() => result,
+            };
+            if let Err(error) = result {
                 tracing::info!(%error, "browser_meeting_bridge_off");
                 enable_bridge.disable().await;
             }

@@ -263,6 +263,11 @@ fn support_link(
         .child(text)
 }
 
+pub fn is_active(cx: &App) -> bool {
+    cx.try_global::<StartupGate>()
+        .is_some_and(|gate| gate.notice.is_some())
+}
+
 pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
     let gate = cx.try_global::<StartupGate>()?;
     let notice = gate.notice.as_ref()?;

@@ -44,6 +44,17 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                             }
                         }
                     }
+                    Err(desktop_runtime::ServiceError::Closed) => break,
+                    Err(desktop_runtime::ServiceError::Cancelled) => {
+                        // Sign-out cancels account-scoped requests without shutting down the
+                        // runtime; only stop polling once runtime shutdown has begun.
+                        let stopping = this
+                            .update(cx, |this, _| this.shutdown_begun())
+                            .unwrap_or(true);
+                        if stopping {
+                            break;
+                        }
+                    }
                     Err(error) => tracing::warn!(%error, "enterprise capture delivery failed"),
                 }
             }

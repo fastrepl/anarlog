@@ -247,21 +247,35 @@ impl CloudServices {
         Box::pin(async move {
             this.runtime
                 .service(move |services| async move {
-                    let _guard = this.core.mutations.lock().await;
-                    let Some(account) = this.core.auth.identity().account_id else {
-                        return Ok(());
+                    let shutdown = services.shutdown_requested.clone();
+                    let work = async move {
+                        let _guard = this.core.mutations.lock().await;
+                        if services.shutdown_requested.is_cancelled() {
+                            return Err(ServiceError::Cancelled);
+                        }
+                        let Some(account) = this.core.auth.identity().account_id else {
+                            return Ok(());
+                        };
+                        match this.core.auth.lease(&account, force).await {
+                            Ok(lease) => {
+                                if services.shutdown_requested.is_cancelled() {
+                                    return Err(ServiceError::Cancelled);
+                                }
+                                this.core
+                                    .sync
+                                    .resume(&this.core, &services, &lease, force)
+                                    .await
+                            }
+                            Err(error) => {
+                                this.core.sync.stop().await;
+                                Err(error)
+                            }
+                        }
                     };
-                    match this.core.auth.lease(&account, force).await {
-                        Ok(lease) => {
-                            this.core
-                                .sync
-                                .resume(&this.core, &services, &lease, force)
-                                .await
-                        }
-                        Err(error) => {
-                            this.core.sync.stop().await;
-                            Err(error)
-                        }
+                    tokio::select! {
+                        biased;
+                        _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                        result = work => result,
                     }
                 })?
                 .receive()
@@ -304,7 +318,14 @@ impl SecureAuthProvider for CloudServices {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
-                .service(move |_| async move { this.core.auth.lease(&account, false).await })?
+                .service(move |services| async move {
+                    let shutdown = services.shutdown_requested.clone();
+                    tokio::select! {
+                        biased;
+                        _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                        result = this.core.auth.lease(&account, false) => result,
+                    }
+                })?
                 .receive()
                 .await
         })
@@ -322,9 +343,12 @@ impl CloudServices {
         Box::pin(async move {
             this.runtime
                 .service(move |services| async move {
+                    let shutdown = services.shutdown_requested.clone();
                     let operation = this.core.load(surface, &request, &services, page);
                     tokio::select! {
+                        biased;
                         _ = request.cancel.cancelled() => Err(ServiceError::Cancelled),
+                        _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
                         result = operation => result,
                     }
                 })?

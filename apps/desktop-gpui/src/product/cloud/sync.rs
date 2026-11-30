@@ -164,8 +164,12 @@ impl Sync {
         if let Some(handle) = self.telemetry_task.lock().await.take() {
             handle.abort();
         }
-        self.task.lock().await.take();
-        self.watch.lock().await.take();
+        if let Some(task) = self.task.lock().await.take() {
+            task.stop().await;
+        }
+        if let Some(watch) = self.watch.lock().await.take() {
+            watch.stop().await;
+        }
     }
 
     /// Stops active CloudSync replication while preserving unlocked workspace keys for
@@ -499,17 +503,20 @@ impl Sync {
             // attachment delete-guard commits cannot interleave with projection writes.
             let _write_guard = self.synced_write_barrier.write().await;
             anlg_db_app::claim_cloudsync_workspace_cancellable(services.db.pool(), owner, || {
-                lease.cancelled.is_cancelled()
+                lease.cancelled.is_cancelled() || services.shutdown_requested.is_cancelled()
             })
             .await
             .map_err(|_| {
                 failure("Library belongs to another account. Connect this local library explicitly")
             })?;
             lease.check()?;
+            if services.shutdown_requested.is_cancelled() {
+                return Err(desktop_runtime::ServiceError::Cancelled);
+            }
             anlg_db_app::stage_cloudsync_workspace_reconciliation_cancellable(
                 services.db.pool(),
                 &projection,
-                || lease.cancelled.is_cancelled(),
+                || lease.cancelled.is_cancelled() || services.shutdown_requested.is_cancelled(),
             )
             .await
             .map_err(|_| failure("Could not stage workspace changes; local data was retained"))?;
@@ -517,10 +524,13 @@ impl Sync {
                 services.db.pool(),
                 &projection,
                 false,
-                || lease.cancelled.is_cancelled(),
+                || lease.cancelled.is_cancelled() || services.shutdown_requested.is_cancelled(),
             )
             .await
             .map_err(|_| failure("Could not persist workspace membership"))?;
+        }
+        if services.shutdown_requested.is_cancelled() {
+            return Err(desktop_runtime::ServiceError::Cancelled);
         }
         self.hook
             .set_workspaces(owner, &recovery, shared)
@@ -547,6 +557,9 @@ impl Sync {
             witnesses.insert(workspace.clone(), witness);
         }
         lease.check()?;
+        if services.shutdown_requested.is_cancelled() {
+            return Err(desktop_runtime::ServiceError::Cancelled);
+        }
         self.hook.set_replica_witnesses(witnesses);
         let mut events = self.hook.subscribe_replica_events();
         let telemetry_handle = tokio::spawn(async move {

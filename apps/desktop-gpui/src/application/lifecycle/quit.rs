@@ -44,12 +44,12 @@ pub enum QuitSignal {
 impl QuitKeys {
     /// A ⌘Q key-down. The caller swallows every one, like shipping.
     pub fn press(&mut self, shift: bool, repeat: bool) -> Option<QuitSignal> {
+        if repeat {
+            return None;
+        }
         if shift {
             self.press = Press::Idle;
             return Some(QuitSignal::Quit);
-        }
-        if repeat {
-            return None;
         }
         match self.press {
             Press::Idle => {
@@ -221,10 +221,16 @@ mod tests {
         assert!(!keys.timeout(first));
         assert!(keys.timeout(second));
         assert_eq!(keys.press(false, false), Some(QuitSignal::Show));
+        assert_eq!(keys.press(true, true), None, "held ⌘⇧Q repeats never quit");
         assert_eq!(
             keys.press(true, false),
             Some(QuitSignal::Quit),
             "⌘⇧Q quits at once"
+        );
+        assert_eq!(
+            keys.press(true, true),
+            None,
+            "held ⌘⇧Q repeats after immediate quit never emit a second quit"
         );
     }
 }

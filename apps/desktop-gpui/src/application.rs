@@ -80,6 +80,12 @@ struct PendingProduct {
 pub struct ApplicationView {
     runtime: RuntimeHandle,
     window: gpui::AnyWindowHandle,
+    focus: gpui::FocusHandle,
+    restore_focus: Option<gpui::FocusHandle>,
+    pre_gate_focus: Option<gpui::FocusHandle>,
+    gate_active: bool,
+    #[cfg(test)]
+    force_window_chrome: bool,
     notifications: notifications::Notifications,
     schedule: meeting_schedule::MeetingSchedule,
     preferences_task: Option<gpui::Task<()>>,
@@ -111,6 +117,7 @@ pub struct ApplicationView {
     meeting_open: bool,
     capture_session: Option<SessionId>,
     closing: bool,
+    drain_timed_out: bool,
     drained: bool,
     subscriptions: Vec<Subscription>,
     editor_subscriptions: Vec<Subscription>,
@@ -207,7 +214,13 @@ impl ApplicationView {
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
-                if this.product.is_none() && !this.closing && !this.writers_paused {
+                if this.closing || this.writers_paused {
+                    this.focus.focus(window, cx);
+                } else if this.product.is_none()
+                    && !this.instruction.read(cx).is_active()
+                    && !startup::is_active(cx)
+                    && !lock::is_gated(cx)
+                {
                     cx.focus_view(&this.workspace, window);
                     cx.notify();
                 }
@@ -591,8 +604,30 @@ impl ApplicationView {
                 })
             },
         ));
+        let app_weak = cx.weak_entity();
+        subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
+            let _ = app_weak.update(cx, |this, cx| {
+                if !(this.closing || this.writers_paused) {
+                    return;
+                }
+                // Let quit shortcuts pass through to raw `KeyDownEvent` handlers so held
+                // auto-repeat events (`event.is_held`) cannot trigger force-quit.
+                if is_quit_shortcut(&event.keystroke) {
+                    return;
+                }
+                if crate::ui::a11y::is_window_input_blocked(window, cx) {
+                    cx.stop_propagation();
+                }
+            });
+        }));
         Self {
             window: window.window_handle(),
+            focus: cx.focus_handle(),
+            restore_focus: None,
+            pre_gate_focus: None,
+            gate_active: false,
+            #[cfg(test)]
+            force_window_chrome: false,
             notifications: notifications::Notifications::default(),
             schedule: Default::default(),
             preferences_task: None,
@@ -625,6 +660,7 @@ impl ApplicationView {
             capture_session: None,
             meeting_open: false,
             closing: false,
+            drain_timed_out: false,
             drained: false,
             subscriptions,
             editor_subscriptions: Vec::new(),
@@ -891,8 +927,25 @@ impl ApplicationView {
         self.schedule_capture_phase(cx);
     }
 
+    pub(super) fn has_window_chrome(&self) -> bool {
+        #[cfg(test)]
+        if self.force_window_chrome {
+            return true;
+        }
+        !cfg!(target_os = "macos")
+    }
+
+    fn sync_input_blocked(&self, cx: &mut gpui::App) {
+        crate::ui::a11y::set_window_input_blocked(
+            self.window,
+            self.closing || self.writers_paused,
+            cx,
+        );
+    }
+
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
         self.writers_paused = false;
+        self.sync_input_blocked(cx);
         if self.closing || self.drained || self.shutdown_begun() {
             cx.notify();
             return;
@@ -1129,12 +1182,15 @@ impl ApplicationView {
                     let runtime = this.runtime.clone();
                     let vault = this.editor_vault.clone();
                     let workspace = this.workspace.downgrade();
+                    let app = cx.weak_entity();
                     let window = cx
                         .open_window(options, move |window, cx| {
                             cx.new(|cx| {
-                                crate::note_window::NoteWindow::new(
+                                let mut view = crate::note_window::NoteWindow::new(
                                     runtime, note, vault, workspace, window, cx,
-                                )
+                                );
+                                view.set_app(app);
+                                view
                             })
                         })
                         .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
@@ -1172,7 +1228,9 @@ impl ApplicationView {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
         self.writers_paused = true;
+        self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        cx.notify();
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
         let import_drain_timeout = cx.background_executor().timer(Duration::from_secs(10));
         let flush = self.start_draft_flushes(true, cx);
@@ -1278,7 +1336,9 @@ impl ApplicationView {
                 if !paused {
                     let result = cloud.refresh(false).await;
                     let _ = this.update(cx, |_, cx| cloud.publish_account(cx));
-                    if let Err(error) = result {
+                    if let Err(error) = result
+                        && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
+                    {
                         let _ = this.update(cx, |this, cx| {
                             this.status(&format!("Account refresh: {error}"), cx)
                         });
@@ -1347,15 +1407,25 @@ impl ApplicationView {
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             loop {
-                let (work, vault, activities) =
-                    (runtime.clone(), vault.clone(), activities.clone());
-                let reply = runtime.service(move |_| async move {
-                    retention::sweep(&work, vault, activities).await
-                });
-                match async { reply?.receive().await }.await {
-                    Err(ServiceError::Closed) => break,
-                    Err(error) => tracing::warn!(%error, "audio retention sweep failed"),
-                    Ok(()) => {}
+                let paused = this
+                    .update(cx, |this, _| this.writers_paused || this.closing)
+                    .unwrap_or(true);
+                if !paused {
+                    let (work, vault, activities) =
+                        (runtime.clone(), vault.clone(), activities.clone());
+                    let reply = runtime.service(move |services| async move {
+                        let shutdown = services.shutdown_requested.clone();
+                        tokio::select! {
+                            biased;
+                            _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                            result = retention::sweep(&work, vault, activities) => result,
+                        }
+                    });
+                    match async { reply?.receive().await }.await {
+                        Err(ServiceError::Closed | ServiceError::Cancelled) => break,
+                        Err(error) => tracing::warn!(%error, "audio retention sweep failed"),
+                        Ok(()) => {}
+                    }
                 }
                 cx.background_executor().timer(retention::SWEEP_EVERY).await;
                 if this.update(cx, |_, _| ()).is_err() {
@@ -1860,7 +1930,18 @@ impl ApplicationView {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        self.request_quit_inner(false, cx);
+    }
+
+    pub(super) fn request_quit_after_update(&mut self, cx: &mut Context<Self>) {
+        self.request_quit_inner(true, cx);
+    }
+
+    fn request_quit_inner(&mut self, release_writer_pause_on_abort: bool, cx: &mut Context<Self>) {
         if self.closing {
+            if self.drain_timed_out {
+                self.force_quit_after_drain(cx);
+            }
             return;
         }
         // A runtime that closed (or never started) has nothing left to drain.
@@ -1875,6 +1956,9 @@ impl ApplicationView {
             return;
         }
         if self.pins_saving || self.pins_pending.is_some() {
+            if release_writer_pause_on_abort && self.writers_paused {
+                self.resume_writers(cx);
+            }
             if !self.pins_saving
                 && let Some(routes) = self.pins_pending.take()
             {
@@ -1891,6 +1975,9 @@ impl ApplicationView {
             .as_ref()
             .is_some_and(|product| !product.update(cx, |product, cx| product.can_close(cx)))
         {
+            if release_writer_pause_on_abort && self.writers_paused {
+                self.resume_writers(cx);
+            }
             self.status("Save or restore product edits before quitting.", cx);
             return;
         }
@@ -1904,13 +1991,16 @@ impl ApplicationView {
         let notes = self
             .note_windows
             .values()
-            .filter_map(|window| window.update(cx, |view, _, cx| view.flush(true, cx)).ok())
+            .filter_map(|window| window.update(cx, |view, _, cx| view.pause(cx)).ok())
             .collect::<Vec<_>>();
         let pending = self
             .workspace
             .update(cx, |workspace, cx| workspace.save_pending(cx));
         self.closing = true;
+        self.drain_timed_out = false;
+        self.sync_input_blocked(cx);
         self.background_cancel.cancel();
+        cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
         self.workspace
@@ -1961,18 +2051,29 @@ impl ApplicationView {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
                     this.closing = false;
+                    this.drain_timed_out = false;
                     this.drained = true;
+                    this.sync_input_blocked(cx);
+                    toasts::dismiss("quit", cx);
                     quit_drained(cx);
                 }
                 Err(error) if this.shutdown_begun() => this.finish_drain(error, cx),
                 Err(error) => {
                     this.closing = false;
-                    // A storage move holds its pause until the relaunch.
-                    if !this.writers_paused {
+                    this.drain_timed_out = false;
+                    this.sync_input_blocked(cx);
+                    // An update-triggered quit owns the pause taken by `install_update`; a storage
+                    // move or still-running install keeps its pause until relaunch or abort.
+                    if release_writer_pause_on_abort && this.writers_paused {
+                        this.resume_writers(cx);
+                    } else if !this.writers_paused {
                         this.background_cancel = desktop_runtime::CancellationToken::new();
                         if let Some(editor) = &this.editor { editor.update(cx, |editor, cx| editor.set_read_only(false, cx)); }
                         note.update(cx, |note, cx| note.resume_summaries(cx));
                         for window in this.note_windows.values() { let _ = window.update(cx, |view, _, cx| view.resume(cx)); }
+                        cx.notify();
+                    } else {
+                        cx.notify();
                     }
                     toasts::dismiss("quit", cx);
                     this.status(&format!("Quit paused: {error}"), cx);
@@ -1989,26 +2090,140 @@ impl ApplicationView {
         )
     }
 
+    fn show_quit_paused_toast(&self, error: &ServiceError, cx: &mut Context<Self>) {
+        let app = cx.entity().downgrade();
+        toasts::show(
+            toasts::Toast::error(format!("Quit paused: {error}"))
+                .id("quit")
+                .sticky()
+                .action("Quit Anyway", move |_, cx| {
+                    if app
+                        .update(cx, |this, cx| this.force_quit_after_drain(cx))
+                        .is_err()
+                    {
+                        quit_drained(cx);
+                    }
+                }),
+            cx,
+        );
+    }
+
+    pub(super) fn force_quit_after_drain(&mut self, cx: &mut Context<Self>) {
+        self.closing = false;
+        self.drain_timed_out = false;
+        self.drained = true;
+        self.sync_input_blocked(cx);
+        toasts::dismiss("quit", cx);
+        cx.notify();
+        crate::telemetry::track("app_exit_requested", &[]);
+        quit_drained(cx);
+    }
+
+    /// Handles a raw quit-shortcut `KeyDownEvent` while input is blocked. Returns `true` when
+    /// the drain deadline has already passed (force-quitting on a fresh press and swallowing
+    /// held repeats so auto-repeat cannot bypass the drain).
+    pub(crate) fn handle_quit_shortcut_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.drain_timed_out {
+            return false;
+        }
+        if !event.is_held {
+            self.force_quit_after_drain(cx);
+        }
+        true
+    }
+
     /// Notes stay read-only once the runtime began shutting down. The drain keeps running and
-    /// the app quits when it finishes; if it fails, the next quit request does not wait again.
+    /// the app quits when it finishes; once the drain deadline is exceeded, "Quit Anyway" or a
+    /// second explicit quit exits immediately without waiting further.
     fn finish_drain(&mut self, error: ServiceError, cx: &mut Context<Self>) {
-        self.status(&format!("Quit paused: {error}"), cx);
+        self.drain_timed_out = true;
+        cx.notify();
+        self.show_quit_paused_toast(&error, cx);
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
             let result = runtime.shutdown().await;
             let _ = this.update(cx, |this, cx| {
+                if this.drained {
+                    return;
+                }
                 this.closing = false;
+                this.drain_timed_out = false;
                 this.drained = true;
+                this.sync_input_blocked(cx);
+                cx.notify();
                 match result {
-                    Ok(()) => quit_drained(cx),
-                    Err(error) => {
+                    Ok(()) => {
                         toasts::dismiss("quit", cx);
-                        this.status(&format!("Quit paused: {error}"), cx);
+                        quit_drained(cx);
+                    }
+                    Err(error) => {
+                        this.show_quit_paused_toast(&error, cx);
                     }
                 }
             });
         })
         .detach();
+    }
+    fn schedule_post_gate_focus_restore(
+        &mut self,
+        candidate: Option<gpui::FocusHandle>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.entity().downgrade();
+        window.defer(cx, move |window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                let candidate = candidate.filter(|handle| handle != &this.focus);
+                if this.closing || this.writers_paused {
+                    if this.restore_focus.is_none() {
+                        this.restore_focus = candidate;
+                    }
+                    return;
+                }
+                if this.gate_active
+                    || startup::is_active(cx)
+                    || lock::is_gated(cx)
+                    || this.instruction.read(cx).is_active()
+                {
+                    if this.pre_gate_focus.is_none() {
+                        this.pre_gate_focus = candidate;
+                    }
+                    return;
+                }
+                if window
+                    .focused(cx)
+                    .is_some_and(|focused| focused.is_rendered(window))
+                {
+                    return;
+                }
+                if let Some(previous) = candidate.filter(|handle| handle.is_rendered(window)) {
+                    previous.focus(window, cx);
+                } else if this.product.is_none() {
+                    this.workspace.focus_handle(cx).focus(window, cx);
+                }
+            });
+        });
+    }
+}
+
+pub(crate) fn is_quit_shortcut(keystroke: &gpui::Keystroke) -> bool {
+    let key = keystroke.key.as_str();
+    let modifiers = &keystroke.modifiers;
+    if cfg!(target_os = "macos") {
+        modifiers.platform && !modifiers.control && !modifiers.alt && key.eq_ignore_ascii_case("q")
+    } else {
+        (modifiers.alt
+            && !modifiers.control
+            && !modifiers.platform
+            && key.eq_ignore_ascii_case("f4"))
+            || (modifiers.control
+                && !modifiers.alt
+                && !modifiers.platform
+                && key.eq_ignore_ascii_case("q"))
     }
 }
 
@@ -2017,11 +2232,79 @@ impl Render for ApplicationView {
         let colors = theme(window);
         let _ = &self.subscriptions;
         self.sync_notice(window, cx);
+        let input_blocked = self.closing || self.writers_paused;
+        self.sync_input_blocked(cx);
+        let startup_active = startup::is_active(cx);
+        let lock_gate = (!startup_active).then(|| lock::gate(window, cx)).flatten();
+        let instruction_active =
+            !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
+        let gate_active = startup_active || lock_gate.is_some() || instruction_active;
+        let was_gated = std::mem::replace(&mut self.gate_active, gate_active);
+        let gate_entered = !was_gated && gate_active;
+        let gate_cleared = was_gated && !gate_active;
+        if gate_entered
+            && let Some(focused) = window
+                .focused(cx)
+                .filter(|focused| focused != &self.focus && focused.is_rendered(window))
+                .or_else(|| self.restore_focus.clone())
+        {
+            self.pre_gate_focus = Some(focused);
+        }
+        let pre_gate = gate_cleared.then(|| self.pre_gate_focus.take()).flatten();
+        if input_blocked {
+            if self.restore_focus.is_none()
+                && let Some(focused) = window.focused(cx)
+                && focused != self.focus
+                && focused.is_rendered(window)
+            {
+                self.restore_focus = Some(focused);
+            }
+            if gate_cleared && self.restore_focus.is_none() {
+                self.restore_focus = pre_gate;
+            }
+            if window
+                .focused(cx)
+                .is_none_or(|focused| !focused.is_rendered(window))
+                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx))
+            {
+                self.focus.focus(window, cx);
+            }
+        } else {
+            let restore = self.restore_focus.take();
+            if self.focus.is_focused(window) {
+                if gate_cleared {
+                    let candidate = restore.filter(|handle| handle != &self.focus).or(pre_gate);
+                    window.blur(cx);
+                    self.schedule_post_gate_focus_restore(candidate, window, cx);
+                } else if !startup_active
+                    && lock_gate.is_none()
+                    && !gate_entered
+                    && let Some(previous) = restore
+                        .as_ref()
+                        .filter(|handle| **handle != self.focus && handle.is_rendered(window))
+                {
+                    previous.focus(window, cx);
+                } else if !gate_active && self.product.is_none() {
+                    self.workspace.focus_handle(cx).focus(window, cx);
+                } else {
+                    if gate_active && self.pre_gate_focus.is_none() {
+                        self.pre_gate_focus = restore.filter(|handle| handle != &self.focus);
+                    }
+                    window.blur(cx);
+                }
+            } else if lock_gate.is_some() {
+                if window.focused(cx).is_some() {
+                    window.blur(cx);
+                }
+            } else if gate_cleared {
+                self.schedule_post_gate_focus_restore(pre_gate, window, cx);
+            }
+        }
         let body = if let Some(gate) = startup::gate(window, cx) {
             gate.into_any_element()
-        } else if let Some(gate) = lock::gate(window, cx) {
+        } else if let Some(gate) = lock_gate {
             gate.into_any_element()
-        } else if self.instruction.read(cx).is_active() {
+        } else if instruction_active {
             // Shipping's `/app/instruction` route replaces the app while the browser hand-off runs.
             self.instruction_root(cx).into_any_element()
         } else {
@@ -2033,80 +2316,122 @@ impl Render for ApplicationView {
                 .bg(colors.background)
                 .text_color(colors.foreground)
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if this.closing || this.writers_paused {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if this.chrome_key(event, window, cx) {
+                    if !(this.closing || this.writers_paused) && this.chrome_key(event, window, cx)
+                    {
                         cx.stop_propagation();
                     }
                 }))
-                .when(!cfg!(target_os = "macos"), |view| {
+                .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
                 .child(
                     div()
+                        .id("application-content-scope")
+                        .relative()
                         .flex_1()
                         .min_h_0()
                         .flex()
-                        .when_some(
-                            self.product
-                                .clone()
-                                .filter(|_| !self.closing && !self.writers_paused),
-                            |view, product| view.child(product),
-                        )
-                        .when(
-                            self.product.is_none() && !self.closing && !self.writers_paused,
-                            |view| {
-                                view.child(
-                                    div()
-                                        .flex()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(self.workspace.clone()),
-                                )
-                                .when_some(
-                                    self.meeting.clone().filter(|_| self.meeting_open),
-                                    |view, meeting| {
-                                        view.child(
-                                            div()
-                                                .w(px(420.))
-                                                .h_full()
-                                                .flex()
-                                                .flex_col()
-                                                .child({
-                                                    let hide = crate::i18n::t_resolved(
-                                                        "Hide transcript",
-                                                        cx,
-                                                    );
-                                                    div()
-                                                        .id("hide-meeting")
-                                                        .a11y_button(hide.text)
-                                                        .a11y_language(hide.locale)
-                                                        .p_2()
-                                                        .rounded(crate::ui::theme::radius::MD)
-                                                        .cursor_pointer()
-                                                        .child(hide.text)
-                                                        .on_click(cx.listener(|this, _, _, cx| {
-                                                            this.meeting_open = false;
-                                                            cx.notify();
-                                                        }))
-                                                })
-                                                .child(div().flex_1().min_h_0().child(meeting)),
-                                        )
-                                    },
-                                )
-                            },
-                        ),
+                        .when(input_blocked, |view| {
+                            view.role(gpui::Role::Group)
+                                .a11y_synthetic_children(|builder| {
+                                    let node = builder.parent_node();
+                                    node.set_hidden();
+                                    node.set_disabled();
+                                })
+                                .capture_any_mouse_down(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                                .capture_any_mouse_up(|_, window, cx| {
+                                    window.prevent_default();
+                                    cx.stop_propagation();
+                                })
+                        })
+                        .when_some(self.product.clone(), |view, product| view.child(product))
+                        .when(self.product.is_none(), |view| {
+                            view.child(
+                                div()
+                                    .flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(self.workspace.clone()),
+                            )
+                            .when_some(
+                                self.meeting.clone().filter(|_| self.meeting_open),
+                                |view, meeting| {
+                                    view.child(
+                                        div()
+                                            .w(px(420.))
+                                            .h_full()
+                                            .flex()
+                                            .flex_col()
+                                            .child({
+                                                let hide =
+                                                    crate::i18n::t_resolved("Hide transcript", cx);
+                                                div()
+                                                    .id("hide-meeting")
+                                                    .a11y_button(hide.text)
+                                                    .a11y_language(hide.locale)
+                                                    .p_2()
+                                                    .rounded(crate::ui::theme::radius::MD)
+                                                    .cursor_pointer()
+                                                    .child(hide.text)
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.meeting_open = false;
+                                                        cx.notify();
+                                                    }))
+                                            })
+                                            .child(div().flex_1().min_h_0().child(meeting)),
+                                    )
+                                },
+                            )
+                        })
+                        .when(input_blocked, |view| {
+                            view.child(
+                                div()
+                                    .id("application-input-block")
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(colors.background.opacity(0.35))
+                                    .occlude()
+                                    .on_any_mouse_down(|_, window, cx| {
+                                        window.prevent_default();
+                                        cx.stop_propagation();
+                                    })
+                                    .on_scroll(|_, _, cx| {
+                                        cx.stop_propagation();
+                                    }),
+                            )
+                        }),
                 )
                 .child(self.toasts.clone())
-                .when_some(self.title_menu(window, cx), |view, menu| view.child(menu))
-                .child(self.trial_dialogs.clone())
+                .when_some(
+                    self.title_menu(window, cx).filter(|_| !input_blocked),
+                    |view, menu| view.child(menu),
+                )
+                .when(!input_blocked, |view| {
+                    view.child(self.trial_dialogs.clone())
+                })
                 .into_any_element()
         };
+        let root = div()
+            .size_full()
+            .when(input_blocked, |view| view.track_focus(&self.focus))
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if this.closing || this.writers_paused {
+                    if is_quit_shortcut(&event.keystroke) {
+                        if this.handle_quit_shortcut_key_down(event, cx) {
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .child(body);
         // Untranslated workspace subtrees stay tagged as English; localized views wrap themselves
         // in `LocalizedRoot` / resolved-language scopes.
-        crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, body)
+        crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, root)
     }
 }
 

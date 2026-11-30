@@ -577,7 +577,9 @@ impl NoteView {
         let input = cx.subscribe_in(&title, window, |this, _, event, window, cx| {
             match event {
                 InputEvent::Submitted => {
-                    this.rename(cx);
+                    if !this.summaries_read_only {
+                        this.rename(cx);
+                    }
                     window.blur(cx);
                 }
                 InputEvent::Rejected => {
@@ -588,7 +590,9 @@ impl NoteView {
             cx.notify();
         });
         let blur = cx.on_blur(&title.focus_handle(cx), window, |this, _, cx| {
-            this.rename(cx);
+            if !this.summaries_read_only {
+                this.rename(cx);
+            }
         });
         let uploads = Uploads::global(cx);
         let summary_jobs = summary::SummaryJobs::global(cx);
@@ -1772,11 +1776,13 @@ impl NoteView {
         }
     }
 
-    /// The title, like the editors, takes no edits while a deletion holds the shown note.
+    /// The title, like the editors, takes no edits while paused/closing or while a deletion holds
+    /// the shown note.
     fn hold_title(&mut self, cx: &mut Context<Self>) {
-        let held = self.session_id().is_some_and(|id| NoteHolds::held(cx, id));
-        self.title
-            .update(cx, |title, cx| title.set_read_only(held, cx));
+        let deletion_held = self.session_id().is_some_and(|id| NoteHolds::held(cx, id));
+        self.title.update(cx, |title, cx| {
+            title.set_read_only(deletion_held || self.summaries_read_only, cx)
+        });
         if let Some(id) = self
             .brief_job
             .as_ref()
@@ -1785,7 +1791,7 @@ impl NoteView {
         {
             let _ = self.cancel_brief(std::slice::from_ref(&id), &[], cx);
         }
-        if !held {
+        if !deletion_held {
             self.apply_saved_summary_headings(false, cx);
         }
     }
@@ -2655,6 +2661,7 @@ impl NoteView {
     pub fn flush_summaries(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
         if read_only {
             self.summaries_read_only = true;
+            self.hold_title(cx);
         }
         self.summary_editors
             .values()
@@ -2671,6 +2678,7 @@ impl NoteView {
 
     pub fn resume_summaries(&mut self, cx: &mut Context<Self>) {
         self.summaries_read_only = false;
+        self.hold_title(cx);
         for summary in self.summary_editors.values() {
             summary
                 .editor
