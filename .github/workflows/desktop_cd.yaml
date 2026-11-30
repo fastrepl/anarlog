@@ -263,19 +263,25 @@ jobs:
           INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
           INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
         run: |
-          response=$(
-            curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors --get \
-              --header "Authorization: Bearer $INFISICAL_TOKEN" \
-              --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
-              --data-urlencode "environment=prod" \
-              --data-urlencode "secretPath=/anarlog/github" \
-              --data-urlencode "expandSecretReferences=false" \
-              "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
-          )
-          if ! SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
-            echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
-            exit 1
-          fi
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/github" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           export SENTRY_AUTH_TOKEN
 
           for attempt in 1 2 3; do
@@ -431,19 +437,25 @@ jobs:
           binary="apps/desktop-gpui/target/$TARGET/release/desktop-gpui"
           sentry-cli debug-files check "$binary"
 
-          response=$(
-            curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors --get \
-              --header "Authorization: Bearer $INFISICAL_TOKEN" \
-              --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
-              --data-urlencode "environment=prod" \
-              --data-urlencode "secretPath=/anarlog/github" \
-              --data-urlencode "expandSecretReferences=false" \
-              "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
-          )
-          if ! SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
-            echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
-            exit 1
-          fi
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/github" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           export SENTRY_AUTH_TOKEN
 
           for attempt in 1 2 3; do
@@ -669,8 +681,7 @@ jobs:
         with:
           ref: ${{ needs.compute-version.outputs.candidate_sha }}
           persist-credentials: false
-      - name: Install NSIS
-        shell: pwsh
+      - shell: pwsh
         run: |
           choco install nsis --no-progress -y
           $makensis = @(
@@ -758,19 +769,25 @@ jobs:
             sentry-cli debug-files check "$pdb"
           done
 
-          response=$(
-            curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-all-errors --get \
-              --header "Authorization: Bearer $INFISICAL_TOKEN" \
-              --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
-              --data-urlencode "environment=prod" \
-              --data-urlencode "secretPath=/anarlog/github" \
-              --data-urlencode "expandSecretReferences=false" \
-              "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
-          )
-          if ! SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
-            echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
-            exit 1
-          fi
+          SENTRY_AUTH_TOKEN=""
+          for attempt in 1 2 3; do
+            if response=$(
+              curl --fail --silent --show-error --get \
+                --header "Authorization: Bearer $INFISICAL_TOKEN" \
+                --data-urlencode "projectId=$INFISICAL_PROJECT_ID" \
+                --data-urlencode "environment=prod" \
+                --data-urlencode "secretPath=/anarlog/github" \
+                --data-urlencode "expandSecretReferences=false" \
+                "https://app.infisical.com/api/v4/secrets/SENTRY_AUTH_TOKEN"
+            ) && SENTRY_AUTH_TOKEN=$(jq -er '.secret.secretValue | select(length > 0)' <<< "$response"); then
+              break
+            fi
+            if [[ "$attempt" -eq 3 ]]; then
+              echo "::error::Missing SENTRY_AUTH_TOKEN in Infisical prod:/anarlog/github"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
           export SENTRY_AUTH_TOKEN
 
           for attempt in 1 2 3; do
