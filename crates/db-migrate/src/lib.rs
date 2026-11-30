@@ -114,12 +114,7 @@ mod tests {
         scope: MigrationScope::Plain,
         sql: "-- breaking\nCREATE TABLE t_two (id INTEGER PRIMARY KEY);\nALTER TABLE missing_table ADD COLUMN broken TEXT;",
     };
-    const STEP_TWO_NO_TX_BREAKING_FAILS: MigrationStep = MigrationStep {
-        id: "20_two",
-        scope: MigrationScope::Plain,
-        sql: "-- no-transaction\n-- breaking\nALTER TABLE missing_table ADD COLUMN broken TEXT;",
-    };
-    const STEP_TWO_NO_TX_BREAKING_OK: MigrationStep = MigrationStep {
+    const STEP_TWO_NO_TX_BREAKING: MigrationStep = MigrationStep {
         id: "20_two",
         scope: MigrationScope::Plain,
         sql: "-- no-transaction\n-- breaking\nVACUUM;\nCREATE TABLE t_two (id INTEGER PRIMARY KEY);",
@@ -128,6 +123,56 @@ mod tests {
         id: "30_three",
         scope: MigrationScope::Plain,
         sql: "CREATE TABLE t_three (id INTEGER PRIMARY KEY);",
+    };
+    const STEP_PARENT_CHILD_TABLES: MigrationStep = MigrationStep {
+        id: "10_parent_child",
+        scope: MigrationScope::Plain,
+        sql: "CREATE TABLE parents (id INTEGER PRIMARY KEY);\n\
+              CREATE TABLE children (\n\
+                  id INTEGER PRIMARY KEY,\n\
+                  parent_id INTEGER NOT NULL REFERENCES parents(id) DEFERRABLE INITIALLY DEFERRED\n\
+              );",
+    };
+    const STEP_DEFERRED_FK_VIOLATION_BREAKING: MigrationStep = MigrationStep {
+        id: "20_deferred_fk_fail",
+        scope: MigrationScope::Plain,
+        sql: "-- breaking\nINSERT INTO children (id, parent_id) VALUES (1, 999);",
+    };
+    const STEP_VALID_CHILD: MigrationStep = MigrationStep {
+        id: "20_valid_child",
+        scope: MigrationScope::Plain,
+        sql: "INSERT INTO parents (id) VALUES (1);\nINSERT INTO children (id, parent_id) VALUES (1, 1);",
+    };
+    const STEP_THREE_SQL_FAILS: MigrationStep = MigrationStep {
+        id: "30_three_fails",
+        scope: MigrationScope::Plain,
+        sql: "CREATE TABLE t_three (id INTEGER PRIMARY KEY);\nALTER TABLE missing_table ADD COLUMN broken TEXT;",
+    };
+    const STEP_COUNTER_INIT: MigrationStep = MigrationStep {
+        id: "10_counter_init",
+        scope: MigrationScope::Plain,
+        sql: "CREATE TABLE counter (id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL);\n\
+              INSERT INTO counter (id, n) VALUES (0, 0);",
+    };
+    const STEP_COUNTER_INC_NO_TX: MigrationStep = MigrationStep {
+        id: "20_counter_inc_no_tx",
+        scope: MigrationScope::Plain,
+        sql: "-- no-transaction\nVACUUM;\nUPDATE counter SET n = n + 1 WHERE id = 0;",
+    };
+    const STEP_COUNTER_INC2_NO_TX: MigrationStep = MigrationStep {
+        id: "30_counter_inc2_no_tx",
+        scope: MigrationScope::Plain,
+        sql: "-- no-transaction\nUPDATE counter SET n = n + 1 WHERE id = 0;",
+    };
+    const STEP_COUNTER_FAIL_NO_TX: MigrationStep = MigrationStep {
+        id: "40_counter_fail_no_tx",
+        scope: MigrationScope::Plain,
+        sql: "-- no-transaction\nUPDATE counter SET n = n + 1 WHERE id = 0;\nALTER TABLE missing_table ADD COLUMN broken TEXT;",
+    };
+    const STEP_LEADING_COMMENT_BEFORE_NO_TX_FAILS: MigrationStep = MigrationStep {
+        id: "20_comment_before_no_tx",
+        scope: MigrationScope::Plain,
+        sql: "-- descriptive comment keeps this step transactional\n-- no-transaction\nUPDATE counter SET n = n + 1 WHERE id = 0;\nALTER TABLE missing_table ADD COLUMN broken TEXT;",
     };
 
     #[tokio::test]
@@ -290,47 +335,260 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn no_transaction_breaking_migration_only_raises_compat_floor_after_success() {
+    async fn breaking_no_transaction_migration_is_rejected() {
         let db = open_memory_db().await;
         migrate(&db, schema_of(&[STEP_ONE])).await.unwrap();
 
-        let err = migrate(&db, schema_of(&[STEP_ONE, STEP_TWO_NO_TX_BREAKING_FAILS]))
+        let err = migrate(&db, schema_of(&[STEP_ONE, STEP_TWO_NO_TX_BREAKING]))
             .await
             .unwrap_err();
+        assert!(matches!(
+            err,
+            MigrateError::BreakingNoTransactionStep { step_id: "20_two" }
+        ));
+
+        let floor: i64 = sqlx::query_scalar(
+            "SELECT min_supported_version FROM _anlg_schema_compat WHERE id = 0",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(floor, 0);
+
+        let recorded: Vec<i64> =
+            sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(recorded, vec![10]);
+
+        let t_two_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 't_two'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(t_two_count, 0);
+    }
+
+    #[tokio::test]
+    async fn later_version_commit_failure_preserves_earlier_committed_version() {
+        let db = open_memory_db().await;
+
+        let mut updates = Vec::new();
+        let err = migrate_with_progress(
+            &db,
+            schema_of(&[
+                STEP_PARENT_CHILD_TABLES,
+                STEP_DEFERRED_FK_VIOLATION_BREAKING,
+            ]),
+            |progress| updates.push(progress),
+        )
+        .await
+        .unwrap_err();
         assert!(matches!(
             err,
             MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::ExecuteMigration(_, 20))
         ));
 
-        let floor_after_failure: i64 = sqlx::query_scalar(
+        // Progress must report version 10 complete only after commit, and never report
+        // version 20 complete when its deferred foreign-key check fails on COMMIT.
+        assert_eq!(
+            updates,
+            vec![
+                MigrationProgress {
+                    completed: 0,
+                    total: 2,
+                },
+                MigrationProgress {
+                    completed: 1,
+                    total: 2,
+                },
+            ]
+        );
+
+        let conn = db.pool().acquire().await.unwrap();
+        assert!(!conn.is_in_transaction());
+        drop(conn);
+
+        let recorded: Vec<i64> =
+            sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(recorded, vec![10]);
+
+        let child_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM children")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(child_count, 0);
+
+        let floor: i64 = sqlx::query_scalar(
             "SELECT min_supported_version FROM _anlg_schema_compat WHERE id = 0",
         )
         .fetch_one(db.pool())
         .await
         .unwrap();
-        assert_eq!(floor_after_failure, 0);
-        migrate(&db, schema_of(&[STEP_ONE])).await.unwrap();
+        assert_eq!(floor, 0);
 
-        migrate(&db, schema_of(&[STEP_ONE, STEP_TWO_NO_TX_BREAKING_OK]))
+        // Version 20's mid-SQL failure in a later run must also preserve an earlier
+        // version committed in the same run.
+        let err = migrate(
+            &db,
+            schema_of(&[
+                STEP_PARENT_CHILD_TABLES,
+                STEP_VALID_CHILD,
+                STEP_THREE_SQL_FAILS,
+            ]),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::ExecuteMigration(_, 30))
+        ));
+
+        let recorded: Vec<i64> =
+            sqlx::query_scalar("SELECT version FROM _sqlx_migrations ORDER BY version")
+                .fetch_all(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(recorded, vec![10, 20]);
+
+        let child_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM children")
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(child_count, 1);
+
+        let t_three_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 't_three'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(t_three_count, 0);
+    }
+
+    #[tokio::test]
+    async fn concurrent_openers_do_not_double_execute_no_transaction_step() {
+        let temp = TempDbPath::new("no-tx-concurrent");
+        let db_a = Arc::new(open_local_db(&temp.0).await);
+        let db_b = Arc::new(open_local_db(&temp.0).await);
+
+        migrate(&db_a, schema_of(&[STEP_COUNTER_INIT]))
             .await
             .unwrap();
 
-        let floor_after_success: i64 = sqlx::query_scalar(
-            "SELECT min_supported_version FROM _anlg_schema_compat WHERE id = 0",
+        // A leading descriptive comment before `-- no-transaction` stays transactional
+        // (matching sqlx), so a mid-script failure rolls back without leaving a dirty row.
+        let err = migrate(
+            &db_a,
+            schema_of(&[STEP_COUNTER_INIT, STEP_LEADING_COMMENT_BEFORE_NO_TX_FAILS]),
         )
-        .fetch_one(db.pool())
         .await
-        .unwrap();
-        assert_eq!(floor_after_success, 20);
-
-        let err = migrate(&db, schema_of(&[STEP_ONE])).await.unwrap_err();
+        .unwrap_err();
         assert!(matches!(
             err,
-            MigrateError::SchemaFromNewerApp {
-                min_supported_version: 20,
-                max_known_version: 10,
-            }
+            MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::ExecuteMigration(_, 20))
         ));
+        let count_after_tx_rollback: i64 = sqlx::query_scalar("SELECT n FROM counter WHERE id = 0")
+            .fetch_one(db_a.pool())
+            .await
+            .unwrap();
+        assert_eq!(count_after_tx_rollback, 0);
+
+        let target = schema_of(&[STEP_COUNTER_INIT, STEP_COUNTER_INC_NO_TX]);
+        let (res_a, res_b) = tokio::join!(migrate(&db_a, target), migrate(&db_b, target));
+        for res in [&res_a, &res_b] {
+            if let Err(err) = res {
+                assert!(
+                    matches!(
+                        err,
+                        MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::Dirty(20))
+                    ),
+                    "unexpected concurrent no-transaction error: {err:?}"
+                );
+            }
+        }
+        assert!(res_a.is_ok() || res_b.is_ok());
+
+        // Idempotent rerun after completion must succeed without incrementing again.
+        migrate(&db_b, target).await.unwrap();
+        let count_after_race: i64 = sqlx::query_scalar("SELECT n FROM counter WHERE id = 0")
+            .fetch_one(db_a.pool())
+            .await
+            .unwrap();
+        assert_eq!(count_after_race, 1);
+
+        // While another opener holds an in-flight `success = FALSE` claim for version 30,
+        // a second opener must see `Dirty(30)` and never execute step 30's SQL.
+        let step_30_checksum = sqlx::migrate::Migration::new(
+            30,
+            std::borrow::Cow::Borrowed("counter_inc2_no_tx"),
+            sqlx::migrate::MigrationType::Simple,
+            sqlx::SqlSafeStr::into_sql_str(STEP_COUNTER_INC2_NO_TX.sql),
+            true,
+        )
+        .checksum;
+        sqlx::query(
+            "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
+             VALUES (30, 'counter_inc2_no_tx', FALSE, ?1, -1)",
+        )
+        .bind(&*step_30_checksum)
+        .execute(db_a.pool())
+        .await
+        .unwrap();
+
+        let with_step_30 = schema_of(&[
+            STEP_COUNTER_INIT,
+            STEP_COUNTER_INC_NO_TX,
+            STEP_COUNTER_INC2_NO_TX,
+        ]);
+        let err = migrate(&db_b, with_step_30).await.unwrap_err();
+        assert!(matches!(
+            err,
+            MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::Dirty(30))
+        ));
+        let count_while_claimed: i64 = sqlx::query_scalar("SELECT n FROM counter WHERE id = 0")
+            .fetch_one(db_a.pool())
+            .await
+            .unwrap();
+        assert_eq!(count_while_claimed, 1);
+
+        // Once the holder finishes and marks version 30 complete, rerun is idempotent.
+        sqlx::query(
+            "UPDATE _sqlx_migrations SET success = TRUE, execution_time = 0 WHERE version = 30",
+        )
+        .execute(db_a.pool())
+        .await
+        .unwrap();
+        migrate(&db_b, with_step_30).await.unwrap();
+
+        // A plain `-- no-transaction` failure after an autocommit statement leaves the
+        // version dirty so subsequent retries cannot re-run the partial script.
+        let with_failing_40 = schema_of(&[
+            STEP_COUNTER_INIT,
+            STEP_COUNTER_INC_NO_TX,
+            STEP_COUNTER_INC2_NO_TX,
+            STEP_COUNTER_FAIL_NO_TX,
+        ]);
+        let err = migrate(&db_a, with_failing_40).await.unwrap_err();
+        assert!(matches!(
+            err,
+            MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::ExecuteMigration(_, 40))
+        ));
+        let err = migrate(&db_b, with_failing_40).await.unwrap_err();
+        assert!(matches!(
+            err,
+            MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::Dirty(40))
+        ));
+        let count_after_dirty_retry: i64 = sqlx::query_scalar("SELECT n FROM counter WHERE id = 0")
+            .fetch_one(db_a.pool())
+            .await
+            .unwrap();
+        assert_eq!(count_after_dirty_retry, 2);
     }
 
     #[tokio::test]

@@ -27,44 +27,26 @@ struct ResolvedMigration {
     transaction_mode: TransactionMode,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum LockReleasePolicy {
-    Rollback,
-    CommitCompletedSteps,
-}
-
 struct MigrationLock<'conn> {
     tx: sqlx::Transaction<'conn, Sqlite>,
-    release_policy: LockReleasePolicy,
 }
 
 impl<'conn> MigrationLock<'conn> {
     async fn acquire(conn: &'conn mut PoolConnection<Sqlite>) -> Result<Self, MigrateError> {
         let tx = conn.begin_with("BEGIN IMMEDIATE").await?;
-        Ok(Self {
-            tx,
-            release_policy: LockReleasePolicy::Rollback,
-        })
+        Ok(Self { tx })
     }
 
     fn conn(&mut self) -> &mut SqliteConnection {
         &mut self.tx
     }
 
-    fn mark_step_completed(&mut self) {
-        self.release_policy = LockReleasePolicy::CommitCompletedSteps;
+    async fn commit(self) -> Result<(), sqlx::Error> {
+        self.tx.commit().await
     }
 
-    fn mark_rollback_required(&mut self) {
-        self.release_policy = LockReleasePolicy::Rollback;
-    }
-
-    async fn release(self, commit: bool) -> Result<(), sqlx::Error> {
-        if commit {
-            self.tx.commit().await
-        } else {
-            self.tx.rollback().await
-        }
+    async fn rollback(self) -> Result<(), sqlx::Error> {
+        self.tx.rollback().await
     }
 }
 
@@ -119,7 +101,7 @@ impl AlterWindow {
         }
     }
 
-    fn mark_aborted_by_savepoint_rollback(&mut self) {
+    fn mark_aborted_by_rollback(&mut self) {
         if let AlterWindowState::Open { table_name } = self.state {
             self.state = AlterWindowState::Aborted { table_name };
         }
@@ -132,8 +114,8 @@ impl AlterWindow {
     }
 
     // `cloudsync_begin_alter` opens `SAVEPOINT cloudsync_alter`; in `-- no-transaction`
-    // mode there is no enclosing step savepoint, so aborting rolls back and releases that
-    // savepoint explicitly to restore triggers and return the connection to autocommit.
+    // mode there is no enclosing migration transaction, so aborting rolls back and releases
+    // that savepoint explicitly to restore triggers and return the connection to autocommit.
     async fn abort_standalone(
         &mut self,
         conn: &mut SqliteConnection,
@@ -217,14 +199,20 @@ impl<F: FnMut(crate::MigrationProgress)> ProgressTracker<F> {
     }
 }
 
-enum CycleOutcome<'m> {
+enum StepOutcome {
     Done,
-    RunNoTransactionStep(&'m ResolvedMigration),
+    Continue,
 }
 
-struct TransactionalStepFailure {
-    error: MigrateError,
-    savepoint_rolled_back: bool,
+enum LockedStepAction<'m> {
+    CommittedTransactional {
+        has_more: bool,
+    },
+    ClaimedNoTransaction {
+        step: &'m ResolvedMigration,
+        alter_target: Option<&'static str>,
+        has_more: bool,
+    },
 }
 
 struct MigrationSession<'db, F> {
@@ -244,38 +232,129 @@ impl<'db, F: FnMut(crate::MigrationProgress) + Send> MigrationSession<'db, F> {
 
     async fn run(mut self, migrations: &[ResolvedMigration]) -> Result<(), MigrateError> {
         loop {
-            let cycle = self.run_locked_cycle(migrations).await?;
-            match cycle {
-                CycleOutcome::Done => return Ok(()),
-                CycleOutcome::RunNoTransactionStep(step) => {
-                    self.progress.before_step();
-                    apply_no_transaction_step(self.db, &mut self.conn, step).await?;
-                    self.progress.after_step();
-                }
+            match self.run_next_step(migrations).await? {
+                StepOutcome::Done => return Ok(()),
+                StepOutcome::Continue => {}
             }
         }
     }
 
-    async fn run_locked_cycle<'m>(
+    async fn run_next_step(
         &mut self,
-        migrations: &'m [ResolvedMigration],
-    ) -> Result<CycleOutcome<'m>, MigrateError> {
+        migrations: &[ResolvedMigration],
+    ) -> Result<StepOutcome, MigrateError> {
         let mut lock = MigrationLock::acquire(&mut self.conn).await?;
-        let outcome =
-            validate_and_apply_transactional(self.db, &mut lock, migrations, &mut self.progress)
-                .await;
-        let should_commit =
-            outcome.is_ok() || lock.release_policy == LockReleasePolicy::CommitCompletedSteps;
-        let release_result = lock.release(should_commit).await;
 
-        match (outcome, release_result) {
-            (Ok(cycle), Ok(())) => Ok(cycle),
-            (Ok(_), Err(release_error)) => Err(release_error.into()),
-            (Err(migration_error), Ok(())) => Err(migration_error),
-            (Err(migration_error), Err(release_error)) => Err(MigrateError::LockReleaseFailed {
-                migration_error: Box::new(migration_error),
-                release_error,
-            }),
+        let pending = match validate_and_collect_pending(lock.conn(), migrations).await {
+            Ok(pending) => pending,
+            Err(validation_error) => {
+                return Err(rollback_lock(lock, validation_error).await);
+            }
+        };
+
+        let Some(&step) = pending.first() else {
+            return match lock.commit().await {
+                Ok(()) => Ok(StepOutcome::Done),
+                Err(commit_err) => {
+                    Err(finalize_commit_failure(&mut self.conn, commit_err.into()).await)
+                }
+            };
+        };
+
+        let has_more = pending.len() > 1;
+        self.progress.init_total(pending.len());
+        self.progress.before_step();
+
+        let action = match step.transaction_mode {
+            TransactionMode::Transactional => {
+                let mut alter_window = AlterWindow::inactive();
+                match execute_transactional_step_body(self.db, lock.conn(), step, &mut alter_window)
+                    .await
+                {
+                    Ok(()) => {
+                        alter_window.assert_settled();
+                        match lock.commit().await {
+                            Ok(()) => LockedStepAction::CommittedTransactional { has_more },
+                            Err(commit_err) => {
+                                let migration_error = SqlxMigrateError::ExecuteMigration(
+                                    commit_err,
+                                    step.migration.version,
+                                )
+                                .into();
+                                return Err(finalize_commit_failure(
+                                    &mut self.conn,
+                                    migration_error,
+                                )
+                                .await);
+                            }
+                        }
+                    }
+                    Err(migration_error) => {
+                        return Err(rollback_transactional_step(
+                            lock,
+                            step.migration.version,
+                            &mut alter_window,
+                            migration_error,
+                        )
+                        .await);
+                    }
+                }
+            }
+            TransactionMode::NoTransaction => {
+                debug_assert!(!step.breaking);
+                let claim_result: Result<Option<&'static str>, SqlxMigrateError> = async {
+                    let alter_target =
+                        resolve_alter_target(self.db, lock.conn(), step.scope).await?;
+                    // Claim the version atomically inside BEGIN IMMEDIATE before yielding to
+                    // autocommit so a concurrent opener sees `Dirty(version)` and cannot run
+                    // the same autocommit SQL a second time.
+                    claim_no_transaction_migration(lock.conn(), &step.migration).await?;
+                    Ok(alter_target)
+                }
+                .await;
+
+                match claim_result {
+                    Ok(alter_target) => match lock.commit().await {
+                        Ok(()) => LockedStepAction::ClaimedNoTransaction {
+                            step,
+                            alter_target,
+                            has_more,
+                        },
+                        Err(commit_err) => {
+                            return Err(
+                                finalize_commit_failure(&mut self.conn, commit_err.into()).await
+                            );
+                        }
+                    },
+                    Err(claim_error) => {
+                        return Err(rollback_lock(lock, claim_error.into()).await);
+                    }
+                }
+            }
+        };
+
+        match action {
+            LockedStepAction::CommittedTransactional { has_more } => {
+                self.progress.after_step();
+                Ok(if has_more {
+                    StepOutcome::Continue
+                } else {
+                    StepOutcome::Done
+                })
+            }
+            LockedStepAction::ClaimedNoTransaction {
+                step,
+                alter_target,
+                has_more,
+            } => {
+                apply_claimed_no_transaction_step(&mut self.conn, step, alter_target).await?;
+                self.progress.after_step();
+                Ok(if has_more {
+                    StepOutcome::Continue
+                } else {
+                    StepOutcome::Done
+                })
+            }
         }
     }
 }
@@ -291,246 +370,219 @@ pub(crate) async fn run_migrations(
     session.run(&migrations).await
 }
 
-async fn validate_and_apply_transactional<'m, F: FnMut(crate::MigrationProgress)>(
-    db: &Db,
-    lock: &mut MigrationLock<'_>,
+async fn validate_and_collect_pending<'m>(
+    conn: &mut SqliteConnection,
     migrations: &'m [ResolvedMigration],
-    progress: &mut ProgressTracker<F>,
-) -> Result<CycleOutcome<'m>, MigrateError> {
-    let pending = {
-        let conn = lock.conn();
-        <SqliteConnection as Migrate>::ensure_migrations_table(conn, MIGRATIONS_TABLE).await?;
-        ensure_schema_compat_table(conn).await?;
+) -> Result<Vec<&'m ResolvedMigration>, MigrateError> {
+    <SqliteConnection as Migrate>::ensure_migrations_table(conn, MIGRATIONS_TABLE).await?;
+    let min_supported_version = ensure_schema_compat_table(conn).await?;
 
-        if let Some(version) =
-            <SqliteConnection as Migrate>::dirty_version(conn, MIGRATIONS_TABLE).await?
-        {
-            return Err(SqlxMigrateError::Dirty(version).into());
-        }
-
-        let applied_migrations =
-            <SqliteConnection as Migrate>::list_applied_migrations(conn, MIGRATIONS_TABLE).await?;
-        let max_known_version = migrations
-            .iter()
-            .map(|step| step.migration.version)
-            .max()
-            .unwrap_or(0);
-        let max_applied_version = applied_migrations
-            .iter()
-            .map(|migration| migration.version)
-            .max()
-            .unwrap_or(0);
-        validate_applied_migrations(&applied_migrations, migrations, max_known_version)?;
-
-        // A database written by a newer build is fine to keep using as long as
-        // none of its extra migrations were marked "-- breaking"; the compat
-        // floor records the newest breaking migration ever applied.
-        let min_supported_version = read_min_supported_version(conn).await?;
-        if min_supported_version > max_known_version {
-            return Err(MigrateError::SchemaFromNewerApp {
-                min_supported_version,
-                max_known_version,
-            });
-        }
-
-        let applied_by_version: HashMap<_, _> = applied_migrations
-            .into_iter()
-            .map(|migration| (migration.version, migration))
-            .collect();
-
-        if max_applied_version > max_known_version
-            && let Some(step) = migrations.iter().find(|step| {
-                !step.migration.migration_type.is_down_migration()
-                    && !applied_by_version.contains_key(&step.migration.version)
-            })
-        {
-            return Err(MigrateError::DatabaseAhead {
-                missing_version: step.migration.version,
-                max_applied_version,
-            });
-        }
-
-        let mut pending = Vec::new();
-        for step in migrations {
-            if step.migration.migration_type.is_down_migration() {
-                continue;
-            }
-            match applied_by_version.get(&step.migration.version) {
-                Some(applied) => {
-                    if step.migration.checksum != applied.checksum {
-                        return Err(
-                            SqlxMigrateError::VersionMismatch(step.migration.version).into()
-                        );
-                    }
-                }
-                None => pending.push(step),
-            }
-        }
-        pending
-    };
-
-    progress.init_total(pending.len());
-
-    for step in pending {
-        if step.transaction_mode == TransactionMode::NoTransaction {
-            // Release the outer BEGIN IMMEDIATE transaction so SQLite runs the step in
-            // genuine autocommit mode (required for statements like PRAGMA foreign_keys
-            // or VACUUM), then re-acquire and re-validate before any later steps.
-            return Ok(CycleOutcome::RunNoTransactionStep(step));
-        }
-
-        progress.before_step();
-        match apply_transactional_step(db, lock, step).await {
-            Ok(()) => {
-                lock.mark_step_completed();
-                progress.after_step();
-            }
-            Err(failure) => {
-                if !failure.savepoint_rolled_back {
-                    lock.mark_rollback_required();
-                }
-                return Err(failure.error);
-            }
-        }
+    if let Some(version) =
+        <SqliteConnection as Migrate>::dirty_version(conn, MIGRATIONS_TABLE).await?
+    {
+        return Err(SqlxMigrateError::Dirty(version).into());
     }
 
-    Ok(CycleOutcome::Done)
-}
+    let applied_migrations =
+        <SqliteConnection as Migrate>::list_applied_migrations(conn, MIGRATIONS_TABLE).await?;
+    let max_known_version = migrations
+        .iter()
+        .map(|step| step.migration.version)
+        .max()
+        .unwrap_or(0);
+    let max_applied_version = applied_migrations
+        .iter()
+        .map(|migration| migration.version)
+        .max()
+        .unwrap_or(0);
+    validate_applied_migrations(&applied_migrations, migrations, max_known_version)?;
 
-async fn apply_transactional_step(
-    db: &Db,
-    lock: &mut MigrationLock<'_>,
-    step: &ResolvedMigration,
-) -> Result<(), TransactionalStepFailure> {
-    let start = Instant::now();
-    let conn = lock.conn();
-
-    if let Err(err) = sqlx::query("SAVEPOINT anlg_migrate_step")
-        .execute(&mut *conn)
-        .await
-    {
-        return Err(TransactionalStepFailure {
-            error: err.into(),
-            savepoint_rolled_back: true,
+    // A database written by a newer build is fine to keep using as long as
+    // none of its extra migrations were marked "-- breaking"; the compat
+    // floor records the newest breaking migration ever applied.
+    if min_supported_version > max_known_version {
+        return Err(MigrateError::SchemaFromNewerApp {
+            min_supported_version,
+            max_known_version,
         });
     }
 
-    let mut alter_window = AlterWindow::inactive();
-    let body_result: Result<(), SqlxMigrateError> = async {
-        // Keep the compat-floor bump inside the step savepoint so any rollback
-        // leaves older builds able to open the unchanged schema.
-        if step.breaking {
-            raise_min_supported_version(conn, step.migration.version)
-                .await
-                .map_err(SqlxMigrateError::from)?;
-        }
+    let applied_by_version: HashMap<_, _> = applied_migrations
+        .into_iter()
+        .map(|migration| (migration.version, migration))
+        .collect();
 
-        if let Some(cs_table) = resolve_alter_target(db, conn, step.scope).await? {
-            alter_window.enter(conn, cs_table).await?;
-        }
-
-        execute_migration_sql(conn, &step.migration).await?;
-        record_applied_migration(conn, &step.migration, start.elapsed()).await?;
-        alter_window.commit(conn).await?;
-        Ok(())
+    if max_applied_version > max_known_version
+        && let Some(step) = migrations.iter().find(|step| {
+            !step.migration.migration_type.is_down_migration()
+                && !applied_by_version.contains_key(&step.migration.version)
+        })
+    {
+        return Err(MigrateError::DatabaseAhead {
+            missing_version: step.migration.version,
+            max_applied_version,
+        });
     }
-    .await;
 
-    match body_result {
-        Ok(()) => {
-            alter_window.assert_settled();
-            match sqlx::query("RELEASE SAVEPOINT anlg_migrate_step")
-                .execute(&mut *conn)
-                .await
-            {
-                Ok(_) => Ok(()),
-                Err(release_err) => {
-                    let rolled_back = rollback_step_savepoint(conn).await.is_ok()
-                        && matches!(alter_window.state(), AlterWindowState::Inactive);
-                    Err(TransactionalStepFailure {
-                        error: release_err.into(),
-                        savepoint_rolled_back: rolled_back,
-                    })
+    let mut pending = Vec::new();
+    for step in migrations {
+        if step.migration.migration_type.is_down_migration() {
+            continue;
+        }
+        match applied_by_version.get(&step.migration.version) {
+            Some(applied) => {
+                if step.migration.checksum != applied.checksum {
+                    return Err(SqlxMigrateError::VersionMismatch(step.migration.version).into());
                 }
             }
+            None => pending.push(step),
         }
-        Err(migration_error) => match rollback_step_savepoint(conn).await {
-            Ok(()) => {
-                alter_window.mark_aborted_by_savepoint_rollback();
-                alter_window.assert_settled();
-                Err(TransactionalStepFailure {
-                    error: migration_error.into(),
-                    savepoint_rolled_back: true,
-                })
-            }
-            Err(abort_error) => {
-                let error = match alter_window.state() {
-                    AlterWindowState::Open { table_name } => {
-                        alter_window.mark_abort_failed();
-                        MigrateError::CloudsyncAlterAbortFailed {
-                            version: step.migration.version,
-                            table_name,
-                            migration_error: Box::new(migration_error),
-                            abort_error,
-                        }
-                    }
-                    _ => migration_error.into(),
-                };
-                alter_window.assert_settled();
-                Err(TransactionalStepFailure {
-                    error,
-                    savepoint_rolled_back: false,
-                })
-            }
+    }
+
+    Ok(pending)
+}
+
+async fn execute_transactional_step_body(
+    db: &Db,
+    conn: &mut SqliteConnection,
+    step: &ResolvedMigration,
+    alter_window: &mut AlterWindow,
+) -> Result<(), SqlxMigrateError> {
+    let start = Instant::now();
+
+    // Keep the compat-floor bump inside the migration's transaction so any
+    // execution or deferred-FK commit failure restores the previous floor.
+    if step.breaking {
+        raise_min_supported_version(conn, step.migration.version)
+            .await
+            .map_err(SqlxMigrateError::from)?;
+    }
+
+    if let Some(cs_table) = resolve_alter_target(db, conn, step.scope).await? {
+        alter_window.enter(conn, cs_table).await?;
+    }
+
+    execute_migration_sql(conn, &step.migration).await?;
+    record_applied_migration(conn, &step.migration, start.elapsed()).await?;
+    alter_window.commit(conn).await?;
+    Ok(())
+}
+
+async fn rollback_lock(lock: MigrationLock<'_>, migration_error: MigrateError) -> MigrateError {
+    match lock.rollback().await {
+        Ok(()) => migration_error,
+        Err(release_error) => MigrateError::LockReleaseFailed {
+            migration_error: Box::new(migration_error),
+            release_error,
         },
     }
 }
 
-async fn rollback_step_savepoint(conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("ROLLBACK TO SAVEPOINT anlg_migrate_step")
-        .execute(&mut *conn)
-        .await?;
-    sqlx::query("RELEASE SAVEPOINT anlg_migrate_step")
-        .execute(&mut *conn)
-        .await?;
-    Ok(())
+async fn rollback_transactional_step(
+    lock: MigrationLock<'_>,
+    version: i64,
+    alter_window: &mut AlterWindow,
+    migration_error: SqlxMigrateError,
+) -> MigrateError {
+    match lock.rollback().await {
+        Ok(()) => {
+            alter_window.mark_aborted_by_rollback();
+            alter_window.assert_settled();
+            migration_error.into()
+        }
+        Err(release_error) => {
+            let error = match alter_window.state() {
+                AlterWindowState::Open { table_name } => {
+                    alter_window.mark_abort_failed();
+                    MigrateError::CloudsyncAlterAbortFailed {
+                        version,
+                        table_name,
+                        migration_error: Box::new(migration_error),
+                        abort_error: release_error,
+                    }
+                }
+                _ => MigrateError::LockReleaseFailed {
+                    migration_error: Box::new(migration_error.into()),
+                    release_error,
+                },
+            };
+            alter_window.assert_settled();
+            error
+        }
+    }
 }
 
-async fn apply_no_transaction_step(
-    db: &Db,
-    conn: &mut SqliteConnection,
+// `sqlx::Transaction::commit()` consumes `self`, so a failed `COMMIT` (for example a
+// deferred foreign-key violation) queues an async `ROLLBACK` on Drop. Flushing with
+// `ping()` ensures SQLite finishes rolling back and releasing its lock before we return.
+async fn finalize_commit_failure(
+    conn: &mut PoolConnection<Sqlite>,
+    migration_error: MigrateError,
+) -> MigrateError {
+    if let Err(release_error) = conn.ping().await {
+        return MigrateError::LockReleaseFailed {
+            migration_error: Box::new(migration_error),
+            release_error,
+        };
+    }
+
+    if conn.is_in_transaction() {
+        return MigrateError::LockReleaseFailed {
+            migration_error: Box::new(migration_error),
+            release_error: sqlx::Error::Protocol(
+                "SQLite connection remained in transaction after commit failure rollback".into(),
+            ),
+        };
+    }
+
+    migration_error
+}
+
+async fn apply_claimed_no_transaction_step(
+    conn: &mut PoolConnection<Sqlite>,
     step: &ResolvedMigration,
+    alter_target: Option<&'static str>,
 ) -> Result<(), MigrateError> {
     let start = Instant::now();
-    let alter_target = resolve_alter_target(db, conn, step.scope).await?;
 
     match alter_target {
         None => {
+            // In plain autocommit mode, an error may follow already-committed statements,
+            // so leave the `success = FALSE` claim row in place for dirty-version detection.
             execute_migration_sql(conn, &step.migration).await?;
 
-            // Because `-- no-transaction` DDL runs in autocommit mode, only raise the
-            // compat floor after the schema mutation succeeds, atomically with the
-            // `_sqlx_migrations` bookkeeping row.
-            let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
-            record_applied_migration(&mut tx, &step.migration, start.elapsed()).await?;
-            if step.breaking {
-                raise_min_supported_version(&mut tx, step.migration.version).await?;
+            let mut finish_lock = MigrationLock::acquire(conn).await?;
+            if let Err(err) = complete_claimed_migration(
+                finish_lock.conn(),
+                step.migration.version,
+                start.elapsed(),
+            )
+            .await
+            {
+                return Err(rollback_lock(finish_lock, err.into()).await);
             }
-            tx.commit().await?;
+
+            if let Err(commit_err) = finish_lock.commit().await {
+                return Err(finalize_commit_failure(conn, commit_err.into()).await);
+            }
+
             Ok(())
         }
         Some(cs_table) => {
             let mut alter_window = AlterWindow::inactive();
-            alter_window.enter(conn, cs_table).await?;
+            if let Err(enter_err) = alter_window.enter(conn, cs_table).await {
+                return match clear_claimed_migration(conn, step.migration.version).await {
+                    Ok(()) => Err(enter_err.into()),
+                    Err(release_error) => Err(MigrateError::LockReleaseFailed {
+                        migration_error: Box::new(enter_err.into()),
+                        release_error,
+                    }),
+                };
+            }
 
             let body_result: Result<(), SqlxMigrateError> = async {
                 execute_migration_sql(conn, &step.migration).await?;
-                record_applied_migration(conn, &step.migration, start.elapsed()).await?;
-                if step.breaking {
-                    raise_min_supported_version(conn, step.migration.version)
-                        .await
-                        .map_err(SqlxMigrateError::from)?;
-                }
+                complete_claimed_migration(conn, step.migration.version, start.elapsed()).await?;
                 alter_window.commit(conn).await?;
                 Ok(())
             }
@@ -544,10 +596,20 @@ async fn apply_no_transaction_step(
                 Err(migration_error) => match alter_window.abort_standalone(conn).await {
                     Ok(()) => {
                         alter_window.assert_settled();
-                        Err(migration_error.into())
+                        // `SAVEPOINT cloudsync_alter` rolled back the entire DDL body, so the
+                        // claim row can be cleared safely for a clean retry.
+                        match clear_claimed_migration(conn, step.migration.version).await {
+                            Ok(()) => Err(migration_error.into()),
+                            Err(release_error) => Err(MigrateError::LockReleaseFailed {
+                                migration_error: Box::new(migration_error.into()),
+                                release_error,
+                            }),
+                        }
                     }
                     Err((table_name, abort_error)) => {
                         alter_window.assert_settled();
+                        // Keep the `success = FALSE` claim row because aborting the alter
+                        // window failed and partial DDL may have already escaped.
                         Err(MigrateError::CloudsyncAlterAbortFailed {
                             version: step.migration.version,
                             table_name,
@@ -610,6 +672,78 @@ VALUES ( ?1, ?2, TRUE, ?3, ?4 )
     Ok(())
 }
 
+async fn claim_no_transaction_migration(
+    conn: &mut SqliteConnection,
+    migration: &Migration,
+) -> Result<(), SqlxMigrateError> {
+    sqlx::query(
+        r#"
+INSERT INTO _sqlx_migrations ( version, description, success, checksum, execution_time )
+VALUES ( ?1, ?2, FALSE, ?3, -1 )
+        "#,
+    )
+    .bind(migration.version)
+    .bind(&*migration.description)
+    .bind(&*migration.checksum)
+    .execute(&mut *conn)
+    .await?;
+
+    Ok(())
+}
+
+async fn complete_claimed_migration(
+    conn: &mut SqliteConnection,
+    version: i64,
+    elapsed: Duration,
+) -> Result<(), SqlxMigrateError> {
+    let elapsed_nanos = i64::try_from(elapsed.as_nanos()).unwrap_or(i64::MAX);
+    let result = sqlx::query(
+        r#"
+UPDATE _sqlx_migrations
+SET success = TRUE, execution_time = ?1
+WHERE version = ?2 AND success = FALSE
+        "#,
+    )
+    .bind(elapsed_nanos)
+    .bind(version)
+    .execute(&mut *conn)
+    .await?;
+
+    if result.rows_affected() != 1 {
+        return Err(SqlxMigrateError::Dirty(version));
+    }
+
+    Ok(())
+}
+
+async fn clear_claimed_migration(
+    conn: &mut PoolConnection<Sqlite>,
+    version: i64,
+) -> Result<(), sqlx::Error> {
+    let mut tx = conn.begin_with("BEGIN IMMEDIATE").await?;
+    let delete_result = sqlx::query(
+        r#"
+DELETE FROM _sqlx_migrations
+WHERE version = ?1 AND success = FALSE
+        "#,
+    )
+    .bind(version)
+    .execute(&mut *tx)
+    .await;
+
+    if let Err(err) = delete_result {
+        let _ = tx.rollback().await;
+        return Err(err);
+    }
+
+    if let Err(commit_err) = tx.commit().await {
+        let _ = conn.ping().await;
+        return Err(commit_err);
+    }
+
+    Ok(())
+}
+
 fn validate_applied_migrations(
     applied_migrations: &[AppliedMigration],
     migrations: &[ResolvedMigration],
@@ -635,26 +769,26 @@ fn validate_applied_migrations(
     Ok(())
 }
 
-fn leading_comment_lines(sql: &str) -> impl Iterator<Item = &str> {
-    sql.lines()
-        .map(str::trim)
-        .take_while(|line| line.is_empty() || line.starts_with("--"))
-}
-
 // A step whose leading comment block contains a "-- breaking" line makes the
 // schema unreadable by builds that don't include it (e.g. dropped or renamed
 // columns); applying it raises the compat floor so older builds refuse to
 // open the database with a clear "update Anarlog" message instead of
 // misbehaving on a schema they don't understand.
 fn is_breaking_step(sql: &str) -> bool {
-    leading_comment_lines(sql).any(|line| line == "-- breaking")
+    sql.lines()
+        .map(str::trim)
+        .take_while(|line| line.is_empty() || line.starts_with("--"))
+        .any(|line| line == "-- breaking")
 }
 
+// Match sqlx's `-- no-transaction` detection: only scripts that begin with
+// `-- no-transaction` opt out of transactions, so descriptive leading comments
+// never silently turn a transactional migration into autocommit.
 fn is_no_transaction_step(sql: &str) -> bool {
-    leading_comment_lines(sql).any(|line| line.starts_with("-- no-transaction"))
+    sql.starts_with("-- no-transaction")
 }
 
-async fn ensure_schema_compat_table(conn: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+async fn ensure_schema_compat_table(conn: &mut SqliteConnection) -> Result<i64, sqlx::Error> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS _anlg_schema_compat ( \
              id INTEGER PRIMARY KEY CHECK (id = 0), \
@@ -664,16 +798,21 @@ async fn ensure_schema_compat_table(conn: &mut SqliteConnection) -> Result<(), s
     .execute(&mut *conn)
     .await?;
 
+    if let Some(min_supported_version) = sqlx::query_scalar::<_, i64>(
+        "SELECT min_supported_version FROM _anlg_schema_compat WHERE id = 0",
+    )
+    .fetch_optional(&mut *conn)
+    .await?
+    {
+        return Ok(min_supported_version);
+    }
+
     sqlx::query(
         "INSERT OR IGNORE INTO _anlg_schema_compat (id, min_supported_version) VALUES (0, 0)",
     )
     .execute(&mut *conn)
     .await?;
 
-    Ok(())
-}
-
-async fn read_min_supported_version(conn: &mut SqliteConnection) -> Result<i64, sqlx::Error> {
     sqlx::query_scalar("SELECT min_supported_version FROM _anlg_schema_compat WHERE id = 0")
         .fetch_one(&mut *conn)
         .await
@@ -713,6 +852,11 @@ fn resolve_migrations(schema: DbSchema) -> Result<Vec<ResolvedMigration>, Migrat
         }
 
         let no_tx = is_no_transaction_step(step.sql);
+        let breaking = is_breaking_step(step.sql);
+        if breaking && no_tx {
+            return Err(MigrateError::BreakingNoTransactionStep { step_id: step.id });
+        }
+
         migrations.push(ResolvedMigration {
             migration: Migration::new(
                 version,
@@ -722,7 +866,7 @@ fn resolve_migrations(schema: DbSchema) -> Result<Vec<ResolvedMigration>, Migrat
                 no_tx,
             ),
             scope: step.scope,
-            breaking: is_breaking_step(step.sql),
+            breaking,
             transaction_mode: if no_tx {
                 TransactionMode::NoTransaction
             } else {

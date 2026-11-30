@@ -102,19 +102,14 @@ ALTER TABLE widgets ADD COLUMN slug TEXT NOT NULL DEFAULT '';
 ALTER TABLE missing_table ADD COLUMN broken TEXT;
 "#;
 
-const NO_TX_ADD_SLUG_THEN_FAIL_SQL: &str = r#"
--- no-transaction
--- breaking
-ALTER TABLE widgets ADD COLUMN slug TEXT NOT NULL DEFAULT '';
-ALTER TABLE missing_table ADD COLUMN broken TEXT;
-"#;
+const NO_TX_ADD_SLUG_THEN_FAIL_SQL: &str = "-- no-transaction\n\
+ALTER TABLE widgets ADD COLUMN slug TEXT NOT NULL DEFAULT '';\n\
+ALTER TABLE missing_table ADD COLUMN broken TEXT;\n";
 
-const NO_TX_TORN_SAVEPOINT_THEN_FAIL_SQL: &str = r#"
--- no-transaction
-ALTER TABLE widgets ADD COLUMN slug TEXT NOT NULL DEFAULT '';
-RELEASE SAVEPOINT cloudsync_alter;
-ALTER TABLE missing_table ADD COLUMN broken TEXT;
-"#;
+const NO_TX_TORN_SAVEPOINT_THEN_FAIL_SQL: &str = "-- no-transaction\n\
+ALTER TABLE widgets ADD COLUMN slug TEXT NOT NULL DEFAULT '';\n\
+RELEASE SAVEPOINT cloudsync_alter;\n\
+ALTER TABLE missing_table ADD COLUMN broken TEXT;\n";
 
 const CLOUDSYNC_FAILING_ALTER_STEPS: &[MigrationStep] = &[
     MigrationStep {
@@ -583,5 +578,15 @@ async fn torn_no_transaction_cloudsync_alter_surfaces_abort_failure() {
             table_name: "widgets",
             ..
         }
+    ));
+
+    // A torn standalone alter window keeps its dirty claim so subsequent opens
+    // fail closed instead of re-applying on top of a partially altered table.
+    let retry_err = migrate(&db, schema(CLOUDSYNC_ALTER_STEPS, widgets_synced))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        retry_err,
+        MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::Dirty(20260415030102))
     ));
 }

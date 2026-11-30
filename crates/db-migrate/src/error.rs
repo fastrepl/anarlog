@@ -19,6 +19,10 @@ pub enum MigrateError {
         step_id: &'static str,
         table_name: &'static str,
     },
+    #[error(
+        "migration step {step_id} cannot combine -- breaking with -- no-transaction; split non-transactional work into a separate non-breaking step"
+    )]
+    BreakingNoTransactionStep { step_id: &'static str },
     // The desktop startup dialog classifies this failure by matching
     // "created by a newer version of Anarlog" in the rendered message.
     #[error(
