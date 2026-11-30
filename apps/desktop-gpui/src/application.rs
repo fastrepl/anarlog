@@ -459,17 +459,16 @@ impl ApplicationView {
                 vault: vault.clone(),
             });
             let audio_vault = vault.clone();
-            let capture = CaptureService::spawn(
-                startup_runtime.clone(),
-                Arc::new(anlg_audio_actual::ActualAudio),
-                storage,
-                native.providers.start_resolver(),
-            )?;
-            let activities = capture.activities.clone();
             let recovery_runtime = startup_runtime.clone();
             let resolver = native.providers.recovery_resolver();
             let recovery_result = match startup_runtime.service(move |_| async move {
-                recovery::recover_startup(&recovery_runtime, vault, activities, resolver).await
+                recovery::recover_startup(
+                    &recovery_runtime,
+                    vault,
+                    retention::Activities::default(),
+                    resolver,
+                )
+                .await
             }) {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
@@ -487,6 +486,14 @@ impl ApplicationView {
                     (Vec::new(), Some(error))
                 }
             };
+            // Spawn CaptureService after startup recovery inspects SQLite retention markers so
+            // RootActor's startup janitor cannot race ahead of recovery.
+            let capture = CaptureService::spawn(
+                startup_runtime.clone(),
+                Arc::new(anlg_audio_actual::ActualAudio),
+                storage,
+                native.providers.start_resolver(),
+            )?;
             let services = MeetingServices {
                 capture,
                 playback: Playback::spawn()?,

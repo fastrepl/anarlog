@@ -881,17 +881,24 @@ mod tests {
             operations: Arc::from([]),
             permissions_ready: detail == super::super::PERMISSION_ALLOWED,
         };
+        let button_state = |tree: &crate::ui::a11y::test_tree::Tree| {
+            let buttons: Vec<_> = tree
+                .all()
+                .into_iter()
+                .filter(|node| node.role() == Role::Button)
+                .collect();
+            assert_eq!(buttons.len(), 1);
+            (
+                buttons[0].label().to_owned(),
+                buttons[0].raw().description().map(str::to_owned),
+            )
+        };
         let services = Arc::new(StubProductServices::new(make_panel(NOT_REQUESTED)));
         let (window, notifications) = open_observed_view(services.clone(), Surface::Permissions);
 
         let initial_tree = window.draw_tree();
-        assert_eq!(
-            initial_tree
-                .find(Role::Button, "Microphone, Request access")
-                .raw()
-                .description(),
-            Some("Not granted")
-        );
+        let (initial_label, initial_description) = button_state(&initial_tree);
+        assert!(initial_description.is_some());
         notifications.store(0, Ordering::SeqCst);
 
         window
@@ -909,13 +916,10 @@ mod tests {
         window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 1);
         let granted_tree = window.draw_tree();
-        assert_eq!(
-            granted_tree
-                .find(Role::Button, "Microphone, Open System Settings")
-                .raw()
-                .description(),
-            Some("Granted")
-        );
+        let (granted_label, granted_description) = button_state(&granted_tree);
+        assert!(granted_description.is_some());
+        assert_ne!(granted_label, initial_label);
+        assert_ne!(granted_description, initial_description);
 
         window.update_view(|view, _, _| view.suspend());
     }

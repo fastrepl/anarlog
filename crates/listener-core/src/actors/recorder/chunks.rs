@@ -1040,13 +1040,29 @@ fn recover_partial_chunks(session_dir: &Path) -> std::io::Result<()> {
 }
 
 pub fn recover_interrupted_captures(sessions_dir: &Path) -> std::io::Result<()> {
-    recover_interrupted_captures_except(sessions_dir, &HashSet::new(), &mut |_, _, _| {})
-        .map(|_| ())
+    recover_interrupted_captures_protected(sessions_dir, &HashSet::new())
+}
+
+/// Like [`recover_interrupted_captures`], but never unlinks playback audio for session directories
+/// listed in `protected_sessions`: clears any stale `.delete-audio-on-stop` marker and recovers
+/// partial chunks instead.
+pub fn recover_interrupted_captures_protected(
+    sessions_dir: &Path,
+    protected_sessions: &HashSet<String>,
+) -> std::io::Result<()> {
+    recover_interrupted_captures_except(
+        sessions_dir,
+        &HashSet::new(),
+        protected_sessions,
+        &mut |_, _, _| {},
+    )
+    .map(|_| ())
 }
 
 pub(crate) fn recover_interrupted_captures_except(
     sessions_dir: &Path,
     active_sessions: &HashSet<String>,
+    protected_sessions: &HashSet<String>,
     on_cleanup: &mut impl FnMut(&str, bool, &std::io::Result<()>),
 ) -> std::io::Result<bool> {
     if !sessions_dir.try_exists()? {
@@ -1066,6 +1082,22 @@ pub(crate) fn recover_interrupted_captures_except(
                 deferred |= dir.join(DELETE_ON_STOP).try_exists()?;
                 return Ok(());
             }
+            if protected_sessions.contains(&name) {
+                let stop_marker = dir.join(DELETE_ON_STOP);
+                let result = if stop_marker.try_exists()? {
+                    match std::fs::remove_file(&stop_marker) {
+                        Ok(()) => recover_partial_chunks(&dir),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            recover_partial_chunks(&dir)
+                        }
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    recover_partial_chunks(&dir)
+                };
+                on_cleanup(&name, false, &result);
+                return result;
+            }
             if dir.join(DELETE_ON_STOP).try_exists()? {
                 let result = delete_transcribed_capture_audio(&dir);
                 let deleting = !matches!(result, Ok(false));
@@ -1077,7 +1109,12 @@ pub(crate) fn recover_interrupted_captures_except(
                 on_cleanup(&name, false, &result);
                 result
             } else {
-                deferred |= recover_interrupted_captures_except(&dir, active_sessions, on_cleanup)?;
+                deferred |= recover_interrupted_captures_except(
+                    &dir,
+                    active_sessions,
+                    protected_sessions,
+                    on_cleanup,
+                )?;
                 Ok(())
             }
         })();
@@ -1571,6 +1608,7 @@ mod tests {
             recover_interrupted_captures_except(
                 root.path(),
                 &HashSet::new(),
+                &HashSet::new(),
                 &mut |id, deleting, result| {
                     assert!(!deleting);
                     if result.is_err() {
@@ -1581,6 +1619,55 @@ mod tests {
             .is_err()
         );
         assert_eq!(failures, vec![session_id]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn protected_sessions_preserve_nested_archive_past_unreadable_sibling() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RestorePermissions(Option<PathBuf>);
+        impl Drop for RestorePermissions {
+            fn drop(&mut self) {
+                if let Some(path) = self.0.take() {
+                    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
+                }
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let blocked = root.path().join("aaa-unreadable");
+        let nested = root.path().join("zzz-folder");
+        let protected_id = uuid::Uuid::new_v4().to_string();
+        let disposable_id = uuid::Uuid::new_v4().to_string();
+        let protected_dir = nested.join(&protected_id);
+        let disposable_dir = nested.join(&disposable_id);
+        std::fs::create_dir_all(&blocked).unwrap();
+        std::fs::create_dir_all(&protected_dir).unwrap();
+        std::fs::create_dir_all(&disposable_dir).unwrap();
+        std::fs::write(protected_dir.join(DELETE_ON_STOP), b"").unwrap();
+        std::fs::write(protected_dir.join("audio.mp3"), b"retained archive").unwrap();
+        std::fs::write(disposable_dir.join(DELETE_ON_STOP), b"").unwrap();
+        std::fs::write(disposable_dir.join("audio.mp3"), b"disposable archive").unwrap();
+
+        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = RestorePermissions(Some(blocked.clone()));
+
+        let protected = HashSet::from([protected_id]);
+        let result = recover_interrupted_captures_protected(root.path(), &protected);
+        if std::fs::read_dir(&blocked).is_err() {
+            assert!(result.is_err());
+        } else {
+            // Running as root ignores 000 permissions; still verify protected vs disposable behavior.
+            result.unwrap();
+        }
+        assert_eq!(
+            std::fs::read(protected_dir.join("audio.mp3")).unwrap(),
+            b"retained archive"
+        );
+        assert!(!protected_dir.join(DELETE_ON_STOP).exists());
+        assert!(!disposable_dir.join("audio.mp3").exists());
+        assert!(!disposable_dir.join(DELETE_ON_STOP).exists());
     }
 
     #[test]

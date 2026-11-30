@@ -24,8 +24,9 @@ use super::model::{Retention, failure};
 use super::persistence::{Persistence, PersistenceGroup};
 use super::recovery::{
     CaptureTarget, Recovery, RecoveryResolver, chunk_interval, delete_transcribed,
-    ensure_transcript_ready, has_inherited_recovery_audio, parse_inherited_target, release,
-    remove_delete_on_stop, resolve_chunk_target, target_marker,
+    ensure_transcript_ready, has_inherited_recovery_audio, parse_chunk_name,
+    parse_inherited_target, protected_archive_sessions, release, remove_delete_on_stop,
+    resolve_chunk_target, target_marker,
 };
 use super::retention::{Activities, Activity, session_directory};
 use super::store::{TranscriptStore, statement, string};
@@ -194,6 +195,7 @@ impl Default for State {
 }
 
 struct Adapter {
+    runtime: Option<RuntimeHandle>,
     storage: Arc<dyn StorageRuntime>,
     state: Arc<Mutex<State>>,
     meeting_runtime: Arc<MeetingRuntime>,
@@ -216,6 +218,15 @@ impl ListenerRuntime for Adapter {
         self.meeting_runtime
             .active()
             .is_some_and(|active| active.identity.capture_id == capture_id)
+    }
+
+    fn protected_audio_sessions(&self) -> std::io::Result<HashSet<String>> {
+        let Some(runtime) = self.runtime.clone() else {
+            return Ok(HashSet::new());
+        };
+        tokio::runtime::Handle::current()
+            .block_on(protected_archive_sessions(&runtime))
+            .map_err(|error| std::io::Error::other(error.to_string()))
     }
 
     fn emit_lifecycle(&self, event: SessionLifecycleEvent) {
@@ -500,6 +511,7 @@ mod callback_tests {
         let state = Arc::new(Mutex::new(State::default()));
         let (meeting_runtime, meeting_router) = test_meeting();
         let adapter = Adapter {
+            runtime: None,
             storage: Arc::new(Storage),
             state: state.clone(),
             meeting_runtime,
@@ -527,6 +539,7 @@ mod callback_tests {
             .begin_recording(LOCAL_ACCOUNT, "fixture", None)
             .unwrap();
         let adapter = Adapter {
+            runtime: None,
             storage: Arc::new(Storage),
             state,
             meeting_runtime: meeting_runtime.clone(),
@@ -650,6 +663,7 @@ mod callback_tests {
         }));
         let (meeting_runtime, meeting_router) = test_meeting();
         let adapter = Adapter {
+            runtime: None,
             storage: Arc::new(Storage),
             state: state.clone(),
             meeting_runtime,
@@ -1997,6 +2011,7 @@ impl CaptureService {
             let executor = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build();
             let (events, mut lifecycle) = mpsc::channel(16);
             let adapter = Arc::new(Adapter {
+                runtime: Some(runtime.clone()),
                 storage,
                 state: shared.clone(),
                 meeting_runtime: thread_runtime.clone(),
@@ -2580,31 +2595,48 @@ async fn start(
         }
     };
     let audio_directory = directory.clone();
-    let (audio_offset, existing_retained_archive) = match tokio::task::spawn_blocking(move || {
-        let delete_on_stop = audio_directory
-            .join(DELETE_ON_STOP)
-            .try_exists()
-            .map_err(failure)?;
-        for extension in ["mp3", "wav", "ogg"] {
-            let path = audio_directory.join(format!("audio.{extension}"));
-            if path.try_exists().map_err(failure)? {
-                let offset = super::playback::decode_waveform(&path)
-                    .map(|(_, duration)| duration.as_millis() as u64)?;
-                return Ok((offset, !delete_on_stop));
+    let (audio_offset, existing_retained_archive, occupied_stamps) =
+        match tokio::task::spawn_blocking(move || {
+            let mut occupied_stamps = HashSet::new();
+            match std::fs::read_dir(audio_directory.join("audio-recovery")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(failure(error)),
+                Ok(entries) => {
+                    for entry in entries {
+                        let entry = entry.map_err(failure)?;
+                        if let Some(name) = entry.file_name().to_str()
+                            && let Some((stamp, _)) = parse_chunk_name(name)
+                            && let Ok(stamp) = i64::try_from(stamp)
+                        {
+                            occupied_stamps.insert(stamp);
+                        }
+                    }
+                }
             }
-        }
-        Ok((0, false))
-    })
-    .await
-    .map_err(failure)
-    .and_then(|result| result)
-    {
-        Ok(result) => result,
-        Err(error) => {
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
-            return Err(error);
-        }
-    };
+            let delete_on_stop = audio_directory
+                .join(DELETE_ON_STOP)
+                .try_exists()
+                .map_err(failure)?;
+            for extension in ["mp3", "wav", "ogg"] {
+                let path = audio_directory.join(format!("audio.{extension}"));
+                if path.try_exists().map_err(failure)? {
+                    let offset = super::playback::decode_waveform(&path)
+                        .map(|(_, duration)| duration.as_millis() as u64)?;
+                    return Ok((offset, !delete_on_stop, occupied_stamps));
+                }
+            }
+            Ok((0, false, occupied_stamps))
+        })
+        .await
+        .map_err(failure)
+        .and_then(|result| result)
+        {
+            Ok(result) => result,
+            Err(error) => {
+                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                return Err(error);
+            }
+        };
     config.params.preserve_existing_archive |= existing_retained_archive;
     if let Err(error) = drain_pending_prepared_cleanups(runtime, shared, &session).await {
         report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
@@ -2623,7 +2655,15 @@ async fn start(
             return Err(error);
         }
     };
-    let prepared = match prepare(runtime, &session, transcript.clone(), &config, audio_offset).await
+    let prepared = match prepare_with_occupied(
+        runtime,
+        &session,
+        transcript.clone(),
+        &config,
+        audio_offset,
+        occupied_stamps,
+    )
+    .await
     {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -2818,6 +2858,7 @@ async fn start(
                     created_at: None,
                     owner_user_id: String::new(),
                     retained: config.retention != Retention::Never,
+                    exact_chunk_stamp: true,
                     allow_legacy_pre_start: false,
                 };
                 tokio::spawn(async move {
@@ -2912,6 +2953,7 @@ pub(super) struct PreparedCapture {
     pub(super) preserve_existing_archive: bool,
 }
 
+#[cfg(test)]
 pub(super) async fn prepare(
     runtime: &RuntimeHandle,
     session: &SessionId,
@@ -2919,10 +2961,50 @@ pub(super) async fn prepare(
     config: &CaptureConfig,
     audio_offset: u64,
 ) -> Result<PreparedCapture> {
+    prepare_with_occupied(
+        runtime,
+        session,
+        transcript,
+        config,
+        audio_offset,
+        HashSet::new(),
+    )
+    .await
+}
+
+async fn prepare_with_occupied(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: Arc<str>,
+    config: &CaptureConfig,
+    audio_offset: u64,
+    occupied_stamps: HashSet<i64>,
+) -> Result<PreparedCapture> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(failure)?
         .as_millis() as i64;
+    prepare_at(
+        runtime,
+        session,
+        transcript,
+        config,
+        audio_offset,
+        now,
+        occupied_stamps,
+    )
+    .await
+}
+
+pub(super) async fn prepare_at(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: Arc<str>,
+    config: &CaptureConfig,
+    audio_offset: u64,
+    now: i64,
+    mut occupied_stamps: HashSet<i64>,
+) -> Result<PreparedCapture> {
     let session = session.clone();
     let provider = config.provider.clone();
     let model = config.params.model.clone();
@@ -2980,9 +3062,19 @@ pub(super) async fn prepare(
                 if target.owner_user_id.is_empty() {
                     target.owner_user_id = owner.to_owned();
                 }
+                occupied_stamps.insert(target.started);
                 inherited_entries.push((target_marker(&target), target));
             }
             inherited_entries.sort_by_key(|(_, target)| target.started);
+        }
+        let mut started = now;
+        // Guarantee a distinct chunk stamp even if the wall clock steps back to the exact same
+        // millisecond as a still-pending attempt or an existing recovery chunk on disk, while
+        // keeping the 4-part numeric chunk filename format downgrade-compatible with stable builds.
+        while occupied_stamps.contains(&started) {
+            started = started
+                .checked_add(1)
+                .ok_or_else(|| failure("Capture start timestamp overflowed."))?;
         }
         let (inherited_markers, inherited): (Vec<_>, Vec<_>) =
             inherited_entries.into_iter().unzip();
@@ -2991,7 +3083,8 @@ pub(super) async fn prepare(
             existing_archive_preserved || inherited.iter().any(|target| target.retained);
         let mut marker = json!({
             "version": 1, "chunkedAudio": true, "retainAudio": retained, "phase": "capturing",
-            "sessionId": session, "transcriptId": transcript, "startedAt": now,
+            "sessionId": session, "transcriptId": transcript, "startedAt": started,
+            "exactChunkStamp": true,
             "createdAt": string(row, "created_at")?, "audioOffsetMs": audio_offset,
             "preserveExistingTranscript": true, "ownerUserId": owner,
             "memo": memo, "provider": provider, "model": model,
@@ -3004,12 +3097,12 @@ pub(super) async fn prepare(
         }
         services.executor.execute_transaction(vec![
             statement("INSERT INTO transcripts (id, session_id, owner_user_id, workspace_id, source, provider, model, started_at_ms, memo) SELECT ?, id, owner_user_id, workspace_id, 'live_capture', ?, ?, ?, ? FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))",
-                vec![json!(transcript), json!(provider), json!(model), json!(now), json!(memo), json!(session), super::access::param()], Some(1)),
+                vec![json!(transcript), json!(provider), json!(model), json!(started), json!(memo), json!(session), super::access::param()], Some(1)),
             statement("INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
                 vec![json!(format!("capture_lifecycle_pending:{}", session.0)), json!(marker.to_string())], Some(1)),
         ]).await.map_err(failure)?;
         Ok(PreparedCapture {
-            started: now as u64,
+            started: started as u64,
             has_calendar_event: has_event_id,
             inherited,
             previous_marker,
@@ -3547,9 +3640,13 @@ async fn finish(
         .unwrap_or_default();
     // An earlier retained attempt owns the shared archive; a "Don't save" retry must not delete
     // it. Only the retry's own recovery chunks go (released above).
-    let preserve_archive = recovery.as_ref().is_some_and(|repair| {
-        repair.preserve_existing_archive || repair.inherited.iter().any(|target| target.retained)
-    });
+    let settles_retained_inherited = recovery
+        .as_ref()
+        .is_some_and(|repair| repair.inherited.iter().any(|target| target.retained));
+    let preserve_archive = recovery
+        .as_ref()
+        .is_some_and(|repair| repair.preserve_existing_archive)
+        || settles_retained_inherited;
     // "Don't save" counts as saved only once its audio is gone. Earlier pending audio keeps the
     // shared archive until startup recovery finishes it.
     // Invalidate in-flight restores before unlinking local audio.
@@ -3604,7 +3701,10 @@ async fn finish(
     if preserve_archive && let Some(repair) = recovery.as_ref() {
         let _ = remove_delete_on_stop(repair.directory.clone()).await?;
     }
-    if (validated_audio.is_some() || preserve_archive) && !unresolved {
+    // Only mark the primary session audio catalog row complete when this finish finalized the
+    // current retained archive or settled a pending retained attempt that owned it — never merely
+    // because an older (for example, discarded) archive on disk was preserved.
+    if (validated_audio.is_some() || settles_retained_inherited) && !unresolved {
         super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
     if let Some(transcript) = transcript {
@@ -3678,6 +3778,7 @@ async fn inherited_chunks_remain(repair: &RepairContext, transcript: &Arc<str>) 
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
     };
     has_inherited_recovery_audio(
@@ -3751,6 +3852,7 @@ async fn repair_current_once(runtime: &RuntimeHandle, shared: &Arc<Mutex<State>>
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
     };
     let mut recovered_through = 0;
@@ -3915,6 +4017,7 @@ async fn release_chunks(shared: &Arc<Mutex<State>>, settled: bool) -> Result<()>
         created_at: None,
         owner_user_id: String::new(),
         retained: true,
+        exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
     };
     release_attempt_chunks(

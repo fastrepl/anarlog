@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anlg_listener_core::actors::recorder::{
     DELETE_ON_STOP, RecoveryAudioChunk, acknowledge_recovery_chunk,
     delete_transcribed_capture_audio_with, list_recovery_chunks_after,
-    recover_interrupted_captures,
+    recover_interrupted_captures_protected,
 };
 use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
@@ -49,6 +49,9 @@ pub(super) struct CaptureTarget {
     pub(super) created_at: Option<String>,
     pub(super) owner_user_id: String,
     pub(super) retained: bool,
+    /// True when the recorder stamped this attempt's chunks with `started` verbatim, so
+    /// approximate legacy timestamp heuristics must never assign unrelated chunks to it.
+    pub(super) exact_chunk_stamp: bool,
     pub(super) allow_legacy_pre_start: bool,
 }
 
@@ -80,7 +83,7 @@ impl ParsedMarker {
 }
 
 pub(super) fn target_marker(target: &CaptureTarget) -> serde_json::Value {
-    json!({
+    let mut marker = json!({
         "transcriptId": target.transcript.as_ref(),
         "startedAt": target.started,
         "createdAt": target.created_at.as_deref().unwrap_or_default(),
@@ -89,7 +92,11 @@ pub(super) fn target_marker(target: &CaptureTarget) -> serde_json::Value {
         "retainAudio": target.retained,
         "provider": target.provider.as_str(),
         "model": target.model.as_str(),
-    })
+    });
+    if target.exact_chunk_stamp {
+        marker["exactChunkStamp"] = json!(true);
+    }
+    marker
 }
 
 fn finite_i64(value: f64) -> Option<i64> {
@@ -129,13 +136,14 @@ pub(super) fn parse_target(value: &serde_json::Value) -> Option<CaptureTarget> {
             .map(str::to_owned),
         owner_user_id: value["ownerUserId"].as_str().unwrap_or("").to_owned(),
         retained: value["retainAudio"].as_bool().unwrap_or(true),
+        exact_chunk_stamp: value["exactChunkStamp"].as_bool().unwrap_or(false),
         allow_legacy_pre_start: value["legacyPreStartWindow"].as_bool().unwrap_or(false),
     })
 }
 
 pub(super) fn parse_inherited_target(value: &serde_json::Value) -> Option<CaptureTarget> {
     let mut target = parse_target(value)?;
-    target.allow_legacy_pre_start = true;
+    target.allow_legacy_pre_start = !target.exact_chunk_stamp;
     Some(target)
 }
 
@@ -164,20 +172,18 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
     let retained = marker["retainAudio"].as_bool().unwrap_or(true);
     let preserve_existing_archive = marker["preserveExistingArchive"].as_bool().unwrap_or(false);
     let inherited_array = marker["inheritedCaptures"].as_array();
-    // Shipping's markers can inherit earlier captures, whose chunks belong to their own
-    // transcripts; anything older is left over from finished captures.
-    let earliest = inherited_array
-        .into_iter()
-        .flatten()
-        .filter_map(|capture| marker_timestamp(&capture["startedAt"]))
-        .map(|at| at.saturating_sub(LEGACY_PRE_START_TOLERANCE_MS))
-        .fold(primary.earliest_chunk_ms(), i64::min);
-    let inherited = inherited_array
+    let inherited: Vec<CaptureTarget> = inherited_array
         .into_iter()
         .flatten()
         .filter_map(parse_inherited_target)
         .filter(|capture| capture.transcript != primary.transcript)
         .collect();
+    // Shipping's markers can inherit earlier captures, whose chunks belong to their own
+    // transcripts; anything older is left over from finished captures.
+    let earliest = inherited
+        .iter()
+        .map(CaptureTarget::earliest_chunk_ms)
+        .fold(primary.earliest_chunk_ms(), i64::min);
     Ok(ParsedMarker {
         session,
         primary,
@@ -301,14 +307,14 @@ pub(super) fn resolve_chunk_target<'a>(
     {
         return Some(target);
     }
-    // For legacy chunks stamped slightly after their marker, resolve independently of which target
-    // is primary: pick the latest attempt that started at or before the chunk, falling back to the
-    // earliest target whose legacy 5-second pre-start window covers the chunk (including an
-    // inherited legacy target promoted to primary by `discard`).
+    // Only legacy targets (recorded without an exact `capture_started_at_ms` stamp) participate
+    // in approximate timestamp matching: pick the latest legacy attempt that started at or before
+    // the chunk, falling back to the earliest target whose legacy 5-second pre-start window covers
+    // the chunk (including an inherited legacy target promoted to primary by `discard`).
     inherited
         .iter()
         .chain(std::iter::once(primary))
-        .filter(|capture| capture_started >= capture.started)
+        .filter(|capture| !capture.exact_chunk_stamp && capture_started >= capture.started)
         .max_by_key(|capture| capture.started)
         .or_else(|| {
             inherited
@@ -319,6 +325,52 @@ pub(super) fn resolve_chunk_target<'a>(
                 })
                 .min_by_key(|capture| capture.started)
         })
+}
+
+fn protected_archive_sessions_from_rows(rows: &[serde_json::Value]) -> HashSet<String> {
+    let mut protected = HashSet::new();
+    for row in rows {
+        match parse_marker_row(row) {
+            Ok(parsed) if parsed.preserves_archive() => {
+                protected.insert(parsed.session.0.to_string());
+            }
+            Ok(_) => {}
+            Err(_) => {
+                // Keep unreadable pending markers protected until the user resolves them.
+                if let Some(session_id) = row["id"]
+                    .as_str()
+                    .and_then(|id| id.strip_prefix("capture_lifecycle_pending:"))
+                    .filter(|id| !id.is_empty())
+                {
+                    protected.insert(session_id.to_owned());
+                }
+            }
+        }
+    }
+    protected
+}
+
+pub(super) async fn protected_archive_sessions(runtime: &RuntimeHandle) -> Result<HashSet<String>> {
+    let rows = runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT id, value_json FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*' ORDER BY id LIMIT 1001"
+                        .into(),
+                    Vec::new(),
+                )
+                .await
+                .map_err(failure)
+        })?
+        .receive()
+        .await?;
+    if rows.len() > 1000 {
+        return Err(failure(
+            "Too many interrupted captures; recovery requires bounded pages.",
+        ));
+    }
+    Ok(protected_archive_sessions_from_rows(&rows))
 }
 
 pub async fn recover_startup(
@@ -336,21 +388,16 @@ pub async fn recover_startup(
             "Too many interrupted captures; recovery requires bounded pages.",
         ));
     }
-    // Honor durable archive retention from SQLite markers before filesystem cleanup runs, so a
-    // stale `.delete-audio-on-stop` marker left by an earlier build cannot unlink a retained
-    // archive when no recovery chunks remain.
-    for row in &rows {
-        if let Ok(parsed) = parse_marker_row(row)
-            && parsed.preserves_archive()
-            && let Ok(directory) = session_directory(&vault, &parsed.session)
-        {
-            let _ = remove_delete_on_stop(directory).await;
-        }
-    }
+    // Pass durably retained (and unreadable) pending marker session IDs into the filesystem
+    // janitor so a stale `.delete-audio-on-stop` marker cannot unlink a retained archive even
+    // when an unrelated unreadable sibling folder blocks directory lookup.
+    let protected_sessions = protected_archive_sessions_from_rows(&rows);
     let sessions = vault.join("sessions");
-    tokio::task::spawn_blocking(move || recover_interrupted_captures(&sessions).map_err(failure))
-        .await
-        .map_err(failure)??;
+    tokio::task::spawn_blocking(move || {
+        recover_interrupted_captures_protected(&sessions, &protected_sessions).map_err(failure)
+    })
+    .await
+    .map_err(failure)??;
     let mut reports = Vec::new();
     for row in rows {
         let parsed = match parse_marker_row(&row) {
@@ -365,6 +412,8 @@ pub async fn recover_startup(
             }
         };
         let retain_archive = parsed.preserves_archive();
+        let settles_retained_archive =
+            parsed.retained || parsed.inherited.iter().any(|target| target.retained);
         let ParsedMarker {
             session,
             primary,
@@ -493,6 +542,8 @@ pub async fn recover_startup(
             }
             if retain_archive {
                 let _ = remove_delete_on_stop(directory.clone()).await?;
+            }
+            if settles_retained_archive {
                 let audio_dir = directory.clone();
                 let vault_for_audio = vault.clone();
                 let session_for_audio = session.clone();
@@ -534,12 +585,12 @@ pub async fn recover_startup(
                         "failed to catalog recovered audio"
                     );
                 }
+                // Settle any existing `processing` primary audio catalog row even when the local
+                // recording is absent or ignored, so completed transcript recovery never leaves a
+                // previously cataloged row stuck in `processing`.
+                super::upload::mark_session_audio_transcription_complete(runtime, session.clone())
+                    .await?;
             }
-            // Settle any existing `processing` primary audio catalog row even when the local
-            // recording is absent or ignored, so completed transcript recovery never leaves a
-            // previously cataloged row stuck in `processing`.
-            super::upload::mark_session_audio_transcription_complete(runtime, session.clone())
-                .await?;
             let extra_transcripts: Vec<Arc<str>> = prepared
                 .iter()
                 .cloned()
@@ -643,6 +694,9 @@ fn recovery_marker(
     if preserve_existing_archive {
         marker["preserveExistingArchive"] = json!(true);
     }
+    if target.exact_chunk_stamp {
+        marker["exactChunkStamp"] = json!(true);
+    }
     if target.allow_legacy_pre_start {
         marker["legacyPreStartWindow"] = json!(true);
     }
@@ -687,7 +741,7 @@ async fn replace_marker(
 
 /// Parses a recovery chunk (`.mp3`, 4 numeric fields) or partial (`.part`, 3 numeric fields)
 /// filename into `(capture_started_at, is_partial)`.
-fn parse_chunk_name(name: &str) -> Option<(u64, bool)> {
+pub(super) fn parse_chunk_name(name: &str) -> Option<(u64, bool)> {
     let (stem, expected_parts, is_part) = if let Some(stem) = name.strip_suffix(".mp3") {
         (stem, 4, false)
     } else {
