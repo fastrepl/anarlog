@@ -277,6 +277,62 @@ async fn send_terminal_provider_error(
         .await;
 }
 
+enum RecordedFailure {
+    None,
+    Synthetic {
+        provider: String,
+        error: TerminalProviderError,
+    },
+    WithheldProviderError {
+        provider: String,
+        error: TerminalProviderError,
+    },
+}
+
+impl RecordedFailure {
+    fn failover_mode_for(&self, remaining: usize) -> StartupFailoverMode {
+        if remaining > 0 {
+            StartupFailoverMode::FailoverWithReplay
+        } else if !matches!(self, Self::None) {
+            StartupFailoverMode::ReportPreCommitFailure
+        } else {
+            StartupFailoverMode::Disabled
+        }
+    }
+
+    fn record_synthetic(&mut self, provider: String, error: TerminalProviderError) {
+        if !matches!(self, Self::WithheldProviderError { .. }) {
+            *self = Self::Synthetic { provider, error };
+        }
+    }
+
+    fn record_withheld(&mut self, provider: String, error: TerminalProviderError) {
+        *self = Self::WithheldProviderError { provider, error };
+    }
+
+    fn into_connect_failure_error(
+        self,
+        provider: String,
+        connect_error: TerminalProviderError,
+    ) -> (String, TerminalProviderError) {
+        match self {
+            Self::WithheldProviderError { provider, error } => (provider, error),
+            Self::None | Self::Synthetic { .. } => (provider, connect_error),
+        }
+    }
+
+    fn into_exhaustion_error(self) -> (String, TerminalProviderError) {
+        match self {
+            Self::WithheldProviderError { provider, error }
+            | Self::Synthetic { provider, error } => (provider, error),
+            Self::None => (
+                "anarlog".to_string(),
+                TerminalProviderError::synthetic(503, "provider unavailable"),
+            ),
+        }
+    }
+}
+
 fn handle_upgrade_with_failover(
     ws: WebSocketUpgrade,
     permit: SessionPermit,
@@ -292,8 +348,7 @@ fn handle_upgrade_with_failover(
             let total = candidates.len();
             let mut client_socket = Some(socket);
             let mut replay_messages = Vec::new();
-            let mut withheld_error: Option<(String, TerminalProviderError)> = None;
-            let mut last_failure: Option<(String, TerminalProviderError)> = None;
+            let mut recorded_failure = RecordedFailure::None;
 
             for (attempt, candidate) in candidates.into_iter().enumerate() {
                 let remaining = total - attempt - 1;
@@ -319,13 +374,13 @@ fn handle_upgrade_with_failover(
                                     anarlog.remaining_provider_count = remaining,
                                     "streaming_session_init_failed_trying_next"
                                 );
-                                last_failure = Some((
+                                recorded_failure.record_synthetic(
                                     provider_name,
                                     TerminalProviderError::synthetic(
                                         502,
                                         "provider session unavailable",
                                     ),
-                                ));
+                                );
                                 continue;
                             }
                             Err(ProxyBuildError::ProxyError(_)) => {
@@ -336,13 +391,13 @@ fn handle_upgrade_with_failover(
                                     anarlog.remaining_provider_count = remaining,
                                     "streaming_candidate_build_failed_trying_next"
                                 );
-                                last_failure = Some((
+                                recorded_failure.record_synthetic(
                                     provider_name,
                                     TerminalProviderError::synthetic(
                                         400,
                                         "invalid provider request",
                                     ),
-                                ));
+                                );
                                 continue;
                             }
                         }
@@ -365,13 +420,7 @@ fn handle_upgrade_with_failover(
                         let Some(socket) = client_socket.take() else {
                             return;
                         };
-                        let failover_mode = if remaining > 0 {
-                            StartupFailoverMode::FailoverWithReplay
-                        } else if withheld_error.is_some() || last_failure.is_some() {
-                            StartupFailoverMode::ReportPreCommitFailure
-                        } else {
-                            StartupFailoverMode::Disabled
-                        };
+                        let failover_mode = recorded_failure.failover_mode_for(remaining);
                         match connected
                             .run_with_failover(
                                 socket,
@@ -405,15 +454,15 @@ fn handle_upgrade_with_failover(
                                     );
                                 }
                                 if let Some(error) = terminal_error {
-                                    withheld_error = Some((provider_name, error));
+                                    recorded_failure.record_withheld(provider_name, error);
                                 } else {
-                                    last_failure = Some((
+                                    recorded_failure.record_synthetic(
                                         provider_name,
                                         TerminalProviderError::synthetic(
                                             503,
                                             "provider unavailable",
                                         ),
-                                    ));
+                                    );
                                 }
                                 client_socket = Some(*recovered_socket);
                                 replay_messages = recovered_messages;
@@ -442,7 +491,7 @@ fn handle_upgrade_with_failover(
                                 anarlog.remaining_provider_count = remaining,
                                 "streaming_upstream_connect_failed_trying_next"
                             );
-                            last_failure = Some((provider_name, connect_error));
+                            recorded_failure.record_synthetic(provider_name, connect_error);
                             continue;
                         }
 
@@ -453,8 +502,8 @@ fn handle_upgrade_with_failover(
                             "websocket_proxy_error"
                         );
                         if let Some(socket) = client_socket.take() {
-                            let (err_provider, terminal_error) =
-                                withheld_error.unwrap_or((provider_name, connect_error));
+                            let (err_provider, terminal_error) = recorded_failure
+                                .into_connect_failure_error(provider_name, connect_error);
                             send_terminal_provider_error(socket, &err_provider, terminal_error)
                                 .await;
                         }
@@ -468,13 +517,7 @@ fn handle_upgrade_with_failover(
                 "all_streaming_providers_failed"
             );
             if let Some(socket) = client_socket.take() {
-                let (err_provider, terminal_error) =
-                    withheld_error.or(last_failure).unwrap_or_else(|| {
-                        (
-                            "anarlog".to_string(),
-                            TerminalProviderError::synthetic(503, "provider unavailable"),
-                        )
-                    });
+                let (err_provider, terminal_error) = recorded_failure.into_exhaustion_error();
                 send_terminal_provider_error(socket, &err_provider, terminal_error).await;
             }
         }

@@ -16,15 +16,17 @@ use tokio_tungstenite::{
 use owhisper_client::Provider;
 
 use super::builder::WebSocketProxyBuilder;
-use super::pending::{FlushError, PendingState, QueuedPayload};
+use super::pending::{FlushError, PendingItem, PendingQueue};
 use super::types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, ClientReceiver,
     ClientSender, ControlMessageTypes, DEFAULT_CLOSE_CODE, FirstMessageTransformer, InitialMessage,
-    OnCloseCallback, ReadyNotifier, ReadyWaiter, ResponseTransformer, ShutdownSignal,
-    StartupFailoverMode, StartupFailoverState, StartupReplayBuffer, StreamingRunOutcome,
-    TerminalProviderError, UpstreamEvent, UpstreamReceiver, UpstreamSender, convert,
-    is_control_message, is_retryable_startup_close_code, is_retryable_startup_error, ready_channel,
-    text_commits_upstream, wait_until_ready,
+    OnCloseCallback, ReadyNotifier, ReadyWaiter, ReplayObservation, ResponseTransformer,
+    ShutdownSignal, StartupFailoverMode, StartupFailoverState, StartupReplayBuffer,
+    StreamingRunOutcome, TerminalProviderError, UpstreamEvent, UpstreamReceiver, UpstreamSender,
+    convert, forward_client_text_with_failover, is_control_message,
+    is_retryable_startup_close_code, is_retryable_startup_error, ready_channel, recv_shutdown,
+    send_client_close_best_effort, send_upstream_close_best_effort, text_commits_upstream,
+    wait_until_ready,
 };
 
 pub(crate) const UPSTREAM_READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -32,6 +34,7 @@ pub(crate) const UPSTREAM_READY_TIMEOUT: Duration = Duration::from_secs(10);
 #[derive(Clone)]
 pub struct WebSocketProxy {
     upstream_request: ClientRequestBuilder,
+    provider_name: Option<Arc<str>>,
     control_message_types: Option<ControlMessageTypes>,
     transform_first_message: Option<FirstMessageTransformer>,
     initial_message: Option<InitialMessage>,
@@ -58,6 +61,7 @@ impl WebSocketProxy {
     ) -> Self {
         Self {
             upstream_request,
+            provider_name: None,
             control_message_types,
             transform_first_message,
             initial_message,
@@ -75,11 +79,8 @@ impl WebSocketProxy {
         self
     }
 
-    pub(crate) fn with_client_binary_message_mapper(
-        mut self,
-        mapper: ClientBinaryMessageMapper,
-    ) -> Self {
-        self.client_binary_message_mapper = Some(mapper);
+    pub(crate) fn with_provider_name(mut self, provider_name: impl Into<Arc<str>>) -> Self {
+        self.provider_name = Some(provider_name.into());
         self
     }
 
@@ -141,6 +142,7 @@ impl WebSocketProxy {
         Self::run_proxy_loop(
             client_socket,
             upstream_stream,
+            self.provider_name.clone(),
             self.control_message_types.clone(),
             self.transform_first_message.clone(),
             self.initial_message.clone(),
@@ -191,6 +193,7 @@ impl WebSocketProxy {
     async fn run_proxy_loop(
         client_socket: WebSocket,
         mut upstream_stream: WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>,
+        provider_name: Option<Arc<str>>,
         control_message_types: Option<ControlMessageTypes>,
         transform_first_message: Option<FirstMessageTransformer>,
         initial_message: Option<InitialMessage>,
@@ -244,7 +247,11 @@ impl WebSocketProxy {
         let (shutdown_tx, shutdown_rx) = tokio::sync::broadcast::channel::<ShutdownSignal>(4);
         let shutdown_rx2 = shutdown_tx.subscribe();
         let (ready_tx, ready_rx) = ready_channel(upstream_readiness.as_ref());
-        let startup_failover = Arc::new(StartupFailoverState::new(failover_mode));
+        let initial_replay_bytes = StartupReplayBuffer::byte_len(&replay_messages);
+        let startup_failover = Arc::new(StartupFailoverState::with_initial_bytes(
+            failover_mode,
+            initial_replay_bytes,
+        ));
 
         let client_to_upstream = Self::run_client_to_upstream(
             client_receiver,
@@ -265,6 +272,7 @@ impl WebSocketProxy {
             client_sender,
             shutdown_tx.clone(),
             shutdown_rx2,
+            provider_name,
             response_transformer,
             upstream_readiness.map(|readiness| (readiness, ready_tx)),
             startup_failover.clone(),
@@ -273,17 +281,17 @@ impl WebSocketProxy {
         let ((client_receiver, startup_replay), client_sender) =
             tokio::join!(client_to_upstream, upstream_to_client);
 
-        if startup_failover.is_triggered() {
+        if let Some(failed_over) = startup_failover.take_failed_over() {
             return match client_sender.reunite(client_receiver) {
                 Ok(client_socket) => StreamingRunOutcome::RetryableStartupFailure {
                     client_socket: Box::new(client_socket),
-                    replay_messages: if startup_failover.buffers_replay() {
+                    replay_messages: if failed_over.buffer_replay {
                         startup_replay.into_messages()
                     } else {
                         Vec::new()
                     },
-                    error_type: startup_failover.triggered_error_type(),
-                    terminal_error: startup_failover.take_terminal_error(),
+                    error_type: failed_over.error_type,
+                    terminal_error: failed_over.terminal_error,
                 },
                 Err(_) => StreamingRunOutcome::Finished,
             };
@@ -301,11 +309,19 @@ impl WebSocketProxy {
         StreamingRunOutcome::Finished
     }
 
+    async fn forward_shutdown_close_to_upstream(
+        upstream_sender: &mut UpstreamSender,
+        signal: Option<ShutdownSignal>,
+    ) {
+        if let Some(ShutdownSignal::Close { code, reason }) = signal {
+            send_upstream_close_best_effort(upstream_sender, code, reason).await;
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn process_data_message(
-        pending: &mut PendingState,
-        data: Vec<u8>,
-        is_text: bool,
+        pending: &mut PendingQueue,
+        item: PendingItem,
         control_types: &Option<ControlMessageTypes>,
         shutdown_tx: &tokio::sync::broadcast::Sender<ShutdownSignal>,
         shutdown_rx: &mut tokio::sync::broadcast::Receiver<ShutdownSignal>,
@@ -315,12 +331,11 @@ impl WebSocketProxy {
     ) -> bool {
         let is_control = control_types
             .as_ref()
-            .is_some_and(|types| is_control_message(&data, types));
-        let size = data.len();
-        let queued = QueuedPayload { data, is_text };
+            .is_some_and(|types| is_control_message(item.as_bytes(), types));
+        let size = item.byte_len();
 
-        if let Err(reason) = pending.enqueue(queued, is_control) {
-            if !startup_failover.disable() {
+        if let Err(reason) = pending.enqueue(item) {
+            if startup_failover.disarm().is_failed_over() {
                 return true;
             }
             tracing::warn!(
@@ -333,6 +348,12 @@ impl WebSocketProxy {
                 code: DEFAULT_CLOSE_CODE,
                 reason: reason.to_string(),
             });
+            send_upstream_close_best_effort(
+                upstream_sender,
+                DEFAULT_CLOSE_CODE,
+                reason.to_string(),
+            )
+            .await;
             return true;
         }
 
@@ -351,7 +372,7 @@ impl WebSocketProxy {
     }
 
     async fn flush_pending(
-        pending: &mut PendingState,
+        pending: &mut PendingQueue,
         shutdown_tx: &tokio::sync::broadcast::Sender<ShutdownSignal>,
         shutdown_rx: &mut tokio::sync::broadcast::Receiver<ShutdownSignal>,
         upstream_sender: &mut UpstreamSender,
@@ -359,9 +380,12 @@ impl WebSocketProxy {
     ) -> bool {
         if let Err(e) = pending.flush_to(upstream_sender, shutdown_rx).await {
             match e {
-                FlushError::Shutdown => return true,
+                FlushError::Shutdown(signal) => {
+                    Self::forward_shutdown_close_to_upstream(upstream_sender, signal).await;
+                    return true;
+                }
                 FlushError::SendFailed => {
-                    if startup_failover.trigger("upstream_send_failed") {
+                    if startup_failover.trigger("upstream_send_failed", None).await {
                         tracing::warn!(
                             error.type = "upstream_send_failed",
                             "startup_pending_flush_failed_failing_over"
@@ -369,7 +393,7 @@ impl WebSocketProxy {
                         let _ = shutdown_tx.send(ShutdownSignal::Failover);
                         return true;
                     }
-                    if startup_failover.is_triggered() {
+                    if startup_failover.is_failed_over() {
                         return true;
                     }
                     tracing::error!(
@@ -378,20 +402,6 @@ impl WebSocketProxy {
                         "pending_flush_failed"
                     );
                     let _ = shutdown_tx.send(ShutdownSignal::Abort);
-                }
-                FlushError::InvalidUtf8 => {
-                    if !startup_failover.disable() {
-                        return true;
-                    }
-                    tracing::error!(
-                        error.type = "invalid_utf8_in_message",
-                        error = ?e,
-                        "pending_flush_failed"
-                    );
-                    let _ = shutdown_tx.send(ShutdownSignal::Close {
-                        code: DEFAULT_CLOSE_CODE,
-                        reason: "invalid_utf8_in_message".to_string(),
-                    });
                 }
             }
             return true;
@@ -403,7 +413,7 @@ impl WebSocketProxy {
     #[allow(clippy::too_many_arguments)]
     async fn forward_client_data_message(
         msg: Message,
-        pending: &mut PendingState,
+        pending: &mut PendingQueue,
         control_types: &Option<ControlMessageTypes>,
         first_msg_transformer: &mut Option<FirstMessageTransformer>,
         client_message_filter: &Option<ClientMessageFilter>,
@@ -430,12 +440,9 @@ impl WebSocketProxy {
                     None => text_str,
                 };
 
-                let data = text_str.into_bytes();
-
                 Self::process_data_message(
                     pending,
-                    data,
-                    true,
+                    PendingItem::Text(text_str),
                     control_types,
                     shutdown_tx,
                     shutdown_rx,
@@ -460,15 +467,14 @@ impl WebSocketProxy {
                     None => ClientBinaryMessage::Binary(bytes.to_vec()),
                 };
 
-                let (data, is_text) = match mapped {
-                    ClientBinaryMessage::Text(text) => (text.into_bytes(), true),
-                    ClientBinaryMessage::Binary(data) => (data, false),
+                let item = match mapped {
+                    ClientBinaryMessage::Text(text) => PendingItem::Text(text),
+                    ClientBinaryMessage::Binary(data) => PendingItem::Binary(data),
                 };
 
                 Self::process_data_message(
                     pending,
-                    data,
-                    is_text,
+                    item,
                     control_types,
                     shutdown_tx,
                     shutdown_rx,
@@ -496,22 +502,18 @@ impl WebSocketProxy {
         replay_messages: Vec<Message>,
         startup_failover: Arc<StartupFailoverState>,
     ) -> (ClientReceiver, StartupReplayBuffer) {
-        let mut pending = PendingState::default();
+        let mut pending = PendingQueue::default();
         let mut startup_replay = StartupReplayBuffer::new(replay_messages);
         let mut upstream_ready = *ready_rx.borrow();
         let ready_deadline = tokio::time::sleep(UPSTREAM_READY_TIMEOUT);
         tokio::pin!(ready_deadline);
 
         for idx in 0..startup_replay.messages().len() {
-            if startup_failover.is_triggered() {
+            if startup_failover.is_failed_over() {
                 return (client_receiver, startup_replay);
             }
             if let Ok(signal) = shutdown_rx.try_recv() {
-                if let ShutdownSignal::Close { code, reason } = signal {
-                    let _ = upstream_sender
-                        .send(convert::to_tungstenite_close(code, reason))
-                        .await;
-                }
+                Self::forward_shutdown_close_to_upstream(&mut upstream_sender, Some(signal)).await;
                 return (client_receiver, startup_replay);
             }
 
@@ -535,9 +537,7 @@ impl WebSocketProxy {
             }
         }
 
-        if !startup_failover.buffers_replay()
-            || (!startup_failover.is_armed() && !startup_failover.is_triggered())
-        {
+        if !startup_failover.buffers_replay() {
             startup_replay.clear();
         }
 
@@ -545,10 +545,8 @@ impl WebSocketProxy {
             tokio::select! {
                 biased;
 
-                result = shutdown_rx.recv() => {
-                    if let Ok(ShutdownSignal::Close { code, reason }) = result {
-                        let _ = upstream_sender.send(convert::to_tungstenite_close(code, reason)).await;
-                    }
+                signal = recv_shutdown(&mut shutdown_rx) => {
+                    Self::forward_shutdown_close_to_upstream(&mut upstream_sender, signal).await;
                     break;
                 }
 
@@ -569,7 +567,7 @@ impl WebSocketProxy {
                 }
 
                 _ = &mut ready_deadline, if !upstream_ready => {
-                    if startup_failover.trigger("upstream_ready_timeout") {
+                    if startup_failover.trigger("upstream_ready_timeout", None).await {
                         tracing::warn!(
                             error.type = "upstream_ready_timeout",
                             anarlog.timeout_ms = UPSTREAM_READY_TIMEOUT.as_millis() as u64,
@@ -578,7 +576,12 @@ impl WebSocketProxy {
                         let _ = shutdown_tx.send(ShutdownSignal::Failover);
                         break;
                     }
-                    if !startup_failover.disable() {
+                    if let Ok(signal) = shutdown_rx.try_recv() {
+                        Self::forward_shutdown_close_to_upstream(&mut upstream_sender, Some(signal))
+                            .await;
+                        break;
+                    }
+                    if startup_failover.disarm().is_failed_over() {
                         break;
                     }
                     tracing::error!(
@@ -590,25 +593,37 @@ impl WebSocketProxy {
                         code: DEFAULT_CLOSE_CODE,
                         reason: "upstream_ready_timeout".to_string(),
                     });
+                    send_upstream_close_best_effort(
+                        &mut upstream_sender,
+                        DEFAULT_CLOSE_CODE,
+                        "upstream_ready_timeout".to_string(),
+                    )
+                    .await;
                     break;
                 }
 
                 msg_opt = client_receiver.next() => {
                     let Some(msg_result) = msg_opt else {
-                        if !startup_failover.disable() {
+                        if startup_failover.disarm().is_failed_over() {
                             break;
                         }
                         let _ = shutdown_tx.send(ShutdownSignal::Close {
                             code: DEFAULT_CLOSE_CODE,
                             reason: "client_disconnected".to_string(),
                         });
+                        send_upstream_close_best_effort(
+                            &mut upstream_sender,
+                            DEFAULT_CLOSE_CODE,
+                            "client_disconnected".to_string(),
+                        )
+                        .await;
                         break;
                     };
 
                     let msg = match msg_result {
                         Ok(m) => m,
                         Err(_e) => {
-                            if !startup_failover.disable() {
+                            if startup_failover.disarm().is_failed_over() {
                                 break;
                             }
                             tracing::error!(
@@ -619,14 +634,21 @@ impl WebSocketProxy {
                                 code: DEFAULT_CLOSE_CODE,
                                 reason: "client_error".to_string(),
                             });
+                            send_upstream_close_best_effort(
+                                &mut upstream_sender,
+                                DEFAULT_CLOSE_CODE,
+                                "client_error".to_string(),
+                            )
+                            .await;
                             break;
                         }
                     };
 
                     match msg {
                         Message::Text(_) | Message::Binary(_) => {
-                            startup_replay.record_or_disable(&msg, &startup_failover);
-                            if startup_failover.is_triggered() {
+                            if startup_replay.record_or_disarm(&msg, &startup_failover)
+                                == ReplayObservation::StopForFailover
+                            {
                                 break;
                             }
                             if Self::forward_client_data_message(
@@ -650,7 +672,10 @@ impl WebSocketProxy {
                         Message::Ping(data) => {
                             let send_result = tokio::select! {
                                 biased;
-                                _ = shutdown_rx.recv() => break,
+                                signal = recv_shutdown(&mut shutdown_rx) => {
+                                    Self::forward_shutdown_close_to_upstream(&mut upstream_sender, signal).await;
+                                    break;
+                                }
                                 result = upstream_sender.send(TungsteniteMessage::Ping(data.to_vec().into())) => result,
                             };
                             if let Err(e) = send_result {
@@ -663,7 +688,10 @@ impl WebSocketProxy {
                         Message::Pong(data) => {
                             let send_result = tokio::select! {
                                 biased;
-                                _ = shutdown_rx.recv() => break,
+                                signal = recv_shutdown(&mut shutdown_rx) => {
+                                    Self::forward_shutdown_close_to_upstream(&mut upstream_sender, signal).await;
+                                    break;
+                                }
                                 result = upstream_sender.send(TungsteniteMessage::Pong(data.to_vec().into())) => result,
                             };
                             if let Err(e) = send_result {
@@ -674,7 +702,7 @@ impl WebSocketProxy {
                             }
                         }
                         Message::Close(frame) => {
-                            if !startup_failover.disable() {
+                            if startup_failover.disarm().is_failed_over() {
                                 break;
                             }
                             let (code, reason) = convert::extract_axum_close(frame, "client_closed");
@@ -683,7 +711,12 @@ impl WebSocketProxy {
                                 anarlog.ws.close.reason = %reason,
                                 "ws_client_close_received"
                             );
-                            let _ = shutdown_tx.send(ShutdownSignal::Close { code, reason });
+                            let _ = shutdown_tx.send(ShutdownSignal::Close {
+                                code,
+                                reason: reason.clone(),
+                            });
+                            send_upstream_close_best_effort(&mut upstream_sender, code, reason)
+                                .await;
                             break;
                         }
                     }
@@ -694,46 +727,43 @@ impl WebSocketProxy {
         (client_receiver, startup_replay)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_upstream_to_client(
         mut upstream_receiver: UpstreamReceiver,
         mut client_sender: ClientSender,
         shutdown_tx: tokio::sync::broadcast::Sender<ShutdownSignal>,
         mut shutdown_rx: tokio::sync::broadcast::Receiver<ShutdownSignal>,
+        provider_name: Option<Arc<str>>,
         response_transformer: Option<ResponseTransformer>,
         mut readiness: Option<(UpstreamEvent, ReadyNotifier)>,
         startup_failover: Arc<StartupFailoverState>,
     ) -> ClientSender {
-        let mut pending_error: Option<(u16, String)> = None;
-
         loop {
             tokio::select! {
                 biased;
 
-                result = shutdown_rx.recv() => {
-                    if let Ok(ShutdownSignal::Close { code, reason }) = result {
-                        let _ = client_sender.send(convert::to_axum_close(code, reason)).await;
+                signal = recv_shutdown(&mut shutdown_rx) => {
+                    if let Some(ShutdownSignal::Close { code, reason }) = signal {
+                        send_client_close_best_effort(&mut client_sender, code, reason).await;
                     }
                     break;
                 }
 
                 msg_opt = upstream_receiver.next() => {
                     let Some(msg_result) = msg_opt else {
-                        if !startup_failover.disable() {
+                        if startup_failover.disarm().is_failed_over() {
                             break;
                         }
-                        let signal = pending_error
-                            .take()
-                            .map(|(code, reason)| ShutdownSignal::Close { code, reason })
-                            .unwrap_or(ShutdownSignal::Abort);
-                        let _ = shutdown_tx.send(signal);
+                        let _ = shutdown_tx.send(ShutdownSignal::Abort);
                         break;
                     };
 
                     let msg = match msg_result {
                         Ok(m) => m,
                         Err(_e) => {
-                            if pending_error.is_none()
-                                && startup_failover.trigger("ws_upstream_receive_error")
+                            if startup_failover
+                                .trigger("ws_upstream_receive_error", None)
+                                .await
                             {
                                 tracing::warn!(
                                     error.type = "ws_upstream_receive_error",
@@ -742,18 +772,14 @@ impl WebSocketProxy {
                                 let _ = shutdown_tx.send(ShutdownSignal::Failover);
                                 break;
                             }
-                            if !startup_failover.disable() {
+                            if startup_failover.disarm().is_failed_over() {
                                 break;
                             }
                             tracing::error!(
                                 error.type = "ws_upstream_receive_error",
                                 "upstream_receive_error"
                             );
-                            let signal = pending_error
-                                .take()
-                                .map(|(code, reason)| ShutdownSignal::Close { code, reason })
-                                .unwrap_or(ShutdownSignal::Abort);
-                            let _ = shutdown_tx.send(signal);
+                            let _ = shutdown_tx.send(ShutdownSignal::Abort);
                             break;
                         }
                     };
@@ -771,28 +797,31 @@ impl WebSocketProxy {
 
                             if let Some(upstream_err) = Provider::detect_any_error(text_bytes) {
                                 if is_retryable_startup_error(&upstream_err)
-                                    && startup_failover.trigger("upstream_startup_error")
+                                    && startup_failover.is_armed()
                                 {
                                     let payload = match &response_transformer {
                                         Some(transformer) => transformer(text_str),
                                         None => Some(text_str.to_string()),
                                     };
-                                    startup_failover.set_terminal_error(
-                                        TerminalProviderError::from_provider_error(
-                                            &upstream_err,
-                                            payload,
-                                        ),
+                                    let terminal_error = TerminalProviderError::from_provider_error(
+                                        &upstream_err,
+                                        payload,
                                     );
-                                    tracing::warn!(
-                                        http.response.status_code = upstream_err.http_code,
-                                        anarlog.stt.provider.error_code = ?upstream_err.provider_code,
-                                        error.type = "provider_rejected_stream",
-                                        "upstream_startup_error_detected"
-                                    );
-                                    let _ = shutdown_tx.send(ShutdownSignal::Failover);
-                                    break;
+                                    if startup_failover
+                                        .trigger("upstream_startup_error", Some(terminal_error))
+                                        .await
+                                    {
+                                        tracing::warn!(
+                                            http.response.status_code = upstream_err.http_code,
+                                            anarlog.stt.provider.error_code = ?upstream_err.provider_code,
+                                            error.type = "provider_rejected_stream",
+                                            "upstream_startup_error_detected"
+                                        );
+                                        let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                                        break;
+                                    }
                                 }
-                                if !startup_failover.disable() {
+                                if startup_failover.disarm().is_failed_over() {
                                     break;
                                 }
                                 tracing::warn!(
@@ -802,10 +831,41 @@ impl WebSocketProxy {
                                     "upstream_error_detected"
                                 );
 
-                                pending_error = Some((
-                                    upstream_err.to_ws_close_code(),
-                                    "provider error".to_string(),
-                                ));
+                                let close_code = upstream_err.to_ws_close_code();
+                                let close_reason = "provider error".to_string();
+                                let (output_text, send_close_to_client) = match &response_transformer
+                                {
+                                    Some(transformer) => match transformer(text_str) {
+                                        Some(transformed) => (transformed, false),
+                                        None => {
+                                            let provider =
+                                                provider_name.as_deref().unwrap_or("anarlog");
+                                            let synthesized =
+                                                TerminalProviderError::from_provider_error(
+                                                    &upstream_err,
+                                                    None,
+                                                )
+                                                .serialized_payload(provider);
+                                            (synthesized, true)
+                                        }
+                                    },
+                                    None => (text_str.to_string(), true),
+                                };
+
+                                let _ = client_sender.send(Message::Text(output_text.into())).await;
+                                if send_close_to_client {
+                                    let _ = client_sender
+                                        .send(convert::to_axum_close(
+                                            close_code,
+                                            close_reason.clone(),
+                                        ))
+                                        .await;
+                                }
+                                let _ = shutdown_tx.send(ShutdownSignal::Close {
+                                    code: close_code,
+                                    reason: close_reason,
+                                });
+                                break;
                             }
 
                             let output_text = match &response_transformer {
@@ -816,27 +876,21 @@ impl WebSocketProxy {
                                 None => text_str.to_string(),
                             };
 
-                            if text_commits_upstream(&output_text) {
-                                if !startup_failover.disable() {
-                                    break;
-                                }
-                            } else if startup_failover.is_triggered() {
-                                break;
-                            }
-
-                            if client_sender.send(Message::Text(output_text.into())).await.is_err() {
-                                if !startup_failover.disable() {
-                                    break;
-                                }
-                                let _ = shutdown_tx.send(ShutdownSignal::Close {
-                                    code: DEFAULT_CLOSE_CODE,
-                                    reason: "client_send_failed".to_string(),
-                                });
+                            let commits = text_commits_upstream(&output_text);
+                            if !forward_client_text_with_failover(
+                                &mut client_sender,
+                                output_text,
+                                commits,
+                                &startup_failover,
+                                &shutdown_tx,
+                            )
+                            .await
+                            {
                                 break;
                             }
                         }
                         TungsteniteMessage::Binary(data) => {
-                            if !startup_failover.disable() {
+                            if startup_failover.disarm().is_failed_over() {
                                 break;
                             }
                             if client_sender.send(Message::Binary(data.to_vec().into())).await.is_err() {
@@ -864,11 +918,11 @@ impl WebSocketProxy {
                             }
                         }
                         TungsteniteMessage::Close(frame) => {
-                            if pending_error.is_none()
-                                && frame.as_ref().is_some_and(|frame| {
-                                    is_retryable_startup_close_code(u16::from(frame.code))
-                                })
-                                && startup_failover.trigger("upstream_startup_closed")
+                            if frame.as_ref().is_some_and(|frame| {
+                                is_retryable_startup_close_code(u16::from(frame.code))
+                            }) && startup_failover
+                                .trigger("upstream_startup_closed", None)
+                                .await
                             {
                                 let (code, reason) =
                                     convert::extract_tungstenite_close(frame, "upstream_closed");
@@ -880,35 +934,31 @@ impl WebSocketProxy {
                                 let _ = shutdown_tx.send(ShutdownSignal::Failover);
                                 break;
                             }
-                            if !startup_failover.disable() {
+                            if startup_failover.disarm().is_failed_over() {
                                 break;
                             }
-                            let signal = if let Some((code, reason)) = pending_error.take() {
-                                ShutdownSignal::Close { code, reason }
-                            } else {
-                                let (code, reason) =
-                                    convert::extract_tungstenite_close(frame, "upstream_closed");
-                                if code == 1000 {
-                                    ShutdownSignal::Close { code, reason }
-                                } else {
-                                    tracing::warn!(
-                                        anarlog.ws.close.code = code,
-                                        anarlog.ws.close.reason = %reason,
-                                        "ws_upstream_abnormal_close"
-                                    );
-                                    ShutdownSignal::Abort
-                                }
-                            };
-
-                            if let ShutdownSignal::Close { code, reason } = &signal {
+                            let (code, reason) =
+                                convert::extract_tungstenite_close(frame, "upstream_closed");
+                            if code == 1000 {
                                 tracing::info!(
-                                    anarlog.ws.close.code = *code,
+                                    anarlog.ws.close.code = code,
                                     anarlog.ws.close.reason = %reason,
                                     "ws_upstream_close_received"
                                 );
+                                let _ = shutdown_tx.send(ShutdownSignal::Close {
+                                    code,
+                                    reason: reason.clone(),
+                                });
+                                send_client_close_best_effort(&mut client_sender, code, reason)
+                                    .await;
+                            } else {
+                                tracing::warn!(
+                                    anarlog.ws.close.code = code,
+                                    anarlog.ws.close.reason = %reason,
+                                    "ws_upstream_abnormal_close"
+                                );
+                                let _ = shutdown_tx.send(ShutdownSignal::Abort);
                             }
-
-                            let _ = shutdown_tx.send(signal);
                             break;
                         }
                         TungsteniteMessage::Frame(_) => {}

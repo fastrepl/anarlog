@@ -4,15 +4,17 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use common::{
-    CloseInfo, MessageKind, TranscriptEvent, WsMessage, WsRecording, close_only_recording,
-    collect_json_messages, connect_to_url, soniox_error_recording, soniox_finalize_recording,
-    soniox_finalize_ws_message, soniox_partial_recording, soniox_partial_ws_message,
-    split_test_audio_frame, start_mock_ws, start_proxy, start_split_mock_ws, stereo_listen_url,
-    terminal_finalize_count, transcript_events,
+    CloseInfo, MessageKind, ProxyWsStream, TranscriptEvent, WsMessage, WsRecording,
+    close_only_recording, collect_json_messages, connect_to_url, soniox_error_recording,
+    soniox_finalize_recording, soniox_finalize_ws_message, soniox_partial_recording,
+    soniox_partial_ws_message, split_test_audio_frame, start_mock_ws, start_proxy, start_server,
+    start_split_mock_ws, stereo_listen_url, terminal_finalize_count, transcript_events,
 };
 use futures_util::{SinkExt, StreamExt};
+use owhisper_client::Provider;
 use owhisper_interface::ControlMessage;
 use tokio_tungstenite::tungstenite::Message;
+use transcribe_proxy::{AnarlogRoutingConfig, SttProxyConfig};
 
 const DUAL_QUERY: &str = "model=cloud&language=en&language=ko";
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -287,6 +289,55 @@ async fn streaming_dual_soniox_pending_finalize_is_downgraded_before_non_normal_
     assert_close_info(&result, (1011, "speaker_failed"));
 }
 
+/// Mirrors desktop's `collect_final_responses` stop consumer: stops collecting as soon as
+/// the first `Results` frame with `from_finalize == true` arrives, and fails immediately on
+/// unexpected EOF, close, or transport errors.
+async fn collect_until_terminal_finalize(
+    mut ws: ProxyWsStream,
+    timeout: Duration,
+) -> Vec<serde_json::Value> {
+    let mut messages = Vec::new();
+    tokio::time::timeout(timeout, async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let parsed: serde_json::Value =
+                        serde_json::from_str(&text).expect("proxy returned invalid JSON");
+                    let is_terminal =
+                        parsed["type"] == "Results" && parsed["from_finalize"] == true;
+                    messages.push(parsed);
+                    if is_terminal {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Close(frame))) => {
+                    panic!(
+                        "unexpected websocket close before terminal finalize: {frame:?} (collected {messages:?})"
+                    );
+                }
+                Some(Ok(other)) => {
+                    panic!("unexpected non-text websocket message: {other:?}");
+                }
+                Some(Err(error)) => {
+                    panic!(
+                        "websocket error before terminal finalize: {error:?} (collected {messages:?})"
+                    );
+                }
+                None => {
+                    panic!(
+                        "unexpected websocket EOF before terminal finalize (collected {messages:?})"
+                    );
+                }
+            }
+        }
+    })
+    .await
+    .expect("timed out waiting for terminal finalize");
+    let _ = ws.close(None).await;
+    messages
+}
+
 #[tokio::test]
 async fn streaming_dual_soniox_keeps_pending_finalize_buffered_until_emitting_channel_closes() {
     let mic_recording = WsRecording {
@@ -297,17 +348,32 @@ async fn streaming_dual_soniox_keeps_pending_finalize_buffered_until_emitting_ch
         ],
     };
     let spk_recording = close_only_recording(120, 1000, "speaker done");
-    let result = run_dual_soniox_case([mic_recording, spk_recording], true).await;
+    let soniox_mock = start_split_mock_ws([mic_recording, spk_recording]).await;
+    let deepgram_mock = start_mock_ws().await;
+    let proxy = start_proxy(Some(&deepgram_mock.ws_url()), Some(&soniox_mock.ws_url())).await;
 
-    let transcripts = transcript_events(&result.messages);
-    assert_eq!(terminal_finalize_count(&result.messages), 1);
+    let mut ws = connect_to_url(&stereo_listen_url(proxy, DUAL_QUERY)).await;
+    ws.send(Message::Binary(split_test_audio_frame().into()))
+        .await
+        .expect("failed to send audio");
+    ws.send(Message::Text(
+        serde_json::to_string(&ControlMessage::Finalize)
+            .unwrap()
+            .into(),
+    ))
+    .await
+    .expect("failed to send finalize");
+
+    let messages = collect_until_terminal_finalize(ws, TIMEOUT).await;
+    let transcripts = transcript_events(&messages);
+    assert_eq!(terminal_finalize_count(&messages), 1);
     assert!(
         has_transcript(&transcripts, "Mic first", 0, false),
-        "the earlier finalize should stay buffered until the mic channel closes and then downgrade when replaced: {transcripts:?}"
+        "earlier finalize on the still-open emitting channel must stay non-terminal: {transcripts:?}"
     );
     assert!(
         has_transcript(&transcripts, "Mic second", 0, true),
-        "the later finalize should become terminal only when the emitting channel closes: {transcripts:?}"
+        "stop consumer must collect trailing speech before the single terminal finalize: {transcripts:?}"
     );
 }
 
@@ -321,21 +387,191 @@ async fn streaming_dual_soniox_keeps_replacing_pending_finalize_until_emitting_c
             WsMessage::close(common::Direction::ServerToClient, 240, 1000, "speaker done"),
         ],
     };
-    let result = run_dual_soniox_case([mic_recording, spk_recording], true).await;
+    let soniox_mock = start_split_mock_ws([mic_recording, spk_recording]).await;
+    let deepgram_mock = start_mock_ws().await;
+    let proxy = start_proxy(Some(&deepgram_mock.ws_url()), Some(&soniox_mock.ws_url())).await;
 
-    let transcripts = transcript_events(&result.messages);
-    assert_eq!(terminal_finalize_count(&result.messages), 1);
+    let mut ws = connect_to_url(&stereo_listen_url(proxy, DUAL_QUERY)).await;
+    ws.send(Message::Binary(split_test_audio_frame().into()))
+        .await
+        .expect("failed to send audio");
+    ws.send(Message::Text(
+        serde_json::to_string(&ControlMessage::Finalize)
+            .unwrap()
+            .into(),
+    ))
+    .await
+    .expect("failed to send finalize");
+
+    let messages = collect_until_terminal_finalize(ws, TIMEOUT).await;
+    let transcripts = transcript_events(&messages);
+    assert_eq!(terminal_finalize_count(&messages), 1);
     assert!(
         has_transcript(&transcripts, "Mic done", 0, false),
-        "the earlier pending finalize should be downgraded once the later channel replaces it: {transcripts:?}"
+        "earlier pending finalize should be downgraded when replaced: {transcripts:?}"
     );
     assert!(
         has_transcript(&transcripts, "Speaker first", 1, false),
-        "earlier finalize-bearing updates from the still-open terminal channel should stay non-terminal: {transcripts:?}"
+        "first speaker finalize must remain non-terminal so trailing speech is not dropped: {transcripts:?}"
     );
     assert!(
         has_transcript(&transcripts, "Speaker second", 1, true),
-        "the latest finalize from the still-open emitting channel should become terminal only when that channel closes: {transcripts:?}"
+        "stop consumer must collect Speaker second with the single terminal finalize: {transcripts:?}"
+    );
+}
+
+#[tokio::test]
+async fn streaming_dual_dashscope_keep_open_task_finished_completes_without_upstream_close() {
+    use std::sync::Arc;
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::accept_async;
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let mic_finished = Arc::new(tokio::sync::Notify::new());
+    let mic_finished_for_server = mic_finished.clone();
+
+    tokio::spawn(async move {
+        for _ in 0..2 {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            let mic_finished = mic_finished_for_server.clone();
+            tokio::spawn(async move {
+                let Ok(mut ws) = accept_async(stream).await else {
+                    return;
+                };
+                let mut task_id = String::new();
+                let mut is_mic: Option<bool> = None;
+
+                while let Some(Ok(msg)) = ws.next().await {
+                    match msg {
+                        Message::Text(text) => {
+                            let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
+                            match parsed["header"]["action"].as_str() {
+                                Some("run-task") => {
+                                    task_id =
+                                        parsed["header"]["task_id"].as_str().unwrap().to_string();
+                                    let started = serde_json::json!({
+                                        "header": {"task_id": task_id, "event": "task-started"},
+                                        "payload": {}
+                                    });
+                                    let _ =
+                                        ws.send(Message::Text(started.to_string().into())).await;
+                                }
+                                Some("finish-task") => {
+                                    let send_sentence = |text: &str| {
+                                        serde_json::json!({
+                                            "header": {"task_id": task_id, "event": "result-generated"},
+                                            "payload": {
+                                                "output": {
+                                                    "sentence": {
+                                                        "begin_time": 0,
+                                                        "end_time": 100,
+                                                        "text": text,
+                                                        "sentence_end": true
+                                                    }
+                                                }
+                                            }
+                                        })
+                                        .to_string()
+                                    };
+                                    let task_finished = serde_json::json!({
+                                        "header": {"task_id": task_id, "event": "task-finished"},
+                                        "payload": {"output": {}}
+                                    })
+                                    .to_string();
+
+                                    if is_mic.unwrap_or(true) {
+                                        let _ = ws
+                                            .send(Message::Text(send_sentence("Mic done").into()))
+                                            .await;
+                                        let _ = ws.send(Message::Text(task_finished.into())).await;
+                                        mic_finished.notify_one();
+                                    } else {
+                                        // Wait until mic has finished so speaker proves trailing speech
+                                        // still arrives before the single terminal marker.
+                                        mic_finished.notified().await;
+                                        tokio::time::sleep(Duration::from_millis(50)).await;
+                                        let _ = ws
+                                            .send(Message::Text(
+                                                send_sentence("Speaker first").into(),
+                                            ))
+                                            .await;
+                                        let _ = ws
+                                            .send(Message::Text(
+                                                send_sentence("Speaker second").into(),
+                                            ))
+                                            .await;
+                                        let _ = ws.send(Message::Text(task_finished.into())).await;
+                                    }
+                                    // Keep the upstream socket open indefinitely after task-finished.
+                                    futures_util::future::pending::<()>().await;
+                                }
+                                _ => {}
+                            }
+                        }
+                        Message::Binary(bytes) if is_mic.is_none() => {
+                            is_mic = Some(bytes.as_ref() == [1, 0, 2, 0]);
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+    });
+
+    let supabase_env = anlg_api_env::SupabaseEnv {
+        supabase_url: String::new(),
+        supabase_anon_key: String::new(),
+        supabase_service_role_key: String::new(),
+    };
+    let mut env = transcribe_proxy::Env::default();
+    env.stt.dashscope_api_key = Some("test-key".to_string());
+
+    let config = SttProxyConfig::new(&env, &supabase_env)
+        .with_anarlog_routing(AnarlogRoutingConfig {
+            priorities: vec![Provider::DashScope],
+            ..Default::default()
+        })
+        .with_upstream_url(Provider::DashScope, format!("ws://{addr}"));
+    let proxy = start_server(config).await;
+
+    let mut ws = connect_to_url(&stereo_listen_url(
+        proxy,
+        "model=qwen-audio-3.1-asr-flash-streaming&language=en",
+    ))
+    .await;
+    ws.send(Message::Binary(split_test_audio_frame().into()))
+        .await
+        .expect("failed to send stereo frame");
+    ws.send(Message::Text(
+        serde_json::to_string(&ControlMessage::Finalize)
+            .unwrap()
+            .into(),
+    ))
+    .await
+    .expect("failed to send finalize");
+
+    let messages = collect_until_terminal_finalize(ws, TIMEOUT).await;
+    assert_eq!(terminal_finalize_count(&messages), 1);
+
+    let transcripts = transcript_events(&messages);
+    assert!(
+        has_transcript(&transcripts, "Mic done", 0, false),
+        "mic speech should arrive before terminal completion: {transcripts:?}"
+    );
+    assert!(
+        has_transcript(&transcripts, "Speaker first", 1, false),
+        "first trailing speaker sentence should arrive before terminal completion: {transcripts:?}"
+    );
+    assert!(
+        has_transcript(&transcripts, "Speaker second", 1, false),
+        "second trailing speaker sentence should arrive before terminal completion: {transcripts:?}"
+    );
+    assert!(
+        transcripts.last().is_some_and(|event| event.from_finalize),
+        "single terminal finalize sentinel must be the last event collected: {transcripts:?}"
     );
 }
 

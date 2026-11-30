@@ -67,6 +67,7 @@ impl StreamingTransport {
 
 pub struct StreamingProxyPlan {
     transport: StreamingTransport,
+    provider_name: Option<String>,
     headers: HashMap<String, String>,
     control_message_types: Vec<&'static str>,
     transform_first_message: Option<FirstMessageTransformer>,
@@ -107,6 +108,7 @@ impl StreamingProxyPlan {
     pub fn new(transport: StreamingTransport) -> Self {
         Self {
             transport,
+            provider_name: None,
             headers: HashMap::new(),
             control_message_types: Vec::new(),
             transform_first_message: None,
@@ -206,6 +208,7 @@ impl StreamingProxyPlan {
     pub fn apply_auth(mut self, selected: &SelectedProvider) -> Self {
         let provider = selected.provider();
         let api_key = selected.api_key();
+        self.provider_name = Some(format!("{:?}", provider).to_lowercase());
 
         match provider.auth() {
             Auth::Header { .. } => {
@@ -273,6 +276,9 @@ impl StreamingProxyPlan {
                 if let Some(readiness) = self.upstream_readiness {
                     proxy = proxy.with_upstream_readiness(readiness);
                 }
+                if let Some(provider_name) = self.provider_name {
+                    proxy = proxy.with_provider_name(provider_name);
+                }
                 StreamingProxy::Single(proxy)
             }
             StreamingTransport::SplitStereo => {
@@ -325,6 +331,9 @@ impl StreamingProxyPlan {
         }
         if let Some(completion) = self.upstream_completion {
             proxy = proxy.with_upstream_completion(completion);
+        }
+        if let Some(provider_name) = self.provider_name {
+            proxy = proxy.with_provider_name(provider_name);
         }
         StreamingProxy::ChannelSplit(proxy)
     }
