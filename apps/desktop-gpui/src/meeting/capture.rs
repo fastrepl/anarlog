@@ -152,6 +152,7 @@ enum RepairProgress {
         repaired_since_incident: bool,
         require_boundary_coverage: bool,
         source_outage_unresolved: bool,
+        unfinalized_parts_remain: bool,
     },
 }
 
@@ -169,6 +170,7 @@ impl RepairProgress {
                 repaired_since_incident: false,
                 require_boundary_coverage: false,
                 source_outage_unresolved: false,
+                unfinalized_parts_remain: false,
             };
         }
     }
@@ -188,6 +190,7 @@ impl RepairProgress {
                     repaired_since_incident: false,
                     require_boundary_coverage: require_boundary,
                     source_outage_unresolved: source_outage,
+                    unfinalized_parts_remain: false,
                 };
             }
             Self::Pending {
@@ -217,6 +220,28 @@ impl RepairProgress {
         }
     }
 
+    fn mark_unfinalized_parts(&mut self) {
+        match self {
+            Self::Complete => {
+                *self = Self::Pending {
+                    through_ms: 0,
+                    recovered_through_ms: 0,
+                    incident_observed: false,
+                    repaired_since_incident: false,
+                    require_boundary_coverage: false,
+                    source_outage_unresolved: false,
+                    unfinalized_parts_remain: true,
+                };
+            }
+            Self::Pending {
+                unfinalized_parts_remain,
+                ..
+            } => {
+                *unfinalized_parts_remain = true;
+            }
+        }
+    }
+
     fn finish_pass(
         &mut self,
         pass: RepairPass,
@@ -225,6 +250,20 @@ impl RepairProgress {
         batch_active: bool,
         unfinalized_parts_remain: bool,
     ) -> bool {
+        if pass == RepairPass::Finalizing && unfinalized_parts_remain {
+            if let Self::Pending {
+                recovered_through_ms,
+                repaired_since_incident,
+                ..
+            } = self
+                && pass_repaired_any
+            {
+                *recovered_through_ms = (*recovered_through_ms).max(pass_recovered_through_ms);
+                *repaired_since_incident = true;
+            }
+            self.mark_unfinalized_parts();
+            return false;
+        }
         let Self::Pending {
             through_ms,
             recovered_through_ms,
@@ -232,6 +271,7 @@ impl RepairProgress {
             repaired_since_incident,
             require_boundary_coverage,
             source_outage_unresolved,
+            unfinalized_parts_remain: parts_remain,
         } = self
         else {
             return false;
@@ -240,15 +280,20 @@ impl RepairProgress {
             *recovered_through_ms = (*recovered_through_ms).max(pass_recovered_through_ms);
             *repaired_since_incident = true;
         }
+        if pass == RepairPass::Finalizing {
+            *parts_remain = false;
+        }
         let resolved = match pass {
             RepairPass::DuringCapture => {
                 !batch_active
+                    && !unfinalized_parts_remain
+                    && !*parts_remain
                     && !*source_outage_unresolved
                     && *repaired_since_incident
                     && *recovered_through_ms >= *through_ms
             }
             RepairPass::Finalizing => {
-                if unfinalized_parts_remain || *source_outage_unresolved {
+                if *source_outage_unresolved {
                     false
                 } else if *require_boundary_coverage {
                     *repaired_since_incident && *recovered_through_ms >= *through_ms
@@ -3785,6 +3830,319 @@ mod callback_tests {
         server_task.abort();
         runtime.shutdown().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn during_capture_repair_completion_does_not_hide_unfinalized_part_from_stop() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("during-capture-unfinalized-part.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let server_url = format!("http://{}", listener.local_addr().unwrap());
+        let server_task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let mut data = Vec::new();
+                    let headers = loop {
+                        let mut buffer = [0; 4096];
+                        let count = stream.read(&mut buffer).await.unwrap();
+                        if count == 0 {
+                            return;
+                        }
+                        data.extend_from_slice(&buffer[..count]);
+                        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break end + 4;
+                        }
+                    };
+                    let header = String::from_utf8_lossy(&data[..headers]);
+                    let length = header
+                        .lines()
+                        .find_map(|line| {
+                            let (key, value) = line.split_once(':')?;
+                            key.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap_or(0);
+                    while data.len() < headers + length {
+                        let mut buffer = [0; 4096];
+                        let count = stream.read(&mut buffer).await.unwrap();
+                        if count == 0 {
+                            return;
+                        }
+                        data.extend_from_slice(&buffer[..count]);
+                    }
+                    let body = json!({
+                        "metadata": {},
+                        "results": {
+                            "channels": [{
+                                "alternatives": [{
+                                    "transcript": "recovered",
+                                    "confidence": 1.0,
+                                    "words": [{
+                                        "word": "recovered",
+                                        "start": 0.0,
+                                        "end": 0.4,
+                                        "confidence": 1.0,
+                                        "speaker": 0
+                                    }]
+                                }]
+                            }]
+                        }
+                    })
+                    .to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                });
+            }
+        });
+
+        let write_wav = |path: &std::path::Path| {
+            let spec = hound::WavSpec {
+                channels: 2,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut writer = hound::WavWriter::create(path, spec).unwrap();
+            for _ in 0..3_200 {
+                writer.write_sample(0_i16).unwrap();
+            }
+            writer.finalize().unwrap();
+        };
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+
+        // 1. DuringCapture finishes to the incident boundary BEFORE Stop while a same-capture
+        // `.part` exists: Stop must still scan for `.part` files and preserve the recovery marker.
+        let session_a = SessionId(format!("s-part-before-stop-{}", uuid::Uuid::new_v4()).into());
+        let dir_a = session_directory(&storage.vault_base().unwrap(), &session_a).unwrap();
+        let chunks_a = dir_a.join("audio-recovery");
+        std::fs::create_dir_all(&chunks_a).unwrap();
+        let state_a = prepare_listening_state(
+            &runtime,
+            &session_a,
+            dir_a,
+            "cap-part-before-stop",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let resolver_url_a = server_url.clone();
+        let resolver_a: RecoveryResolver = Arc::new(move |session, path| {
+            let base_url = resolver_url_a.clone();
+            Box::pin(async move {
+                Ok(anlg_listener2_core::BatchParams {
+                    session_id: session.0.to_string(),
+                    provider: anlg_listener2_core::BatchProvider::Deepgram,
+                    file_path: path.to_string_lossy().into_owned(),
+                    model: Some("nova-3".into()),
+                    base_url,
+                    api_key: "fixture-key".into(),
+                    languages: Vec::new(),
+                    keywords: Vec::new(),
+                    num_speakers: None,
+                    min_speakers: None,
+                    max_speakers: None,
+                    known_speakers: Vec::new(),
+                })
+            })
+        });
+        let started_a = {
+            let mut guard = state_a.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(resolver_a);
+            active
+                .repair_progress
+                .record_incident(1_000, IncidentKind::Transcription);
+            active.repair.started
+        };
+        write_wav(&chunks_a.join(format!("{started_a}-0-1000-0.mp3")));
+        let part_a = chunks_a.join(format!("{started_a}-1000-1000.part"));
+        std::fs::write(&part_a, b"unfinalized-audio").unwrap();
+
+        repair_current_once(&runtime, &state_a, RepairPass::DuringCapture)
+            .await
+            .unwrap();
+        assert!(
+            !state_a
+                .lock()
+                .unwrap()
+                .lifecycle
+                .active()
+                .unwrap()
+                .repair_progress
+                .is_incomplete(),
+            "DuringCapture reaching the incident boundary resolves while recording"
+        );
+        let err_a = handle_lifecycle(
+            &runtime,
+            &state_a,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session_a.0.to_string(),
+                audio_path: None,
+                error: None,
+            },
+            Some("cap-part-before-stop".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err_a.to_string().contains("incomplete"),
+            "unexpected error: {err_a}"
+        );
+        assert_eq!(state_a.lock().unwrap().lifecycle.phase(), Phase::Failed);
+        assert!(part_a.exists());
+        let (markers_a, _) = count_prepared_rows(&runtime, session_a.0.as_ref()).await;
+        assert_eq!(
+            markers_a, 1,
+            "Stop must preserve capture_lifecycle_pending when a same-capture .part remains after DuringCapture completed"
+        );
+
+        // 2. DuringCapture finishes to the incident boundary WHILE Finalizing waits on `repair.job`,
+        // followed by a stray DuringCapture pass and Stop: Finalizing must still detect the `.part`,
+        // preserve `is_incomplete() == true`, and keep the recovery marker.
+        let session_b = SessionId(format!("s-part-during-stop-{}", uuid::Uuid::new_v4()).into());
+        let dir_b = session_directory(&storage.vault_base().unwrap(), &session_b).unwrap();
+        let chunks_b = dir_b.join("audio-recovery");
+        std::fs::create_dir_all(&chunks_b).unwrap();
+        let state_b = prepare_listening_state(
+            &runtime,
+            &session_b,
+            dir_b,
+            "cap-part-during-stop",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let (entered_tx, entered_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let entered_tx = Arc::new(Mutex::new(Some(entered_tx)));
+        let release_rx = Arc::new(tokio::sync::Mutex::new(Some(release_rx)));
+        let resolver_url_b = server_url.clone();
+        let resolver_b: RecoveryResolver = Arc::new(move |session, path| {
+            let base_url = resolver_url_b.clone();
+            let entered_tx = entered_tx.clone();
+            let release_rx = release_rx.clone();
+            Box::pin(async move {
+                if let Some(tx) = entered_tx.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release_rx.lock().await.take() {
+                    let _ = rx.await;
+                }
+                Ok(anlg_listener2_core::BatchParams {
+                    session_id: session.0.to_string(),
+                    provider: anlg_listener2_core::BatchProvider::Deepgram,
+                    file_path: path.to_string_lossy().into_owned(),
+                    model: Some("nova-3".into()),
+                    base_url,
+                    api_key: "fixture-key".into(),
+                    languages: Vec::new(),
+                    keywords: Vec::new(),
+                    num_speakers: None,
+                    min_speakers: None,
+                    max_speakers: None,
+                    known_speakers: Vec::new(),
+                })
+            })
+        });
+        let started_b = {
+            let mut guard = state_b.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(resolver_b);
+            active
+                .repair_progress
+                .record_incident(1_000, IncidentKind::Transcription);
+            active.repair.started
+        };
+        write_wav(&chunks_b.join(format!("{started_b}-0-1000-0.mp3")));
+        let part_b = chunks_b.join(format!("{started_b}-1000-1000.part"));
+        std::fs::write(&part_b, b"unfinalized-audio").unwrap();
+
+        let during_runtime = runtime.clone();
+        let during_state = state_b.clone();
+        let during_task = tokio::spawn(async move {
+            repair_current_once(&during_runtime, &during_state, RepairPass::DuringCapture).await
+        });
+        entered_rx.await.unwrap();
+
+        let finalizing = repair_current_once(&runtime, &state_b, RepairPass::Finalizing);
+        tokio::pin!(finalizing);
+        assert!(futures::poll!(&mut finalizing).is_pending());
+
+        release_tx.send(()).unwrap();
+        during_task.await.unwrap().unwrap();
+        finalizing.await.unwrap();
+
+        assert!(
+            state_b
+                .lock()
+                .unwrap()
+                .lifecycle
+                .active()
+                .unwrap()
+                .repair_progress
+                .is_incomplete(),
+            "Finalizing must preserve is_incomplete() when a same-capture .part exists after DuringCapture resolves"
+        );
+
+        // A stray DuringCapture pass after Finalizing observed unfinalized parts cannot clear it.
+        repair_current_once(&runtime, &state_b, RepairPass::DuringCapture)
+            .await
+            .unwrap();
+        assert!(
+            state_b
+                .lock()
+                .unwrap()
+                .lifecycle
+                .active()
+                .unwrap()
+                .repair_progress
+                .is_incomplete(),
+            "DuringCapture must not clear an unfinalized-part incomplete state recorded by Finalizing"
+        );
+
+        let err_b = handle_lifecycle(
+            &runtime,
+            &state_b,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session_b.0.to_string(),
+                audio_path: None,
+                error: None,
+            },
+            Some("cap-part-during-stop".into()),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err_b.to_string().contains("incomplete"),
+            "unexpected error: {err_b}"
+        );
+        assert_eq!(state_b.lock().unwrap().lifecycle.phase(), Phase::Failed);
+        assert!(part_b.exists());
+        let (markers_b, _) = count_prepared_rows(&runtime, session_b.0.as_ref()).await;
+        assert_eq!(markers_b, 1);
+
+        server_task.abort();
+        runtime.shutdown().await.unwrap();
+    }
 }
 
 enum Command {
@@ -5783,7 +6141,7 @@ async fn repair_current_once(
     shared: &Arc<Mutex<State>>,
     pass: RepairPass,
 ) -> Result<()> {
-    let (capture_id, repair, resolver, session, transcript, persistence) = {
+    let (capture_id, repair, session, transcript, persistence) = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         let stalled = state.lifecycle.is_stalled();
         let Some(active) = state.lifecycle.active_mut() else {
@@ -5792,87 +6150,101 @@ async fn repair_current_once(
         if stalled && !active.repair_progress.is_incomplete() {
             active.record_incident(IncidentKind::Transcription);
         }
-        if !active.repair_progress.is_incomplete() && !active.batch {
+        let needs_repair = active.repair_progress.is_incomplete() || active.batch;
+        if !needs_repair && pass == RepairPass::DuringCapture {
             return Ok(());
         }
-        let Some(resolver) = active.repair.resolver.clone() else {
+        if needs_repair && active.repair.resolver.is_none() {
             return Err(failure(
                 "Transcript is incomplete and this provider has no batch recovery adapter.",
             ));
-        };
+        }
         (
             active.capture.capture_id.clone(),
             active.repair.clone(),
-            resolver,
             active.session.clone(),
             active.transcript.clone(),
             active.persistence.handle(),
         )
     };
     let _job = repair.job.lock().await;
-    let should_repair = {
+    let (still_active, should_repair, resolver) = {
         let state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        state
+        match state
             .lifecycle
             .active()
             .filter(|active| active.capture.capture_id == capture_id)
-            .is_some_and(|active| active.repair_progress.is_incomplete() || active.batch)
+        {
+            Some(active) => (
+                true,
+                active.repair_progress.is_incomplete() || active.batch,
+                active.repair.resolver.clone(),
+            ),
+            None => (false, false, None),
+        }
     };
-    if !should_repair {
+    if !still_active || (!should_repair && pass == RepairPass::DuringCapture) {
         return Ok(());
     }
     let generation = repair.recovery.generation();
-    let store = TranscriptStore(runtime.clone());
-    let primary = CaptureTarget {
-        transcript: transcript.clone(),
-        started: repair.started as i64,
-        provider: String::new(),
-        model: String::new(),
-        memo: String::new(),
-        created_at: None,
-        owner_user_id: String::new(),
-        retained: true,
-        exact_chunk_stamp: true,
-        allow_legacy_pre_start: false,
-    };
     let mut recovered_through = 0;
     let mut repaired_any = false;
-    let mut cursor: Option<(u64, u64)> = None;
-    loop {
-        // Advance a cursor past every examined chunk so a full page of inherited chunks cannot
-        // hide the current capture's later chunks.
-        let chunks = Recovery::chunks_after(repair.directory.clone(), cursor).await?;
-        if chunks.is_empty() {
-            break;
-        }
-        for chunk in chunks {
-            cursor = Some((chunk.capture_started_at, chunk.start_ms));
-            if chunk.capture_started_at < repair.earliest {
-                release(&repair.directory, chunk.id).await?;
-                continue;
+    if should_repair {
+        let Some(resolver) = resolver else {
+            return Err(failure(
+                "Transcript is incomplete and this provider has no batch recovery adapter.",
+            ));
+        };
+        let store = TranscriptStore(runtime.clone());
+        let primary = CaptureTarget {
+            transcript: transcript.clone(),
+            started: repair.started as i64,
+            provider: String::new(),
+            model: String::new(),
+            memo: String::new(),
+            created_at: None,
+            owner_user_id: String::new(),
+            retained: true,
+            exact_chunk_stamp: true,
+            allow_legacy_pre_start: false,
+        };
+        let mut cursor: Option<(u64, u64)> = None;
+        loop {
+            // Advance a cursor past every examined chunk so a full page of inherited chunks cannot
+            // hide the current capture's later chunks.
+            let chunks = Recovery::chunks_after(repair.directory.clone(), cursor).await?;
+            if chunks.is_empty() {
+                break;
             }
-            let Some(target) = resolve_chunk_target(&chunk, &primary, &repair.inherited) else {
-                continue;
-            };
-            if target.transcript != transcript {
-                continue;
+            for chunk in chunks {
+                cursor = Some((chunk.capture_started_at, chunk.start_ms));
+                if chunk.capture_started_at < repair.earliest {
+                    release(&repair.directory, chunk.id).await?;
+                    continue;
+                }
+                let Some(target) = resolve_chunk_target(&chunk, &primary, &repair.inherited) else {
+                    continue;
+                };
+                if target.transcript != transcript {
+                    continue;
+                }
+                persistence.flush().await?;
+                let gap = chunk_interval(&chunk, target.started);
+                let end = gap.end.max(0) as u64;
+                repair
+                    .recovery
+                    .repair(
+                        &store,
+                        session.clone(),
+                        target.transcript.clone(),
+                        chunk,
+                        vec![gap],
+                        &resolver,
+                    )
+                    .await?;
+                recovered_through = recovered_through.max(end);
+                repaired_any = true;
             }
-            persistence.flush().await?;
-            let gap = chunk_interval(&chunk, target.started);
-            let end = gap.end.max(0) as u64;
-            repair
-                .recovery
-                .repair(
-                    &store,
-                    session.clone(),
-                    target.transcript.clone(),
-                    chunk,
-                    vec![gap],
-                    &resolver,
-                )
-                .await?;
-            recovered_through = recovered_through.max(end);
-            repaired_any = true;
         }
     }
     let unfinalized_parts_remain = if pass == RepairPass::Finalizing {
@@ -5882,19 +6254,23 @@ async fn repair_current_once(
     };
     let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
     let generation_unchanged = repair.recovery.generation() == generation;
-    if generation_unchanged
-        && let Some(active) = state.lifecycle.active_mut()
+    if let Some(active) = state.lifecycle.active_mut()
         && active.capture.capture_id == capture_id
-        && active.repair_progress.finish_pass(
-            pass,
-            recovered_through,
-            repaired_any,
-            active.batch,
-            unfinalized_parts_remain,
-        )
     {
-        active.error = None;
-        state.revision += 1;
+        if generation_unchanged {
+            if active.repair_progress.finish_pass(
+                pass,
+                recovered_through,
+                repaired_any,
+                active.batch,
+                unfinalized_parts_remain,
+            ) {
+                active.error = None;
+                state.revision += 1;
+            }
+        } else if pass == RepairPass::Finalizing && unfinalized_parts_remain {
+            active.repair_progress.mark_unfinalized_parts();
+        }
     }
     Ok(())
 }
