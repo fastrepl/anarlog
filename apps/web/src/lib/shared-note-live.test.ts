@@ -1490,3 +1490,496 @@ test("clears offline conflict block and flushes once reconnect incorporates the 
   flusher.destroy();
   client.destroy();
 });
+
+function readRichBlocks(fragment: Y.XmlFragment): {
+  type: "doc";
+  content: Array<{
+    type: "heading" | "paragraph";
+    attrs?: { level: number };
+    content: Array<{ type: "text"; text: string }>;
+  }>;
+} {
+  const blocks: Array<{
+    type: "heading" | "paragraph";
+    attrs?: { level: number };
+    content: Array<{ type: "text"; text: string }>;
+  }> = [];
+  for (let i = 0; i < fragment.length; i += 1) {
+    const child = fragment.get(i);
+    if (child instanceof Y.XmlElement) {
+      const text = child.toString().replace(/<[^>]+>/g, "");
+      if (child.nodeName === "heading") {
+        const level = Number(child.getAttribute("level") ?? 2);
+        blocks.push({
+          type: "heading",
+          attrs: { level },
+          content: [{ type: "text", text }],
+        });
+      } else {
+        blocks.push({
+          type: "paragraph",
+          content: [{ type: "text", text }],
+        });
+      }
+    }
+  }
+  return { type: "doc", content: blocks };
+}
+
+function setFragmentBlocks(
+  fragment: Y.XmlFragment,
+  blocks: ReadonlyArray<
+    | { type: "heading"; level?: number; text: string }
+    | { type: "paragraph"; text: string }
+  >,
+): void {
+  if (fragment.length > 0) {
+    fragment.delete(0, fragment.length);
+  }
+  const elements = blocks.map((block) => {
+    const element = new Y.XmlElement(block.type);
+    if (block.type === "heading") {
+      element.setAttribute("level", String(block.level ?? 2));
+    }
+    element.insert(0, [new Y.XmlText(block.text)]);
+    return element;
+  });
+  if (elements.length > 0) {
+    fragment.insert(0, elements);
+  }
+}
+
+test("reconciles unstamped live docs with leading section headings while blocking stale bodies", async () => {
+  const cases = [
+    {
+      name: "distinct leading section heading",
+      title: "Weekly planning",
+      storedBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 2 },
+            content: [{ type: "text", text: "Decisions" }],
+          },
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Ship it" }],
+          },
+        ],
+      },
+      liveBlocks: [
+        { type: "heading" as const, level: 2, text: "Decisions" },
+        { type: "paragraph" as const, text: "Ship it" },
+      ],
+      expectReconciled: true,
+    },
+    {
+      name: "duplicate title heading followed by section heading",
+      title: "Meeting",
+      storedBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 1 },
+            content: [{ type: "text", text: "Meeting" }],
+          },
+          {
+            type: "heading",
+            attrs: { level: 2 },
+            content: [{ type: "text", text: "Agenda" }],
+          },
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Items" }],
+          },
+        ],
+      },
+      liveBlocks: [
+        { type: "heading" as const, level: 2, text: "Agenda" },
+        { type: "paragraph" as const, text: "Items" },
+      ],
+      expectReconciled: true,
+    },
+    {
+      name: "genuinely stale body under leading section heading stays blocked",
+      title: "Weekly planning",
+      storedBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 2 },
+            content: [{ type: "text", text: "Decisions" }],
+          },
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Updated on desktop" }],
+          },
+        ],
+      },
+      liveBlocks: [
+        { type: "heading" as const, level: 2, text: "Decisions" },
+        { type: "paragraph" as const, text: "Stale relay copy" },
+      ],
+      expectReconciled: false,
+    },
+  ];
+
+  for (const entry of cases) {
+    const relay = new FakeRelay(false);
+    relay.doc.transact(() => {
+      setFragmentBlocks(
+        relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME),
+        entry.liveBlocks,
+      );
+    });
+
+    const client = new SharedNoteLiveClient({
+      connect: async () => ({
+        status: "ready",
+        socket: relay.open("editor", { contentRevision: 5 }),
+      }),
+      seed: () => {},
+    });
+
+    let durableSnapshot: SharedNoteSnapshot = {
+      ...fakeSnapshot(5, entry.storedBody),
+      title: entry.title,
+    };
+    const timers: Array<() => void> = [];
+    const attempts: SharedNoteWebEditInput[] = [];
+    const flusher = new SharedNoteFlushController({
+      client,
+      shareId: durableSnapshot.shareId,
+      fallbackTitle: durableSnapshot.title,
+      attachmentIds: [],
+      initialRevision: 5,
+      initialSnapshot: durableSnapshot,
+      readBody: readRichBlocks,
+      save: async (input) => {
+        attempts.push(input);
+        durableSnapshot = {
+          ...fakeSnapshot(input.baseRevision + 1, input.body),
+          title: input.title,
+        };
+        return { status: "ready", snapshot: durableSnapshot };
+      },
+      readCurrentSnapshot: async () => durableSnapshot,
+      setTimeoutFn: ((fn: () => void) => {
+        timers.push(fn);
+        return timers.length;
+      }) as unknown as typeof setTimeout,
+      clearTimeoutFn: (() => {
+        timers.length = 0;
+      }) as unknown as typeof clearTimeout,
+    });
+
+    await flush();
+    assert.ok(client.isSynced(), entry.name);
+    assert.equal(
+      flusher.isLiveDocReconciled(),
+      entry.expectReconciled,
+      entry.name,
+    );
+    assert.equal(flusher.hasConflict(), !entry.expectReconciled, entry.name);
+    assert.equal(
+      flusher.getRevision(),
+      entry.expectReconciled ? 5 : null,
+      entry.name,
+    );
+
+    appendParagraph(client, "Follow-up");
+    if (entry.expectReconciled) {
+      assert.equal(timers.length, 1, entry.name);
+      timers.pop()!();
+      await flush();
+      assert.equal(attempts.length, 1, entry.name);
+      assert.equal(attempts[0]?.baseRevision, 5, entry.name);
+      assert.equal(flusher.getRevision(), 6, entry.name);
+    } else {
+      assert.equal(timers.length, 0, entry.name);
+      flusher.flushNow();
+      await flush();
+      assert.equal(attempts.length, 0, entry.name);
+      assert.equal(durableSnapshot.contentRevision, 5, entry.name);
+    }
+
+    flusher.destroy();
+    client.destroy();
+  }
+});
+
+test("reconciles blocked joining tab once another tab publishes and stamps the live body as a newer revision", async () => {
+  const relay = new FakeRelay(false);
+  const rev5Body = paragraphDoc(["Initial"]);
+  const livePeerBody = paragraphDoc(["Initial", "Unsaved peer edit"]);
+  // Unstamped legacy relay already holds Tab B's unsaved edit.
+  relay.doc.transact(() => {
+    setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+      "Initial",
+      "Unsaved peer edit",
+    ]);
+  });
+
+  let durableSnapshot = fakeSnapshot(5, rev5Body);
+  const tabASaves: SharedNoteWebEditInput[] = [];
+  const tabATimers: Array<() => void> = [];
+
+  const clientA = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", {
+        contentRevision: durableSnapshot.contentRevision,
+      }),
+    }),
+    seed: () => {},
+  });
+  const flusherA = new SharedNoteFlushController({
+    client: clientA,
+    shareId: durableSnapshot.shareId,
+    fallbackTitle: durableSnapshot.title,
+    attachmentIds: [],
+    initialRevision: 5,
+    initialSnapshot: durableSnapshot,
+    readBody: readParagraphTexts,
+    save: async (input) => {
+      tabASaves.push(input);
+      if (input.baseRevision !== durableSnapshot.contentRevision) {
+        return { status: "conflict" };
+      }
+      durableSnapshot = fakeSnapshot(input.baseRevision + 1, input.body);
+      return { status: "ready", snapshot: durableSnapshot };
+    },
+    readCurrentSnapshot: async () => durableSnapshot,
+    setTimeoutFn: ((fn: () => void) => {
+      tabATimers.push(fn);
+      return tabATimers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      tabATimers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  await flush();
+  assert.ok(clientA.isSynced());
+  assert.equal(flusherA.isLiveDocReconciled(), false);
+  assert.equal(flusherA.hasConflict(), true);
+  assert.equal(flusherA.getRevision(), null);
+
+  // Tab B publishes the live body as rev 6 and stamps rev 6 into the live Y.Doc.
+  const clientB = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", { contentRevision: 5 }),
+    }),
+    seed: () => {},
+  });
+  await flush();
+  assert.ok(clientB.isSynced());
+  durableSnapshot = fakeSnapshot(6, livePeerBody);
+  recordLiveDocRevision(clientB.doc, durableSnapshot);
+
+  await flush();
+  assert.equal(flusherA.isLiveDocReconciled(), true);
+  assert.equal(flusherA.hasConflict(), false);
+  assert.equal(flusherA.getRevision(), 6);
+
+  // Tab A can now edit and save against rev 6 without reloading.
+  appendParagraph(clientA, "Tab A follow-up");
+  assert.equal(tabATimers.length, 1);
+  tabATimers.pop()!();
+  await flush();
+  assert.equal(tabASaves.length, 1);
+  assert.equal(tabASaves[0]?.baseRevision, 6);
+  assert.equal(flusherA.hasConflict(), false);
+  assert.equal(flusherA.isDirty(), false);
+  assert.equal(flusherA.getRevision(), 7);
+  assert.deepEqual(
+    durableSnapshot.body,
+    paragraphDoc(["Initial", "Unsaved peer edit", "Tab A follow-up"]),
+  );
+
+  flusherA.destroy();
+  clientA.destroy();
+  clientB.destroy();
+});
+
+test("reconciles and retries when a conflict retry loses another CAS race to an incorporated revision", async () => {
+  const relay = new FakeRelay(false);
+  const rev6Body = paragraphDoc(["Initial", "Peer rev 6"]);
+  relay.doc.transact(() => {
+    setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+      "Initial",
+      "Peer rev 6",
+    ]);
+  });
+
+  let durableSnapshot = fakeSnapshot(6, rev6Body);
+  recordLiveDocRevision(relay.doc, durableSnapshot);
+
+  const client = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", { contentRevision: 5 }),
+    }),
+    seed: () => {},
+  });
+  await flush();
+  assert.ok(client.isSynced());
+
+  const timers: Array<() => void> = [];
+  const calls: SharedNoteWebEditInput[] = [];
+  const pendingResolvers: Array<(result: SharedNoteWebEditResult) => void> = [];
+  let holdSaveCalls = true;
+
+  const flusher = new SharedNoteFlushController({
+    client,
+    shareId: durableSnapshot.shareId,
+    fallbackTitle: durableSnapshot.title,
+    attachmentIds: [],
+    initialRevision: 5,
+    readBody: readParagraphTexts,
+    save: (input) => {
+      calls.push(input);
+      if (holdSaveCalls) {
+        return new Promise<SharedNoteWebEditResult>((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      if (input.baseRevision !== durableSnapshot.contentRevision) {
+        return Promise.resolve({ status: "conflict" });
+      }
+      durableSnapshot = fakeSnapshot(input.baseRevision + 1, input.body);
+      return Promise.resolve({ status: "ready", snapshot: durableSnapshot });
+    },
+    readCurrentSnapshot: async () => durableSnapshot,
+    setTimeoutFn: ((fn: () => void) => {
+      timers.push(fn);
+      return timers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  // 1. Save at rev 5 enters flight and hits conflict against incorporated rev 6.
+  appendParagraph(client, "Local edit");
+  timers.pop()!();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.baseRevision, 5);
+
+  pendingResolvers.shift()!({ status: "conflict" });
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]?.baseRevision, 6);
+
+  // 2. Before the retry at rev 6 gets its 409 response, a peer commits rev 7 and
+  //    delivers both the Yjs update and the rev 7 stamp into the live doc.
+  const rev7Body = paragraphDoc(["Initial", "Peer rev 6", "Peer rev 7"]);
+  durableSnapshot = fakeSnapshot(7, rev7Body);
+  broadcastRelayUpdate(relay, () => {
+    relay.doc.transact(() => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [new Y.XmlText("Peer rev 7")]);
+      relay.doc
+        .getXmlFragment(NOTE_FRAGMENT_NAME)
+        .insert(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME).length, [
+          paragraph,
+        ]);
+    });
+    recordLiveDocRevision(relay.doc, durableSnapshot);
+  });
+
+  // 3. The retry at rev 6 now receives its 409 conflict. Instead of installing an
+  //    unrecoverable null-target block, the controller verifies rev 7 and saves rev 8.
+  holdSaveCalls = false;
+  pendingResolvers.shift()!({ status: "conflict" });
+  await flush();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2]?.baseRevision, 7);
+  assert.equal(flusher.hasConflict(), false);
+  assert.equal(flusher.isDirty(), false);
+  assert.equal(flusher.getRevision(), 8);
+  assert.equal(durableSnapshot.contentRevision, 8);
+  const savedTexts = (
+    durableSnapshot.body.content as Array<{
+      content: Array<{ text: string }>;
+    }>
+  ).map((node) => node.content[0]?.text);
+  assert.ok(savedTexts.includes("Initial"));
+  assert.ok(savedTexts.includes("Peer rev 6"));
+  assert.ok(savedTexts.includes("Peer rev 7"));
+  assert.ok(savedTexts.includes("Local edit"));
+
+  // 4. If a conflict retry instead loses a CAS race to an un-incorporated desktop
+  //    publish (rev 10), it populates a concrete conflict target rather than null,
+  //    preserves desktop rev 10, and reconciles automatically once rev 10 syncs.
+  const peerRev9Body = paragraphDoc([
+    "Initial",
+    "Peer rev 6",
+    "Peer rev 7",
+    "Local edit",
+    "Peer rev 9",
+  ]);
+  durableSnapshot = fakeSnapshot(9, peerRev9Body);
+  broadcastRelayUpdate(relay, () => {
+    relay.doc.transact(() => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [new Y.XmlText("Peer rev 9")]);
+      relay.doc
+        .getXmlFragment(NOTE_FRAGMENT_NAME)
+        .insert(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME).length, [
+          paragraph,
+        ]);
+    });
+    recordLiveDocRevision(relay.doc, durableSnapshot);
+  });
+
+  holdSaveCalls = true;
+  appendParagraph(client, "After rev 8");
+  timers.pop()!();
+  assert.equal(calls.length, 4);
+  assert.equal(calls[3]?.baseRevision, 8);
+
+  // First conflict adopts incorporated rev 9 and starts the retry at baseRevision 9.
+  pendingResolvers.shift()!({ status: "conflict" });
+  await flush();
+  assert.equal(calls.length, 5);
+  assert.equal(calls[4]?.baseRevision, 9);
+
+  // Desktop publishes rev 10 out-of-band before the retry at rev 9 receives 409.
+  const desktopRev10Body = paragraphDoc(["Desktop rev 10"]);
+  durableSnapshot = fakeSnapshot(10, desktopRev10Body);
+  holdSaveCalls = false;
+  pendingResolvers.shift()!({ status: "conflict" });
+  await flush();
+  assert.equal(calls.length, 5);
+  assert.equal(flusher.hasConflict(), true);
+  assert.equal(flusher.getRevision(), 9);
+  assert.equal(durableSnapshot.contentRevision, 10);
+  assert.deepEqual(durableSnapshot.body, desktopRev10Body);
+
+  // Once rev 10 arrives into the live doc, the concrete conflict target reconciles
+  // and flushes cleanly as rev 11.
+  broadcastRelayUpdate(relay, () => {
+    relay.doc.transact(() => {
+      setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+        "Desktop rev 10",
+        "After rev 8",
+      ]);
+    });
+    recordLiveDocRevision(relay.doc, durableSnapshot);
+  });
+  await flush();
+  assert.equal(flusher.hasConflict(), false);
+  assert.equal(flusher.isDirty(), false);
+  assert.equal(flusher.getRevision(), 11);
+  assert.equal(durableSnapshot.contentRevision, 11);
+  assert.equal(calls.length, 6);
+  assert.equal(calls[5]?.baseRevision, 10);
+
+  flusher.destroy();
+  client.destroy();
+});

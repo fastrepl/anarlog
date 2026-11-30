@@ -631,16 +631,27 @@ export class SharedNoteLiveClient {
 
 type FlushPhase = "idle" | "flushing" | "flush_queued";
 
+interface DraftSnapshot {
+  title: string;
+  body: unknown;
+  signatureHash: string;
+  bodyHash: string;
+}
+
 interface CapturedDraft {
   doc: Y.Doc;
   title: string;
   body: unknown;
+  signatureHash: string;
+  bodyHash: string;
   recordedRevisions: ReadonlyMap<number, string>;
 }
 
 interface ConflictTarget {
   revision: number;
   signatureHash: string;
+  seededBodyHash: string;
+  title: string;
 }
 
 type ConflictState =
@@ -653,6 +664,7 @@ type ConflictState =
 
 interface SyncedDocBaseline {
   signatureHash: string;
+  bodyHash: string;
   fromRemoteAfterBase: boolean;
   boundRevision: number | null;
 }
@@ -661,10 +673,16 @@ type ConflictAdoption =
   | { kind: "adopted"; revision: number }
   | { kind: "blocked"; target: ConflictTarget | null };
 
-interface FlushAttemptOutcome {
-  result: SharedNoteWebEditResult;
-  conflictTarget: ConflictTarget | null;
-}
+type FlushAttemptOutcome =
+  | {
+      kind: "result";
+      result: SharedNoteWebEditResult;
+      conflictTarget: ConflictTarget | null;
+    }
+  | {
+      kind: "adopted_deferred";
+      retryExhausted: boolean;
+    };
 
 function canonicalJson(value: unknown): string {
   if (Array.isArray(value)) {
@@ -692,18 +710,37 @@ function bytesToHex(bytes: Uint8Array): string {
   return hex;
 }
 
-export function snapshotSignatureHash(title: string, body: unknown): string {
-  const normalizedBody =
-    typeof body === "object" &&
+function snapshotEditorBody(title: string, body: unknown): unknown {
+  return typeof body === "object" &&
     body !== null &&
     (body as { type?: unknown }).type === "doc"
-      ? withoutDuplicateLeadingTitle(body as SharedNoteDocument, title)
-      : body;
+    ? withoutDuplicateLeadingTitle(body as SharedNoteDocument, title)
+    : body;
+}
+
+function editorBodyHash(body: unknown): string {
+  return bytesToHex(sha256.digest(textEncoder.encode(canonicalJson(body))));
+}
+
+export function snapshotSignatureHash(title: string, body: unknown): string {
   const canonical = canonicalJson({
     title: title.trim(),
-    body: normalizedBody,
+    body: snapshotEditorBody(title, body),
   });
   return bytesToHex(sha256.digest(textEncoder.encode(canonical)));
+}
+
+function snapshotTarget(
+  snapshot: Pick<SharedNoteSnapshot, "contentRevision" | "title" | "body">,
+): ConflictTarget {
+  return {
+    revision: snapshot.contentRevision,
+    signatureHash: snapshotSignatureHash(snapshot.title, snapshot.body),
+    seededBodyHash: editorBodyHash(
+      snapshotEditorBody(snapshot.title, snapshot.body),
+    ),
+    title: snapshot.title,
+  };
 }
 
 /**
@@ -771,6 +808,18 @@ function hasRecordedRevision(
   signatureHash: string,
 ): boolean {
   return revisions.get(revision) === signatureHash;
+}
+
+function highestRecordedRevision(
+  revisions: ReadonlyMap<number, string>,
+): number {
+  let highest = 0;
+  for (const rev of revisions.keys()) {
+    if (rev > highest) {
+      highest = rev;
+    }
+  }
+  return highest;
 }
 
 function highestRecordedRevisionBelow(
@@ -842,14 +891,15 @@ export interface SharedNoteFlushControllerOptions {
 export class SharedNoteFlushController {
   private readonly client: SharedNoteLiveClient;
   private readonly shareId: string;
-  private readonly fallbackTitle: string;
+  private readonly initialFallbackTitle: string;
+  private fallbackTitle: string;
   private readonly attachmentIds: string[];
   private readonly initialRevision: number;
   private readonly initialSnapshot: Pick<
     SharedNoteSnapshot,
     "contentRevision" | "title" | "body"
   > | null;
-  private readonly initialSnapshotHash: string | null;
+  private readonly initialSnapshotTarget: ConflictTarget | null;
   private readonly readBody: (fragment: Y.XmlFragment) => unknown;
   private readonly save: (
     input: SharedNoteWebEditInput,
@@ -872,28 +922,29 @@ export class SharedNoteFlushController {
   private liveDocReconciled: boolean;
   private docInitialized = false;
   private conflictRecheckInFlight = false;
+  private conflictRecheckGeneration = 0;
+  private lastRecheckedSignalRevision: number | null = null;
+  private pendingRecheckSignal: number | null = null;
   private destroyed = false;
   private wasReady: boolean;
   private boundDoc: Y.Doc;
   private unsubscribeClient: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private latestSyncedBaseline: SyncedDocBaseline | null = null;
-  private lastFragmentHash: string | null = null;
+  private lastFragmentBodyHash: string | null = null;
   private pendingUnmountDraft: CapturedDraft | null = null;
   private drainPromise: Promise<void> | null = null;
 
   constructor(options: SharedNoteFlushControllerOptions) {
     this.client = options.client;
     this.shareId = options.shareId;
+    this.initialFallbackTitle = options.fallbackTitle;
     this.fallbackTitle = options.fallbackTitle;
     this.attachmentIds = [...options.attachmentIds];
     this.initialRevision = options.initialRevision;
     this.initialSnapshot = options.initialSnapshot ?? null;
-    this.initialSnapshotHash = this.initialSnapshot
-      ? snapshotSignatureHash(
-          this.initialSnapshot.title,
-          this.initialSnapshot.body,
-        )
+    this.initialSnapshotTarget = this.initialSnapshot
+      ? snapshotTarget(this.initialSnapshot)
       : null;
     this.draftBaseRevision =
       this.initialSnapshot === null ? options.initialRevision : null;
@@ -952,10 +1003,25 @@ export class SharedNoteFlushController {
   observeRemoteRevision(contentRevision: number): void {
     // Only record what the server reported; never advance `draftBaseRevision`
     // without proving that revision's content is incorporated in the live Y.Doc.
+    const previous = this.observedRemoteRevision;
     this.observedRemoteRevision = Math.max(
       this.observedRemoteRevision,
       contentRevision,
     );
+    if (
+      this.observedRemoteRevision > previous &&
+      !this.destroyed &&
+      this.docInitialized &&
+      this.conflict.kind === "blocked" &&
+      this.canFlushNow() &&
+      this.tryReconcileBlockedConflict() &&
+      this.dirty &&
+      !this.flushForbidden &&
+      this.phase === "idle" &&
+      this.flushTimer === null
+    ) {
+      this.flushNow();
+    }
   }
 
   handleReset(): void {
@@ -970,14 +1036,18 @@ export class SharedNoteFlushController {
       this.boundDoc = this.client.doc;
       this.boundDoc.on("update", this.onDocUpdate);
     }
+    this.fallbackTitle = this.initialFallbackTitle;
     this.dirty = false;
     this.failedFlushes = 0;
     this.flushForbidden = false;
     this.conflict = { kind: "none" };
     this.latestSyncedBaseline = null;
-    this.lastFragmentHash = null;
+    this.lastFragmentBodyHash = null;
     this.docInitialized = false;
     this.conflictRecheckInFlight = false;
+    this.conflictRecheckGeneration += 1;
+    this.lastRecheckedSignalRevision = null;
+    this.pendingRecheckSignal = null;
     if (this.initialSnapshot !== null) {
       this.liveDocReconciled = false;
       this.draftBaseRevision = null;
@@ -1041,12 +1111,13 @@ export class SharedNoteFlushController {
       !this.flushForbidden &&
       this.conflict.kind === "none"
     ) {
-      const body = this.readBody(this.client.fragment);
-      const title = titleFromDocument(body, this.fallbackTitle);
+      const draft = this.readCurrentDraft();
       this.pendingUnmountDraft = {
         doc: this.client.doc,
-        title,
-        body,
+        title: draft.title,
+        body: draft.body,
+        signatureHash: draft.signatureHash,
+        bodyHash: draft.bodyHash,
         recordedRevisions: readLiveDocRevisions(this.client.doc),
       };
     }
@@ -1115,35 +1186,67 @@ export class SharedNoteFlushController {
     }, delayMs);
   }
 
-  private readCurrentDraft(): { title: string; body: unknown; hash: string } {
+  private readCurrentDraft(): DraftSnapshot {
     const body = this.readBody(this.client.fragment);
     const title = titleFromDocument(body, this.fallbackTitle);
     return {
       title,
       body,
-      hash: snapshotSignatureHash(title, body),
+      signatureHash: snapshotSignatureHash(title, body),
+      bodyHash: editorBodyHash(body),
     };
   }
 
+  private matchesTargetContent(
+    signatureHash: string,
+    bodyHash: string,
+    target: ConflictTarget,
+    allowSeededBodyMatch: boolean,
+  ): boolean {
+    if (signatureHash === target.signatureHash) {
+      return true;
+    }
+    return allowSeededBodyMatch && bodyHash === target.seededBodyHash;
+  }
+
+  private currentRevisionSignal(
+    revisions: ReadonlyMap<number, string>,
+  ): number {
+    return Math.max(
+      this.observedRemoteRevision,
+      highestRecordedRevision(revisions),
+    );
+  }
+
   private initializeReadyDoc(): void {
-    const { hash } = this.readCurrentDraft();
-    this.lastFragmentHash = hash;
+    const draft = this.readCurrentDraft();
+    this.lastFragmentBodyHash = draft.bodyHash;
     this.docInitialized = true;
 
-    if (this.initialSnapshot === null || this.initialSnapshotHash === null) {
+    if (this.initialSnapshot === null || this.initialSnapshotTarget === null) {
       this.liveDocReconciled = true;
       this.draftBaseRevision = this.draftBaseRevision ?? this.initialRevision;
       this.latestSyncedBaseline = {
-        signatureHash: hash,
+        signatureHash: draft.signatureHash,
+        bodyHash: draft.bodyHash,
         fromRemoteAfterBase: true,
         boundRevision: null,
       };
       return;
     }
 
-    const expectedRevision = this.initialSnapshot.contentRevision;
-    const expectedHash = this.initialSnapshotHash;
+    const expectedTarget = this.initialSnapshotTarget;
+    const expectedRevision = expectedTarget.revision;
     const recordedRevisions = readLiveDocRevisions(this.client.doc);
+    // Compare the unstamped live editor body directly against the exact seeded
+    // representation (`withoutDuplicateLeadingTitle(body, title)`) so leading
+    // section headings are not misinterpreted as a changed title.
+    const matchesInitial = this.matchesTargetContent(
+      draft.signatureHash,
+      draft.bodyHash,
+      expectedTarget,
+      true,
+    );
 
     if (this.client.didSeedCurrentDoc()) {
       recordLiveDocRevision(this.client.doc, this.initialSnapshot);
@@ -1151,7 +1254,8 @@ export class SharedNoteFlushController {
       this.liveDocReconciled = true;
       this.conflict = { kind: "none" };
       this.latestSyncedBaseline = {
-        signatureHash: hash,
+        signatureHash: draft.signatureHash,
+        bodyHash: draft.bodyHash,
         fromRemoteAfterBase: false,
         boundRevision: expectedRevision,
       };
@@ -1160,26 +1264,32 @@ export class SharedNoteFlushController {
     }
 
     if (
-      hasRecordedRevision(recordedRevisions, expectedRevision, expectedHash)
+      hasRecordedRevision(
+        recordedRevisions,
+        expectedRevision,
+        expectedTarget.signatureHash,
+      )
     ) {
       this.draftBaseRevision = expectedRevision;
       this.liveDocReconciled = true;
       this.conflict = { kind: "none" };
       this.latestSyncedBaseline = {
-        signatureHash: hash,
-        fromRemoteAfterBase: hash !== expectedHash,
-        boundRevision: hash === expectedHash ? expectedRevision : null,
+        signatureHash: draft.signatureHash,
+        bodyHash: draft.bodyHash,
+        fromRemoteAfterBase: !matchesInitial,
+        boundRevision: matchesInitial ? expectedRevision : null,
       };
       this.notify();
       return;
     }
 
-    if (hash === expectedHash) {
+    if (matchesInitial) {
       this.draftBaseRevision = expectedRevision;
       this.liveDocReconciled = true;
       this.conflict = { kind: "none" };
       this.latestSyncedBaseline = {
-        signatureHash: hash,
+        signatureHash: draft.signatureHash,
+        bodyHash: draft.bodyHash,
         fromRemoteAfterBase: false,
         boundRevision: expectedRevision,
       };
@@ -1193,9 +1303,8 @@ export class SharedNoteFlushController {
     // If the live doc or relay has already advanced past `initialSnapshot`
     // (for example after a reset re-seeded by another peer), recheck the
     // authoritative stored snapshot before reconciling.
-    const hasNewerRevisionSignal =
-      this.observedRemoteRevision > expectedRevision ||
-      [...recordedRevisions.keys()].some((rev) => rev > expectedRevision);
+    const signalRevision = this.currentRevisionSignal(recordedRevisions);
+    const hasNewerRevisionSignal = signalRevision > expectedRevision;
     this.draftBaseRevision = highestRecordedRevisionBelow(
       recordedRevisions,
       expectedRevision,
@@ -1204,44 +1313,99 @@ export class SharedNoteFlushController {
     this.conflict = {
       kind: "blocked",
       source: "initial_reconciliation",
-      target: hasNewerRevisionSignal
-        ? null
-        : {
-            revision: expectedRevision,
-            signatureHash: expectedHash,
-          },
+      target: hasNewerRevisionSignal ? null : expectedTarget,
     };
     this.latestSyncedBaseline = {
-      signatureHash: hash,
+      signatureHash: draft.signatureHash,
+      bodyHash: draft.bodyHash,
       fromRemoteAfterBase: false,
       boundRevision: this.draftBaseRevision,
     };
     this.notify();
     if (hasNewerRevisionSignal) {
-      this.startUnknownConflictRecheck();
+      this.startConflictRecheck(signalRevision);
     }
   }
 
   private isRevisionIncorporated(
     revisions: ReadonlyMap<number, string>,
     target: ConflictTarget,
-    currentTitle: string,
-    currentBody: unknown,
+    current: { signatureHash: string; bodyHash: string },
   ): boolean {
     if (hasRecordedRevision(revisions, target.revision, target.signatureHash)) {
       return true;
     }
-    const currentHash = snapshotSignatureHash(currentTitle, currentBody);
-    if (currentHash === target.signatureHash) {
+    const allowSeededBodyMatch =
+      target.title.trim() === this.fallbackTitle.trim();
+    if (
+      this.matchesTargetContent(
+        current.signatureHash,
+        current.bodyHash,
+        target,
+        allowSeededBodyMatch,
+      )
+    ) {
       return true;
     }
     return (
       this.latestSyncedBaseline !== null &&
-      this.latestSyncedBaseline.signatureHash === target.signatureHash &&
       this.latestSyncedBaseline.fromRemoteAfterBase &&
       (this.latestSyncedBaseline.boundRevision === null ||
-        this.latestSyncedBaseline.boundRevision >= target.revision)
+        this.latestSyncedBaseline.boundRevision >= target.revision) &&
+      this.matchesTargetContent(
+        this.latestSyncedBaseline.signatureHash,
+        this.latestSyncedBaseline.bodyHash,
+        target,
+        allowSeededBodyMatch,
+      )
     );
+  }
+
+  private adoptReconciledTarget(
+    target: ConflictTarget,
+    draft: DraftSnapshot,
+  ): void {
+    const allowSeededBodyMatch =
+      target.title.trim() === this.fallbackTitle.trim();
+    this.draftBaseRevision = Math.max(
+      this.draftBaseRevision ?? 0,
+      target.revision,
+    );
+    if (target.title.trim().length > 0) {
+      this.fallbackTitle = target.title;
+    }
+    if (
+      this.latestSyncedBaseline !== null &&
+      this.matchesTargetContent(
+        this.latestSyncedBaseline.signatureHash,
+        this.latestSyncedBaseline.bodyHash,
+        target,
+        allowSeededBodyMatch,
+      )
+    ) {
+      this.latestSyncedBaseline = {
+        signatureHash: this.latestSyncedBaseline.signatureHash,
+        bodyHash: this.latestSyncedBaseline.bodyHash,
+        fromRemoteAfterBase: false,
+        boundRevision: target.revision,
+      };
+    }
+    if (
+      this.matchesTargetContent(
+        draft.signatureHash,
+        draft.bodyHash,
+        target,
+        allowSeededBodyMatch,
+      )
+    ) {
+      this.dirty = false;
+    }
+    this.liveDocReconciled = true;
+    this.conflict = { kind: "none" };
+    this.lastRecheckedSignalRevision = null;
+    this.pendingRecheckSignal = null;
+    this.failedFlushes = 0;
+    this.notify();
   }
 
   private tryReconcileBlockedConflict(): boolean {
@@ -1253,45 +1417,43 @@ export class SharedNoteFlushController {
       return false;
     }
     const target = this.conflict.target;
-    if (target === null) {
-      this.startUnknownConflictRecheck();
-      return false;
-    }
-    const { title, body, hash } = this.readCurrentDraft();
     const revisions = readLiveDocRevisions(this.client.doc);
-    if (!this.isRevisionIncorporated(revisions, target, title, body)) {
+    const signal = this.currentRevisionSignal(revisions);
+    if (target === null) {
+      this.startConflictRecheck(signal);
       return false;
     }
-    this.draftBaseRevision = Math.max(
-      this.draftBaseRevision ?? 0,
-      target.revision,
-    );
-    if (
-      this.latestSyncedBaseline !== null &&
-      this.latestSyncedBaseline.signatureHash === target.signatureHash
-    ) {
-      this.latestSyncedBaseline = {
-        signatureHash: target.signatureHash,
-        fromRemoteAfterBase: false,
-        boundRevision: target.revision,
-      };
+    const draft = this.readCurrentDraft();
+    if (!this.isRevisionIncorporated(revisions, target, draft)) {
+      if (
+        signal > target.revision &&
+        (this.lastRecheckedSignalRevision === null ||
+          signal > this.lastRecheckedSignalRevision)
+      ) {
+        this.startConflictRecheck(signal);
+      }
+      return false;
     }
-    if (hash === target.signatureHash) {
-      this.dirty = false;
-    }
-    this.liveDocReconciled = true;
-    this.conflict = { kind: "none" };
-    this.failedFlushes = 0;
-    this.notify();
+    this.adoptReconciledTarget(target, draft);
     return true;
   }
 
-  private startUnknownConflictRecheck(): void {
-    if (this.conflictRecheckInFlight || this.destroyed || !this.canFlushNow()) {
+  private startConflictRecheck(signalRevision: number): void {
+    if (this.destroyed || !this.canFlushNow()) {
+      return;
+    }
+    if (this.conflictRecheckInFlight) {
+      this.pendingRecheckSignal = Math.max(
+        this.pendingRecheckSignal ?? 0,
+        signalRevision,
+      );
       return;
     }
     const recheckDoc = this.client.doc;
+    const generation = ++this.conflictRecheckGeneration;
     this.conflictRecheckInFlight = true;
+    this.pendingRecheckSignal = null;
+    let succeeded = false;
     void (async () => {
       try {
         const remoteSnapshot = await this.readCurrentSnapshot();
@@ -1303,20 +1465,30 @@ export class SharedNoteFlushController {
         ) {
           return;
         }
+        succeeded = true;
         this.observedRemoteRevision = Math.max(
           this.observedRemoteRevision,
           remoteSnapshot.contentRevision,
         );
-        this.conflict = {
-          ...this.conflict,
-          target: {
-            revision: remoteSnapshot.contentRevision,
-            signatureHash: snapshotSignatureHash(
-              remoteSnapshot.title,
-              remoteSnapshot.body,
-            ),
-          },
-        };
+        const checkedRevision = Math.max(
+          signalRevision,
+          remoteSnapshot.contentRevision,
+        );
+        if (checkedRevision > 0) {
+          this.lastRecheckedSignalRevision = Math.max(
+            this.lastRecheckedSignalRevision ?? 0,
+            checkedRevision,
+          );
+        }
+        if (
+          this.conflict.target === null ||
+          remoteSnapshot.contentRevision >= this.conflict.target.revision
+        ) {
+          this.conflict = {
+            ...this.conflict,
+            target: snapshotTarget(remoteSnapshot),
+          };
+        }
         if (
           this.tryReconcileBlockedConflict() &&
           this.dirty &&
@@ -1329,7 +1501,27 @@ export class SharedNoteFlushController {
       } catch {
         // Keep conflict blocked until the next reconnect/sync can verify.
       } finally {
-        this.conflictRecheckInFlight = false;
+        if (
+          this.conflictRecheckGeneration === generation &&
+          this.client.doc === recheckDoc
+        ) {
+          this.conflictRecheckInFlight = false;
+          const nextSignal = this.pendingRecheckSignal;
+          this.pendingRecheckSignal = null;
+          if (
+            succeeded &&
+            nextSignal !== null &&
+            !this.destroyed &&
+            this.canFlushNow() &&
+            this.conflict.kind === "blocked" &&
+            (this.conflict.target === null ||
+              nextSignal > this.conflict.target.revision) &&
+            (this.lastRecheckedSignalRevision === null ||
+              nextSignal > this.lastRecheckedSignalRevision)
+          ) {
+            this.startConflictRecheck(nextSignal);
+          }
+        }
       }
     })();
   }
@@ -1344,11 +1536,12 @@ export class SharedNoteFlushController {
     }
     if (origin === this.client) {
       if (this.canFlushNow()) {
-        const { hash } = this.readCurrentDraft();
-        if (hash !== this.lastFragmentHash) {
-          this.lastFragmentHash = hash;
+        const draft = this.readCurrentDraft();
+        if (draft.bodyHash !== this.lastFragmentBodyHash) {
+          this.lastFragmentBodyHash = draft.bodyHash;
           this.latestSyncedBaseline = {
-            signatureHash: hash,
+            signatureHash: draft.signatureHash,
+            bodyHash: draft.bodyHash,
             fromRemoteAfterBase: true,
             boundRevision: null,
           };
@@ -1371,7 +1564,7 @@ export class SharedNoteFlushController {
     if (origin === LIVE_SEED_ORIGIN || origin === LIVE_REVISION_META_ORIGIN) {
       return;
     }
-    this.lastFragmentHash = this.readCurrentDraft().hash;
+    this.lastFragmentBodyHash = this.readCurrentDraft().bodyHash;
     this.dirty = true;
     this.flushForbidden = false;
     if (
@@ -1405,14 +1598,16 @@ export class SharedNoteFlushController {
     this.wasReady = nowReady;
     if (becameReady) {
       this.failedFlushes = 0;
+      this.lastRecheckedSignalRevision = null;
       if (!this.docInitialized) {
         this.initializeReadyDoc();
       } else {
-        const { hash } = this.readCurrentDraft();
-        if (hash !== this.lastFragmentHash) {
-          this.lastFragmentHash = hash;
+        const draft = this.readCurrentDraft();
+        if (draft.bodyHash !== this.lastFragmentBodyHash) {
+          this.lastFragmentBodyHash = draft.bodyHash;
           this.latestSyncedBaseline = {
-            signatureHash: hash,
+            signatureHash: draft.signatureHash,
+            bodyHash: draft.bodyHash,
             fromRemoteAfterBase: true,
             boundRevision: null,
           };
@@ -1438,7 +1633,7 @@ export class SharedNoteFlushController {
 
   private async tryAdoptIncorporatedConflict(
     flushDoc: Y.Doc,
-    readCurrent: () => { title: string; body: unknown } | null,
+    readCurrent: () => { signatureHash: string; bodyHash: string } | null,
     capturedRevisions?: ReadonlyMap<number, string>,
   ): Promise<ConflictAdoption> {
     const remoteSnapshot = await this.readCurrentSnapshot();
@@ -1457,13 +1652,7 @@ export class SharedNoteFlushController {
       this.observedRemoteRevision,
       remoteSnapshot.contentRevision,
     );
-    const target: ConflictTarget = {
-      revision: remoteSnapshot.contentRevision,
-      signatureHash: snapshotSignatureHash(
-        remoteSnapshot.title,
-        remoteSnapshot.body,
-      ),
-    };
+    const target = snapshotTarget(remoteSnapshot);
     const current = readCurrent();
     if (current === null) {
       return { kind: "blocked", target };
@@ -1472,20 +1661,26 @@ export class SharedNoteFlushController {
     if (
       this.draftBaseRevision !== null &&
       remoteSnapshot.contentRevision > this.draftBaseRevision &&
-      this.isRevisionIncorporated(
-        revisions,
-        target,
-        current.title,
-        current.body,
-      )
+      this.isRevisionIncorporated(revisions, target, current)
     ) {
+      const allowSeededBodyMatch =
+        target.title.trim() === this.fallbackTitle.trim();
       this.draftBaseRevision = remoteSnapshot.contentRevision;
+      if (target.title.trim().length > 0) {
+        this.fallbackTitle = target.title;
+      }
       if (
         this.latestSyncedBaseline !== null &&
-        this.latestSyncedBaseline.signatureHash === target.signatureHash
+        this.matchesTargetContent(
+          this.latestSyncedBaseline.signatureHash,
+          this.latestSyncedBaseline.bodyHash,
+          target,
+          allowSeededBodyMatch,
+        )
       ) {
         this.latestSyncedBaseline = {
-          signatureHash: target.signatureHash,
+          signatureHash: this.latestSyncedBaseline.signatureHash,
+          bodyHash: this.latestSyncedBaseline.bodyHash,
           fromRemoteAfterBase: false,
           boundRevision: remoteSnapshot.contentRevision,
         };
@@ -1523,9 +1718,11 @@ export class SharedNoteFlushController {
       });
     };
 
+    const maxConflictRetries = Math.max(1, this.maxAutoRetries);
+    let conflictRetries = 0;
     let result = await attempt();
     let conflictTarget: ConflictTarget | null = null;
-    if (
+    while (
       result.status === "conflict" &&
       !this.destroyed &&
       this.client.doc === flushDoc
@@ -1540,22 +1737,27 @@ export class SharedNoteFlushController {
           ) {
             return null;
           }
-          const body = this.readBody(this.client.fragment);
-          return { title: titleFromDocument(body, this.fallbackTitle), body };
+          return this.readCurrentDraft();
         },
       );
-      if (
-        resolution.kind === "adopted" &&
-        !this.destroyed &&
-        this.client.doc === flushDoc &&
-        this.canFlushNow()
-      ) {
-        result = await attempt();
-        if (result.status === "conflict") {
-          conflictTarget = null;
-        }
-      } else if (resolution.kind === "blocked") {
+      if (resolution.kind === "blocked") {
         conflictTarget = resolution.target;
+        break;
+      }
+      if (this.destroyed || this.client.doc !== flushDoc) {
+        conflictTarget = null;
+        break;
+      }
+      if (!this.canFlushNow()) {
+        return { kind: "adopted_deferred", retryExhausted: false };
+      }
+      if (conflictRetries >= maxConflictRetries) {
+        return { kind: "adopted_deferred", retryExhausted: true };
+      }
+      conflictRetries += 1;
+      result = await attempt();
+      if (result.status === "conflict") {
+        conflictTarget = null;
       }
     }
     const docStillActive = !this.destroyed && this.client.doc === flushDoc;
@@ -1577,20 +1779,18 @@ export class SharedNoteFlushController {
       );
       if (docStillActive) {
         recordLiveDocRevision(flushDoc, result.snapshot);
-        const savedHash = snapshotSignatureHash(
-          result.snapshot.title,
-          result.snapshot.body,
-        );
+        const savedTarget = snapshotTarget(result.snapshot);
         if (this.latestSyncedBaseline === baselineBeforeAttempt) {
           this.latestSyncedBaseline = {
-            signatureHash: savedHash,
+            signatureHash: savedTarget.signatureHash,
+            bodyHash: savedTarget.seededBodyHash,
             fromRemoteAfterBase: false,
             boundRevision: result.snapshot.contentRevision,
           };
         }
       }
     }
-    return { result, conflictTarget };
+    return { kind: "result", result, conflictTarget };
   }
 
   private async saveCapturedDraft(
@@ -1610,18 +1810,27 @@ export class SharedNoteFlushController {
       });
     };
 
+    const maxConflictRetries = Math.max(1, this.maxAutoRetries);
+    let conflictRetries = 0;
     let result = await attempt();
     let conflictTarget: ConflictTarget | null = null;
-    if (result.status === "conflict") {
+    while (result.status === "conflict") {
       const resolution = await this.tryAdoptIncorporatedConflict(
         draft.doc,
         () => draft,
         draft.recordedRevisions,
       );
-      if (resolution.kind === "adopted") {
-        result = await attempt();
-      } else {
+      if (resolution.kind === "blocked") {
         conflictTarget = resolution.target;
+        break;
+      }
+      if (conflictRetries >= maxConflictRetries) {
+        break;
+      }
+      conflictRetries += 1;
+      result = await attempt();
+      if (result.status === "conflict") {
+        conflictTarget = null;
       }
     }
     if (result.status === "ready") {
@@ -1697,8 +1906,59 @@ export class SharedNoteFlushController {
       try {
         outcome = await this.executeFlushAttempt(flushDoc);
       } catch {
-        outcome = { result: { status: "error" }, conflictTarget: null };
+        outcome = {
+          kind: "result",
+          result: { status: "error" },
+          conflictTarget: null,
+        };
       }
+
+      if (outcome.kind === "adopted_deferred") {
+        if (this.destroyed) {
+          const finalDraft = this.pendingUnmountDraft;
+          if (finalDraft !== null) {
+            await this.drainCapturedDraft(finalDraft, false);
+          }
+          this.phase = "idle";
+          return;
+        }
+        if (this.client.doc !== flushDoc) {
+          if (
+            this.dirty &&
+            !this.flushForbidden &&
+            this.conflict.kind === "none" &&
+            this.liveDocReconciled &&
+            this.draftBaseRevision !== null &&
+            this.canFlushNow()
+          ) {
+            this.dirty = false;
+            this.phase = "flushing";
+            this.notify();
+            continue;
+          }
+          this.phase = "idle";
+          this.notify();
+          return;
+        }
+        this.dirty = true;
+        this.phase = "idle";
+        this.conflict = { kind: "none" };
+        if (outcome.retryExhausted) {
+          this.failedFlushes += 1;
+          if (this.failedFlushes <= this.maxAutoRetries && this.canFlushNow()) {
+            this.scheduleFlush(this.debounceMs * 2 ** this.failedFlushes);
+          } else {
+            this.conflict = {
+              kind: "blocked",
+              source: "save_conflict",
+              target: null,
+            };
+          }
+        }
+        this.notify();
+        return;
+      }
+
       const { result, conflictTarget } = outcome;
 
       if (this.destroyed) {
