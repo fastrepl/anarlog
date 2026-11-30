@@ -53,6 +53,9 @@ pub struct TranscriptView {
     segments: Vec<RenderedTranscriptSegment>,
     /// Each stored word's transcript, for edits and speaker assignment.
     word_transcripts: HashMap<String, Arc<str>>,
+    /// The newest transcript row for this session, used to target live journaled words
+    /// before they are folded into `transcripts.words_json`.
+    latest_transcript: Option<Arc<str>>,
     loaded: bool,
     audio: Option<PathBuf>,
     error: Option<String>,
@@ -154,9 +157,10 @@ impl TranscriptView {
                 if this
                     .update(cx, |this, cx| {
                         match rendered {
-                            Ok((segments, words)) => {
+                            Ok((segments, words, latest)) => {
                                 this.segments = segments;
                                 this.word_transcripts = words;
+                                this.latest_transcript = latest;
                                 this.hovered = None;
                             }
                             Err(error) => this.error = Some(error),
@@ -193,6 +197,7 @@ impl TranscriptView {
             session,
             segments: Vec::new(),
             word_transcripts: HashMap::new(),
+            latest_transcript: None,
             loaded: false,
             audio: None,
             error: None,
@@ -493,7 +498,11 @@ fn screen(job: Option<&Job>, live: Option<&LiveMeeting>, has_words: bool, audio:
     Screen::Ready
 }
 
-type Rendered = (Vec<RenderedTranscriptSegment>, HashMap<String, Arc<str>>);
+type Rendered = (
+    Vec<RenderedTranscriptSegment>,
+    HashMap<String, Arc<str>>,
+    Option<Arc<str>>,
+);
 
 fn segments(rows: &[Value]) -> Result<Rendered, String> {
     let parse = |row: &Value, key: &str| -> Result<Vec<Value>, String> {
@@ -501,9 +510,13 @@ fn segments(rows: &[Value]) -> Result<Rendered, String> {
     };
     let mut transcripts = Vec::new();
     let mut word_transcripts = HashMap::new();
+    let mut latest_transcript = None;
     let mut humans = Vec::new();
     for row in rows {
         let id: Arc<str> = row["id"].as_str().unwrap_or_default().into();
+        if !id.is_empty() {
+            latest_transcript = Some(id.clone());
+        }
         for human in parse(row, "humans")? {
             if let (Some(human_id), Some(name)) = (human["id"].as_str(), human["name"].as_str())
                 && !humans
@@ -547,7 +560,7 @@ fn segments(rows: &[Value]) -> Result<Rendered, String> {
         self_human_id: None,
         humans,
     });
-    Ok((segments, word_transcripts))
+    Ok((segments, word_transcripts, latest_transcript))
 }
 
 /// Shipping's `normalizeEditableTranscriptText`.
@@ -1622,6 +1635,7 @@ impl Render for TranscriptView {
                     let focus = self.focus.clone();
                     window.defer(cx, move |window, cx| focus.focus(window, cx));
                 }
+                let live_transcript = live.as_ref().and_then(|_| self.latest_transcript.clone());
                 let mut children = Vec::with_capacity(rows.len());
                 for (index, row) in rows.iter().enumerate() {
                     let editor = if editing {
@@ -1630,8 +1644,16 @@ impl Render for TranscriptView {
                         None
                     };
                     let selected = self.selected.contains(&row.id);
-                    let header =
-                        self.segment_header(index, row, editing, selected, dark, colors, cx);
+                    let header = self.segment_header(
+                        index,
+                        row,
+                        live_transcript.as_ref(),
+                        editing,
+                        selected,
+                        dark,
+                        colors,
+                        cx,
+                    );
                     let body = div()
                         .mt(px(6.))
                         .text_sm()
@@ -1748,6 +1770,7 @@ impl TranscriptView {
         &self,
         index: usize,
         row: &Row,
+        live_transcript: Option<&Arc<str>>,
         editing: bool,
         selected: bool,
         dark: bool,
@@ -1759,7 +1782,7 @@ impl TranscriptView {
             .picker
             .as_ref()
             .is_some_and(|picker| picker.segment.as_deref() == Some(row.id.as_str()));
-        let target = speakers::Target::new(row, &self.word_transcripts);
+        let target = speakers::Target::new(row, &self.word_transcripts, live_transcript);
         div()
             .relative()
             .py_1()
@@ -2297,7 +2320,7 @@ mod tests {
             ]).to_string(),
             "speaker_hints_json": "[]"
         })];
-        let (segments, words) = segments(&rows).unwrap();
+        let (segments, words, _) = segments(&rows).unwrap();
         assert_eq!(words.get("c").map(AsRef::as_ref), Some("t"));
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].text.trim(), "Hello there.");

@@ -30,8 +30,19 @@ pub struct SpeakerAssignment {
 
 #[derive(Clone)]
 pub enum SpeakerScope {
-    All { channel: i32, speaker_index: i32 },
-    Segment { word_ids: Vec<String> },
+    All {
+        channel: i32,
+        speaker_index: i32,
+    },
+    /// Every segment in this transcript rendering with the same unnumbered speaker key
+    /// and rendered speaker label, persisted as a word-scoped (`"segment"`) assignment.
+    AllUnnumbered {
+        key: anlg_transcript::SegmentKey,
+        speaker_label: String,
+    },
+    Segment {
+        word_ids: Vec<String>,
+    },
 }
 
 impl TranscriptStore {
@@ -263,7 +274,7 @@ impl TranscriptStore {
                 return Err(ServiceError::Conflict);
             }
             let rows = services.executor.execute(
-                "SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL".into(),
+                "SELECT id FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY started_at_ms, created_at, id".into(),
                 vec![json!(session)],
             ).await.map_err(failure)?;
             if !assignments.iter().all(|assignment| rows.iter().any(|row| row["id"].as_str() == Some(&assignment.transcript_id))) {
@@ -279,13 +290,91 @@ impl TranscriptStore {
             statements.push(statement(
                 "INSERT INTO session_participants (id, workspace_id, owner_user_id, session_id, human_id, display_name) SELECT ?, s.workspace_id, s.owner_user_id, s.id, h.id, h.name FROM sessions s JOIN humans h ON h.id = ? AND h.deleted_at IS NULL WHERE s.id = ? AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?))) AND NOT EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = s.id AND p.human_id = h.id AND p.deleted_at IS NULL)",
                 vec![json!(uuid::Uuid::new_v4().to_string()), json!(human_id), json!(session), super::access::param()], None));
+            let has_unnumbered_all = assignments
+                .iter()
+                .any(|assignment| matches!(assignment.scope, SpeakerScope::AllUnnumbered { .. }));
+            let mut snapshots = Vec::with_capacity(rows.len());
             for row in rows {
                 let id: Arc<str> = string(&row, "id")?.into();
-                let mut snapshot = load(&services, id.clone()).await?;
+                snapshots.push(load(&services, id).await?);
+            }
+            // Render the complete current session transcripts (including all replayed live deltas)
+            // so unnumbered Apply to all never misses live turns outside a capped preview or stale baseline.
+            let rendered_session = if has_unnumbered_all {
+                let mut hint_human_ids: std::collections::BTreeSet<String> =
+                    std::collections::BTreeSet::new();
+                for snapshot in &snapshots {
+                    for hint in &snapshot.hints {
+                        if let Ok(value) = super::model::hint_value(hint)
+                            && let Some(id) = value["human_id"].as_str().filter(|id| !id.is_empty())
+                        {
+                            hint_human_ids.insert(id.to_owned());
+                        }
+                    }
+                }
+                let hint_ids_json =
+                    serde_json::to_string(&hint_human_ids.into_iter().collect::<Vec<_>>())
+                        .map_err(failure)?;
+                let human_rows = services.executor.execute(
+                    "SELECT DISTINCT h.id AS human_id, h.name FROM humans h WHERE h.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL) OR h.id IN (SELECT value FROM json_each(?)))".into(),
+                    vec![json!(session), json!(hint_ids_json)],
+                ).await.map_err(failure)?;
+                let humans = human_rows
+                    .into_iter()
+                    .map(|row| serde_json::from_value::<RenderTranscriptHuman>(row).map_err(failure))
+                    .collect::<Result<Vec<_>>>()?;
+                let inputs = snapshots
+                    .iter()
+                    .map(Transcript::render_input)
+                    .collect::<Result<Vec<_>>>()?;
+                Some(anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
+                    speaker_context: None,
+                    preview: None,
+                    transcripts: inputs,
+                    participant_human_ids: Vec::new(),
+                    self_human_id: None,
+                    humans,
+                }))
+            } else {
+                None
+            };
+            for snapshot in &mut snapshots {
+                let id = snapshot.id.clone();
                 let own: Vec<&SpeakerAssignment> = assignments.iter().filter(|assignment| assignment.transcript_id == id).collect();
                 if !own.is_empty() {
-                    for assignment in own {
-                        apply_assignment(&mut snapshot, assignment)?;
+                    let snapshot_words: std::collections::HashSet<&str> = snapshot
+                        .words
+                        .iter()
+                        .map(|word| word.id.as_str())
+                        .collect();
+                    let resolved: Vec<SpeakerAssignment> = own
+                        .into_iter()
+                        .map(|assignment| match &assignment.scope {
+                            SpeakerScope::AllUnnumbered { key, speaker_label } => {
+                                let word_ids = rendered_session
+                                    .as_deref()
+                                    .map(|rendered| {
+                                        same_speaker_word_ids_in_transcript(
+                                            rendered,
+                                            &snapshot_words,
+                                            &assignment.anchor,
+                                            key,
+                                            speaker_label,
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                SpeakerAssignment {
+                                    transcript_id: assignment.transcript_id.clone(),
+                                    anchor: assignment.anchor.clone(),
+                                    human_id: assignment.human_id.clone(),
+                                    scope: SpeakerScope::Segment { word_ids },
+                                }
+                            }
+                            _ => assignment.clone(),
+                        })
+                        .collect();
+                    for assignment in &resolved {
+                        apply_assignment(snapshot, assignment)?;
                     }
                 } else if let Some(previous) = &previous_human {
                     let rendered = anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
@@ -296,12 +385,12 @@ impl TranscriptStore {
                         .filter(|segment| segment.key.speaker_human_id.as_ref() == Some(previous))
                         .flat_map(|segment| segment.words.into_iter().filter_map(|word| word.id)).collect();
                     let Some(anchor) = ids.first().cloned() else { continue };
-                    apply_assignment(&mut snapshot, &SpeakerAssignment {
+                    apply_assignment(snapshot, &SpeakerAssignment {
                         transcript_id: id, anchor, human_id: human_id.clone(),
                         scope: SpeakerScope::Segment { word_ids: ids },
                     })?;
                 } else { continue; }
-                statements.extend(save_statements(&snapshot)?);
+                statements.extend(save_statements(snapshot)?);
             }
             services.executor.execute_transaction(statements).await.map_err(|error| match error {
                 anlg_db_execute::Error::UnexpectedRowsAffected { .. } => ServiceError::Conflict,
@@ -436,12 +525,47 @@ fn unify_speaker_index(snapshot: &mut Transcript, word_ids: &[String], speaker_i
     snapshot.hints = hints;
 }
 
-fn apply_assignment(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -> Result<()> {
-    if !snapshot
-        .words
+/// Collects the word IDs in `transcript_words` belonging to every rendered segment
+/// that shares both the target segment's `SegmentKey` and its rendered `speaker_label`.
+pub(crate) fn same_speaker_word_ids_in_transcript(
+    rendered: &[RenderedTranscriptSegment],
+    transcript_words: &std::collections::HashSet<&str>,
+    anchor: &str,
+    fallback_key: &anlg_transcript::SegmentKey,
+    fallback_label: &str,
+) -> Vec<String> {
+    let (target_key, target_label) = rendered
         .iter()
-        .any(|word| word.id == assignment.anchor)
-    {
+        .find(|segment| {
+            segment
+                .words
+                .iter()
+                .any(|word| word.id.as_deref() == Some(anchor))
+        })
+        .map(|segment| (&segment.key, segment.speaker_label.as_str()))
+        .unwrap_or((fallback_key, fallback_label));
+    let mut word_ids = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for segment in rendered {
+        if &segment.key != target_key || segment.speaker_label != target_label {
+            continue;
+        }
+        for word in &segment.words {
+            let Some(id) = word.id.as_deref() else {
+                continue;
+            };
+            if transcript_words.contains(id) && seen.insert(id) {
+                word_ids.push(id.to_owned());
+            }
+        }
+    }
+    word_ids
+}
+
+fn apply_assignment(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -> Result<()> {
+    let snapshot_words: std::collections::HashSet<&str> =
+        snapshot.words.iter().map(|word| word.id.as_str()).collect();
+    if !snapshot_words.contains(assignment.anchor.as_str()) {
         return Err(ServiceError::Conflict);
     }
     let value = match &assignment.scope {
@@ -452,23 +576,97 @@ fn apply_assignment(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -
             "human_id": assignment.human_id, "scope": "speaker", "channel": channel, "speaker_index": speaker_index,
         }),
         SpeakerScope::Segment { word_ids } => {
-            if !word_ids.contains(&assignment.anchor)
+            if !word_ids.iter().any(|id| id == &assignment.anchor)
                 || word_ids
                     .iter()
-                    .any(|id| !snapshot.words.iter().any(|word| &word.id == id))
+                    .any(|id| !snapshot_words.contains(id.as_str()))
+            {
+                return Err(ServiceError::Conflict);
+            }
+            json!({"human_id": assignment.human_id, "scope": "segment", "word_ids": word_ids, "extend_to_adjacent": false})
+        }
+        SpeakerScope::AllUnnumbered { key, speaker_label } => {
+            let rendered = anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
+                transcripts: vec![snapshot.render_input()?],
+                speaker_context: None,
+                preview: None,
+                participant_human_ids: Vec::new(),
+                self_human_id: None,
+                humans: Vec::new(),
+            });
+            let word_ids = same_speaker_word_ids_in_transcript(
+                &rendered,
+                &snapshot_words,
+                &assignment.anchor,
+                key,
+                speaker_label,
+            );
+            if !word_ids.iter().any(|id| id == &assignment.anchor)
+                || word_ids
+                    .iter()
+                    .any(|id| !snapshot_words.contains(id.as_str()))
             {
                 return Err(ServiceError::Conflict);
             }
             json!({"human_id": assignment.human_id, "scope": "segment", "word_ids": word_ids, "extend_to_adjacent": false})
         }
     };
-    let suffix = if matches!(assignment.scope, SpeakerScope::Segment { .. }) {
-        ":segment"
-    } else {
-        ""
-    };
+    let is_segment = !matches!(assignment.scope, SpeakerScope::All { .. });
+    let suffix = if is_segment { ":segment" } else { "" };
     let id = format!("{}:user_speaker_assignment{suffix}", assignment.anchor);
-    snapshot.hints.retain(|hint| hint["id"] != id);
+    if is_segment {
+        let assigned: std::collections::HashSet<&str> = value["word_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut updated_hints = Vec::with_capacity(snapshot.hints.len() + 1);
+        let mut used_ids: std::collections::HashSet<String> = snapshot
+            .hints
+            .iter()
+            .filter_map(|hint| hint["id"].as_str().map(str::to_owned))
+            .collect();
+        used_ids.insert(id.clone());
+        for mut hint in std::mem::take(&mut snapshot.hints) {
+            if hint["type"] == "user_speaker_assignment"
+                && let Ok(mut existing) = super::model::hint_value(&hint)
+                && existing["scope"] == "segment"
+                && let Some(ids) = existing["word_ids"].as_array()
+            {
+                let remaining: Vec<String> = ids
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|word_id| !assigned.contains(word_id))
+                    .map(str::to_owned)
+                    .collect();
+                if remaining.is_empty() {
+                    continue;
+                }
+                if remaining.len() != ids.len() {
+                    existing["word_ids"] = json!(remaining);
+                    hint["value"] = Value::String(existing.to_string());
+                }
+                if hint["id"].as_str() == Some(id.as_str()) {
+                    let next_anchor = remaining[0].clone();
+                    let mut next_id = format!("{next_anchor}:user_speaker_assignment:segment");
+                    let mut n = 1usize;
+                    while !used_ids.insert(next_id.clone()) {
+                        next_id = format!("{next_anchor}:user_speaker_assignment:segment:{n}");
+                        n += 1;
+                    }
+                    hint["id"] = json!(next_id);
+                    hint["word_id"] = json!(next_anchor);
+                }
+            } else if hint["id"] == id {
+                continue;
+            }
+            updated_hints.push(hint);
+        }
+        snapshot.hints = updated_hints;
+    } else {
+        snapshot.hints.retain(|hint| hint["id"] != id);
+    }
     snapshot.hints.push(json!({"id": id, "word_id": assignment.anchor, "type": "user_speaker_assignment", "value": value.to_string()}));
     Ok(())
 }

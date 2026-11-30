@@ -4024,6 +4024,34 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     ));
     fixture.setting("spoken_languages", json!(["en"])).await;
 
+    // 8c. Keyless Custom STT resolves on a local-network HTTP endpoint; public HTTP with a key is rejected.
+    fixture
+        .setting("current_stt_provider", json!("custom"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("whisper-large-v3"))
+        .await;
+    fixture
+        .setting(
+            "ai_provider:stt:custom",
+            json!({"type": "stt", "base_url": "http://192.168.1.2:8080/v1", "api_key": ""}),
+        )
+        .await;
+    let custom_stt = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(custom_stt.provider, "custom");
+    assert_eq!(custom_stt.params.base_url, "http://192.168.1.2:8080/v1");
+    assert!(custom_stt.params.api_key.is_empty());
+
+    has_secret.store(true, Ordering::SeqCst);
+    fixture
+        .setting(
+            "ai_provider:stt:custom",
+            json!({"type": "stt", "base_url": "http://public.example/v1", "api_key": ""}),
+        )
+        .await;
+    assert!(services.capture(fixture.session.clone()).await.is_err());
+    has_secret.store(false, Ordering::SeqCst);
+
     // 9. Real ModelService local resolver validates availability/install without opening a sidecar slot
     let models_dir = tempfile::tempdir().unwrap();
     let engines_dir = tempfile::tempdir().unwrap();

@@ -426,17 +426,14 @@ fn http_client() -> Option<&'static reqwest::Client> {
         .as_ref()
 }
 
-fn validate_url(raw: &str) -> Option<reqwest::Url> {
+fn validate_url(raw: &str, has_credentials: bool) -> Option<reqwest::Url> {
     let url = reqwest::Url::parse(raw).ok()?;
     if !url.username().is_empty() || url.password().is_some() {
         return None;
     }
     let allowed = url.scheme() == "https"
         || (url.scheme() == "http"
-            && matches!(
-                url.host_str(),
-                Some("localhost" | "127.0.0.1" | "::1" | "[::1]")
-            ));
+            && (!has_credentials || super::providers::is_private_network_url(&url)));
     allowed.then_some(url)
 }
 
@@ -447,7 +444,7 @@ async fn get_json_owned(url: &str, headers: &[(&'static str, String)]) -> Option
 }
 
 async fn get_json(url: &str, headers: &[(&'static str, &str)]) -> Option<Value> {
-    let parsed = validate_url(url)?;
+    let parsed = validate_url(url, !headers.is_empty())?;
     let client = http_client()?;
     let mut request = client.get(parsed);
     for (name, value) in headers {
@@ -457,7 +454,7 @@ async fn get_json(url: &str, headers: &[(&'static str, &str)]) -> Option<Value> 
 }
 
 async fn post_json(url: &str, headers: &[(&'static str, &str)], body: &Value) -> Option<Value> {
-    let parsed = validate_url(url)?;
+    let parsed = validate_url(url, !headers.is_empty())?;
     let client = http_client()?;
     let mut request = client.post(parsed).json(body);
     for (name, value) in headers {
@@ -1408,9 +1405,32 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_non_https_remote_urls_and_redirects() {
-        assert!(validate_url("http://api.openai.com/v1/models").is_none());
-        assert!(validate_url("http://127.0.0.1:11434/v1/models").is_some());
-        assert!(validate_url("https://api.openai.com/v1/models").is_some());
+        assert!(validate_url("http://api.openai.com/v1/models", true).is_none());
+        assert!(validate_url("http://8.8.8.8/v1/models", true).is_none());
+        assert!(validate_url("http://172.32.0.1/v1/models", true).is_none());
+        assert!(validate_url("http://[2606:4700::1111]/v1/models", true).is_none());
+        for local in [
+            "http://localhost:11434/v1/models",
+            "http://127.0.0.1:11434/v1/models",
+            "http://[::1]:11434/v1/models",
+            "http://192.168.1.2:11434/v1/models",
+            "http://10.0.0.5:8080/v1/models",
+            "http://172.16.4.2/v1/models",
+            "http://169.254.10.20/v1/models",
+            "http://100.100.1.1:11434/v1/models",
+            "http://studio.local:8081/v1/models",
+            "http://[fd00::2]:8000/v1/models",
+            "http://[fe80::1]:8000/v1/models",
+            "http://[::ffff:192.168.1.2]:8000/v1/models",
+        ] {
+            assert!(
+                validate_url(local, true).is_some(),
+                "expected local-network URL to be accepted: {local}"
+            );
+        }
+        assert!(validate_url("https://api.openai.com/v1/models", true).is_some());
+        assert!(validate_url("http://remote.example/v1/models", false).is_some());
+        assert!(validate_url("http://remote.example/v1/models", true).is_none());
 
         let server = MockServer::start().await;
         Mock::given(method("GET"))

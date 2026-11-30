@@ -266,7 +266,8 @@ impl ProviderServices {
                 .await?
                 .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into());
             if connection.api_key.trim().is_empty()
-                && ((matches!(kind, ProviderKind::Stt) && connection.provider != "nvidia")
+                && ((matches!(kind, ProviderKind::Stt)
+                    && !matches!(connection.provider.as_str(), "nvidia" | "custom"))
                     || (matches!(kind, ProviderKind::Llm)
                         && !matches!(
                             connection.provider.as_str(),
@@ -278,12 +279,14 @@ impl ProviderServices {
         }
         let url = reqwest::Url::parse(&connection.base_url)
             .map_err(|_| failure("Invalid provider URL."))?;
-        if !matches!(url.scheme(), "http" | "https")
+        let has_api_key = !connection.api_key.trim().is_empty();
+        let allow_http = crate::product::providers::is_private_network_url(&url) || !has_api_key;
+        if (url.scheme() != "https" && !(allow_http && url.scheme() == "http"))
             || !url.username().is_empty()
             || url.password().is_some()
         {
             return Err(failure(
-                "Provider URL must use HTTP(S) without embedded credentials.",
+                "Provider URL must use HTTPS, or HTTP on a local network, without embedded credentials.",
             ));
         }
         Ok(connection)
