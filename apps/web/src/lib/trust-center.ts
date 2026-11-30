@@ -192,7 +192,7 @@ export const euDeploymentModes = [
     whereDataGoes:
       "Stays on employee devices in local SQLite. Soniqo Parakeet transcribes 25 European languages on-device (Apple Silicon); Ollama, LM Studio, Unsloth, or Apple Intelligence summarize locally.",
     fastreplSubprocessors:
-      "Zero Fastrepl subprocessors receive meeting content when telemetry, crash reporting, and Cloud Sync are locked off via managed_settings.json.",
+      "Zero Fastrepl subprocessors receive meeting content while signed out with telemetry, crash reporting, and Cloud Sync locked off via managed_settings.json (note sharing and Cloud API & Connectors are outside managed policy and can create server-side copies while signed in).",
     bestFor:
       "Strict GDPR Art. 25 minimization, defense/government contractors, legal, and works-council reviews.",
   },

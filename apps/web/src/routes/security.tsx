@@ -143,12 +143,15 @@ function SecurityPage() {
                 cta="eu"
                 location="packet"
                 page="security"
-                className="text-base text-[#4f4940]"
+                className="text-fg-secondary text-base"
               >
                 Local-Only or BYOK mode
               </EnterpriseCtaLink>{" "}
-              with Cloud Sync and telemetry locked off via MDM, zero Fastrepl
-              subprocessors receive meeting audio, transcripts, or notes.
+              while signed out — with Cloud Sync, telemetry, and crash reporting
+              locked off via MDM — zero Fastrepl subprocessors receive meeting
+              audio, transcripts, or notes (note sharing and Cloud API &amp;
+              Connectors are outside managed policy and can create server-side
+              copies while signed in).
             </p>
             <div className="mt-6 overflow-x-auto">
               <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
