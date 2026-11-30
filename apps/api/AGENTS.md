@@ -4,7 +4,7 @@ infisical export \
   --secret-overriding=false \
   --format=dotenv \
   --output-file="apps/api/.env" \
-  --projectId=87dad7b5-72a6-4791-9228-b3b86b169db1 \
+  --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf \
   --path="/anarlog/ai"
 ```
 
