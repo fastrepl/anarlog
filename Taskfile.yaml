@@ -119,7 +119,7 @@ tasks:
             storage.buckets.{{.SUPABASE_STORAGE_AUDIO_FILES_BUCKET}}.allowed_mime_types '[]' \
             storage.buckets.{{.SUPABASE_STORAGE_AUDIO_FILES_BUCKET}}.objects_path '"{{.SUPABASE_STORAGE_AUDIO_FILES_DIR}}"'
 
-  # infisical run --env=dev --projectId=87dad7b5-72a6-4791-9228-b3b86b169db1 --path="/supabase" -- task supabase-start
+  # infisical run --env=dev --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path="/supabase" -- task supabase-start
   supabase-start:
     cmds:
       - cp supabase/config.default.toml supabase/config.toml
