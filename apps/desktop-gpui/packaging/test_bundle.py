@@ -70,6 +70,7 @@ def write_fake_appdir_contents(
     include_resource: bool = True,
     apprun_mode: int = 0o755,
     apprun_is_dir: bool = False,
+    desktop_entry: str | None = None,
 ):
     root.mkdir(parents=True, exist_ok=True)
     apprun = root / "AppRun"
@@ -101,6 +102,17 @@ def write_fake_appdir_contents(
         res_dir = root / "usr/lib" / product / "icons"
         res_dir.mkdir(parents=True, exist_ok=True)
         (res_dir / "staging.icns").write_bytes(b"icns")
+    rendered_desktop = (
+        desktop_entry
+        if desktop_entry is not None
+        else bundle.render_linux_desktop_entry(
+            make_config(product=product, exe=exe), "appimage"
+        )
+    )
+    apps_dir = root / "usr/share/applications"
+    apps_dir.mkdir(parents=True, exist_ok=True)
+    (apps_dir / f"{product}.desktop").write_text(rendered_desktop)
+    (root / f"{product}.desktop").write_text(rendered_desktop)
 
 
 def write_self_extracting_appimage(
@@ -115,6 +127,7 @@ def write_self_extracting_appimage(
     include_resource: bool = True,
     apprun_mode: int = 0o755,
     apprun_is_dir: bool = False,
+    desktop_entry: str | None = None,
 ):
     payload_dir = path.parent / "_payload_src"
     payload_dir.mkdir(parents=True, exist_ok=True)
@@ -129,6 +142,7 @@ def write_self_extracting_appimage(
         include_resource=include_resource,
         apprun_mode=apprun_mode,
         apprun_is_dir=apprun_is_dir,
+        desktop_entry=desktop_entry,
     )
     script = f"""#!/usr/bin/env python3
 import os, shutil, sys
@@ -236,12 +250,24 @@ class ConfigAndGeneratorTests(unittest.TestCase):
 
     def test_render_linux_desktop_entry_and_deb_control(self):
         config = bundle.load_config("stable", "x86_64-unknown-linux-gnu")
-        desktop = bundle.render_linux_desktop_entry(config)
-        self.assertIn("Exec=anarlog %u", desktop)
-        self.assertIn("StartupWMClass=anarlog", desktop)
+        deb_desktop = bundle.render_linux_desktop_entry(config, "deb")
+        self.assertIn("Exec=/usr/bin/anarlog %u\n", deb_desktop)
+        self.assertIn("StartupWMClass=anarlog", deb_desktop)
         self.assertIn(
-            "MimeType=x-scheme-handler/anarlog;x-scheme-handler/hyprnote;", desktop
+            "MimeType=x-scheme-handler/anarlog;x-scheme-handler/hyprnote;", deb_desktop
         )
+
+        appimage_desktop = bundle.render_linux_desktop_entry(config, "appimage")
+        self.assertIn("Exec=anarlog %u\n", appimage_desktop)
+        self.assertNotIn("Exec=/usr/bin/anarlog", appimage_desktop)
+        self.assertIn("StartupWMClass=anarlog", appimage_desktop)
+        self.assertIn(
+            "MimeType=x-scheme-handler/anarlog;x-scheme-handler/hyprnote;",
+            appimage_desktop,
+        )
+
+        with self.assertRaises(ValueError):
+            bundle.render_linux_desktop_entry(config, "rpm")
 
         control = bundle.render_deb_control(config, "2.1.0", "amd64", 42000)
         self.assertIn("Package: anarlog\n", control)
@@ -598,6 +624,94 @@ shutil.copytree({str(payload_dir)!r}, dest)
                     self.assertTrue(
                         any(
                             expected_fragment in failure for failure in checks.failures
+                        ),
+                        checks.failures,
+                    )
+
+    def test_verify_linux_enforces_deb_absolute_and_appimage_relative_desktop_exec(
+        self,
+    ):
+        config = make_config()
+        deb_desktop = bundle.render_linux_desktop_entry(config, "deb")
+        appimage_desktop = bundle.render_linux_desktop_entry(config, "appimage")
+
+        # AppImage must reject an absolute /usr/bin Exec line.
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle_dir = Path(tmp) / "bundle"
+            appimage_dir = bundle_dir / "appimage"
+            appimage_dir.mkdir(parents=True)
+            appimage = appimage_dir / "Anarlog Staging_1.5.0_amd64.AppImage"
+            write_self_extracting_appimage(
+                appimage,
+                product="Anarlog Staging",
+                exe="anarlog-staging",
+                channel="staging",
+                version="1.5.0",
+                bundle_type="AppImage",
+                desktop_entry=deb_desktop,
+            )
+
+            checks = bundle.Checks()
+            with mock.patch.object(bundle, "can_run_linux_target", return_value=True):
+                bundle.verify_linux(config, make_args(bundle_dir), checks)
+
+            self.assertTrue(
+                any(
+                    "Exec=anarlog-staging %u" in failure for failure in checks.failures
+                ),
+                checks.failures,
+            )
+
+        # .deb must accept Exec=/usr/bin/<exe> %u and reject bare Exec=<exe> %u.
+        for label, rendered_desktop, expect_ok in [
+            ("deb_absolute_exec", deb_desktop, True),
+            ("deb_relative_exec", appimage_desktop, False),
+        ]:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                bundle_dir = tmp_path / "bundle"
+                deb_dir = bundle_dir / "deb"
+                deb_dir.mkdir(parents=True)
+                (deb_dir / "Anarlog Staging_1.5.0_amd64.deb").write_bytes(b"deb")
+
+                def fake_run(*command):
+                    field_name = command[-1]
+                    stdout = "1.5.0\n" if field_name == "Version" else "\n"
+                    return mock.Mock(returncode=0, stdout=stdout, stderr="")
+
+                def fake_extract(cmd, check=False):
+                    root = Path(cmd[-1])
+                    write_fake_appdir_contents(
+                        root,
+                        product="Anarlog Staging",
+                        exe="anarlog-staging",
+                        channel="staging",
+                        version="1.5.0",
+                        bundle_type="Deb",
+                        marker=b"__TAURI_BUNDLE_TYPE_VAR_DEB",
+                        desktop_entry=rendered_desktop,
+                    )
+                    return mock.Mock(returncode=0)
+
+                args = make_args(bundle_dir)
+                args.bundles = "deb"
+                checks = bundle.Checks()
+                with (
+                    mock.patch.object(bundle, "run", side_effect=fake_run),
+                    mock.patch.object(
+                        bundle.subprocess, "run", side_effect=fake_extract
+                    ),
+                    mock.patch.object(bundle, "check_binary"),
+                ):
+                    bundle.verify_linux(config, args, checks)
+
+                if expect_ok:
+                    self.assertEqual(checks.failures, [])
+                else:
+                    self.assertTrue(
+                        any(
+                            "Exec=/usr/bin/anarlog-staging %u" in failure
+                            for failure in checks.failures
                         ),
                         checks.failures,
                     )
