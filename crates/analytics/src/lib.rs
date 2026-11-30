@@ -218,7 +218,27 @@ fn is_safe_rfc3339_timestamp(value: &str) -> bool {
 
 fn has_secret_prefix(lower: &str) -> bool {
     [
-        "sk-", "sk_", "pk_", "phc_", "phx_", "ghp_", "gho_", "xox", "aiza", "bearer", "sb_", "eyj",
+        "sk-",
+        "sk_",
+        "pk_",
+        "hf_",
+        "phc_",
+        "phx_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "gsk_",
+        "r8_",
+        "xox",
+        "aiza",
+        "akia",
+        "bearer",
+        "sb_",
+        "eyj",
     ]
     .iter()
     .any(|prefix| lower.starts_with(prefix))
@@ -228,20 +248,31 @@ fn is_safe_model_id(value: &str) -> bool {
     if value == "System Language Model" {
         return true;
     }
-    let lower = value.to_ascii_lowercase();
-    !value.is_empty()
+    let body = if let Some(alias) = value.strip_prefix('~') {
+        let Some((provider, model)) = alias.split_once('/') else {
+            return false;
+        };
+        if provider.is_empty() || model.is_empty() || model.contains('/') {
+            return false;
+        }
+        alias
+    } else {
+        value
+    };
+    let lower = body.to_ascii_lowercase();
+    !body.is_empty()
         && value.len() <= 96
-        && value.bytes().all(|byte| {
-            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':' | b'/' | b'~')
+        && body.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':' | b'/')
         })
-        && !value.starts_with('/')
-        && !value.contains("..")
-        && !value.contains(":/")
-        && !is_valid_session_id(value)
-        && !(value.len() >= 32 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && !body.starts_with('/')
+        && !body.contains("..")
+        && !body.contains(":/")
+        && !is_valid_session_id(body)
+        && !(body.len() >= 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && !has_secret_prefix(&lower)
-        && value
-            .split(['-', '_', '/', '.', ':', '~'])
+        && body
+            .split(['-', '_', '/', '.', ':'])
             .all(|segment| segment.len() <= 20)
 }
 
@@ -277,11 +308,12 @@ fn is_safe_event_name(value: &str) -> bool {
         && !(body.len() >= 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && !has_secret_prefix(body)
         && (body.len() < 32
-            || (body.bytes().any(|byte| matches!(byte, b'_' | b'-'))
-                && body.bytes().any(|byte| matches!(byte, b'g'..=b'z'))
-                && body
-                    .split(['_', '-', '.', ':'])
-                    .all(|segment| segment.len() <= 16)))
+            || (body.contains('_')
+                && body.split('_').all(|segment| {
+                    !segment.is_empty()
+                        && segment.len() <= 16
+                        && segment.bytes().all(|byte| byte.is_ascii_lowercase())
+                })))
 }
 
 fn safe_event_name(value: &str) -> &str {
@@ -835,10 +867,11 @@ mod tests {
         client
             .event(
                 "test-user",
-                AnalyticsPayload::builder("0194b8c7-6f21-7abc-8def-0123456789ab")
+                AnalyticsPayload::builder("ghp_1234567890abcdef1234567890abcdef1234")
                     .with("has_email", "alice@example.com")
                     .with("email", true)
-                    .with("llm_model", "aB3dE6gH9jK2mN5pQ8rS1tU4vW7xY0zA")
+                    .with("llm_model", "hf_AbCdEfGhIjKlMnOpQrStUvWxYz123456")
+                    .with("stt_model", "~alice/.ssh/id_rsa")
                     .build(),
             )
             .await
@@ -877,6 +910,7 @@ mod tests {
         assert!(events[1]["properties"].get("has_email").is_none());
         assert!(events[1]["properties"].get("email").is_none());
         assert!(events[1]["properties"].get("llm_model").is_none());
+        assert!(events[1]["properties"].get("stt_model").is_none());
 
         assert_eq!(
             events[2]["properties"]["$set"],
