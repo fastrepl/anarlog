@@ -15,6 +15,7 @@ import { readAuthenticatedSharedNote } from "@/functions/shared-notes";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import {
   buildSharedNoteLiveSocketUrl,
+  recordLiveDocRevision,
   SharedNoteFlushController,
   type SharedNoteLiveConnection,
   SharedNoteLiveClient,
@@ -90,12 +91,14 @@ export function SharedNoteLiveSurface({
 
     const client = new SharedNoteLiveClient({
       connect,
-      seed: (fragment) =>
+      seed: (fragment) => {
         seedFragment(
           schema,
           withoutDuplicateLeadingTitle(snapshot.body, snapshot.title),
           fragment,
-        ),
+        );
+        recordLiveDocRevision(fragment.doc, snapshot);
+      },
       onReset: () => {
         flusher?.handleReset();
         if (mountedRef.current) {
@@ -111,6 +114,7 @@ export function SharedNoteLiveSurface({
       fallbackTitle: snapshot.title,
       attachmentIds: snapshot.attachments.map((attachment) => attachment.id),
       initialRevision: snapshot.contentRevision,
+      initialSnapshot: snapshot,
       readBody: (fragment) => yXmlFragmentToProsemirrorJSON(fragment),
       save: (input) =>
         mountedRef.current
@@ -174,6 +178,11 @@ export function SharedNoteLiveSurface({
     () => flusher.hasConflict(),
     () => false,
   );
+  const liveDocReconciled = useSyncExternalStore(
+    subscribeFlusher,
+    () => flusher.isLiveDocReconciled(),
+    () => false,
+  );
 
   const editable = status.kind === "live" && status.capability === "editor";
   const surfaceProps = {
@@ -186,12 +195,21 @@ export function SharedNoteLiveSurface({
     snapshot,
   };
 
-  if (!editable || !synced) {
+  if (!editable || !synced || !liveDocReconciled) {
     return (
-      <SharedNoteReadSurface
-        key={`read:${snapshot.contentRevision}`}
-        {...surfaceProps}
-      />
+      <>
+        <SharedNoteReadSurface
+          key={`read:${snapshot.contentRevision}`}
+          {...surfaceProps}
+        />
+        {editable && synced && !liveDocReconciled && hasConflict && (
+          <p className="text-color-muted mt-4 text-xs" role="status">
+            A newer version of this shared note was published elsewhere. Live
+            editing is paused until the collaborative document catches up to the
+            latest published copy.
+          </p>
+        )}
+      </>
     );
   }
 

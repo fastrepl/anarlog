@@ -14,6 +14,7 @@ import {
   NOTE_FRAGMENT_NAME,
   parseSharedNoteLiveControlMessage,
   parseSharedNoteLiveTicket,
+  recordLiveDocRevision,
   SharedNoteFlushController,
   SharedNoteLiveClient,
   type SharedNoteWebEditInput,
@@ -216,6 +217,55 @@ function appendParagraph(client: SharedNoteLiveClient, text: string): void {
     paragraph.insert(0, [new Y.XmlText(text)]);
     client.fragment.insert(client.fragment.length, [paragraph]);
   });
+}
+
+function paragraphDoc(texts: readonly string[]) {
+  return {
+    type: "doc" as const,
+    content: texts.map((text) => ({
+      type: "paragraph" as const,
+      content: [{ type: "text" as const, text }],
+    })),
+  };
+}
+
+function broadcastRelayUpdate(relay: FakeRelay, mutate: () => void): void {
+  const onUpdate = (update: Uint8Array) => {
+    for (const socket of relay.sockets) {
+      if (socket.closed || socket.readyState !== LIVE_SOCKET_OPEN) continue;
+      const encoder = encoding.createEncoder();
+      encoding.writeVarUint(encoder, 0);
+      syncProtocol.writeUpdate(encoder, update);
+      socket.onmessage?.(
+        new MessageEvent("message", {
+          data: encoding.toUint8Array(encoder).buffer,
+        }),
+      );
+    }
+  };
+  relay.doc.on("update", onUpdate);
+  try {
+    mutate();
+  } finally {
+    relay.doc.off("update", onUpdate);
+  }
+}
+
+function setFragmentParagraphs(
+  fragment: Y.XmlFragment,
+  texts: readonly string[],
+): void {
+  if (fragment.length > 0) {
+    fragment.delete(0, fragment.length);
+  }
+  const paragraphs = texts.map((text) => {
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText(text)]);
+    return paragraph;
+  });
+  if (paragraphs.length > 0) {
+    fragment.insert(0, paragraphs);
+  }
 }
 
 function fakeSnapshot(revision: number, body: unknown): SharedNoteSnapshot {
@@ -862,4 +912,581 @@ test("sends seedSkipped when seedRequired produces no updates", async () => {
   await flush();
   assert.deepEqual(seededRelay.sockets[0]?.sentControls, []);
   seededClient.destroy();
+});
+
+test("keeps live saves blocked across conflict reload when nonempty relay still serves stale document", async () => {
+  const relay = new FakeRelay(true);
+  const rev5Body = paragraphDoc(["Agenda"]);
+  const rev5Snapshot = fakeSnapshot(5, rev5Body);
+  const rev6Body = paragraphDoc(["Agenda", "Budget approved"]);
+  let durableSnapshot = rev5Snapshot;
+
+  const attempts: SharedNoteWebEditInput[] = [];
+  const timers1: Array<() => void> = [];
+  const client1 = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", {
+        contentRevision: durableSnapshot.contentRevision,
+      }),
+    }),
+    seed: (fragment) => {
+      setFragmentParagraphs(fragment, ["Agenda"]);
+      recordLiveDocRevision(fragment.doc, rev5Snapshot);
+    },
+  });
+  const flusher1 = new SharedNoteFlushController({
+    client: client1,
+    shareId: rev5Snapshot.shareId,
+    fallbackTitle: rev5Snapshot.title,
+    attachmentIds: [],
+    initialRevision: rev5Snapshot.contentRevision,
+    initialSnapshot: rev5Snapshot,
+    readBody: readParagraphTexts,
+    save: async (input) => {
+      attempts.push(input);
+      if (input.baseRevision !== durableSnapshot.contentRevision) {
+        return { status: "conflict" };
+      }
+      durableSnapshot = fakeSnapshot(input.baseRevision + 1, input.body);
+      return { status: "ready", snapshot: durableSnapshot };
+    },
+    readCurrentSnapshot: async () => durableSnapshot,
+    setTimeoutFn: ((fn: () => void) => {
+      timers1.push(fn);
+      return timers1.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers1.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  await flush();
+  assert.ok(client1.isSynced());
+  assert.equal(flusher1.isLiveDocReconciled(), true);
+  assert.equal(flusher1.getRevision(), 5);
+
+  // Owner publishes rev 6 from desktop without replacing the nonempty relay Y.Doc.
+  durableSnapshot = fakeSnapshot(6, rev6Body);
+
+  // Browser 1 edits, hits conflict, and reloads.
+  appendParagraph(client1, "Draft before reload");
+  timers1.pop()!();
+  await flush();
+  assert.equal(attempts.length, 1);
+  assert.equal(attempts[0]?.baseRevision, 5);
+  assert.equal(flusher1.hasConflict(), true);
+  flusher1.destroy();
+  client1.destroy();
+
+  // Browser 2 reloads with the loader's rev 6 snapshot, while the relay still serves the stale doc.
+  const rev6Snapshot = durableSnapshot;
+  const timers2: Array<() => void> = [];
+  const client2 = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", { contentRevision: 6 }),
+    }),
+    seed: () =>
+      assert.fail("nonempty relay must not ask reloaded peer to seed"),
+  });
+  const flusher2 = new SharedNoteFlushController({
+    client: client2,
+    shareId: rev6Snapshot.shareId,
+    fallbackTitle: rev6Snapshot.title,
+    attachmentIds: [],
+    initialRevision: rev6Snapshot.contentRevision,
+    initialSnapshot: rev6Snapshot,
+    readBody: readParagraphTexts,
+    save: async (input) => {
+      attempts.push(input);
+      if (input.baseRevision !== durableSnapshot.contentRevision) {
+        return { status: "conflict" };
+      }
+      durableSnapshot = fakeSnapshot(input.baseRevision + 1, input.body);
+      return { status: "ready", snapshot: durableSnapshot };
+    },
+    readCurrentSnapshot: async () => durableSnapshot,
+    setTimeoutFn: ((fn: () => void) => {
+      timers2.push(fn);
+      return timers2.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers2.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  await flush();
+  assert.ok(client2.isSynced());
+  assert.equal(flusher2.isLiveDocReconciled(), false);
+  assert.equal(flusher2.hasConflict(), true);
+  assert.equal(flusher2.getRevision(), 5);
+
+  // Subsequent edits while the relay is still stale MUST NOT save against rev 6.
+  appendParagraph(client2, "Next steps");
+  assert.equal(timers2.length, 0);
+  flusher2.flushNow();
+  await flush();
+  assert.equal(attempts.length, 1);
+  assert.equal(durableSnapshot.contentRevision, 6);
+  assert.deepEqual(durableSnapshot.body, rev6Body);
+
+  // Once the collaborative document reconciles with rev 6, editing and saving resume safely.
+  broadcastRelayUpdate(relay, () => {
+    relay.doc.transact(() => {
+      setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+        "Agenda",
+        "Budget approved",
+      ]);
+    });
+  });
+  await flush();
+  assert.equal(flusher2.isLiveDocReconciled(), true);
+  assert.equal(flusher2.hasConflict(), false);
+  assert.equal(flusher2.getRevision(), 6);
+  assert.equal(flusher2.isDirty(), false);
+
+  appendParagraph(client2, "Next steps");
+  timers2.pop()!();
+  await flush();
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1]?.baseRevision, 6);
+  assert.deepEqual(
+    durableSnapshot.body,
+    paragraphDoc(["Agenda", "Budget approved", "Next steps"]),
+  );
+  assert.equal(durableSnapshot.contentRevision, 7);
+
+  await flusher2.flushAndDestroy();
+  client2.destroy();
+});
+
+test("rejects superseded historical body match on conflict while allowing edits on a live-restored snapshot", async () => {
+  const bodyA = paragraphDoc(["Body A"]);
+  const bodyB = paragraphDoc(["Body B"]);
+
+  // Part 1: Saw A at rev 5, received peer B, desktop restored A at rev 6 out-of-band,
+  // then user adds C -> B+C MUST NOT adopt rev 6 and overwrite the desktop restore.
+  const relay1 = new FakeRelay(false);
+  relay1.doc.transact(() => {
+    setFragmentParagraphs(relay1.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+      "Body A",
+    ]);
+  });
+  const client1 = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay1.open("editor", { contentRevision: 5 }),
+    }),
+    seed: () => {},
+  });
+  await flush();
+
+  let durable1 = fakeSnapshot(5, bodyA);
+  const attempts1: SharedNoteWebEditInput[] = [];
+  const timers1: Array<() => void> = [];
+  const flusher1 = new SharedNoteFlushController({
+    client: client1,
+    shareId: durable1.shareId,
+    fallbackTitle: durable1.title,
+    attachmentIds: [],
+    initialRevision: 5,
+    initialSnapshot: durable1,
+    readBody: readParagraphTexts,
+    save: async (input) => {
+      attempts1.push(input);
+      if (input.baseRevision !== durable1.contentRevision) {
+        return { status: "conflict" };
+      }
+      durable1 = fakeSnapshot(input.baseRevision + 1, input.body);
+      return { status: "ready", snapshot: durable1 };
+    },
+    readCurrentSnapshot: async () => durable1,
+    setTimeoutFn: ((fn: () => void) => {
+      timers1.push(fn);
+      return timers1.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers1.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  // Peer replaces A with B in the live document.
+  broadcastRelayUpdate(relay1, () => {
+    relay1.doc.transact(() => {
+      setFragmentParagraphs(relay1.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+        "Body B",
+      ]);
+    });
+  });
+
+  // Owner restores A at rev 6 on desktop without updating the live document.
+  durable1 = fakeSnapshot(6, bodyA);
+
+  // User adds C on top of B -> save at rev 5 conflicts and MUST stay blocked.
+  appendParagraph(client1, "Edit C");
+  timers1.pop()!();
+  await flush();
+  assert.equal(attempts1.length, 1);
+  assert.equal(attempts1[0]?.baseRevision, 5);
+  assert.equal(flusher1.hasConflict(), true);
+  assert.equal(flusher1.getRevision(), 5);
+  assert.equal(durable1.contentRevision, 6);
+  assert.deepEqual(durable1.body, bodyA);
+  flusher1.destroy();
+  client1.destroy();
+
+  // Part 2: Once the restore of A actually reaches the live document and the user
+  // adds C on top of it, retrying on conflict MUST adopt rev 6 and save A+C.
+  const relay2 = new FakeRelay(false);
+  relay2.doc.transact(() => {
+    setFragmentParagraphs(relay2.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+      "Body A",
+    ]);
+  });
+  const client2 = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay2.open("editor", { contentRevision: 5 }),
+    }),
+    seed: () => {},
+  });
+  await flush();
+
+  let durable2 = fakeSnapshot(5, bodyA);
+  const attempts2: SharedNoteWebEditInput[] = [];
+  const timers2: Array<() => void> = [];
+  const flusher2 = new SharedNoteFlushController({
+    client: client2,
+    shareId: durable2.shareId,
+    fallbackTitle: durable2.title,
+    attachmentIds: [],
+    initialRevision: 5,
+    initialSnapshot: durable2,
+    readBody: readParagraphTexts,
+    save: async (input) => {
+      attempts2.push(input);
+      if (input.baseRevision !== durable2.contentRevision) {
+        return { status: "conflict" };
+      }
+      durable2 = fakeSnapshot(input.baseRevision + 1, input.body);
+      return { status: "ready", snapshot: durable2 };
+    },
+    readCurrentSnapshot: async () => durable2,
+    setTimeoutFn: ((fn: () => void) => {
+      timers2.push(fn);
+      return timers2.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers2.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  // Peer changes live doc to B, then restore of A (rev 6) reaches the live document.
+  broadcastRelayUpdate(relay2, () => {
+    relay2.doc.transact(() => {
+      setFragmentParagraphs(relay2.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+        "Body B",
+      ]);
+    });
+  });
+  assert.deepEqual(readParagraphTexts(client2.fragment), bodyB);
+
+  durable2 = fakeSnapshot(6, bodyA);
+  broadcastRelayUpdate(relay2, () => {
+    relay2.doc.transact(() => {
+      setFragmentParagraphs(relay2.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+        "Body A",
+      ]);
+    });
+  });
+
+  appendParagraph(client2, "Edit C");
+  timers2.pop()!();
+  await flush();
+  assert.equal(attempts2.length, 2);
+  assert.equal(attempts2[0]?.baseRevision, 5);
+  assert.equal(attempts2[1]?.baseRevision, 6);
+  assert.equal(flusher2.hasConflict(), false);
+  assert.equal(flusher2.getRevision(), 7);
+  assert.deepEqual(durable2.body, paragraphDoc(["Body A", "Edit C"]));
+
+  flusher2.destroy();
+  client2.destroy();
+});
+
+test("ignores save results from a document replaced by reset before advancing the CAS base", async () => {
+  const relay = new FakeRelay(false, { asyncReplies: true });
+  let flusher: SharedNoteFlushController | null = null;
+  const client = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", { contentRevision: 5 }),
+    }),
+    seed: () => {},
+    onReset: () => flusher?.handleReset(),
+  });
+
+  const timers: Array<() => void> = [];
+  const calls: SharedNoteWebEditInput[] = [];
+  const pendingResolvers: Array<(result: SharedNoteWebEditResult) => void> = [];
+  let durableSnapshot = fakeSnapshot(5, paragraphDoc([]));
+
+  flusher = new SharedNoteFlushController({
+    client,
+    shareId: durableSnapshot.shareId,
+    fallbackTitle: durableSnapshot.title,
+    attachmentIds: [],
+    initialRevision: 5,
+    readBody: readParagraphTexts,
+    save: (input) => {
+      calls.push(input);
+      return new Promise<SharedNoteWebEditResult>((resolve) => {
+        pendingResolvers.push(resolve);
+      });
+    },
+    readCurrentSnapshot: async () => durableSnapshot,
+    setTimeoutFn: ((fn: () => void) => {
+      timers.push(fn);
+      return timers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  await flush();
+  await flush();
+  assert.ok(client.isSynced());
+
+  // 1. Start a save on the pre-reset document at baseRevision 5.
+  appendParagraph(client, "Stale seed draft");
+  timers.pop()!();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.baseRevision, 5);
+
+  // 2. Relay rejects the seed, populates winning content, and sends reset (swapping client.doc).
+  relay.doc.transact(() => {
+    setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+      "Winning peer doc",
+    ]);
+  });
+  relay.sendReset(relay.sockets[0]!);
+  assert.equal(client.isSynced(), false);
+
+  // 3. The pre-reset save resolves with rev 6 AFTER reset replaced the doc.
+  //    It must be ignored so the replacement doc does not inherit rev 6 as its CAS base.
+  durableSnapshot = fakeSnapshot(6, calls[0]?.body);
+  pendingResolvers.shift()!({
+    status: "ready",
+    snapshot: durableSnapshot,
+  });
+  await flush();
+  assert.ok(client.isSynced());
+  assert.equal(flusher.getRevision(), 5);
+  assert.equal(flusher.getObservedRemoteRevision(), 5);
+
+  // 4. Editing the replacement doc must send baseRevision 5 (not 6) and block on conflict
+  //    instead of overwriting rev 6.
+  appendParagraph(client, "Edit on replacement");
+  timers.pop()!();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]?.baseRevision, 5);
+  pendingResolvers.shift()!({ status: "conflict" });
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(flusher.hasConflict(), true);
+  assert.equal(flusher.getRevision(), 5);
+
+  flusher.destroy();
+  client.destroy();
+});
+
+test("retains captured final draft and retries transient save errors during flushAndDestroy", async () => {
+  const relay = new FakeRelay(false);
+  const client = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", { contentRevision: 5 }),
+    }),
+    seed: () => {},
+  });
+  await flush();
+
+  const timers: Array<() => void> = [];
+  const calls: SharedNoteWebEditInput[] = [];
+  const pendingResolvers: Array<(result: SharedNoteWebEditResult) => void> = [];
+
+  const flusher = new SharedNoteFlushController({
+    client,
+    shareId: "11111111-1111-4111-8111-111111111111",
+    fallbackTitle: "Shared Note",
+    attachmentIds: [],
+    initialRevision: 5,
+    maxAutoRetries: 2,
+    readBody: readParagraphTexts,
+    save: (input) => {
+      calls.push(input);
+      return new Promise<SharedNoteWebEditResult>((resolve) => {
+        pendingResolvers.push(resolve);
+      });
+    },
+    readCurrentSnapshot: async () => null,
+    setTimeoutFn: ((fn: () => void) => {
+      timers.push(fn);
+      return timers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  // 1. D1 enters flight; D2 arrives before navigating away.
+  appendParagraph(client, "D1");
+  timers.pop()!();
+  assert.equal(calls.length, 1);
+  appendParagraph(client, "D2");
+
+  const drain = flusher.flushAndDestroy();
+  client.destroy();
+
+  // 2. D1 fails transiently after teardown -> captured D1+D2 must still be submitted at rev 5.
+  pendingResolvers.shift()!({ status: "error" });
+  await flush();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1]?.baseRevision, 5);
+  assert.deepEqual(calls[1]?.body, paragraphDoc(["D1", "D2"]));
+
+  // 3. First retry also fails transiently -> bounded retry resubmits D1+D2 and succeeds.
+  pendingResolvers.shift()!({ status: "error" });
+  await flush();
+  assert.equal(calls.length, 3);
+  assert.equal(calls[2]?.baseRevision, 5);
+  assert.deepEqual(calls[2]?.body, paragraphDoc(["D1", "D2"]));
+
+  pendingResolvers.shift()!({
+    status: "ready",
+    snapshot: fakeSnapshot(6, calls[2]?.body),
+  });
+  await drain;
+  assert.equal(flusher.getRevision(), 6);
+  assert.equal(flusher.isDirty(), false);
+});
+
+test("clears offline conflict block and flushes once reconnect incorporates the conflicting revision", async () => {
+  const relay = new FakeRelay(false);
+  const rev5Body = paragraphDoc(["Initial"]);
+  relay.doc.transact(() => {
+    setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+      "Initial",
+    ]);
+  });
+
+  const reconnectTimers: Array<() => void> = [];
+  const flushTimers: Array<() => void> = [];
+  let durableSnapshot = fakeSnapshot(5, rev5Body);
+  const attempts: SharedNoteWebEditInput[] = [];
+  const pendingResolvers: Array<(result: SharedNoteWebEditResult) => void> = [];
+
+  const client = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", {
+        contentRevision: durableSnapshot.contentRevision,
+      }),
+    }),
+    seed: () => {},
+    setTimeoutFn: ((fn: () => void) => {
+      reconnectTimers.push(fn);
+      return reconnectTimers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      reconnectTimers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  const flusher = new SharedNoteFlushController({
+    client,
+    shareId: durableSnapshot.shareId,
+    fallbackTitle: durableSnapshot.title,
+    attachmentIds: [],
+    initialRevision: 5,
+    initialSnapshot: durableSnapshot,
+    readBody: readParagraphTexts,
+    save: (input) => {
+      attempts.push(input);
+      if (pendingResolvers.length === 0 && attempts.length === 1) {
+        return new Promise<SharedNoteWebEditResult>((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      if (input.baseRevision !== durableSnapshot.contentRevision) {
+        return Promise.resolve({ status: "conflict" });
+      }
+      durableSnapshot = fakeSnapshot(input.baseRevision + 1, input.body);
+      return Promise.resolve({ status: "ready", snapshot: durableSnapshot });
+    },
+    readCurrentSnapshot: async () => durableSnapshot,
+    setTimeoutFn: ((fn: () => void) => {
+      flushTimers.push(fn);
+      return flushTimers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      flushTimers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  await flush();
+  assert.ok(client.isSynced());
+
+  // 1. Local edit enters flight at baseRevision 5.
+  appendParagraph(client, "Local edit");
+  flushTimers.pop()!();
+  assert.equal(attempts.length, 1);
+
+  // 2. Socket drops offline; meanwhile Peer B publishes rev 6 into the relay doc.
+  relay.sockets[0]?.disconnect();
+  assert.equal(client.getStatus().kind, "offline");
+  const rev6Body = paragraphDoc(["Initial", "Peer B edit"]);
+  durableSnapshot = fakeSnapshot(6, rev6Body);
+  relay.doc.transact(() => {
+    const paragraph = new Y.XmlElement("paragraph");
+    paragraph.insert(0, [new Y.XmlText("Peer B edit")]);
+    relay.doc
+      .getXmlFragment(NOTE_FRAGMENT_NAME)
+      .insert(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME).length, [paragraph]);
+  });
+  recordLiveDocRevision(relay.doc, durableSnapshot);
+
+  // 3. In-flight save conflicts while offline -> lookup cannot adopt offline, setting conflict block.
+  pendingResolvers.shift()!({ status: "conflict" });
+  await flush();
+  assert.equal(flusher.hasConflict(), true);
+  assert.equal(flusher.isDirty(), true);
+  assert.equal(flusher.getRevision(), 5);
+  flusher.flushNow();
+  await flush();
+  assert.equal(attempts.length, 1);
+
+  // 4. Reconnect syncs rev 6 without a server reset -> conflict block clears and merged draft flushes.
+  reconnectTimers.pop()!();
+  await flush();
+  await flush();
+  assert.ok(client.isSynced());
+  assert.equal(flusher.hasConflict(), false);
+  assert.equal(flusher.isDirty(), false);
+  assert.equal(flusher.getRevision(), 7);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1]?.baseRevision, 6);
+  const savedTexts = (
+    durableSnapshot.body.content as Array<{
+      content: Array<{ text: string }>;
+    }>
+  ).map((node) => node.content[0]?.text);
+  assert.ok(savedTexts.includes("Initial"));
+  assert.ok(savedTexts.includes("Peer B edit"));
+  assert.ok(savedTexts.includes("Local edit"));
+
+  flusher.destroy();
+  client.destroy();
 });

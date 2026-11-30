@@ -99,6 +99,10 @@ type ShareReconciliationLocks = HashMap<(String, String), Weak<tokio::sync::Mute
 #[derive(Default)]
 pub(super) struct ShareReconciliationCoordinator {
     per_share: StdMutex<ShareReconciliationLocks>,
+    #[cfg(test)]
+    contentions: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    contended: Notify,
 }
 
 pub(super) struct ShareReconciliationGuard {
@@ -119,8 +123,34 @@ impl ShareReconciliationCoordinator {
                 created
             }
         };
-        ShareReconciliationGuard {
-            _guard: mutex.lock_owned().await,
+        let guard = match mutex.clone().try_lock_owned() {
+            Ok(guard) => guard,
+            Err(_) => {
+                #[cfg(test)]
+                {
+                    self.contentions
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    self.contended.notify_waiters();
+                }
+                mutex.lock_owned().await
+            }
+        };
+        ShareReconciliationGuard { _guard: guard }
+    }
+
+    #[cfg(test)]
+    pub(super) fn contentions(&self) -> usize {
+        self.contentions.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(super) async fn wait_for_contention_after(&self, previous: usize) {
+        loop {
+            let notified = self.contended.notified();
+            if self.contentions() > previous {
+                return;
+            }
+            notified.await;
         }
     }
 }
