@@ -1,9 +1,6 @@
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::CAPTURE_LIFECYCLE_SETTING_PREFIX;
-use crate::attachment_ops::{
-    OrphanUploadCandidate, UPLOAD_JOB_PROMOTED_BY_ATTEMPT_SQL, enqueue_orphan_upload_delete,
-};
 
 const SESSION_AUDIO_ATTACHMENT_PREFIX: &str = "session-audio:";
 pub const SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX: &str = "session_audio_retention_exempt:";
@@ -80,8 +77,9 @@ pub async fn clear_session_audio_retention_exempt_if_sha_differs(
     Ok(result.rows_affected())
 }
 
-/// Clears a durable retention exemption for `(session_id, sha256)` once a fresh cloud backup for
-/// that exact primary `session_audio` version is confirmed in `session_attachments`.
+/// Clears a durable retention exemption for `(session_id, sha256)` once a live, sync-enabled
+/// cloud backup for that exact primary `session_audio` version is confirmed in
+/// `session_attachments` with no non-completed delete job targeting its `cloud_object_key`.
 pub async fn clear_session_audio_retention_exempt_if_backed_up(
     conn: &mut SqliteConnection,
     attachment_id: &str,
@@ -106,8 +104,16 @@ pub async fn clear_session_audio_retention_exempt_if_backed_up(
                AND attachment.source_type = 'session_audio'
                AND attachment.source_id = 'primary'
                AND attachment.sha256 = ?
+               AND attachment.cloud_sync_enabled = 1
                AND attachment.cloud_object_key <> ''
                AND attachment.deleted_at IS NULL
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM attachment_transfer_jobs AS job
+                 WHERE job.direction = 'delete'
+                   AND job.phase <> 'completed'
+                   AND job.object_key = attachment.cloud_object_key
+               )
            )",
     )
     .bind(id)
@@ -484,102 +490,12 @@ async fn record_session_audio_absence(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    // Schedule cleanup only for matching uploads whose object key was durably promoted by this
-    // attempt; unpromoted reservation keys may be shared across devices and rely on server GC.
-    let select_orphans_sql = format!(
-        "SELECT job.attachment_id, job.session_id, job.workspace_id,
-                job.expected_sha256, job.expected_size_bytes, job.object_key
-         FROM attachment_transfer_jobs AS job
-         WHERE job.session_id = ?1
-           AND job.direction = 'upload'
-           AND job.phase <> 'completed'
-           AND job.object_key <> ''
-           AND {UPLOAD_JOB_PROMOTED_BY_ATTEMPT_SQL}
-           AND (
-             (?2 <> '' AND job.expected_sha256 = ?2)
-             OR EXISTS (
-               SELECT 1
-               FROM session_attachments AS attachment
-               WHERE attachment.id = job.attachment_id
-                 AND attachment.session_id = ?1
-                 AND attachment.source_type = 'session_audio'
-                 AND attachment.source_id = 'primary'
-                 AND attachment.deleted_at IS NOT NULL
-             )
-           )
-           AND (
-             job.attachment_id = ?3
-             OR job.attachment_id IN (
-               SELECT id FROM session_attachments
-               WHERE session_id = ?1
-                 AND source_type = 'session_audio'
-                 AND source_id = 'primary'
-             )
-           )
-         ORDER BY job.created_at, job.id"
-    );
-    let orphan_uploads =
-        sqlx::query_as::<_, OrphanUploadCandidate>(sqlx::AssertSqlSafe(select_orphans_sql))
-            .bind(session_id)
-            .bind(expected_sha256)
-            .bind(&attachment_id)
-            .fetch_all(&mut *tx)
-            .await?;
-    for candidate in orphan_uploads {
-        enqueue_orphan_upload_delete(
-            &mut tx,
-            &uuid::Uuid::new_v4().to_string(),
-            &candidate.attachment_id,
-            &candidate.session_id,
-            &candidate.workspace_id,
-            &candidate.expected_sha256,
-            candidate.expected_size_bytes,
-            &candidate.object_key,
-        )
-        .await?;
-    }
-
-    sqlx::query(
-        "DELETE FROM app_settings
-         WHERE id IN (
-           SELECT 'attachment_upload_promoted:' || job.id
-           FROM attachment_transfer_jobs AS job
-           WHERE job.session_id = ?1
-             AND job.direction = 'upload'
-             AND job.phase <> 'completed'
-             AND (
-               (?2 <> '' AND job.expected_sha256 = ?2)
-               OR EXISTS (
-                 SELECT 1
-                 FROM session_attachments AS attachment
-                 WHERE attachment.id = job.attachment_id
-                   AND attachment.session_id = ?1
-                   AND attachment.source_type = 'session_audio'
-                   AND attachment.source_id = 'primary'
-                   AND attachment.deleted_at IS NOT NULL
-               )
-             )
-             AND (
-               job.attachment_id = ?3
-               OR job.attachment_id IN (
-                 SELECT id FROM session_attachments
-                 WHERE session_id = ?1
-                   AND source_type = 'session_audio'
-                   AND source_id = 'primary'
-               )
-             )
-         )",
-    )
-    .bind(session_id)
-    .bind(expected_sha256)
-    .bind(&attachment_id)
-    .execute(&mut *tx)
-    .await?;
-
     // Invalidate queued, retrying, failed, and active (preparing/ready/transferring/finalizing)
     // uploads and downloads for the exact evicted version and bump `attempt_count` so neither an
     // in-flight restore nor an in-flight upload can commit stale state after unlink, without
-    // cancelling transfers for newer replacement versions.
+    // cancelling transfers for newer replacement versions. Do not enqueue orphan remote deletes:
+    // unpromoted reservations expire under server GC, and promoted `current` objects are shared
+    // by `(owner, version_ref)` and may be adopted by other devices without server dependency writes.
     sqlx::query(
         "UPDATE attachment_transfer_jobs
          SET phase = 'completed',

@@ -18,18 +18,18 @@ use anlg_attachment_sync_core::{
     Error as CoreError, GrantAttachmentBackupUploadRequest, LocalAttachment,
     PrivateAttachmentUpload, PromoteAttachmentBackupRequest, ReserveAttachmentBackupRequest,
     RestoredAttachment, ScheduledAttachmentBackupDelete, TransferPaths, TusUploadConfig,
-    UploadCommitOutcome, UploadCommitOwnership, UploadReservationState, UploadStepOutcome,
-    claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_linked_delete_guard,
-    cleanup_transfer_cache, commit_delete_guard, complete_cancelled_delete_transfer,
-    complete_upload, complete_without_transfer, defer_delete_for_preservation, describe_upload,
+    UploadCommitOutcome, UploadReservationState, UploadStepOutcome, claim_next_delete_transfer_job,
+    claim_next_transfer_job, cleanup_linked_delete_guard, cleanup_transfer_cache,
+    commit_delete_guard, complete_cancelled_delete_transfer, complete_upload,
+    complete_without_transfer, defer_delete_for_preservation, describe_upload,
     download_and_restore_with_commit_lock, fail_transfer_job, is_backup_not_found,
     is_delete_cancelled, is_delete_too_late, is_dependency_appeared,
-    list_due_delete_transfer_workspace_ids, mark_transfer_phase, mark_upload_promoted_by_attempt,
-    prepare_delete_guard, prepare_delete_transfer, prepare_upload, read_upload_range,
-    reconcile_delete_guards, reconcile_delete_transfer_jobs, reconcile_transfer_jobs,
-    recover_expired_delete_guard, recover_interrupted_transfers, reset_process_local_attempts,
-    retry_transfer_job, set_download_grant, set_upload_reservation,
-    upload_private_attachment_with_config, valid_sha256, validate_attachment_relative_path,
+    list_due_delete_transfer_workspace_ids, mark_transfer_phase, prepare_delete_guard,
+    prepare_delete_transfer, prepare_upload, read_upload_range, reconcile_delete_guards,
+    reconcile_delete_transfer_jobs, reconcile_transfer_jobs, recover_expired_delete_guard,
+    recover_interrupted_transfers, reset_process_local_attempts, retry_transfer_job,
+    set_download_grant, set_upload_reservation, upload_private_attachment_with_config,
+    valid_sha256, validate_attachment_relative_path,
 };
 use anlg_e2ee::WorkspaceKey;
 use anlg_fs_sync_core::FsSyncCore;
@@ -673,14 +673,8 @@ impl AttachmentSyncRunner {
 
         if reservation.object_state == "current" || reservation.object_state == "ready" {
             let result = async {
-                let target = if reservation.object_state == "current" {
-                    // `reserve_attachment_backup` reuses the same reservation/object key across
-                    // devices for `(owner, version_ref)`, so an already-`current` reservation
-                    // never proves this attempt created or promoted the object (even on retry).
-                    PromotedUploadTarget {
-                        object_key: reservation.object_key.clone(),
-                        ownership: UploadCommitOwnership::ObservedExisting,
-                    }
+                let object_key = if reservation.object_state == "current" {
+                    reservation.object_key.clone()
                 } else {
                     promote_upload(
                         client,
@@ -691,14 +685,8 @@ impl AttachmentSyncRunner {
                     )
                     .await?
                 };
-                if target.ownership == UploadCommitOwnership::CreatedByAttempt
-                    && mark_upload_promoted_by_attempt(pool, job, &target.object_key).await?
-                        != UploadStepOutcome::Proceed
-                {
-                    return Ok::<bool, TransferError>(false);
-                }
                 let committed = matches!(
-                    complete_upload(pool, job, &target.object_key, target.ownership).await?,
+                    complete_upload(pool, job, &object_key).await?,
                     UploadCommitOutcome::Committed
                 );
                 Ok::<bool, TransferError>(committed)
@@ -789,7 +777,7 @@ impl AttachmentSyncRunner {
                 return Ok::<bool, TransferError>(false);
             }
             client.finalize(&reservation.object_key, cancel).await?;
-            let target = promote_upload(
+            let object_key = promote_upload(
                 client,
                 &descriptor.attachment_ref,
                 &descriptor.version_ref,
@@ -797,14 +785,8 @@ impl AttachmentSyncRunner {
                 cancel,
             )
             .await?;
-            if target.ownership == UploadCommitOwnership::CreatedByAttempt
-                && mark_upload_promoted_by_attempt(pool, job, &target.object_key).await?
-                    != UploadStepOutcome::Proceed
-            {
-                return Ok::<bool, TransferError>(false);
-            }
             let committed = matches!(
-                complete_upload(pool, job, &target.object_key, target.ownership).await?,
+                complete_upload(pool, job, &object_key).await?,
                 UploadCommitOutcome::Committed
             );
             Ok::<bool, TransferError>(committed)
@@ -1200,9 +1182,29 @@ enum JobOutcome {
     NoOp,
 }
 
-struct PromotedUploadTarget {
-    object_key: String,
-    ownership: UploadCommitOwnership,
+async fn confirm_current_backup(
+    client: &AttachmentBackupClient,
+    object_key: &str,
+    version_ref: &str,
+    cancel: &CancellationToken,
+) -> std::result::Result<String, TransferError> {
+    // Confirm an already-`current` object through `PUT /head` so any scheduled server delete
+    // fence on that object is invalidated before this device adopts it locally.
+    let promoted = client
+        .promote(
+            &PromoteAttachmentBackupRequest {
+                object_key: object_key.to_owned(),
+                expected_current_object_key: None,
+            },
+            cancel,
+        )
+        .await?;
+    if promoted.current_version_ref != version_ref {
+        return Err(TransferError::Permanent(
+            "The promoted attachment version did not match the local attachment.".into(),
+        ));
+    }
+    Ok(promoted.current_object_key)
 }
 
 async fn promote_upload(
@@ -1211,17 +1213,12 @@ async fn promote_upload(
     version_ref: &str,
     candidate_object_key: &str,
     cancel: &CancellationToken,
-) -> std::result::Result<PromotedUploadTarget, TransferError> {
+) -> std::result::Result<String, TransferError> {
     let current = client.head(attachment_ref, cancel).await?;
     if let Some(current) = current.as_ref()
         && current.version_ref == version_ref
     {
-        // Even if `current.object_key == candidate_object_key`, another device sharing the same
-        // reservation key for `(owner, version_ref)` may have promoted it first.
-        return Ok(PromotedUploadTarget {
-            ownership: UploadCommitOwnership::ObservedExisting,
-            object_key: current.object_key.clone(),
-        });
+        return confirm_current_backup(client, &current.object_key, version_ref, cancel).await;
     }
 
     match client
@@ -1240,29 +1237,15 @@ async fn promote_upload(
                     "The promoted attachment version did not match the local attachment.".into(),
                 ));
             }
-            // Only a direct promotion performed by this request (`was_promoted == true`) for our
-            // candidate key establishes attempt ownership; an idempotent 200 with
-            // `was_promoted == false` means the shared reservation was already `current`.
-            let ownership =
-                if promoted.was_promoted && promoted.current_object_key == candidate_object_key {
-                    UploadCommitOwnership::CreatedByAttempt
-                } else {
-                    UploadCommitOwnership::ObservedExisting
-                };
-            Ok(PromotedUploadTarget {
-                ownership,
-                object_key: promoted.current_object_key,
-            })
+            Ok(promoted.current_object_key)
         }
         Err(error) if matches!(error, CoreError::Gateway { status: 409, .. }) => {
             let raced = client.head(attachment_ref, cancel).await?;
             if let Some(raced) = raced
                 && raced.version_ref == version_ref
             {
-                return Ok(PromotedUploadTarget {
-                    ownership: UploadCommitOwnership::ObservedExisting,
-                    object_key: raced.object_key,
-                });
+                return confirm_current_backup(client, &raced.object_key, version_ref, cancel)
+                    .await;
             }
             Err(error.into())
         }

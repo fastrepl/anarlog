@@ -945,10 +945,9 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
     .unwrap();
     assert_eq!(evicted_after_reenable, 0);
 
-    // 2. Opting out while an upload has only an unpromoted reservation key fences the upload
-    // without enqueuing an orphan delete (another device may have promoted that shared key),
-    // while an upload with durable promotion ownership DOES enqueue an orphan delete and clears
-    // its promotion marker.
+    // 2. Opting out while an upload is active (transferring or finalizing with an object key)
+    // fences the upload without enqueuing orphan deletes: unpromoted reservations expire under
+    // server GC, and promoted `current` backups are shared across devices by `(owner, version_ref)`.
     sqlx::query(
         "INSERT INTO sessions (id, workspace_id, title)
          VALUES ('s-uploading-promoted', 'ws1', 'UploadingPromoted')",
@@ -997,16 +996,6 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
     .execute(pool)
     .await
     .unwrap();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    set_upload_job_promoted_by_attempt(
-        &mut tx,
-        "job-up-promoted",
-        "s-uploading-promoted",
-        "ws1/promoted-obj.anb1",
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
 
     assert!(
         set_attachment_cloud_sync_enabled(pool, "s-uploading", "att-uploading", false)
@@ -1023,54 +1012,30 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
         .await
         .unwrap()
     );
-    let (up_phase, up_attempt, up_cache): (String, i64, String) = sqlx::query_as(
-        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-up-active'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    assert_eq!(up_phase, "completed");
-    assert_eq!(up_attempt, 2);
-    assert_eq!(up_cache, "");
+    for job_id in ["job-up-active", "job-up-promoted"] {
+        let (phase, attempt, cache): (String, i64, String) = sqlx::query_as(
+            "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = ?",
+        )
+        .bind(job_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(phase, "completed");
+        assert_eq!(attempt, 2);
+        assert_eq!(cache, "");
+    }
 
-    let unpromoted_deletes: Vec<(String, String)> = sqlx::query_as(
+    let orphan_deletes: Vec<(String, String)> = sqlx::query_as(
         "SELECT object_key, phase FROM attachment_transfer_jobs
-         WHERE attachment_id = 'att-uploading' AND direction = 'delete'",
+         WHERE attachment_id IN ('att-uploading', 'att-uploading-promoted')
+           AND direction = 'delete'",
     )
     .fetch_all(pool)
     .await
     .unwrap();
     assert!(
-        unpromoted_deletes.is_empty(),
-        "unpromoted reservation key must not enqueue orphan delete on opt-out, got {unpromoted_deletes:?}"
-    );
-
-    let (promoted_phase, promoted_attempt, promoted_cache): (String, i64, String) = sqlx::query_as(
-        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-up-promoted'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    assert_eq!(promoted_phase, "completed");
-    assert_eq!(promoted_attempt, 2);
-    assert_eq!(promoted_cache, "");
-    assert_eq!(
-        get_upload_job_promoted_object_key(pool, "job-up-promoted")
-            .await
-            .unwrap(),
-        None
-    );
-
-    let promoted_deletes: Vec<(String, String)> = sqlx::query_as(
-        "SELECT object_key, phase FROM attachment_transfer_jobs
-         WHERE attachment_id = 'att-uploading-promoted' AND direction = 'delete'",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        promoted_deletes,
-        vec![("ws1/promoted-obj.anb1".to_string(), "queued".to_string())]
+        orphan_deletes.is_empty(),
+        "fencing active uploads on opt-out must not enqueue orphan deletes, got {orphan_deletes:?}"
     );
 }
 

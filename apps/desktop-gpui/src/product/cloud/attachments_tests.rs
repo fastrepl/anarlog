@@ -7075,7 +7075,7 @@ async fn recovered_expired_recording_survives_retention_sweep_until_backed_up_or
 }
 
 #[tokio::test]
-async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
+async fn fenced_upload_never_enqueues_orphan_delete_for_current_backup() {
     #[derive(Clone, Copy, Debug)]
     enum Scenario {
         /// Fenced while `reserve` returns `current` for the shared reservation key.
@@ -7083,17 +7083,23 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
         /// Retried job already carrying the shared `job.object_key`, fenced while `reserve`
         /// returns `current` for that exact key.
         RetriedJobReserveCurrent,
-        /// `reserve` returns `ready` for the shared key; early `head` returns that SAME shared key.
+        /// `reserve` returns `ready` for the shared key; early `head` returns that SAME shared
+        /// key and `PUT /head` confirms it to invalidate any pending server delete fence.
         EarlyHeadSharedKey,
-        /// `reserve` returns `ready` for the shared key; `promote` returns 409 and follow-up
-        /// `head` returns that SAME shared key.
+        /// `reserve` returns `ready` for the shared key; `promote` returns 409, follow-up `head`
+        /// returns that SAME shared key, and confirming `PUT /head` succeeds.
         Conflict409SharedKey,
         /// `reserve` returns `ready` for the shared key; `promote` returns 200 with
         /// `wasPromoted: false` (another device promoted the shared key first).
         PromoteAlreadyCurrentSharedKey,
-        /// Contrast: `reserve` returns `ready` and this attempt's own `promote` directly succeeds
-        /// (`wasPromoted: true`) -> MUST enqueue orphan delete for the promoted key.
-        DirectPromoteCreatedByAttempt,
+        /// `reserve` returns `ready` and this attempt's own `promote` directly succeeds
+        /// (`wasPromoted: true`) while fenced by local retention absence -> must NOT enqueue
+        /// orphan delete so the live backup and any observation-based adopter stay intact.
+        DirectPromoteRetentionFenced,
+        /// `reserve` returns `ready` and this attempt's own `promote` directly succeeds
+        /// (`wasPromoted: true`) while fenced by concurrent opt-out -> must NOT enqueue orphan
+        /// delete because another device may already have adopted the `current` key by observation.
+        DirectPromoteOptOutFenced,
     }
 
     for scenario in [
@@ -7102,7 +7108,8 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
         Scenario::EarlyHeadSharedKey,
         Scenario::Conflict409SharedKey,
         Scenario::PromoteAlreadyCurrentSharedKey,
-        Scenario::DirectPromoteCreatedByAttempt,
+        Scenario::DirectPromoteRetentionFenced,
+        Scenario::DirectPromoteOptOutFenced,
     ] {
         let server = MockServer::start().await;
         let recovery_key = RecoveryKey::generate().unwrap();
@@ -7216,7 +7223,8 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
             Scenario::EarlyHeadSharedKey
             | Scenario::Conflict409SharedKey
             | Scenario::PromoteAlreadyCurrentSharedKey
-            | Scenario::DirectPromoteCreatedByAttempt => "ready",
+            | Scenario::DirectPromoteRetentionFenced
+            | Scenario::DirectPromoteOptOutFenced => "ready",
         };
         {
             let shared_object_id = shared_object_id.clone();
@@ -7272,7 +7280,9 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
             }
             Scenario::EarlyHeadSharedKey => {
                 let shared_key = shared_object_key.clone();
+                let shared_key_for_confirm = shared_object_key.clone();
                 let meta = captured_meta.clone();
+                let meta_for_confirm = captured_meta.clone();
                 let fence_tx = fence_hit_tx.clone();
                 Mock::given(method("GET"))
                     .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
@@ -7296,15 +7306,27 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
                     .await;
                 Mock::given(method("PUT"))
                     .and(path("/sync/attachment-backups/head"))
-                    .respond_with(ResponseTemplate::new(200))
-                    .expect(0)
+                    .respond_with(move |_req: &WireRequest| {
+                        let (version_ref, _) = meta_for_confirm.lock().unwrap().clone();
+                        ResponseTemplate::new(200).set_body_json(json!({
+                            "currentObjectKey": shared_key_for_confirm,
+                            "currentVersionRef": version_ref,
+                            "currentCiphertextSha256": "f".repeat(64),
+                            "displacedObjectKey": null,
+                            "wasPromoted": false
+                        }))
+                    })
+                    .expect(1)
                     .mount(&server)
                     .await;
             }
             Scenario::Conflict409SharedKey => {
                 let head_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let promote_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
                 let shared_key = shared_object_key.clone();
+                let shared_key_for_confirm = shared_object_key.clone();
                 let meta = captured_meta.clone();
+                let meta_for_confirm = captured_meta.clone();
                 Mock::given(method("GET"))
                     .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
                     .respond_with(move |_req: &WireRequest| {
@@ -7328,20 +7350,33 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
                 Mock::given(method("PUT"))
                     .and(path("/sync/attachment-backups/head"))
                     .respond_with(move |_req: &WireRequest| {
-                        if let Some(tx) = fence_tx.lock().unwrap().take() {
-                            let _ = tx.send(());
-                        }
-                        ResponseTemplate::new(409)
-                            .set_delay(Duration::from_millis(80))
-                            .set_body_json(json!({
-                                "error": { "code": "attachment_backup_conflict" }
+                        if promote_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                            if let Some(tx) = fence_tx.lock().unwrap().take() {
+                                let _ = tx.send(());
+                            }
+                            ResponseTemplate::new(409)
+                                .set_delay(Duration::from_millis(80))
+                                .set_body_json(json!({
+                                    "error": { "code": "attachment_backup_conflict" }
+                                }))
+                        } else {
+                            let (version_ref, _) = meta_for_confirm.lock().unwrap().clone();
+                            ResponseTemplate::new(200).set_body_json(json!({
+                                "currentObjectKey": shared_key_for_confirm,
+                                "currentVersionRef": version_ref,
+                                "currentCiphertextSha256": "f".repeat(64),
+                                "displacedObjectKey": null,
+                                "wasPromoted": false
                             }))
+                        }
                     })
-                    .expect(1)
+                    .expect(2)
                     .mount(&server)
                     .await;
             }
-            Scenario::PromoteAlreadyCurrentSharedKey | Scenario::DirectPromoteCreatedByAttempt => {
+            Scenario::PromoteAlreadyCurrentSharedKey
+            | Scenario::DirectPromoteRetentionFenced
+            | Scenario::DirectPromoteOptOutFenced => {
                 Mock::given(method("GET"))
                     .and(path_regex(r"^/sync/attachment-backups/head/.+$"))
                     .respond_with(ResponseTemplate::new(404))
@@ -7351,7 +7386,10 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
                 let shared_key = shared_object_key.clone();
                 let meta = captured_meta.clone();
                 let fence_tx = fence_hit_tx.clone();
-                let was_promoted = matches!(scenario, Scenario::DirectPromoteCreatedByAttempt);
+                let was_promoted = matches!(
+                    scenario,
+                    Scenario::DirectPromoteRetentionFenced | Scenario::DirectPromoteOptOutFenced
+                );
                 Mock::given(method("PUT"))
                     .and(path("/sync/attachment-backups/head"))
                     .respond_with(move |_req: &WireRequest| {
@@ -7375,34 +7413,12 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
             }
         }
 
-        if matches!(scenario, Scenario::DirectPromoteCreatedByAttempt) {
-            let expected_delete_key = shared_object_key.clone();
-            Mock::given(method("POST"))
-                .and(path("/sync/attachment-backups/delete"))
-                .respond_with(move |req: &WireRequest| {
-                    let body: Value = req.body_json().unwrap();
-                    assert_eq!(body["objectKey"], expected_delete_key);
-                    ResponseTemplate::new(200).set_body_json(json!({
-                        "objectKey": body["objectKey"],
-                        "attachmentRef": body["attachmentRef"],
-                        "versionRef": body["versionRef"],
-                        "deleteRequestId": body["deleteRequestId"],
-                        "deleteFenceId": "fence-orphan-direct-promote",
-                        "deleteGeneration": 1,
-                        "deleteNotBefore": "2026-11-30T00:00:00Z"
-                    }))
-                })
-                .expect(1)
-                .mount(&server)
-                .await;
-        } else {
-            Mock::given(method("POST"))
-                .and(path("/sync/attachment-backups/delete"))
-                .respond_with(ResponseTemplate::new(200))
-                .expect(0)
-                .mount(&server)
-                .await;
-        }
+        Mock::given(method("POST"))
+            .and(path("/sync/attachment-backups/delete"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
 
         let upload_task = tokio::spawn({
             let runner = runner.clone();
@@ -7413,8 +7429,19 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
             .await
             .unwrap()
             .unwrap();
-        // Evict local audio through the production absence fence while the upload request is in flight.
-        {
+        // Fence the upload while the request is in flight (via opt-out or retention absence).
+        if matches!(scenario, Scenario::DirectPromoteOptOutFenced) {
+            assert!(
+                set_attachment_cloud_sync_enabled(
+                    &runtime,
+                    session_id.clone(),
+                    att_id.clone(),
+                    false,
+                )
+                .await
+                .unwrap()
+            );
+        } else {
             let sess = session_id.clone();
             let sha = audio_sha.clone();
             runtime
@@ -7439,17 +7466,10 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
             .unwrap()
             .unwrap()
             .unwrap();
-        if matches!(scenario, Scenario::DirectPromoteCreatedByAttempt) {
-            assert_eq!(report.processed, 2, "scenario={scenario:?}");
-            assert_eq!(report.uploaded, 0, "scenario={scenario:?}");
-            assert_eq!(report.deleted, 1, "scenario={scenario:?}");
-            assert_eq!(report.failed, 0, "scenario={scenario:?}");
-        } else {
-            assert_eq!(report.processed, 1, "scenario={scenario:?}");
-            assert_eq!(report.uploaded, 0, "scenario={scenario:?}");
-            assert_eq!(report.deleted, 0, "scenario={scenario:?}");
-            assert_eq!(report.failed, 0, "scenario={scenario:?}");
-        }
+        assert_eq!(report.processed, 1, "scenario={scenario:?}");
+        assert_eq!(report.uploaded, 0, "scenario={scenario:?}");
+        assert_eq!(report.deleted, 0, "scenario={scenario:?}");
+        assert_eq!(report.failed, 0, "scenario={scenario:?}");
 
         let (cloud_key, delete_keys): (String, Vec<String>) = {
             let att = att_id.clone();
@@ -7478,18 +7498,10 @@ async fn fenced_upload_shared_reservation_key_ownership_gates_orphan_delete() {
                 .unwrap()
         };
         assert!(cloud_key.is_empty(), "scenario={scenario:?}");
-        if matches!(scenario, Scenario::DirectPromoteCreatedByAttempt) {
-            assert_eq!(
-                delete_keys,
-                vec![shared_object_key.clone()],
-                "fenced attempt whose own promote directly succeeded must enqueue orphan cleanup (scenario={scenario:?})"
-            );
-        } else {
-            assert!(
-                delete_keys.is_empty(),
-                "fenced attempt observing a shared reservation key must never enqueue orphan delete (scenario={scenario:?}, keys={delete_keys:?})"
-            );
-        }
+        assert!(
+            delete_keys.is_empty(),
+            "fenced upload must never enqueue orphan delete for a current backup (scenario={scenario:?}, keys={delete_keys:?})"
+        );
 
         runtime.shutdown().await.unwrap();
     }
@@ -7659,9 +7671,10 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
     assert!(audio_path.exists());
 
     // 3. Laptop B backs up the exact recovered sha256 and CloudSync applies `cloud_object_key` +
-    //    `cloud_sync_enabled = 1` onto Laptop A (without `complete_upload` ever running here).
-    let exempt_after_reconcile: Option<String> = {
-        let sess = session_id.clone();
+    //    `cloud_sync_enabled = 1` onto Laptop A (without `complete_upload` or
+    //    `reconcile_transfer_jobs` running first): retention's own reconciliation clears the
+    //    exemption and evicts the local copy.
+    {
         let att = att_id.clone();
         let sha = audio_sha.clone();
         let key = synced_key.clone();
@@ -7678,23 +7691,13 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
                 .execute(services.db.pool())
                 .await
                 .unwrap();
-                anlg_attachment_sync_core::reconcile_transfer_jobs(services.db.pool())
-                    .await
-                    .unwrap();
-                let exempt = anlg_db_app::get_session_audio_retention_exempt_sha(
-                    services.db.pool(),
-                    sess.0.as_ref(),
-                )
-                .await
-                .unwrap();
-                Ok(exempt)
+                Ok(())
             })
             .unwrap()
             .receive()
             .await
-            .unwrap()
-    };
-    assert_eq!(exempt_after_reconcile, None);
+            .unwrap();
+    }
 
     let evicted = crate::meeting::retention::cleanup(
         &runtime,
@@ -7705,8 +7708,25 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
     )
     .await
     .unwrap();
-    assert_eq!(evicted, vec![session_id]);
+    assert_eq!(evicted, vec![session_id.clone()]);
     assert!(!audio_path.exists());
+    let exempt_after_sweep: Option<String> = {
+        let sess = session_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(anlg_db_app::get_session_audio_retention_exempt_sha(
+                    services.db.pool(),
+                    sess.0.as_ref(),
+                )
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(exempt_after_sweep, None);
 
     runtime.shutdown().await.unwrap();
 }

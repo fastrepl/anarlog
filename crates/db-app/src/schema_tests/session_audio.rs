@@ -316,7 +316,7 @@ async fn begin_session_audio_unlink_keeps_failed_unlink_retryable_and_scopes_to_
 }
 
 #[tokio::test]
-async fn session_audio_absence_fences_inflight_uploads_and_gates_orphan_delete_on_promotion() {
+async fn session_audio_absence_fences_inflight_uploads_without_enqueuing_orphan_deletes() {
     let db = test_db().await;
     let pool = db.pool();
     let sha_a = "a".repeat(64);
@@ -373,11 +373,6 @@ async fn session_audio_absence_fences_inflight_uploads_and_gates_orphan_delete_o
     .execute(pool)
     .await
     .unwrap();
-    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
-    set_upload_job_promoted_by_attempt(&mut tx, "job-up-c", "s2", "ws1/audio-c-promoted.anb1")
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
 
     assert!(
         begin_session_audio_unlink(pool, "s1", &sha_a)
@@ -390,57 +385,29 @@ async fn session_audio_absence_fences_inflight_uploads_and_gates_orphan_delete_o
             .unwrap()
     );
 
-    let (phase_a, attempt_a, cache_a): (String, i64, String) = sqlx::query_as(
-        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-up-a'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    assert_eq!(phase_a, "completed");
-    assert_eq!(attempt_a, 2);
-    assert_eq!(cache_a, "");
+    for job_id in ["job-up-a", "job-up-c"] {
+        let (phase, attempt, cache): (String, i64, String) = sqlx::query_as(
+            "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = ?",
+        )
+        .bind(job_id)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        assert_eq!(phase, "completed");
+        assert_eq!(attempt, 2);
+        assert_eq!(cache, "");
+    }
 
-    let unpromoted_deletes: Vec<(String, String)> = sqlx::query_as(
+    let orphan_deletes: Vec<(String, String)> = sqlx::query_as(
         "SELECT object_key, phase FROM attachment_transfer_jobs
-         WHERE attachment_id = 'session-audio:s1' AND direction = 'delete'",
+         WHERE attachment_id IN ('session-audio:s1', 'session-audio:s2') AND direction = 'delete'",
     )
     .fetch_all(pool)
     .await
     .unwrap();
     assert!(
-        unpromoted_deletes.is_empty(),
-        "unpromoted reservation must not enqueue orphan delete on audio absence, got {unpromoted_deletes:?}"
-    );
-
-    let (phase_c, attempt_c, cache_c): (String, i64, String) = sqlx::query_as(
-        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-up-c'",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap();
-    assert_eq!(phase_c, "completed");
-    assert_eq!(attempt_c, 2);
-    assert_eq!(cache_c, "");
-    assert_eq!(
-        get_upload_job_promoted_object_key(pool, "job-up-c")
-            .await
-            .unwrap(),
-        None
-    );
-
-    let promoted_deletes: Vec<(String, String)> = sqlx::query_as(
-        "SELECT object_key, phase FROM attachment_transfer_jobs
-         WHERE attachment_id = 'session-audio:s2' AND direction = 'delete'",
-    )
-    .fetch_all(pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        promoted_deletes,
-        vec![(
-            "ws1/audio-c-promoted.anb1".to_string(),
-            "queued".to_string()
-        )]
+        orphan_deletes.is_empty(),
+        "fencing in-flight uploads on audio absence must not enqueue orphan deletes, got {orphan_deletes:?}"
     );
 
     // Newer version B's upload job must remain untouched.
@@ -547,12 +514,62 @@ async fn session_audio_retention_exemption_lifecycle_respects_sha_replacement_ba
         Some(sha_a.clone())
     );
 
-    // Confirming a fresh cloud backup on primary session_audio clears the exemption.
+    // A backup key with cloud_sync_enabled = 0, or with a non-completed delete targeting it,
+    // must keep the exemption intact until sync is enabled and no pending delete targets the key.
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
     sqlx::query(
         "UPDATE session_attachments
          SET storage_kind = 'private_cloud', cloud_object_key = 'ws1/fresh.anb1'
          WHERE id = 'session-audio:s1'",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        clear_session_audio_retention_exempt_if_backed_up(
+            &mut tx,
+            "session-audio:s1",
+            "s1",
+            &sha_a,
+        )
+        .await
+        .unwrap(),
+        0
+    );
+    sqlx::query(
+        "UPDATE session_attachments
+         SET cloud_sync_enabled = 1
+         WHERE id = 'session-audio:s1'",
+    )
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, phase
+         ) VALUES (
+           'job-del-fresh', 'session-audio:s1', 's1', 'ws1', 'delete',
+           ?, 256, 'ws1/fresh.anb1', 'retry_wait'
+         )",
+    )
+    .bind(&sha_a)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    assert_eq!(
+        clear_session_audio_retention_exempt_if_backed_up(
+            &mut tx,
+            "session-audio:s1",
+            "s1",
+            &sha_a,
+        )
+        .await
+        .unwrap(),
+        0
+    );
+    sqlx::query(
+        "UPDATE attachment_transfer_jobs SET phase = 'completed' WHERE id = 'job-del-fresh'",
     )
     .execute(&mut *tx)
     .await

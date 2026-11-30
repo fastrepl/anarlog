@@ -53,10 +53,9 @@ pub use hydration::{
     download_and_restore_with_commit_lock, download_shared_attachment,
     enqueue_attachment_hydration, existing_shared_attachment_path, fail_transfer_job,
     has_due_delete_transfer_job, list_due_delete_transfer_workspace_ids, mark_transfer_phase,
-    mark_upload_promoted_by_attempt, prepare_delete_transfer, prepare_upload, read_upload_range,
-    reconcile_delete_transfer_jobs, reconcile_transfer_jobs, recover_interrupted_transfers,
-    remove_shared_attachment, reset_process_local_attempts, retry_transfer_job, set_download_grant,
-    set_upload_reservation,
+    prepare_delete_transfer, prepare_upload, read_upload_range, reconcile_delete_transfer_jobs,
+    reconcile_transfer_jobs, recover_interrupted_transfers, remove_shared_attachment,
+    reset_process_local_attempts, retry_transfer_job, set_download_grant, set_upload_reservation,
 };
 pub use layout::{SHARED_PREVIEW_SCOPE_PREFIX, TransferPaths};
 pub use models::{
@@ -65,7 +64,7 @@ pub use models::{
     DeleteCommitLocalDisposition, DeleteGuardOutcome, DeleteSourcePreflight, LocalAttachment,
     PreparedDeleteGuard, PreparedSharedUpload, PreparedUpload, ReconcileTransferAction,
     RestoredAttachment, SharedAttachmentCacheResult, SharedUploadVersion, UploadCommitOutcome,
-    UploadCommitOwnership, UploadDescriptor, UploadReservationState, UploadStepOutcome,
+    UploadDescriptor, UploadReservationState, UploadStepOutcome,
 };
 pub use private_transfer::seal_attachment_to_cache;
 pub use tus::{
