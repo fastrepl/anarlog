@@ -101,14 +101,83 @@ pub fn armed(pro: bool, enabled: bool, meeting: bool, capturing_shortcut: bool) 
     pro && enabled && !meeting && !capturing_shortcut
 }
 
+type AuthorizeMicrophone = Arc<dyn Fn() -> Result<()> + Send + Sync>;
+type TranscribeAudio = Arc<
+    dyn Fn(
+            ProviderServices,
+            Arc<transcribe::Request>,
+            String,
+            std::path::PathBuf,
+            CancellationToken,
+        ) -> BoxFuture<'static, Result<String>>
+        + Send
+        + Sync,
+>;
+type OverlayOpener = Box<
+    dyn FnMut(Panel, &mut Context<Dictation>) -> Option<(WindowHandle<DictationBar>, Subscription)>,
+>;
+
 struct Services {
     runtime: tokio::runtime::Runtime,
     recorder: Arc<Recorder>,
+    /// In-flight microphone releases (from abandoned dictation runs, `finish()` stops, or dropped
+    /// chat recordings); the next capture waits for them so the device is never contended.
+    releasing: Arc<tokio::sync::watch::Sender<usize>>,
     audio: Arc<dyn AudioProvider>,
     insertion: Arc<dyn Insertion>,
+    authorize_microphone: AuthorizeMicrophone,
+    transcribe: TranscribeAudio,
 }
 
-#[derive(Clone, PartialEq, Eq)]
+struct ReleaseGuard(Arc<tokio::sync::watch::Sender<usize>>);
+
+impl ReleaseGuard {
+    fn acquire(releasing: &Arc<tokio::sync::watch::Sender<usize>>) -> Self {
+        releasing.send_modify(|count| *count += 1);
+        Self(releasing.clone())
+    }
+}
+
+impl Drop for ReleaseGuard {
+    fn drop(&mut self) {
+        self.0.send_modify(|count| *count -= 1);
+    }
+}
+
+fn default_transcribe() -> TranscribeAudio {
+    Arc::new(|providers, request, owner, path, cancellation| {
+        Box::pin(async move {
+            transcribe::transcribe(&providers, &request, &owner, &path, cancellation).await
+        })
+    })
+}
+
+fn open_overlay_window(
+    panel: Panel,
+    cx: &mut Context<Dictation>,
+) -> Option<(WindowHandle<DictationBar>, Subscription)> {
+    let options = window::options(
+        crate::zoom::window_size(overlay::size(panel.expanded), cx),
+        cx,
+    );
+    let opened = cx.open_window(options, |window, cx| {
+        crate::platform::windows::configure_floating_panel(window);
+        window::keep_focus_elsewhere(window);
+        cx.new(|_| DictationBar::new(panel))
+    });
+    let (handle, bar) = opened
+        .ok()
+        .and_then(|handle| Some((handle, handle.entity(cx).ok()?)))?;
+    let subscription = cx.subscribe(&bar, |this, _, event, cx| match event {
+        BarEvent::Finish => this.finish_now(cx),
+        BarEvent::ToggleExpanded => {
+            this.update_overlay(cx, |panel| panel.expanded = !panel.expanded);
+        }
+    });
+    Some((handle, subscription))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Configured {
     shortcut: String,
     retry: u64,
@@ -130,6 +199,71 @@ enum BindingState {
     Failed,
 }
 
+/// Whether dictation is currently enabled for a Pro account, fenced by a monotonic epoch that
+/// increments whenever dictation is disabled or Pro expires so late completions from prior epochs
+/// cannot write `last_transcript` or paste output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DictationAccess {
+    Disabled { next_epoch: u64 },
+    Enabled { epoch: u64 },
+}
+
+impl DictationAccess {
+    fn new() -> Self {
+        Self::Disabled { next_epoch: 1 }
+    }
+
+    fn epoch(self) -> Option<u64> {
+        match self {
+            Self::Enabled { epoch } => Some(epoch),
+            Self::Disabled { .. } => None,
+        }
+    }
+
+    fn enable(&mut self) -> u64 {
+        match *self {
+            Self::Enabled { epoch } => epoch,
+            Self::Disabled { next_epoch } => {
+                *self = Self::Enabled { epoch: next_epoch };
+                next_epoch
+            }
+        }
+    }
+
+    fn disable(&mut self) {
+        if let Self::Enabled { epoch } = *self {
+            *self = Self::Disabled {
+                next_epoch: epoch.saturating_add(1),
+            };
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Suspension {
+    Active,
+    Suspended,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ArmingState {
+    Disarmed,
+    Configured {
+        config: Configured,
+        binding: BindingState,
+        suspension: Suspension,
+    },
+}
+
+enum OverlayState {
+    Closed,
+    Open {
+        panel: Panel,
+        window: WindowHandle<DictationBar>,
+        _subscription: Subscription,
+    },
+}
+
 struct Started {
     target: String,
     request: Arc<transcribe::Request>,
@@ -138,28 +272,32 @@ struct Started {
 
 struct Run {
     owner: String,
+    access_epoch: u64,
     cancellation: CancellationToken,
     live_preview: bool,
     started: Option<Started>,
+    starting: Option<tokio::sync::oneshot::Receiver<bool>>,
+    _start: Task<()>,
     _updates: Task<()>,
 }
 
 pub struct Dictation {
     services: Arc<Services>,
     shortcuts: Box<dyn Shortcuts>,
+    overlay_opener: OverlayOpener,
     controller: Controller,
-    configured: Option<Configured>,
-    binding: BindingState,
-    suspended: bool,
+    access: DictationAccess,
+    arming: ArmingState,
     retry: u64,
     preferences: Option<Arc<settings::Snapshot>>,
     status: Entity<DictationStatus>,
     run: Option<Run>,
-    panel: Option<Panel>,
-    window: Option<(WindowHandle<DictationBar>, Subscription)>,
+    overlay: OverlayState,
     timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
+    #[cfg(test)]
+    finish_worker_done: Option<std::sync::mpsc::Sender<bool>>,
 }
 
 impl EventEmitter<DictationFailed> for Dictation {}
@@ -198,9 +336,12 @@ impl Dictation {
             .map_err(|error| failed(error.to_string()))?;
         let services = Arc::new(Services {
             recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
             runtime: tokio,
             audio: Arc::new(anlg_audio_actual::ActualAudio),
             insertion: Arc::new(insertion::NativeInsertion),
+            authorize_microphone: Arc::new(microphone_authorized),
+            transcribe: default_transcribe(),
         });
         let status = DictationStatus::install(cx);
         Ok(cx.new(|cx| {
@@ -220,6 +361,29 @@ impl Dictation {
         runtime: RuntimeHandle,
         services: Arc<Services>,
         shortcuts: Box<dyn Shortcuts>,
+        events: Option<UnboundedReceiver<ShortcutEvent>>,
+        portal_outcomes: Option<UnboundedReceiver<PortalBindingOutcome>>,
+        status: Entity<DictationStatus>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        Self::new_with_overlay(
+            runtime,
+            services,
+            shortcuts,
+            Box::new(open_overlay_window),
+            events,
+            portal_outcomes,
+            status,
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn new_with_overlay(
+        runtime: RuntimeHandle,
+        services: Arc<Services>,
+        shortcuts: Box<dyn Shortcuts>,
+        overlay_opener: OverlayOpener,
         events: Option<UnboundedReceiver<ShortcutEvent>>,
         portal_outcomes: Option<UnboundedReceiver<PortalBindingOutcome>>,
         status: Entity<DictationStatus>,
@@ -267,19 +431,20 @@ impl Dictation {
         Self {
             services,
             shortcuts,
+            overlay_opener,
             controller: Controller::default(),
-            configured: None,
-            binding: BindingState::None,
-            suspended: false,
+            access: DictationAccess::new(),
+            arming: ArmingState::Disarmed,
             retry: 0,
             preferences: None,
             status,
             run: None,
-            panel: None,
-            window: None,
+            overlay: OverlayState::Closed,
             timer: None,
             _subscriptions: subscriptions,
             _tasks: tasks,
+            #[cfg(test)]
+            finish_worker_done: None,
         }
     }
 
@@ -347,10 +512,54 @@ impl Dictation {
         cx.emit(DictationFailed(message));
     }
 
+    fn binding(&self) -> Option<&BindingState> {
+        match &self.arming {
+            ArmingState::Configured { binding, .. } => Some(binding),
+            ArmingState::Disarmed => None,
+        }
+    }
+
+    fn set_binding(&mut self, next: BindingState) {
+        if let ArmingState::Configured { binding, .. } = &mut self.arming {
+            *binding = next;
+        }
+    }
+
+    fn is_suspended(&self) -> bool {
+        matches!(
+            self.arming,
+            ArmingState::Configured {
+                suspension: Suspension::Suspended,
+                ..
+            }
+        )
+    }
+
     fn is_armed(&self) -> bool {
-        self.configured.is_some()
-            && !self.suspended
-            && matches!(self.binding, BindingState::Confirmed { .. })
+        self.access.epoch().is_some()
+            && matches!(
+                self.arming,
+                ArmingState::Configured {
+                    binding: BindingState::Confirmed { .. },
+                    suspension: Suspension::Active,
+                    ..
+                }
+            )
+    }
+
+    fn is_current_run(&self, owner: &str, access_epoch: u64) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|run| run.owner == owner && run.access_epoch == access_epoch)
+    }
+
+    fn can_deliver_run(&self, owner: &str, access_epoch: u64, cx: &App) -> bool {
+        self.is_armed()
+            && self.access.epoch() == Some(access_epoch)
+            && crate::product::account::is_pro(cx)
+            && self.flag("dictation_enabled")
+            && self.is_current_run(owner, access_epoch)
+            && !self.controller.cancelled()
     }
 
     /// Arms or disarms the shortcut when the account, settings or meeting state change.
@@ -371,45 +580,54 @@ impl Dictation {
             .set_hands_free(self.flag("dictation_hands_free"));
 
         if !(pro && enabled) {
+            self.access.disable();
             self.disarm(cx);
             return;
         }
+        self.access.enable();
 
         let desired = Configured {
             shortcut: self.text("dictation_shortcut"),
             retry: self.retry,
         };
         let suspended = !armed(pro, enabled, meeting, capturing);
-        if self.configured.is_none() && suspended {
+        if matches!(self.arming, ArmingState::Disarmed) && suspended {
             return;
         }
         if suspended {
             self.set_suspended(true, cx);
             return;
         }
-        let retry_failed_native_on_resume = self.suspended
-            && !self.shortcuts.uses_portal()
-            && !matches!(self.binding, BindingState::Confirmed { .. });
-        if self.configured.as_ref() == Some(&desired) && !retry_failed_native_on_resume {
-            if self.suspended {
-                self.set_suspended(false, cx);
+        if let ArmingState::Configured {
+            config,
+            binding,
+            suspension,
+        } = &self.arming
+        {
+            let retry_failed_native_on_resume = *suspension == Suspension::Suspended
+                && !self.shortcuts.uses_portal()
+                && !matches!(binding, BindingState::Confirmed { .. });
+            if *config == desired && !retry_failed_native_on_resume {
+                if *suspension == Suspension::Suspended {
+                    self.set_suspended(false, cx);
+                }
+                return;
             }
-            return;
         }
 
-        let force = self
-            .configured
-            .as_ref()
-            .is_some_and(|prev| prev.retry != desired.retry);
-        self.cancel(cx);
-        self.panel = None;
-        self.present(cx);
-        self.suspended = false;
+        let force = matches!(
+            &self.arming,
+            ArmingState::Configured { config, .. } if config.retry != desired.retry
+        );
+        self.abort_active_run(cx);
         let _ = self.shortcuts.set_suspended(false);
         self.shortcuts.set_portal_confirmed(false);
         self.shortcuts.set_portal_cancel_confirmed(false);
-        self.configured = Some(desired.clone());
-        self.binding = BindingState::None;
+        self.arming = ArmingState::Configured {
+            config: desired.clone(),
+            binding: BindingState::None,
+            suspension: Suspension::Active,
+        };
 
         match self.shortcuts.configure(Some(&desired.shortcut), force) {
             Ok(ConfigureOutcome::Ready {
@@ -422,7 +640,7 @@ impl Dictation {
                     .flatten()
                     .map(Into::into);
                 let cancel_unavailable = uses_portal && cancel_assigned.is_none();
-                self.binding = BindingState::Confirmed { binding_id };
+                self.set_binding(BindingState::Confirmed { binding_id });
                 self.shortcuts.set_portal_confirmed(true);
                 self.shortcuts
                     .set_portal_cancel_confirmed(uses_portal && cancel_assigned.is_some());
@@ -437,10 +655,10 @@ impl Dictation {
                 request_id,
                 binding_id,
             }) => {
-                self.binding = BindingState::Pending {
+                self.set_binding(BindingState::Pending {
                     request_id,
                     binding_id,
-                };
+                });
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
@@ -449,7 +667,7 @@ impl Dictation {
                 });
             }
             Ok(ConfigureOutcome::Unbound { binding_id }) => {
-                self.binding = BindingState::Unbound { binding_id };
+                self.set_binding(BindingState::Unbound { binding_id });
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
@@ -458,7 +676,7 @@ impl Dictation {
                 self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
             }
             Ok(ConfigureOutcome::Declined { message }) => {
-                self.binding = BindingState::Failed;
+                self.set_binding(BindingState::Failed);
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
@@ -467,7 +685,7 @@ impl Dictation {
                 self.fail(&failed(message), cx);
             }
             Err(error) => {
-                self.binding = BindingState::Failed;
+                self.set_binding(BindingState::Failed);
                 self.update_status(cx, |status| {
                     status.ready = false;
                     status.assigned_shortcut = None;
@@ -479,17 +697,31 @@ impl Dictation {
     }
 
     fn set_suspended(&mut self, suspended: bool, cx: &mut Context<Self>) {
-        if self.suspended == suspended {
+        let target = if suspended {
+            Suspension::Suspended
+        } else {
+            Suspension::Active
+        };
+        let Some(confirmed) = (match &mut self.arming {
+            ArmingState::Configured {
+                binding,
+                suspension,
+                ..
+            } => {
+                if *suspension == target {
+                    return;
+                }
+                *suspension = target;
+                Some(matches!(binding, BindingState::Confirmed { .. }))
+            }
+            ArmingState::Disarmed => None,
+        }) else {
             return;
-        }
-        self.suspended = suspended;
+        };
         if suspended {
-            self.cancel(cx);
-            self.panel = None;
-            self.present(cx);
+            self.abort_active_run(cx);
             self.update_status(cx, |status| {
                 status.ready = false;
-                status.phase = Phase::Idle;
             });
             if let Err(error) = self
                 .shortcuts
@@ -501,7 +733,6 @@ impl Dictation {
         } else {
             match self.shortcuts.set_suspended(false) {
                 Ok(()) => {
-                    let confirmed = matches!(self.binding, BindingState::Confirmed { .. });
                     self.update_status(cx, |status| {
                         status.ready = confirmed;
                         if confirmed {
@@ -510,7 +741,7 @@ impl Dictation {
                     });
                 }
                 Err(error) => {
-                    self.binding = BindingState::Failed;
+                    self.set_binding(BindingState::Failed);
                     self.update_status(cx, |status| status.ready = false);
                     self.fail(&error, cx);
                 }
@@ -519,7 +750,7 @@ impl Dictation {
     }
 
     fn portal_outcome(&mut self, outcome: PortalBindingOutcome, cx: &mut Context<Self>) {
-        if self.configured.is_none() {
+        if matches!(self.arming, ArmingState::Disarmed) {
             return;
         }
         match outcome {
@@ -527,10 +758,10 @@ impl Dictation {
                 request_id,
                 shortcuts,
             } => {
-                let BindingState::Pending {
+                let Some(BindingState::Pending {
                     request_id: expected_id,
                     binding_id,
-                } = &self.binding
+                }) = self.binding()
                 else {
                     return;
                 };
@@ -541,12 +772,12 @@ impl Dictation {
                 if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
                     let cancel_bound =
                         shortcut::assigned_trigger(&shortcuts, shortcut::CANCEL_ID).is_some();
-                    self.binding = BindingState::Confirmed {
+                    self.set_binding(BindingState::Confirmed {
                         binding_id: Some(binding_id),
-                    };
+                    });
                     self.shortcuts.set_portal_confirmed(true);
                     self.shortcuts.set_portal_cancel_confirmed(cancel_bound);
-                    let ready = !self.suspended;
+                    let ready = !self.is_suspended();
                     self.update_status(cx, |status| {
                         status.ready = ready;
                         status.assigned_shortcut = Some(trigger.into());
@@ -554,7 +785,7 @@ impl Dictation {
                         status.error = None;
                     });
                 } else {
-                    self.binding = BindingState::Unbound { binding_id };
+                    self.set_binding(BindingState::Unbound { binding_id });
                     self.shortcuts.set_portal_confirmed(false);
                     self.shortcuts.set_portal_cancel_confirmed(false);
                     self.update_status(cx, |status| {
@@ -573,17 +804,17 @@ impl Dictation {
                 request_id,
                 message,
             } => {
-                let BindingState::Pending {
+                let Some(BindingState::Pending {
                     request_id: expected_id,
                     ..
-                } = &self.binding
+                }) = self.binding()
                 else {
                     return;
                 };
                 if *expected_id != request_id {
                     return;
                 }
-                self.binding = BindingState::Failed;
+                self.set_binding(BindingState::Failed);
                 self.shortcuts.set_portal_confirmed(false);
                 self.shortcuts.set_portal_cancel_confirmed(false);
                 self.update_status(cx, |status| {
@@ -594,22 +825,24 @@ impl Dictation {
                 self.fail(&failed(message), cx);
             }
             PortalBindingOutcome::Changed { shortcuts } => {
-                let binding_id = match &self.binding {
-                    BindingState::Confirmed {
-                        binding_id: Some(id),
-                    }
-                    | BindingState::Unbound { binding_id: id } => id.clone(),
+                let binding_id = match self.binding() {
+                    Some(
+                        BindingState::Confirmed {
+                            binding_id: Some(id),
+                        }
+                        | BindingState::Unbound { binding_id: id },
+                    ) => id.clone(),
                     _ => return,
                 };
                 if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
                     let cancel_bound =
                         shortcut::assigned_trigger(&shortcuts, shortcut::CANCEL_ID).is_some();
-                    self.binding = BindingState::Confirmed {
+                    self.set_binding(BindingState::Confirmed {
                         binding_id: Some(binding_id),
-                    };
+                    });
                     self.shortcuts.set_portal_confirmed(true);
                     self.shortcuts.set_portal_cancel_confirmed(cancel_bound);
-                    let ready = !self.suspended;
+                    let ready = !self.is_suspended();
                     self.update_status(cx, |status| {
                         status.ready = ready;
                         status.assigned_shortcut = Some(trigger.into());
@@ -617,8 +850,8 @@ impl Dictation {
                         status.error = None;
                     });
                 } else {
-                    self.cancel(cx);
-                    self.binding = BindingState::Unbound { binding_id };
+                    self.abort_active_run(cx);
+                    self.set_binding(BindingState::Unbound { binding_id });
                     self.shortcuts.set_portal_confirmed(false);
                     self.shortcuts.set_portal_cancel_confirmed(false);
                     self.update_status(cx, |status| {
@@ -630,11 +863,11 @@ impl Dictation {
                 }
             }
             PortalBindingOutcome::SessionClosed => {
-                if matches!(self.binding, BindingState::Pending { .. }) {
+                if matches!(self.binding(), Some(BindingState::Pending { .. })) {
                     return;
                 }
-                self.cancel(cx);
-                self.binding = BindingState::Failed;
+                self.abort_active_run(cx);
+                self.set_binding(BindingState::Failed);
                 self.shortcuts.set_portal_confirmed(false);
                 self.shortcuts.set_portal_cancel_confirmed(false);
                 self.update_status(cx, |status| {
@@ -653,14 +886,12 @@ impl Dictation {
     }
 
     fn disarm(&mut self, cx: &mut Context<Self>) {
-        if self.configured.take().is_none() {
+        if matches!(self.arming, ArmingState::Disarmed) {
+            self.abort_active_run(cx);
             return;
         }
-        self.binding = BindingState::None;
-        self.suspended = false;
-        self.cancel(cx);
-        self.panel = None;
-        self.present(cx);
+        self.arming = ArmingState::Disarmed;
+        self.abort_active_run(cx);
         self.shortcuts.set_portal_confirmed(false);
         self.shortcuts.set_portal_cancel_confirmed(false);
         self.update_status(cx, |status| {
@@ -668,7 +899,6 @@ impl Dictation {
             status.assigned_shortcut = None;
             status.cancel_shortcut_unavailable = false;
             status.error = None;
-            status.phase = Phase::Idle;
         });
         if let Err(error) = self
             .shortcuts
@@ -692,13 +922,32 @@ impl Dictation {
         self.after(effect, cx);
     }
 
-    /// Escape, the settings page's Cancel, or disabling dictation mid-way.
+    /// Escape or the settings page's Cancel while dictation remains armed.
     fn cancel(&mut self, cx: &mut Context<Self>) {
         if let Some(run) = &self.run {
             run.cancellation.cancel();
         }
         let effect = self.controller.cancel();
         self.after(effect, cx);
+    }
+
+    /// Tears down any in-flight dictation run and synchronously resets `Controller`, `Run`,
+    /// `OverlayState`, `timer`, and `DictationStatus.phase` to `Phase::Idle` in lockstep.
+    fn abort_active_run(&mut self, cx: &mut Context<Self>) {
+        let phase = self.controller.phase();
+        let releasing = self.controller.is_releasing();
+        if let Some(mut run) = self.run.take() {
+            run.cancellation.cancel();
+            if !releasing {
+                if let Some(start_done) = run.starting.take() {
+                    self.release_when(run.owner, Some(start_done), cx);
+                } else if phase == Phase::Recording {
+                    self.release(run.owner, cx);
+                }
+            }
+        }
+        self.controller.reset();
+        self.sync_phase(cx);
     }
 
     /// The panel's Done button and the five-minute limit.
@@ -714,10 +963,12 @@ impl Dictation {
             Some(Effect::Cancel) => self.release_microphone(cx),
             None => {}
         }
-        self.phase_changed(cx);
+        self.sync_phase(cx);
     }
 
-    fn phase_changed(&mut self, cx: &mut Context<Self>) {
+    /// Single synchronization point keeping `DictationStatus.phase`, shortcut cancel keys,
+    /// active run resources, and the floating overlay strictly aligned with `self.controller`.
+    fn sync_phase(&mut self, cx: &mut Context<Self>) {
         let phase = self.controller.phase();
         if self.status.read(cx).phase != phase {
             self.update_status(cx, |status| status.phase = phase);
@@ -729,41 +980,22 @@ impl Dictation {
         }
         if phase == Phase::Idle {
             self.run = None;
-            self.panel = None;
             self.timer = None;
-        } else if let Some(panel) = &mut self.panel {
-            panel.phase = phase;
+            self.close_overlay(cx);
+        } else {
+            self.update_overlay(cx, |panel| panel.phase = phase);
         }
-        self.present(cx);
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
+        let Some(access_epoch) = self.access.epoch() else {
+            self.controller.reset();
+            return;
+        };
         let owner = format!("system-dictation:{}", uuid::Uuid::new_v4());
-        let cancellation = CancellationToken::new();
         let live_preview = self.flag("dictation_live_preview");
         let microphone = self.text("microphone_device");
-        let (sender, mut updates) = futures::channel::mpsc::unbounded();
-        let updates_task = {
-            let owner = owner.clone();
-            cx.spawn(async move |this, cx| {
-                while let Some(update) = updates.next().await {
-                    if this
-                        .update(cx, |this, cx| this.recording_update(&owner, update, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-        };
-        self.run = Some(Run {
-            owner: owner.clone(),
-            cancellation: cancellation.clone(),
-            live_preview,
-            started: None,
-            _updates: updates_task,
-        });
-        self.panel = Some(Panel {
+        let panel = Panel {
             owner: owner.clone(),
             phase: Phase::Starting,
             microphone: if microphone.is_empty() {
@@ -777,35 +1009,84 @@ impl Dictation {
                     || self.text("current_stt_model").is_empty()),
             expanded: live_preview,
             ..Panel::default()
-        });
+        };
         self.update_status(cx, |status| status.error = None);
+
+        // Shipping waits for its panel before opening the microphone. If the overlay cannot open,
+        // abort the start immediately in the controller and never spawn capture work.
+        if !self.open_overlay(panel, cx) {
+            self.fail(
+                &failed("Could not open the dictation panel. Please try again."),
+                cx,
+            );
+            let effect = self.controller.started(false);
+            debug_assert!(effect.is_none());
+            return;
+        }
+
+        let cancellation = CancellationToken::new();
+        let (sender, mut updates) = futures::channel::mpsc::unbounded();
+        let updates_task = {
+            let owner = owner.clone();
+            cx.spawn(async move |this, cx| {
+                while let Some(update) = updates.next().await {
+                    if this
+                        .update(cx, |this, cx| {
+                            this.recording_update(&owner, access_epoch, update, cx)
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+        };
+        let (start_done_tx, start_done_rx) = tokio::sync::oneshot::channel();
         let meeting = LiveState::global(cx).is_some_and(|live| live.read(cx).current().is_some());
         let providers = cx.try_global::<ProviderServices>().cloned();
         let services = self.services.clone();
         let work = {
             let owner = owner.clone();
+            let cancellation = cancellation.clone();
             let services = services.clone();
+            let mut releasing = services.releasing.subscribe();
             async move {
-                microphone_authorized()?;
+                (services.authorize_microphone)()?;
                 if meeting {
                     return Err(failed(
                         "Dictation is unavailable while Anarlog is recording a meeting.",
                     ));
                 }
+                if cancellation.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let insertion = services.insertion.clone();
                 let target = tokio::task::spawn_blocking(move || insertion.capture())
                     .await
                     .map_err(|error| failed(error.to_string()))??;
+                if cancellation.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let providers = providers
                     .ok_or_else(|| failed("Speech-to-text is still starting. Try again."))?;
-                let request = Arc::new(transcribe::Request {
-                    preferences: crate::meeting::config::preferences(&providers.runtime).await?,
-                });
+                let preferences = cancellation
+                    .run_until_cancelled(crate::meeting::config::preferences(&providers.runtime))
+                    .await
+                    .ok_or(ServiceError::Cancelled)??;
+                let request = Arc::new(transcribe::Request { preferences });
                 let preview = match live_preview {
-                    true => transcribe::preview(&providers, &request).await,
+                    true => cancellation
+                        .run_until_cancelled(transcribe::preview(&providers, &request))
+                        .await
+                        .ok_or(ServiceError::Cancelled)?,
                     false => None,
                 };
                 let has_preview = preview.is_some();
+                let released = async { releasing.wait_for(|count| *count == 0).await.is_ok() };
+                cancellation
+                    .run_until_cancelled(released)
+                    .await
+                    .ok_or(ServiceError::Cancelled)?;
                 if cancellation.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
@@ -815,11 +1096,17 @@ impl Dictation {
                 let updates: recorder::Updates = Arc::new(move |update| {
                     let _ = sender.unbounded_send(update);
                 });
+                let start_owner = owner.clone();
                 tokio::task::spawn_blocking(move || {
-                    recorder.start(audio, microphone, owner, preview, Some(updates))
+                    recorder.start(audio, microphone, start_owner, preview, Some(updates))
                 })
                 .await
                 .map_err(|error| failed(error.to_string()))??;
+                if cancellation.is_cancelled() {
+                    let _guard = ReleaseGuard::acquire(&services.releasing);
+                    let _ = services.recorder.cancel(&owner).await;
+                    return Err(ServiceError::Cancelled);
+                }
                 Ok(Started {
                     target,
                     request,
@@ -827,50 +1114,68 @@ impl Dictation {
                 })
             }
         };
-        let task = services.runtime.spawn(work);
-        // Shipping waits for its panel before opening the microphone.
-        self.present(cx);
-        if self.window.is_none() {
-            if let Some(run) = &self.run {
-                run.cancellation.cancel();
-            }
-            self.fail(
-                &failed("Could not open the dictation panel. Please try again."),
-                cx,
-            );
-        }
-        cx.spawn(async move |this, cx| {
+        let task = services.runtime.spawn(async move {
+            let result = work.await;
+            let _ = start_done_tx.send(result.is_ok());
+            result
+        });
+        let start_owner = owner.clone();
+        let start_task = cx.spawn(async move |this, cx| {
             let result = task
                 .await
                 .unwrap_or_else(|error| Err(failed(error.to_string())));
-            let _ = this.update(cx, |this, cx| this.started(owner, result, cx));
-        })
-        .detach();
+            let _ = this.update(cx, |this, cx| {
+                this.started(start_owner, access_epoch, result, cx)
+            });
+        });
+        self.run = Some(Run {
+            owner,
+            access_epoch,
+            cancellation,
+            live_preview,
+            started: None,
+            starting: Some(start_done_rx),
+            _start: start_task,
+            _updates: updates_task,
+        });
     }
 
-    fn started(&mut self, owner: String, result: Result<Started>, cx: &mut Context<Self>) {
-        let current = self.run.as_ref().is_some_and(|run| run.owner == owner);
-        if !current {
+    fn started(
+        &mut self,
+        owner: String,
+        access_epoch: u64,
+        result: Result<Started>,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_current_run(&owner, access_epoch) {
             if result.is_ok() {
                 self.release(owner, cx);
             }
             return;
         }
+        if let Some(run) = &mut self.run {
+            run.starting = None;
+        }
         match result {
             Ok(started) => {
-                if let Some(panel) = &mut self.panel {
+                let has_preview = started.preview;
+                self.update_overlay(cx, |panel| {
                     panel.preview_unavailable =
-                        panel.preview_unavailable || (panel.preview_enabled && !started.preview);
-                }
+                        panel.preview_unavailable || (panel.preview_enabled && !has_preview);
+                });
                 if let Some(run) = &mut self.run {
                     run.started = Some(started);
                 }
                 let effect = self.controller.started(true);
                 if self.controller.phase() == Phase::Recording {
                     let recording = self.controller.recording();
+                    let run_owner = owner.clone();
                     self.timer = Some(cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(MAX_RECORDING).await;
                         let _ = this.update(cx, |this, cx| {
+                            if !this.is_current_run(&run_owner, access_epoch) {
+                                return;
+                            }
                             let effect = this.controller.timeout(recording);
                             this.after(effect, cx);
                         });
@@ -888,20 +1193,23 @@ impl Dictation {
         }
     }
 
-    fn recording_update(&mut self, owner: &str, update: Update, cx: &mut Context<Self>) {
-        let Some(run) = self.run.as_ref().filter(|run| run.owner == owner) else {
+    fn recording_update(
+        &mut self,
+        owner: &str,
+        access_epoch: u64,
+        update: Update,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.is_current_run(owner, access_epoch) {
             return;
-        };
+        }
         if !matches!(self.controller.phase(), Phase::Starting | Phase::Recording) {
             return;
         }
-        let live_preview = run.live_preview;
-        let Some(panel) = &mut self.panel else {
-            return;
-        };
-        match update {
+        let live_preview = self.run.as_ref().is_some_and(|run| run.live_preview);
+        self.update_overlay(cx, |panel| match update {
             Update::Amplitude(amplitude) => panel.amplitude = amplitude,
-            _ if !live_preview => return,
+            _ if !live_preview => {}
             Update::Transcript { text, partial } => {
                 panel.text = text;
                 panel.partial = partial;
@@ -910,17 +1218,36 @@ impl Dictation {
                 panel.preview_unavailable = true;
                 panel.partial.clear();
             }
-        }
-        self.present(cx);
+        });
     }
 
     /// Releases a recording that opened after its dictation was abandoned.
     fn release(&self, owner: String, cx: &mut Context<Self>) {
+        self.release_when(owner, None, cx);
+    }
+
+    /// Registers a `Services::releasing` fence before returning so a resumed start waits for any
+    /// in-flight `start()` / `recorder.cancel()` cleanup to finish before opening the microphone.
+    fn release_when(
+        &self,
+        owner: String,
+        wait: Option<tokio::sync::oneshot::Receiver<bool>>,
+        cx: &mut Context<Self>,
+    ) {
         let recorder = self.services.recorder.clone();
-        let task = self
-            .services
-            .runtime
-            .spawn(async move { recorder.cancel(&owner).await });
+        let guard = ReleaseGuard::acquire(&self.services.releasing);
+        let task = self.services.runtime.spawn(async move {
+            let _guard = guard;
+            let needs_cancel = match wait {
+                Some(wait) => wait.await.unwrap_or(true),
+                None => true,
+            };
+            if needs_cancel {
+                recorder.cancel(&owner).await
+            } else {
+                Ok(())
+            }
+        });
         cx.background_executor()
             .spawn(async move {
                 if let Ok(Err(error)) = task.await {
@@ -931,25 +1258,40 @@ impl Dictation {
     }
 
     fn release_microphone(&mut self, cx: &mut Context<Self>) {
-        let Some(owner) = self.run.as_ref().map(|run| run.owner.clone()) else {
+        let Some((owner, access_epoch)) = self
+            .run
+            .as_ref()
+            .map(|run| (run.owner.clone(), run.access_epoch))
+        else {
             self.controller.released();
             return;
         };
+        let run_owner = owner.clone();
         let recorder = self.services.recorder.clone();
-        let task = self
-            .services
-            .runtime
-            .spawn(async move { recorder.cancel(&owner).await });
+        let guard = ReleaseGuard::acquire(&self.services.releasing);
+        let task = self.services.runtime.spawn(async move {
+            let _guard = guard;
+            recorder.cancel(&owner).await
+        });
         cx.spawn(async move |this, cx| {
             let result = task
                 .await
                 .unwrap_or_else(|error| Err(failed(error.to_string())));
             let _ = this.update(cx, |this, cx| {
+                if !this.is_current_run(&run_owner, access_epoch) {
+                    if let Err(error) = result {
+                        tracing::warn!(
+                            %error,
+                            "abandoned dictation recording could not be released"
+                        );
+                    }
+                    return;
+                }
                 if let Err(error) = result {
                     this.fail(&error, cx);
                 }
                 this.controller.released();
-                this.phase_changed(cx);
+                this.sync_phase(cx);
             });
         })
         .detach();
@@ -967,14 +1309,21 @@ impl Dictation {
         self.timer = None;
         let owner = run.owner.clone();
         let run_owner = owner.clone();
+        let run_epoch = run.access_epoch;
         let cancellation = run.cancellation.clone();
         let target = started.target.clone();
         let request = started.request.clone();
         let services = self.services.clone();
         let providers = cx.try_global::<ProviderServices>().cloned();
+        let stop_guard = ReleaseGuard::acquire(&self.services.releasing);
+        #[cfg(test)]
+        let finish_worker_done = self.finish_worker_done.clone();
         let task = self.services.runtime.spawn(async move {
             let stop_started = std::time::Instant::now();
-            let recorded = services.recorder.stop(&owner).await?;
+            let recorded = {
+                let _guard = stop_guard;
+                services.recorder.stop(&owner).await?
+            };
             let path = recorded.path.clone();
             let result = async {
                 if cancellation.is_cancelled() {
@@ -986,11 +1335,11 @@ impl Dictation {
                         let providers =
                             providers.ok_or_else(|| failed("Speech-to-text is still starting."))?;
                         let tx_started = std::time::Instant::now();
-                        let text = transcribe::transcribe(
-                            &providers,
-                            &request,
-                            &owner,
-                            &path,
+                        let text = (services.transcribe)(
+                            providers,
+                            request,
+                            owner,
+                            path.clone(),
                             cancellation.clone(),
                         )
                         .await?;
@@ -1008,6 +1357,10 @@ impl Dictation {
                 Ok(Some((text, source, stop_to_text_ms, transcript_ms)))
             }
             .await;
+            #[cfg(test)]
+            if let Some(done) = finish_worker_done {
+                let _ = done.send(matches!(result, Ok(Some(_))));
+            }
             Ok::<_, ServiceError>((result, path))
         });
         cx.spawn(async move |this, cx| {
@@ -1021,18 +1374,20 @@ impl Dictation {
             let (inserted, completed_metrics) = match result {
                 Ok(Some((text, source, stop_to_text_ms, transcript_ms))) => {
                     let insert = this.update(cx, |this, cx| {
+                        // Only a live, non-cancelled run from the current enabled epoch may
+                        // publish `last_transcript` or paste output.
+                        if !this.can_deliver_run(&run_owner, run_epoch, cx) {
+                            return None;
+                        }
                         this.update_status(cx, |status| {
-                            status.last_transcript = text.clone().into()
+                            status.last_transcript = text.clone().into();
                         });
-                        // Escape can land after the text is ready; only the live run inserts it.
-                        let live = this.run.as_ref().is_some_and(|run| run.owner == run_owner)
-                            && !this.controller.cancelled();
-                        (this.is_armed() && live).then(|| {
-                            let insertion = this.services.insertion.clone();
+                        let insertion = this.services.insertion.clone();
+                        Some(
                             this.services
                                 .runtime
-                                .spawn_blocking(move || insertion.insert(&target, &text))
-                        })
+                                .spawn_blocking(move || insertion.insert(&target, &text)),
+                        )
                     });
                     match insert {
                         Ok(Some(task)) => {
@@ -1053,8 +1408,10 @@ impl Dictation {
                 Err(error) => (Err(error), None),
             };
             let _ = this.update(cx, |this, cx| {
+                let current = this.is_current_run(&run_owner, run_epoch);
+                let deliverable = this.can_deliver_run(&run_owner, run_epoch, cx);
                 if inserted.is_ok()
-                    && !this.controller.cancelled()
+                    && deliverable
                     && let Some((source, stop_to_text_ms, transcript_ms, insert_ms)) =
                         completed_metrics
                 {
@@ -1073,63 +1430,69 @@ impl Dictation {
                     );
                 }
                 if let Err(error) = inserted
-                    && !this.controller.cancelled()
+                    && deliverable
                 {
                     this.fail(&error, cx);
                 }
                 if let Some(path) = path
                     && let Err(error) = this.services.recorder.discard(&path)
                 {
-                    this.fail(&error, cx);
+                    if deliverable {
+                        this.fail(&error, cx);
+                    } else {
+                        tracing::warn!(%error, "stale dictation recording could not be discarded");
+                    }
                 }
-                this.controller.finished();
-                this.phase_changed(cx);
+                if current {
+                    this.controller.finished();
+                    this.sync_phase(cx);
+                }
             });
         })
         .detach();
     }
 
-    /// Shows, updates or closes the panel window to match the dictation.
-    fn present(&mut self, cx: &mut Context<Self>) {
-        match (self.panel.clone(), &self.window) {
-            (Some(panel), Some((handle, _))) => {
-                let _ = handle.update(cx, |bar, _, cx| bar.set(panel, cx));
+    fn open_overlay(&mut self, panel: Panel, cx: &mut Context<Self>) -> bool {
+        match &mut self.overlay {
+            OverlayState::Open {
+                panel: current,
+                window,
+                ..
+            } => {
+                *current = panel.clone();
+                let _ = window.update(cx, |bar, _, cx| bar.set(panel, cx));
+                true
             }
-            (Some(panel), None) => {
-                let options = window::options(
-                    crate::zoom::window_size(overlay::size(panel.expanded), cx),
-                    cx,
-                );
-                let opened = cx.open_window(options, |window, cx| {
-                    crate::platform::windows::configure_floating_panel(window);
-                    window::keep_focus_elsewhere(window);
-                    cx.new(|_| DictationBar::new(panel))
-                });
-                let bar = opened
-                    .ok()
-                    .and_then(|handle| Some((handle, handle.entity(cx).ok()?)));
-                match bar {
-                    Some((handle, bar)) => {
-                        let subscription = cx.subscribe(&bar, |this, _, event, cx| match event {
-                            BarEvent::Finish => this.finish_now(cx),
-                            BarEvent::ToggleExpanded => {
-                                if let Some(panel) = &mut this.panel {
-                                    panel.expanded = !panel.expanded;
-                                    this.present(cx);
-                                }
-                            }
-                        });
-                        self.window = Some((handle, subscription));
-                    }
-                    None => tracing::warn!("dictation panel could not open"),
+            OverlayState::Closed => match (self.overlay_opener)(panel.clone(), cx) {
+                Some((window, subscription)) => {
+                    self.overlay = OverlayState::Open {
+                        panel,
+                        window,
+                        _subscription: subscription,
+                    };
+                    true
                 }
-            }
-            (None, Some(_)) => {
-                if let Some((handle, _)) = self.window.take() {
-                    let _ = handle.update(cx, |_, window, _| window.remove_window());
+                None => {
+                    tracing::warn!("dictation panel could not open");
+                    false
                 }
-            }
-            (None, None) => {}
+            },
+        }
+    }
+
+    fn update_overlay(&mut self, cx: &mut Context<Self>, update: impl FnOnce(&mut Panel)) {
+        if let OverlayState::Open { panel, window, .. } = &mut self.overlay {
+            update(panel);
+            let next = panel.clone();
+            let _ = window.update(cx, |bar, _, cx| bar.set(next, cx));
+        }
+    }
+
+    fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        if let OverlayState::Open { window, .. } =
+            std::mem::replace(&mut self.overlay, OverlayState::Closed)
+        {
+            let _ = window.update(cx, |_, window, _| window.remove_window());
         }
     }
 }
@@ -1140,7 +1503,6 @@ impl Dictation {
         crate::chat::voice::Voice(Arc::new(ChatVoice {
             services: self.services.clone(),
             providers,
-            releasing: Arc::new(tokio::sync::watch::channel(0).0),
         }))
     }
 }
@@ -1150,8 +1512,6 @@ impl Dictation {
 struct ChatVoice {
     services: Arc<Services>,
     providers: ProviderServices,
-    /// Dropped chat recordings still letting go of the microphone; the next one waits for them.
-    releasing: Arc<tokio::sync::watch::Sender<usize>>,
 }
 
 impl ChatVoice {
@@ -1165,7 +1525,7 @@ impl ChatVoice {
         let opening = {
             let (services, owner, cancellation) =
                 (self.services.clone(), owner.clone(), cancellation.clone());
-            let mut releasing = self.releasing.subscribe();
+            let mut releasing = self.services.releasing.subscribe();
             self.services.runtime.spawn(async move {
                 let result = async {
                     let released = async { releasing.wait_for(|count| *count == 0).await.is_ok() };
@@ -1191,7 +1551,6 @@ impl ChatVoice {
         let recording = ChatRecording {
             services: self.services.clone(),
             providers: self.providers.clone(),
-            releasing: self.releasing.clone(),
             owner,
             cancellation,
             opening: Some(opening),
@@ -1224,7 +1583,6 @@ impl crate::chat::voice::VoiceInput for ChatVoice {
 struct ChatRecording {
     services: Arc<Services>,
     providers: ProviderServices,
-    releasing: Arc<tokio::sync::watch::Sender<usize>>,
     owner: String,
     cancellation: CancellationToken,
     /// The start, until the recording stops.
@@ -1248,11 +1606,11 @@ impl crate::chat::voice::VoiceRecording for ChatRecording {
                 let request = transcribe::Request {
                     preferences: crate::meeting::config::preferences(&providers.runtime).await?,
                 };
-                transcribe::transcribe(
-                    &providers,
-                    &request,
-                    &owner,
-                    &recorded.path,
+                (services.transcribe)(
+                    providers,
+                    Arc::new(request),
+                    owner,
+                    recorded.path.clone(),
                     CancellationToken::new(),
                 )
                 .await
@@ -1271,18 +1629,17 @@ impl Drop for ChatRecording {
             return;
         };
         self.cancellation.cancel();
-        self.releasing.send_modify(|count| *count += 1);
-        let (recorder, owner, releasing) = (
+        let guard = ReleaseGuard::acquire(&self.services.releasing);
+        let (recorder, owner) = (
             self.services.recorder.clone(),
             std::mem::take(&mut self.owner),
-            self.releasing.clone(),
         );
         self.services.runtime.spawn(async move {
+            let _guard = guard;
             let _ = opening.await;
             if let Err(error) = recorder.cancel(&owner).await {
                 tracing::warn!(%error, "chat voice recording could not be released");
             }
-            releasing.send_modify(|count| *count -= 1);
         });
     }
 }
@@ -1336,9 +1693,12 @@ mod tests {
             .unwrap();
         let services = Arc::new(Services {
             recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
             runtime: tokio,
             audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
             insertion: Arc::new(NoInsertion),
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe: default_transcribe(),
         });
         let offline = || failed("offline in tests");
         let voice = ChatVoice {
@@ -1353,7 +1713,6 @@ mod tests {
                 secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
                 secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             },
-            releasing: Arc::new(tokio::sync::watch::channel(0).0),
         };
         let default_microphone =
             || -> BoxFuture<'static, Result<Option<String>>> { Box::pin(async { Ok(None) }) };
@@ -1367,7 +1726,7 @@ mod tests {
         let (recording, started) = voice.record(default_microphone());
         futures::executor::block_on(started).unwrap();
         drop(recording);
-        let mut releasing = voice.releasing.subscribe();
+        let mut releasing = voice.services.releasing.subscribe();
         futures::executor::block_on(releasing.wait_for(|count| *count == 0)).unwrap();
         drop(voice);
         futures::executor::block_on(runtime.shutdown()).unwrap();
@@ -1466,9 +1825,12 @@ mod tests {
             .unwrap();
         let services = Arc::new(Services {
             recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
             runtime: tokio,
             audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
             insertion: Arc::new(NoInsertion),
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe: default_transcribe(),
         });
 
         let spy = PortalSpy::default();
@@ -1707,9 +2069,12 @@ mod tests {
             .unwrap();
         let services = Arc::new(Services {
             recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
             runtime: tokio,
             audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
             insertion: Arc::new(NoInsertion),
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe: default_transcribe(),
         });
 
         let spy = FailingNativeSpy {
@@ -1817,6 +2182,711 @@ mod tests {
             assert!(status.ready);
             assert_eq!(status.error, None);
         });
+
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    fn pro_account() -> crate::product::account::Account {
+        use crate::product::account::{Account, Claims, User};
+        Account {
+            user: Some(User {
+                id: "user-1".into(),
+                email: None,
+                created_at: None,
+            }),
+            claims: Some(Claims {
+                entitlements: vec!["hyprnote_pro".into()],
+                subscription_status: Some("active".into()),
+                ..Claims::default()
+            }),
+            ..Account::default()
+        }
+    }
+
+    fn test_providers(runtime: RuntimeHandle) -> ProviderServices {
+        let offline = || failed("offline in tests");
+        ProviderServices {
+            runtime,
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(move || Box::pin(async move { Err(offline()) })),
+            local: Arc::new(move |_| Box::pin(async move { Err(offline()) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+        }
+    }
+
+    struct ReadyShortcuts;
+
+    impl Shortcuts for ReadyShortcuts {
+        fn configure(&mut self, _: Option<&str>, _: bool) -> Result<ConfigureOutcome> {
+            Ok(ConfigureOutcome::Ready {
+                assigned: None,
+                cancel_assigned: None,
+            })
+        }
+
+        fn set_active(&mut self, _: bool) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    fn test_overlay_opener(allow_open: Arc<std::sync::atomic::AtomicBool>) -> OverlayOpener {
+        Box::new(move |panel, cx| {
+            if !allow_open.load(std::sync::atomic::Ordering::SeqCst) {
+                return None;
+            }
+            let handle = cx
+                .open_window(gpui::WindowOptions::default(), |_, cx| {
+                    cx.new(|_| DictationBar::new(panel))
+                })
+                .ok()?;
+            let bar = handle.entity(cx).ok()?;
+            let subscription = cx.subscribe(&bar, |this, _, event, cx| match event {
+                BarEvent::Finish => this.finish_now(cx),
+                BarEvent::ToggleExpanded => {
+                    this.update_overlay(cx, |panel| panel.expanded = !panel.expanded);
+                }
+            });
+            Some((handle, subscription))
+        })
+    }
+
+    fn save_setting(runtime: &RuntimeHandle, key: &str, value: serde_json::Value) {
+        let snapshot = futures::executor::block_on(async {
+            let watch = settings::watch(runtime).unwrap().receive().await.unwrap();
+            let snapshot = settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let _ = watch.unsubscribe().await;
+            snapshot
+        });
+        futures::executor::block_on(
+            settings::save(runtime, key.into(), snapshot[key].clone(), value)
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+    }
+
+    fn settle_until(
+        cx: &mut gpui::TestAppContext,
+        message: &str,
+        done: impl Fn(&mut gpui::TestAppContext) -> bool,
+    ) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !done(cx) {
+            assert!(std::time::Instant::now() < deadline, "{message}");
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[gpui::test]
+    fn failed_overlay_open_cancels_controller_without_spawning_capture_work(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        struct CountingInsertion {
+            captures: Arc<AtomicUsize>,
+        }
+
+        impl Insertion for CountingInsertion {
+            fn capture(&self) -> Result<String> {
+                self.captures.fetch_add(1, Ordering::SeqCst);
+                Ok("field".into())
+            }
+
+            fn insert(&self, _: &str, _: &str) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
+        save_setting(
+            &runtime,
+            "dictation_shortcut",
+            serde_json::json!("Control+Alt+Space"),
+        );
+
+        let captures = Arc::new(AtomicUsize::new(0));
+        let allow_open = Arc::new(AtomicBool::new(false));
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion: Arc::new(CountingInsertion {
+                captures: captures.clone(),
+            }),
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe: default_transcribe(),
+        });
+
+        let status = cx.update(|cx| {
+            crate::product::account::set(pro_account(), cx);
+            cx.set_global(test_providers(runtime.clone()));
+            DictationStatus::install(cx)
+        });
+        let dictation = cx.new(|cx| {
+            Dictation::new_with_overlay(
+                runtime.clone(),
+                services,
+                Box::new(ReadyShortcuts),
+                test_overlay_opener(allow_open.clone()),
+                None,
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        settle_until(cx, "dictation did not become ready", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+
+        // Overlay open fails: controller and status stay Idle, no capture or recorder work runs.
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        cx.run_until_parked();
+        dictation.read_with(cx, |this, cx| {
+            assert_eq!(this.controller.phase(), Phase::Idle);
+            assert_eq!(status.read(cx).phase, Phase::Idle);
+            assert!(matches!(this.overlay, OverlayState::Closed));
+            assert!(this.run.is_none());
+            assert!(
+                status
+                    .read(cx)
+                    .error
+                    .as_deref()
+                    .is_some_and(|msg| msg.contains("dictation panel"))
+            );
+        });
+        assert_eq!(captures.load(Ordering::SeqCst), 0);
+
+        // Once the overlay can open again, the next shortcut press starts recording normally.
+        allow_open.store(true, Ordering::SeqCst);
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        settle_until(
+            cx,
+            "dictation did not reach Recording after recovery",
+            |cx| status.read_with(cx, |status, _| status.phase == Phase::Recording),
+        );
+        assert_eq!(captures.load(Ordering::SeqCst), 1);
+        dictation.read_with(cx, |this, _| {
+            assert_eq!(this.controller.phase(), Phase::Recording);
+            assert!(matches!(this.overlay, OverlayState::Open { .. }));
+        });
+
+        dictation.update(cx, |this, cx| this.cancel(cx));
+        settle_until(cx, "dictation did not settle back to Idle", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Idle)
+        });
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn suspend_and_disarm_reset_controller_in_lockstep_so_subsequent_shortcut_press_works(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::{Mutex, atomic::AtomicBool};
+
+        struct RecordingInsertion {
+            captured: std::sync::mpsc::Sender<()>,
+            inserted: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Insertion for RecordingInsertion {
+            fn capture(&self) -> Result<String> {
+                let _ = self.captured.send(());
+                Ok("field".into())
+            }
+
+            fn insert(&self, _: &str, text: &str) -> Result<()> {
+                self.inserted.lock().unwrap().push(text.to_owned());
+                Ok(())
+            }
+        }
+
+        struct GatedOpenMicAudio {
+            inner: anlg_audio_mock::MockAudio,
+            entered: Arc<Mutex<Option<std::sync::mpsc::Sender<()>>>>,
+            release: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
+        }
+
+        impl AudioProvider for GatedOpenMicAudio {
+            fn open_capture(
+                &self,
+                config: anlg_audio::CaptureConfig,
+            ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+                self.inner.open_capture(config)
+            }
+
+            fn open_speaker_capture(
+                &self,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+                self.inner.open_speaker_capture(sample_rate, chunk_size)
+            }
+
+            fn open_mic_capture(
+                &self,
+                device: Option<String>,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+                if let Some(entered) = self.entered.lock().unwrap().take() {
+                    let _ = entered.send(());
+                }
+                if let Some(release) = self.release.lock().unwrap().take() {
+                    let _ = release.recv();
+                }
+                self.inner.open_mic_capture(device, sample_rate, chunk_size)
+            }
+
+            fn default_device_name(&self) -> String {
+                self.inner.default_device_name()
+            }
+
+            fn list_mic_devices(&self) -> Vec<String> {
+                self.inner.list_mic_devices()
+            }
+
+            fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+                self.inner.play_silence()
+            }
+
+            fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+                self.inner.play_bytes(bytes)
+            }
+
+            fn probe_mic(
+                &self,
+                device: Option<String>,
+            ) -> std::result::Result<(), anlg_audio::Error> {
+                self.inner.probe_mic(device)
+            }
+
+            fn probe_speaker(&self) -> std::result::Result<(), anlg_audio::Error> {
+                self.inner.probe_speaker()
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
+        save_setting(&runtime, "dictation_hands_free", serde_json::json!(true));
+        save_setting(
+            &runtime,
+            "dictation_shortcut",
+            serde_json::json!("Control+Alt+Space"),
+        );
+
+        let (captured_tx, captured_rx) = std::sync::mpsc::channel();
+        let (mic_entered_tx, mic_entered_rx) = std::sync::mpsc::channel();
+        let (mic_release_tx, mic_release_rx) = std::sync::mpsc::channel();
+        let inserted = Arc::new(Mutex::new(Vec::<String>::new()));
+
+        let transcribe_entered: Arc<Mutex<Vec<tokio::sync::oneshot::Sender<()>>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let transcribe_releases: Arc<Mutex<Vec<tokio::sync::oneshot::Receiver<String>>>> =
+            Arc::new(Mutex::new(Vec::new()));
+        let (tx1_entered_tx, tx1_entered_rx) = tokio::sync::oneshot::channel();
+        let (tx1_release_tx, tx1_release_rx) = tokio::sync::oneshot::channel();
+        let (tx2_entered_tx, tx2_entered_rx) = tokio::sync::oneshot::channel();
+        let (tx2_release_tx, tx2_release_rx) = tokio::sync::oneshot::channel();
+        transcribe_entered
+            .lock()
+            .unwrap()
+            .extend([tx2_entered_tx, tx1_entered_tx]);
+        transcribe_releases
+            .lock()
+            .unwrap()
+            .extend([tx2_release_rx, tx1_release_rx]);
+
+        let transcribe_fn: TranscribeAudio = {
+            let entered = transcribe_entered.clone();
+            let releases = transcribe_releases.clone();
+            Arc::new(move |_, _, _, _, _| {
+                let entered = entered.lock().unwrap().pop();
+                let release = releases.lock().unwrap().pop();
+                Box::pin(async move {
+                    if let Some(tx) = entered {
+                        let _ = tx.send(());
+                    }
+                    match release {
+                        Some(rx) => Ok(rx.await.unwrap_or_default()),
+                        None => Ok("unexpected".into()),
+                    }
+                })
+            })
+        };
+
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
+            runtime: tokio,
+            audio: Arc::new(GatedOpenMicAudio {
+                inner: anlg_audio_mock::MockAudio::new(1),
+                entered: Arc::new(Mutex::new(Some(mic_entered_tx))),
+                release: Arc::new(Mutex::new(Some(mic_release_rx))),
+            }),
+            insertion: Arc::new(RecordingInsertion {
+                captured: captured_tx,
+                inserted: inserted.clone(),
+            }),
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe: transcribe_fn,
+        });
+
+        let status = cx.update(|cx| {
+            crate::product::account::set(pro_account(), cx);
+            cx.set_global(test_providers(runtime.clone()));
+            DictationStatus::install(cx)
+        });
+        let dictation = cx.new(|cx| {
+            Dictation::new_with_overlay(
+                runtime.clone(),
+                services,
+                Box::new(ReadyShortcuts),
+                test_overlay_opener(Arc::new(AtomicBool::new(true))),
+                None,
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        settle_until(cx, "dictation did not become ready", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+
+        // 1. Suspend while Starting (mid-`Recorder::start`) resets Controller and Status in
+        // lockstep and fences an immediate resumed press behind `Services::releasing` until the
+        // abandoned microphone owner finishes cleanup.
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        captured_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        mic_entered_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        dictation.read_with(cx, |this, cx| {
+            assert_eq!(this.controller.phase(), Phase::Starting);
+            assert_eq!(status.read(cx).phase, Phase::Starting);
+        });
+        status.update(cx, |status, cx| status.set_capturing_shortcut(true, cx));
+        cx.run_until_parked();
+        dictation.read_with(cx, |this, cx| {
+            assert_eq!(this.controller.phase(), Phase::Idle);
+            assert_eq!(status.read(cx).phase, Phase::Idle);
+            assert!(matches!(this.overlay, OverlayState::Closed));
+            assert!(this.run.is_none());
+        });
+        status.update(cx, |status, cx| status.set_capturing_shortcut(false, cx));
+        settle_until(cx, "dictation did not resume", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+
+        // Press the shortcut again BEFORE the abandoned `open_mic_capture` returns: the new run
+        // must wait on the releasing fence instead of colliding in `Recorder::start`.
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        captured_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert_eq!(status.phase, Phase::Starting);
+            assert_eq!(status.error, None);
+        });
+        let _ = mic_release_tx.send(());
+        settle_until(
+            cx,
+            "fresh run after Starting suspend did not record",
+            |cx| status.read_with(cx, |status, _| status.phase == Phase::Recording),
+        );
+        status.read_with(cx, |status, _| assert_eq!(status.error, None));
+
+        // 2. Suspend while Transcribing resets Controller and Status in lockstep.
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        futures::executor::block_on(tx1_entered_rx).unwrap();
+        cx.run_until_parked();
+        dictation.read_with(cx, |this, cx| {
+            assert_eq!(this.controller.phase(), Phase::Transcribing);
+            assert_eq!(status.read(cx).phase, Phase::Transcribing);
+        });
+        status.update(cx, |status, cx| status.set_capturing_shortcut(true, cx));
+        cx.run_until_parked();
+        dictation.read_with(cx, |this, cx| {
+            assert_eq!(this.controller.phase(), Phase::Idle);
+            assert_eq!(status.read(cx).phase, Phase::Idle);
+            assert!(matches!(this.overlay, OverlayState::Closed));
+        });
+        status.update(cx, |status, cx| status.set_capturing_shortcut(false, cx));
+        settle_until(
+            cx,
+            "dictation did not resume after Transcribing suspend",
+            |cx| status.read_with(cx, |status, _| status.ready),
+        );
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        settle_until(
+            cx,
+            "fresh run after Transcribing suspend did not record",
+            |cx| status.read_with(cx, |status, _| status.phase == Phase::Recording),
+        );
+        // Completing the suspended run's stale transcription must not disrupt the live recording.
+        let _ = tx1_release_tx.send("stale suspended transcript".into());
+        cx.run_until_parked();
+        dictation.read_with(cx, |this, cx| {
+            assert_eq!(this.controller.phase(), Phase::Recording);
+            assert_eq!(status.read(cx).phase, Phase::Recording);
+            assert!(status.read(cx).last_transcript.is_empty());
+        });
+
+        // 3. Disarm (Pro expiry) while Transcribing resets Controller and Status in lockstep.
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        futures::executor::block_on(tx2_entered_rx).unwrap();
+        cx.run_until_parked();
+        dictation.read_with(cx, |this, cx| {
+            assert_eq!(this.controller.phase(), Phase::Transcribing);
+            assert_eq!(status.read(cx).phase, Phase::Transcribing);
+        });
+        cx.update(|cx| {
+            crate::product::account::set(crate::product::account::Account::default(), cx)
+        });
+        cx.run_until_parked();
+        dictation.read_with(cx, |this, cx| {
+            assert_eq!(this.controller.phase(), Phase::Idle);
+            assert_eq!(status.read(cx).phase, Phase::Idle);
+            assert!(matches!(this.overlay, OverlayState::Closed));
+        });
+        let _ = tx2_release_tx.send("stale disarmed transcript".into());
+        cx.update(|cx| crate::product::account::set(pro_account(), cx));
+        settle_until(cx, "dictation did not re-arm after Pro restore", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        settle_until(cx, "fresh run after disarm did not record", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Recording)
+        });
+
+        assert!(inserted.lock().unwrap().is_empty());
+        dictation.update(cx, |this, cx| this.cancel(cx));
+        settle_until(cx, "dictation did not settle back to Idle", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Idle)
+        });
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn late_finish_after_disable_or_pro_expiry_never_writes_last_transcript_or_inserts(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::{Mutex, atomic::AtomicBool};
+
+        struct RecordingInsertion {
+            inserted: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Insertion for RecordingInsertion {
+            fn capture(&self) -> Result<String> {
+                Ok("field".into())
+            }
+
+            fn insert(&self, _: &str, text: &str) -> Result<()> {
+                self.inserted.lock().unwrap().push(text.to_owned());
+                Ok(())
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
+        save_setting(
+            &runtime,
+            "dictation_shortcut",
+            serde_json::json!("Control+Alt+Space"),
+        );
+
+        let inserted = Arc::new(Mutex::new(Vec::<String>::new()));
+        let (finished_tx, finished_rx) = std::sync::mpsc::channel::<std::path::PathBuf>();
+        let next_transcript = Arc::new(Mutex::new("pro expired secret".to_owned()));
+        let transcribe_fn: TranscribeAudio = {
+            let next_transcript = next_transcript.clone();
+            Arc::new(move |_, _, _, path, _| {
+                let text = next_transcript.lock().unwrap().clone();
+                let finished_tx = finished_tx.clone();
+                Box::pin(async move {
+                    let _ = finished_tx.send(path);
+                    Ok(text)
+                })
+            })
+        };
+
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion: Arc::new(RecordingInsertion {
+                inserted: inserted.clone(),
+            }),
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe: transcribe_fn,
+        });
+
+        let status = cx.update(|cx| {
+            crate::product::account::set(pro_account(), cx);
+            cx.set_global(test_providers(runtime.clone()));
+            DictationStatus::install(cx)
+        });
+        let dictation = cx.new(|cx| {
+            Dictation::new_with_overlay(
+                runtime.clone(),
+                services,
+                Box::new(ReadyShortcuts),
+                test_overlay_opener(Arc::new(AtomicBool::new(true))),
+                None,
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        let (worker_done_tx, worker_done_rx) = std::sync::mpsc::channel::<bool>();
+        dictation.update(cx, |this, _| {
+            this.finish_worker_done = Some(worker_done_tx);
+        });
+        settle_until(cx, "dictation did not become ready", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+
+        // Case 1: Pro expires after the worker produces a non-empty transcript on Tokio but before
+        // GPUI delivers it, exercising `can_deliver_run` rather than early cancellation.
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        settle_until(cx, "dictation did not reach Recording", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Recording)
+        });
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Released, cx));
+        let wav_path = finished_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            worker_done_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            "finish worker must produce a non-empty transcript rather than early cancellation"
+        );
+        cx.update(|cx| {
+            crate::product::account::set(crate::product::account::Account::default(), cx);
+            dictation.update(cx, |this, cx| this.sync(cx));
+        });
+        assert!(
+            wav_path.exists(),
+            "GPUI delivery must still be pending after Pro expiry so can_deliver_run is exercised"
+        );
+        settle_until(
+            cx,
+            "late finish did not discard wav after Pro expiry",
+            |_| !wav_path.exists(),
+        );
+        status.read_with(cx, |status, _| {
+            assert!(status.last_transcript.is_empty());
+            assert_eq!(status.phase, Phase::Idle);
+        });
+        assert!(inserted.lock().unwrap().is_empty());
+
+        // Case 2: Dictation is disabled AND immediately re-enabled (advancing the epoch) before
+        // GPUI delivers the prior epoch's finished non-empty transcript.
+        *next_transcript.lock().unwrap() = "pre-disable secret".into();
+        cx.update(|cx| crate::product::account::set(pro_account(), cx));
+        settle_until(cx, "dictation did not re-arm", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        settle_until(
+            cx,
+            "dictation did not reach Recording for epoch test",
+            |cx| status.read_with(cx, |status, _| status.phase == Phase::Recording),
+        );
+        let epoch_before = dictation.read_with(cx, |this, _| this.access.epoch().unwrap());
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Released, cx));
+        let wav_path = finished_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert!(
+            worker_done_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            "finish worker must produce a non-empty transcript before disable/re-enable"
+        );
+        // Disable then immediately re-enable dictation without letting the late finish deliver.
+        let disabled_snapshot = {
+            let mut snapshot =
+                dictation.read_with(cx, |this, _| (**this.preferences.as_ref().unwrap()).clone());
+            snapshot.get_mut("dictation_enabled").unwrap().value = serde_json::json!(false);
+            Arc::new(snapshot)
+        };
+        let enabled_snapshot = {
+            let mut snapshot = (*disabled_snapshot).clone();
+            snapshot.get_mut("dictation_enabled").unwrap().value = serde_json::json!(true);
+            Arc::new(snapshot)
+        };
+        dictation.update(cx, |this, cx| {
+            this.preferences = Some(disabled_snapshot);
+            this.sync(cx);
+            assert!(this.access.epoch().is_none());
+            this.preferences = Some(enabled_snapshot);
+            this.sync(cx);
+            assert_eq!(this.access.epoch(), Some(epoch_before + 1));
+        });
+        assert!(
+            wav_path.exists(),
+            "GPUI delivery must still be pending after disable/re-enable so can_deliver_run is exercised"
+        );
+        settle_until(
+            cx,
+            "late finish did not discard wav after disable/re-enable",
+            |_| !wav_path.exists(),
+        );
+        status.read_with(cx, |status, _| {
+            assert!(status.last_transcript.is_empty());
+            assert_eq!(status.phase, Phase::Idle);
+        });
+        assert!(inserted.lock().unwrap().is_empty());
 
         drop(dictation);
         futures::executor::block_on(runtime.shutdown()).unwrap();
