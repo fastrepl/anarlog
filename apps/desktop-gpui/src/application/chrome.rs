@@ -24,6 +24,7 @@ enum Command {
     NewNote,
     Settings,
     Close,
+    Quit,
     Edit(&'static str),
     Zoom(crate::zoom::Step),
     Sidebar,
@@ -56,6 +57,11 @@ const MENUS: [(&str, &[Option<Entry>]); 4] = [
                 label: "Close",
                 shortcut: "Alt+F4",
                 command: Command::Close,
+            }),
+            Some(Entry {
+                label: "Quit",
+                shortcut: "Ctrl+Q",
+                command: Command::Quit,
             }),
         ],
     ),
@@ -186,6 +192,7 @@ impl ApplicationView {
             }
             Command::Settings => self.leave_product(Route::settings("app"), cx),
             Command::Close => self.close_main(window, cx),
+            Command::Quit => self.quit_now(window, cx),
             Command::Edit(key) => window.defer(cx, move |window, cx| {
                 window.dispatch_keystroke(Keystroke::parse(key).expect("menu shortcut"), cx);
             }),

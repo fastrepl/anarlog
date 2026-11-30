@@ -37,7 +37,7 @@ pub enum TrayAction {
     ToggleShowEvents,
     CheckUpdate,
     Hide,
-    QuitCompletely,
+    Quit,
     /// A calendar event from the agenda: start its note and open its meeting link.
     Agenda(Arc<str>),
 }
@@ -184,7 +184,7 @@ impl TrayModel {
             ),
             TrayItem::Separator,
             item("anlg_tray_hide", tr("Hide"), true),
-            item("anlg_tray_quit_completely", tr("Quit Completely…"), true),
+            item("anlg_tray_quit", tr("Quit"), true),
         ]);
         let icon = if state.recording && !state.degraded {
             TrayIcon::Recording((now_ms / RECORDING_FRAME_MS) as usize % RECORDING_FRAMES.len())
@@ -231,7 +231,7 @@ pub fn action_for(model: &TrayModel, id: &str) -> Option<TrayAction> {
         "anlg_tray_settings" => TrayAction::Settings,
         "anlg_tray_check_update" => TrayAction::CheckUpdate,
         "anlg_tray_hide" => TrayAction::Hide,
-        "anlg_tray_quit_completely" => TrayAction::QuitCompletely,
+        "anlg_tray_quit" => TrayAction::Quit,
         _ => return None,
     })
 }
@@ -650,11 +650,12 @@ mod tests {
             label(&ko, "anlg_tray_check_update"),
             Some("재시작하여 업데이트 적용")
         );
+        assert_eq!(label(&en, "anlg_tray_hide"), Some("Hide"));
+        assert_eq!(label(&en, "anlg_tray_quit"), Some("Quit"));
+        assert_eq!(action_for(&en, "anlg_tray_hide"), Some(TrayAction::Hide));
+        assert_eq!(action_for(&en, "anlg_tray_quit"), Some(TrayAction::Quit));
         assert_eq!(label(&ko, "anlg_tray_hide"), Some("가리기"));
-        assert_eq!(
-            label(&ko, "anlg_tray_quit_completely"),
-            Some("완전히 종료…")
-        );
+        assert_eq!(label(&ko, "anlg_tray_quit"), Some("종료"));
         assert_ne!(
             label(&ko, "anlg_tray_settings"),
             label(&en, "anlg_tray_settings")

@@ -1,6 +1,6 @@
-//! Shipping's app lifecycle (`plugins/windows` close→hide, `plugins/tray`, `crates/intercept`):
-//! closing the main window hides it and the app keeps running; only a confirmed
-//! "Quit Completely…" or a second ⌘Q quits, always through [`ApplicationView::request_quit`].
+//! Shipping's app lifecycle (`plugins/windows` close→hide, `plugins/tray`):
+//! closing the main window hides it and the app keeps running; Quit (shortcut,
+//! app menu, or tray) quits immediately through [`ApplicationView::request_quit`].
 
 use std::{
     path::PathBuf,
@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 #[cfg(target_os = "macos")]
 mod quit;
 #[cfg(target_os = "macos")]
-pub use quit::{QUIT_OVERLAY_DURATION, QuitKeys, QuitOverlay, QuitSignal};
+pub use quit::{QuitKeys, QuitSignal};
 
 use super::ApplicationView;
 use crate::{
@@ -352,7 +352,6 @@ pub(super) struct Lifecycle {
     /// The release the last check found, which Download and Retry fetch.
     release: Option<(Arc<NativeUpdater>, ResolvedRelease)>,
     ready: Option<VerifiedUpdate>,
-    confirming: bool,
 }
 
 impl Lifecycle {
@@ -369,7 +368,6 @@ impl Lifecycle {
             installing: false,
             release: None,
             ready: None,
-            confirming: false,
         }
     }
 }
@@ -508,7 +506,7 @@ impl ApplicationView {
                     Err(error) => self.status(&error.to_string(), cx),
                 }
             }
-            TrayAction::QuitCompletely => self.confirm_quit_completely(window, cx),
+            TrayAction::Quit => self.quit_now(window, cx),
             TrayAction::Agenda(id) => self.open_agenda_event(id, window, cx),
         }
     }
@@ -526,33 +524,6 @@ impl ApplicationView {
             if alert(title, &message, Some((copy, cancel))).await {
                 cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(message)));
             }
-        })
-        .detach();
-    }
-
-    fn confirm_quit_completely(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if (self.closing && self.drain_timed_out) || self.drained {
-            self.quit_now(window, cx);
-            return;
-        }
-        if self.lifecycle.confirming {
-            return;
-        }
-        self.lifecycle.confirming = true;
-        let cancel = crate::i18n::t("Cancel", cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let confirmed = alert(
-                "Quit Anarlog Completely?",
-                "Anarlog will stop running in the background.",
-                Some(("Quit Completely", cancel)),
-            )
-            .await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                this.lifecycle.confirming = false;
-                if confirmed {
-                    this.quit_now(window, cx);
-                }
-            });
         })
         .detach();
     }
@@ -5136,5 +5107,69 @@ mod tests {
         );
 
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn tray_quit_and_native_quit_begin_drain_immediately_without_confirmation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::native_events::NativeEvent;
+
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+
+        for event in [NativeEvent::Action(TrayAction::Quit), NativeEvent::Quit] {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let profile = tempfile::tempdir().unwrap();
+            let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+                database: profile.path().join("library.sqlite"),
+            })
+            .unwrap();
+            let mut state = runtime.state();
+            while matches!(
+                *state.borrow_and_update(),
+                desktop_runtime::RuntimeState::Starting
+            ) {
+                futures::executor::block_on(state.changed()).unwrap();
+            }
+            let rt = runtime.clone();
+            let root_path = profile.path().to_path_buf();
+            let window = cx.add_window(|window, cx| {
+                ApplicationView::new(
+                    rt,
+                    ready,
+                    crate::launch::Storage {
+                        channel: None,
+                        root: root_path.clone(),
+                        database_dir: root_path.clone(),
+                        pointer: Some(root_path.join("storage.json")),
+                    },
+                    window,
+                    cx,
+                )
+            });
+            let main_window: gpui::AnyWindowHandle = window.into();
+            let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+            let _ = cx.update(|cx| {
+                cx.update_window(main_window, |_, window, cx| {
+                    app.update(cx, |app, cx| app.native_event(event, window, cx));
+                })
+            });
+            assert!(
+                cx.read(|cx| {
+                    let app = app.read(cx);
+                    app.closing || app.drained
+                }),
+                "quit must start draining immediately without a confirmation dialog"
+            );
+            wait_until(cx, |cx| cx.read(|cx| app.read(cx).drained));
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
     }
 }

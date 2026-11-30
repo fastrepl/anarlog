@@ -864,7 +864,7 @@ mod tests {
             "2 min",
             "Dictation shortcut unavailable",
             "Keyboard cancel shortcut is not assigned by your desktop. Use the Cancel button to cancel dictation.",
-            "Press ⌘Q again to Quit",
+            "Quit",
         ];
 
         for &locale in OVERLAY_LOCALES {

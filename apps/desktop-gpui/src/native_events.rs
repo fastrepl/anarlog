@@ -67,9 +67,7 @@ pub enum NativeEvent {
     Action(TrayAction),
     NewNote,
     About,
-    /// The app menu's Quit: like shipping, it closes (hides) the main window.
-    CloseMain,
-    /// A confirmed quit: drains and exits.
+    /// Quits through the drain and exits.
     Quit,
     DeepLink {
         id: u64,
@@ -187,6 +185,13 @@ fn menu_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, only),
         KeyBinding::new("cmd-m", Minimize, only),
     ]
+}
+
+/// Quits from any window on the first press on non-macOS; macOS filters ⌘Q / ⌘⇧Q through
+/// `quit_monitor` so held key repeats never reach the app menu or bypass a timed-out drain.
+#[cfg(not(target_os = "macos"))]
+fn quit_bindings() -> Vec<KeyBinding> {
+    vec![KeyBinding::new("ctrl-q", Quit, None)]
 }
 
 /// Shipping's zoom keys work in every window and also take Control. Unlike the menu-only keys,
@@ -394,9 +399,8 @@ impl NativeEvent {
         matches!(
             self,
             Self::Quit
-                | Self::CloseMain
                 | Self::About
-                | Self::Action(TrayAction::Open | TrayAction::Hide | TrayAction::QuitCompletely)
+                | Self::Action(TrayAction::Open | TrayAction::Hide | TrayAction::Quit)
         )
     }
 }
@@ -649,7 +653,7 @@ impl NativeEvents {
         };
         self.install_menu_actions(cx);
         #[cfg(target_os = "macos")]
-        self.install_quit_keys(cx);
+        self.install_quit_keys();
         let locale = crate::i18n::current_locale(cx);
         let initial_update = UpdateMenu::default();
         let initial_menus = MenuState {
@@ -700,7 +704,14 @@ impl NativeEvents {
         let events = self.clone();
         cx.on_action(move |_: &Settings, _| events.send(NativeEvent::Action(TrayAction::Settings)));
         let events = self.clone();
-        cx.on_action(move |_: &Quit, _| events.send(NativeEvent::CloseMain));
+        cx.on_action(move |_: &Quit, cx| {
+            #[cfg(not(target_os = "macos"))]
+            if crate::application::is_quit_drain_closing(cx) {
+                return;
+            }
+            let _ = cx;
+            events.send(NativeEvent::Quit);
+        });
         let events = self.clone();
         cx.on_action(move |_: &NewNote, _| events.send(NativeEvent::NewNote));
         cx.on_action(|_: &HideApp, cx| cx.hide());
@@ -728,48 +739,16 @@ impl NativeEvents {
         cx.on_action(|_: &ReportBug, cx| cx.open_url(FEEDBACK_URL));
         cx.on_action(|_: &SuggestFeature, cx| cx.open_url(FEEDBACK_URL));
         cx.bind_keys(menu_bindings());
+        #[cfg(not(target_os = "macos"))]
+        cx.bind_keys(quit_bindings());
         cx.bind_keys(zoom_bindings());
     }
 
-    /// Shipping's ⌘Q interceptor (`crates/intercept`): the first press shows "Press ⌘Q again
-    /// to Quit", a second press (or ⌘⇧Q) quits through the drain.
+    /// macOS ⌘Q / ⌘⇧Q monitor: quits immediately on a fresh press and swallows held repeats so
+    /// holding ⌘Q / ⌘⇧Q across a drain deadline cannot bypass the drain.
     #[cfg(target_os = "macos")]
-    fn install_quit_keys(&self, cx: &mut App) {
-        use crate::application::lifecycle::{QUIT_OVERLAY_DURATION, QuitOverlay, QuitSignal};
-        use futures::StreamExt;
-        let keys = Rc::new(RefCell::new(
-            crate::application::lifecycle::QuitKeys::default(),
-        ));
-        let (signals, mut received) = futures::channel::mpsc::unbounded();
-        quit_monitor::install(keys.clone(), signals.clone());
-        let events = self.clone();
-        cx.spawn(async move |cx| {
-            let mut overlay = QuitOverlay::default();
-            while let Some(signal) = received.next().await {
-                match signal {
-                    QuitSignal::Released(generation) => {
-                        let (keys, signals) = (keys.clone(), signals.clone());
-                        cx.spawn(async move |cx| {
-                            cx.background_executor().timer(QUIT_OVERLAY_DURATION).await;
-                            if keys
-                                .try_borrow_mut()
-                                .is_ok_and(|mut keys| keys.timeout(generation))
-                            {
-                                let _ = signals.unbounded_send(QuitSignal::Hide);
-                            }
-                        })
-                        .detach();
-                    }
-                    QuitSignal::Show => cx.update(|cx| overlay.show(cx)),
-                    QuitSignal::Hide => cx.update(|cx| overlay.hide(cx)),
-                    QuitSignal::Quit => {
-                        cx.update(|cx| overlay.hide(cx));
-                        events.send(NativeEvent::Quit);
-                    }
-                }
-            }
-        })
-        .detach();
+    fn install_quit_keys(&self) {
+        quit_monitor::install(self.clone());
     }
 
     /// Re-applies the app menu when its update item, full-screen title, or locale changes.
@@ -825,24 +804,25 @@ impl NativeEvents {
     }
 }
 
-/// An AppKit local event monitor, like shipping's `QuitInterceptor.swift`: it sees ⌘Q in every
-/// window before the menu's key equivalent, including key repeats and releases.
+/// An AppKit local event monitor: it sees ⌘Q and ⌘⇧Q in every window before the menu's key
+/// equivalent, swallowing held key repeats so holding ⌘Q / ⌘⇧Q across a drain deadline cannot
+/// bypass the drain.
 #[cfg(target_os = "macos")]
 mod quit_monitor {
-    use std::{cell::RefCell, ffi::CStr, rc::Rc};
+    use std::ffi::CStr;
 
-    use futures::channel::mpsc::UnboundedSender;
     use objc2::{
         class, msg_send,
         runtime::{AnyObject, Bool},
     };
 
+    use super::{NativeEvent, NativeEvents};
     use crate::application::lifecycle::{QuitKeys, QuitSignal};
 
     const KEY_DOWN: usize = 10;
-    const KEY_UP: usize = 11;
-    const FLAGS_CHANGED: usize = 12;
     const SHIFT: usize = 1 << 17;
+    const CONTROL: usize = 1 << 18;
+    const OPTION: usize = 1 << 19;
     const COMMAND: usize = 1 << 20;
     const DEVICE_INDEPENDENT: usize = 0xffff_0000;
 
@@ -858,12 +838,7 @@ mod quit_monitor {
         }
     }
 
-    pub fn install(keys: Rc<RefCell<QuitKeys>>, signals: UnboundedSender<QuitSignal>) {
-        let send = move |signal: Option<QuitSignal>| {
-            if let Some(signal) = signal {
-                let _ = signals.unbounded_send(signal);
-            }
-        };
+    pub fn install(events: NativeEvents) {
         let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
             if event.is_null() {
                 return event;
@@ -873,28 +848,26 @@ mod quit_monitor {
                 let kind: usize = msg_send![event, type];
                 let flags: usize = msg_send![event, modifierFlags];
                 let flags = flags & DEVICE_INDEPENDENT;
-                let Ok(mut keys) = keys.try_borrow_mut() else {
-                    return event;
-                };
                 match kind {
-                    KEY_DOWN if flags & COMMAND != 0 && is_q(event) => {
+                    KEY_DOWN
+                        if flags & COMMAND != 0
+                            && flags & (CONTROL | OPTION) == 0
+                            && is_q(event) =>
+                    {
                         let repeat: Bool = msg_send![event, isARepeat];
-                        send(keys.press(flags & SHIFT != 0, repeat.as_bool()));
+                        let mut keys = QuitKeys;
+                        if keys.press(flags & SHIFT != 0, repeat.as_bool())
+                            == Some(QuitSignal::Quit)
+                        {
+                            events.send(NativeEvent::Quit);
+                        }
                         std::ptr::null_mut()
-                    }
-                    KEY_UP if is_q(event) => {
-                        send(keys.release().map(QuitSignal::Released));
-                        event
-                    }
-                    FLAGS_CHANGED if flags & COMMAND == 0 => {
-                        send(keys.release().map(QuitSignal::Released));
-                        event
                     }
                     _ => event,
                 }
             }
         });
-        let mask: u64 = (1 << KEY_DOWN) | (1 << KEY_UP) | (1 << FLAGS_CHANGED);
+        let mask: u64 = 1 << KEY_DOWN;
         // SAFETY: AppKit copies the block and keeps the monitor for the process lifetime.
         let monitor: *mut AnyObject = unsafe {
             msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*handler]
@@ -917,6 +890,7 @@ mod tests {
                 NativeEvent::NewNote,
                 NativeEvent::Action(TrayAction::Open),
                 NativeEvent::Action(TrayAction::Settings),
+                NativeEvent::Action(TrayAction::Quit),
                 NativeEvent::Quit,
             ],
             false,
@@ -924,7 +898,11 @@ mod tests {
         assert!(refused.is_empty());
         assert!(matches!(
             now.as_slice(),
-            [NativeEvent::Action(TrayAction::Open), NativeEvent::Quit]
+            [
+                NativeEvent::Action(TrayAction::Open),
+                NativeEvent::Action(TrayAction::Quit),
+                NativeEvent::Quit,
+            ]
         ));
         let (now, _) = waiting.take([NativeEvent::About], true);
         assert!(matches!(
@@ -935,6 +913,76 @@ mod tests {
                 NativeEvent::About
             ]
         ));
+    }
+
+    #[gpui::test]
+    fn single_press_quit_shortcut_and_app_menu_quit_immediately(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext as _;
+
+        struct TestView;
+        impl gpui::Render for TestView {
+            fn render(
+                &mut self,
+                _: &mut gpui::Window,
+                _: &mut gpui::Context<Self>,
+            ) -> impl gpui::IntoElement {
+                gpui::Empty
+            }
+        }
+
+        let events = NativeEvents::default();
+        cx.update(|cx| events.install_menu_actions(cx));
+        let window: gpui::AnyWindowHandle = cx.add_window(|_, _| TestView).into();
+        let menus = app_menus(&MenuState {
+            update: (SharedString::new_static("Check for Updates…"), true),
+            fullscreen: false,
+            locale: crate::i18n::SOURCE_LOCALE,
+        });
+        let quit_action = menus
+            .iter()
+            .flat_map(|menu| &menu.items)
+            .find_map(|item| match item {
+                MenuItem::Action { action, .. } if action.as_any().is::<Quit>() => {
+                    Some(action.boxed_clone())
+                }
+                _ => None,
+            })
+            .expect("app menu must include Quit action");
+        cx.update(|cx| cx.dispatch_action(quit_action.as_ref()));
+        assert!(matches!(events.next(), Some(NativeEvent::Quit)));
+        assert!(events.next().is_none());
+
+        #[cfg(target_os = "macos")]
+        {
+            let handled = cx
+                .update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_keystroke(Keystroke::parse("cmd-q").unwrap(), cx)
+                    })
+                })
+                .unwrap();
+            assert!(
+                !handled,
+                "macOS keeps cmd-q menu-only in GPUI so quit_monitor enforces the key-repeat guard"
+            );
+            assert!(events.next().is_none());
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            let handled = cx
+                .update(|cx| {
+                    cx.update_window(window, |_, window, cx| {
+                        window.draw(cx).clear(cx);
+                        window.dispatch_keystroke(Keystroke::parse("ctrl-q").unwrap(), cx)
+                    })
+                })
+                .unwrap();
+            assert!(handled, "quit shortcut must be handled on the first press");
+            assert!(matches!(events.next(), Some(NativeEvent::Quit)));
+            assert!(events.next().is_none());
+        }
     }
 
     /// A launch the running app can't take fails, so it isn't reported as opened.

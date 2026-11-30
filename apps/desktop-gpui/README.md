@@ -68,7 +68,7 @@ The first channel launch that opens the library writes `gpui-takeover.json` in t
 data folder and never rewrites it (`anlg_desktop_identity::takeover`):
 
 ```json
-{"version":"1.6.0","at":"2026-11-21T09:30:00Z","bundle":"App"}
+{ "version": "1.6.0", "at": "2026-11-21T09:30:00Z", "bundle": "App" }
 ```
 
 `version` is this app's release, `at` when that launch started (RFC 3339, UTC), and `bundle`
@@ -114,10 +114,9 @@ the app (or in `ANARLOG_NATIVE_RESOURCES`). Argmax also requires `ARGMAX_API_KEY
 Pinned tabs are restored and saved with CAS: a sandbox profile through
 `app_settings.gpui_pinned_tabs`, a channel run through shipping's `store.json`
 `desktop.PinnedTabs`. Malformed persisted pin data disables pin writes.
-Title/editor/product drafts gate navigation and quit. Like shipping, closing the
-main window (or the application-menu Quit) hides it and the app keeps running in
-the tray; the first ⌘Q only shows the quit overlay. A second ⌘Q (or ⌘⇧Q) or a
-confirmed tray "Quit Completely…" quits through the drain: it flushes all note
+Title/editor/product drafts gate navigation and quit. Closing the main window
+hides it and the app keeps running in the tray; Quit (⌘Q / Ctrl+Q, the app
+menu, or the tray) quits immediately through the drain: it flushes all note
 windows, stops/finalizes capture and awaits runtime drain. Failed saves retain
 drafts and keep windows open. OS-forced termination remains outside this
 guarantee; GPUI's generic shutdown callback has a 100 ms timeout.
@@ -309,10 +308,10 @@ The native app uses calibrated, consistent corner radii from `ui::theme::radius`
 roots, split-pane dividers, edge-to-edge banners, and hairlines sharp. `clippy.toml` disallows
 GPUI's uncalibrated Tailwind rounding shortcuts (`rounded_sm`, `rounded_md`, etc.) so rounded
 surfaces go through `ui::theme::radius`. Motion remains near-instant: functional transitions,
-such as a toast entering or leaving, the chat panel's reveal and the quit overlay's fade, take
-70 ms with linear easing; decorative reveals are gone. Continuous indicators (spinners, audio
-meters, the recording pulse and progress) keep their timing. Parity comparisons judge layout,
-copy and behavior, not exact web radii or easing.
+such as a toast entering or leaving and the chat panel's reveal, take 70 ms with linear easing;
+decorative reveals are gone. Continuous indicators (spinners, audio meters, the recording pulse
+and progress) keep their timing. Parity comparisons judge layout, copy and behavior, not exact
+web radii or easing.
 
 ## Visual parity
 
@@ -344,13 +343,13 @@ implementation lanes. Their shared wiring now lives in the host modules above.
 
 ### Path ownership
 
-| Owner | Exclusive paths |
-| --- | --- |
-| Workspace | `apps/desktop-gpui/src/workspace/**` |
-| Editor | `apps/desktop-gpui/src/editor/**` |
-| Meeting | `apps/desktop-gpui/src/meeting/**` |
-| Product | `apps/desktop-gpui/src/product/**` |
-| Runtime | `apps/desktop-gpui/runtime/**`, `apps/desktop-gpui/src/runtime_bridge.rs`, `apps/desktop-gpui/src/platform/**` |
+| Owner            | Exclusive paths                                                                                                                                                                        |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workspace        | `apps/desktop-gpui/src/workspace/**`                                                                                                                                                   |
+| Editor           | `apps/desktop-gpui/src/editor/**`                                                                                                                                                      |
+| Meeting          | `apps/desktop-gpui/src/meeting/**`                                                                                                                                                     |
+| Product          | `apps/desktop-gpui/src/product/**`                                                                                                                                                     |
+| Runtime          | `apps/desktop-gpui/runtime/**`, `apps/desktop-gpui/src/runtime_bridge.rs`, `apps/desktop-gpui/src/platform/**`                                                                         |
 | Final integrator | Root/shared manifests and lockfiles, all CI, `apps/desktop-gpui/{Cargo.toml,build.rs,README.md,scripts/**,assets/**}`, `src/{main.rs,lib.rs,contracts.rs,ui/**}`, `runtime/Cargo.toml` |
 
 Workspace can create `workspace/theme.rs` for application-specific layout or
@@ -366,14 +365,13 @@ Imports below are public from the `desktop_gpui` and `desktop_runtime` libraries
 
 ```rust,ignore
 use desktop_gpui::contracts::{
-    LaneContext, EditorInit, EditorEvent, MeetingIntent, MeetingEvent,
-    ProductRoute, ProductEvent, WorkspaceEvent,
+    EditorEvent, EditorInit, LaneContext, MeetingEvent, MeetingIntent, ProductEvent, ProductRoute,
+    WorkspaceEvent,
 };
 use desktop_runtime::{
-    RuntimeHandle, Profile, Reply, Services, CancellationToken, Generation,
-    SessionId, DocumentId, HumanId, AttachmentId,
-    SessionSummary, LibraryQuery, LibraryPage, OpenSession, DocumentSnapshot,
-    RenameSession, SaveDocument, LoadState, ServiceError, QueryWatch,
+    AttachmentId, CancellationToken, DocumentId, DocumentSnapshot, Generation, HumanId,
+    LibraryPage, LibraryQuery, LoadState, OpenSession, Profile, QueryWatch, RenameSession, Reply,
+    RuntimeHandle, SaveDocument, ServiceError, Services, SessionId, SessionSummary,
 };
 ```
 
@@ -415,13 +413,13 @@ Subscribe with `cx.subscribe` and retain the `Subscription`.
 Workspace also implements `Focusable`; use its focus handle for
 `EditorInit::return_focus`.
 
-| Lane | Public constructor |
-| --- | --- |
+| Lane      | Public constructor                                                                       |
+| --------- | ---------------------------------------------------------------------------------------- |
 | Workspace | `workspace::WorkspaceView::new(LaneContext, Reply<()>, &mut Window, &mut Context<Self>)` |
-| Editor | `editor::EditorPane::new(LaneContext, EditorInit, &mut Window, &mut Context<Self>)` |
-| Meeting | `meeting::MeetingPane::new(LaneContext, MeetingIntent, &mut Window, &mut Context<Self>)` |
-| Product | `product::ProductPane::new(LaneContext, ProductRoute, &mut Window, &mut Context<Self>)` |
-| Runtime | `runtime_bridge::start(Profile) -> std::io::Result<(RuntimeHandle, Reply<()>)>` |
+| Editor    | `editor::EditorPane::new(LaneContext, EditorInit, &mut Window, &mut Context<Self>)`      |
+| Meeting   | `meeting::MeetingPane::new(LaneContext, MeetingIntent, &mut Window, &mut Context<Self>)` |
+| Product   | `product::ProductPane::new(LaneContext, ProductRoute, &mut Window, &mut Context<Self>)`  |
+| Runtime   | `runtime_bridge::start(Profile) -> std::io::Result<(RuntimeHandle, Reply<()>)>`          |
 
 The integrator starts the runtime once, gives the readiness reply only to
 workspace, and clones `LaneContext` into every other pane.
