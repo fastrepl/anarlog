@@ -25,5 +25,5 @@ pub use routes::{
     callback_router, listen_router, listen_router_with_session_gate, router,
     router_with_session_gate,
 };
-pub use session_gate::{ServerDraining, SessionGate, SessionPermit};
+pub use session_gate::{DrainPhase, ServerDraining, SessionGate, SessionPermit};
 pub use upstream_url::UpstreamUrlBuilder;

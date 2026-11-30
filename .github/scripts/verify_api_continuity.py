@@ -61,8 +61,11 @@ class Traffic:
         self.tasks = []
         self.errors = []
         self.closing = False
+        self.draining_direct = False
+        self.draining_confirmed = False
         self.health = 0
         self.llms = 0
+        self.llm_replays = 0
 
     async def record(self, machine_id):
         socket = await connect(
@@ -147,6 +150,7 @@ class Traffic:
 
             async def llm():
                 while not self.closing:
+                    started_while_draining = self.draining_confirmed
                     try:
                         async with client.stream(
                             "POST",
@@ -163,14 +167,28 @@ class Traffic:
                                 "max_tokens": 500,
                             },
                         ) as response:
-                            if response.status_code != 200:
-                                self.errors.append(f"LLM HTTP {response.status_code}")
-                            done = False
-                            async for line in response.aiter_lines():
-                                done |= "[DONE]" in line
-                            if not done:
-                                self.errors.append("LLM missing final DONE")
-                            self.llms += int(done)
+                            if (
+                                self.draining_direct
+                                and response.status_code == 503
+                                and response.headers.get("fly-replay")
+                                == "elsewhere=true"
+                            ):
+                                self.llm_replays += 1
+                            elif started_while_draining:
+                                self.errors.append(
+                                    f"LLM accepted during drain HTTP {response.status_code}"
+                                )
+                            else:
+                                if response.status_code != 200:
+                                    self.errors.append(
+                                        f"LLM HTTP {response.status_code}"
+                                    )
+                                done = False
+                                async for line in response.aiter_lines():
+                                    done |= "[DONE]" in line
+                                if not done:
+                                    self.errors.append("LLM missing final DONE")
+                                self.llms += int(done)
                     except Exception as error:
                         self.errors.append("LLM: " + type(error).__name__)
                     await asyncio.sleep(2)
@@ -302,13 +320,41 @@ async def verify_isolated_drain(args, token, audio, *, stop_timeout=90):
                 await traffic.record(name)
                 monitor = asyncio.create_task(traffic.requests())
                 await traffic.hold(5, "isolated_recording")
+                # Without Fly Proxy in front of this single loopback container,
+                # new streaming LLM requests during drain return 503 + fly-replay.
+                traffic.draining_direct = True
                 await command("docker", "kill", "--signal", "SIGUSR1", name)
                 response = await client.get(base + "/drain")
                 response.raise_for_status()
-                if response.json() != {"draining": True, "active_streams": 1}:
+                drain = response.json()
+                active_streams = drain.get("active_streams")
+                if (
+                    drain.get("draining") is not True
+                    or isinstance(active_streams, bool)
+                    or not isinstance(active_streams, int)
+                    or not (1 <= active_streams <= 2)
+                ):
                     raise RuntimeError(
-                        "Isolated drain must hold exactly the QA recording"
+                        "Isolated drain must hold only the active QA streams"
                     )
+                async with client.stream(
+                    "POST",
+                    base + "/llm/chat/completions",
+                    headers={"Authorization": "Bearer " + token},
+                    json={
+                        "messages": [{"role": "user", "content": "Reply with ok."}],
+                        "stream": True,
+                        "max_tokens": 16,
+                    },
+                ) as replay_response:
+                    if (
+                        replay_response.status_code != 503
+                        or replay_response.headers.get("fly-replay") != "elsewhere=true"
+                    ):
+                        raise RuntimeError(
+                            "Isolated drain must replay new streaming LLM requests"
+                        )
+                traffic.draining_confirmed = True
                 await traffic.hold(15, "isolated_drain")
                 await traffic.close()
                 await monitor
@@ -335,6 +381,7 @@ async def verify_isolated_drain(args, token, audio, *, stop_timeout=90):
                 "image": args.image,
                 "exit_code": 0,
                 "llms": traffic.llms,
+                "llm_replays": 1 + traffic.llm_replays,
                 "health": traffic.health,
                 "errors": traffic.errors,
             }

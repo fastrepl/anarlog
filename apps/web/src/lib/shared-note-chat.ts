@@ -178,6 +178,7 @@ export async function streamSharedNoteChat({
   const response = await fetch(new URL("chat/completions", base), {
     method: "POST",
     headers: {
+      Accept: "text/event-stream",
       Authorization: `Bearer ${token}`,
       "Content-Type": "application/json",
       "x-char-task": "chat",

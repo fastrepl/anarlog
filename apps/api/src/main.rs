@@ -108,7 +108,7 @@ async fn app_with_session_gate(
     }
     if service.includes(Service::Sync) {
         routes = routes.merge(proxy::route(
-            routes::sync(env),
+            routes::sync(env, session_gate.clone()),
             &env.upstreams.anarlog_sync_origin,
             &session_gate,
             &env.supabase.supabase_service_role_key,
@@ -432,6 +432,7 @@ fn main() -> std::io::Result<()> {
         .block_on(async {
             let (listener, addr) = bind_dual_stack_listener(env.port).await.unwrap();
             let session_gate = anlg_transcribe_proxy::SessionGate::new();
+            let shutdown_signals = OsShutdownSignals::new();
             let app = app_with_session_gate(env, session_gate.clone()).await;
             let cancellation = CancellationToken::new();
             let worker_task = env.anarlog_attachment_backup_gc_enabled.then(|| {
@@ -451,19 +452,18 @@ fn main() -> std::io::Result<()> {
             let shutdown_gate = session_gate.clone();
             let server_result = axum::serve(listener, app)
                 .with_graceful_shutdown(async move {
-                    drain_after_shutdown_signal(shutdown_gate).await;
+                    drive_shutdown(shutdown_gate, shutdown_signals, TERM_DRAIN_TIMEOUT).await;
                     shutdown_cancellation.cancel();
                 })
                 .await;
             cancellation.cancel();
-            if let Some(mut worker_task) = worker_task {
-                if tokio::time::timeout(Duration::from_secs(20), &mut worker_task)
+            if let Some(mut worker_task) = worker_task
+                && tokio::time::timeout(Duration::from_secs(20), &mut worker_task)
                     .await
                     .is_err()
-                {
-                    tracing::warn!("durable_cleanup_worker_shutdown_timed_out");
-                    worker_task.abort();
-                }
+            {
+                tracing::warn!("durable_cleanup_worker_shutdown_timed_out");
+                worker_task.abort();
             }
             server_result.unwrap();
         });
@@ -488,6 +488,70 @@ struct SubsystemHealthState {
     session_gate: anlg_transcribe_proxy::SessionGate,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ServiceReadiness {
+    Ready,
+    WrongRole,
+    NotConfigured,
+    WebhookUnavailable,
+    Draining,
+}
+
+impl ServiceReadiness {
+    fn evaluate(
+        expected_role: bool,
+        configured: bool,
+        webhook_ready: bool,
+        phase: anlg_transcribe_proxy::DrainPhase,
+    ) -> Self {
+        if !expected_role {
+            Self::WrongRole
+        } else if !configured {
+            Self::NotConfigured
+        } else if !webhook_ready {
+            Self::WebhookUnavailable
+        } else {
+            match phase {
+                anlg_transcribe_proxy::DrainPhase::Accepting => Self::Ready,
+                anlg_transcribe_proxy::DrainPhase::Draining => Self::Draining,
+            }
+        }
+    }
+
+    fn is_ready(self) -> bool {
+        self == Self::Ready
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubsystemReadiness {
+    Ready,
+    NotConfigured,
+    Draining,
+}
+
+impl SubsystemReadiness {
+    fn evaluate(configured: bool, phase: anlg_transcribe_proxy::DrainPhase) -> Self {
+        match phase {
+            anlg_transcribe_proxy::DrainPhase::Draining => Self::Draining,
+            anlg_transcribe_proxy::DrainPhase::Accepting if configured => Self::Ready,
+            anlg_transcribe_proxy::DrainPhase::Accepting => Self::NotConfigured,
+        }
+    }
+
+    fn is_ready(self) -> bool {
+        self == Self::Ready
+    }
+
+    fn status_str(self) -> &'static str {
+        match self {
+            Self::Ready => "ok",
+            Self::NotConfigured => "not_configured",
+            Self::Draining => "unavailable",
+        }
+    }
+}
+
 async fn service_readiness(
     axum::extract::Path(expected): axum::extract::Path<String>,
     axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
@@ -510,7 +574,10 @@ async fn service_readiness(
         || (expected == "billing-unified"
             && state.service == Service::Billing
             && state.billing_webhooks);
-    let ready = expected_role && configured && webhook_ready && !state.session_gate.is_draining();
+    let phase = state.session_gate.phase();
+    let readiness = ServiceReadiness::evaluate(expected_role, configured, webhook_ready, phase);
+    let ready = readiness.is_ready();
+    let draining = phase == anlg_transcribe_proxy::DrainPhase::Draining;
     subsystem_health_response(
         ready,
         serde_json::json!({
@@ -519,7 +586,7 @@ async fn service_readiness(
             "version": option_env!("APP_VERSION").unwrap_or("unknown"),
             "configured": configured,
             "webhook_ready": webhook_ready,
-            "draining": state.session_gate.is_draining(),
+            "draining": draining,
         }),
     )
 }
@@ -536,42 +603,38 @@ fn subsystem_health_response(
     (status, Json(body))
 }
 
-async fn sync_health(
-    axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
+fn subsystem_readiness_response(
+    configured: bool,
+    phase: anlg_transcribe_proxy::DrainPhase,
 ) -> (StatusCode, Json<serde_json::Value>) {
+    let readiness = SubsystemReadiness::evaluate(configured, phase);
+    let draining = phase == anlg_transcribe_proxy::DrainPhase::Draining;
     subsystem_health_response(
-        state.sync_configured,
+        readiness.is_ready(),
         serde_json::json!({
-            "status": if state.sync_configured { "ok" } else { "not_configured" },
-            "configured": state.sync_configured,
-        }),
-    )
-}
-
-async fn transcription_health(
-    axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
-) -> (StatusCode, Json<serde_json::Value>) {
-    let draining = state.session_gate.is_draining();
-    subsystem_health_response(
-        state.transcription_configured && !draining,
-        serde_json::json!({
-            "status": if state.transcription_configured && !draining { "ok" } else { "unavailable" },
-            "configured": state.transcription_configured,
+            "status": readiness.status_str(),
+            "configured": configured,
             "draining": draining,
         }),
     )
 }
 
+async fn sync_health(
+    axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    subsystem_readiness_response(state.sync_configured, state.session_gate.phase())
+}
+
+async fn transcription_health(
+    axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    subsystem_readiness_response(state.transcription_configured, state.session_gate.phase())
+}
+
 async fn llm_health(
     axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
 ) -> (StatusCode, Json<serde_json::Value>) {
-    subsystem_health_response(
-        state.llm_configured,
-        serde_json::json!({
-            "status": if state.llm_configured { "ok" } else { "not_configured" },
-            "configured": state.llm_configured,
-        }),
-    )
+    subsystem_readiness_response(state.llm_configured, state.session_gate.phase())
 }
 
 const TERM_DRAIN_TIMEOUT: Duration = Duration::from_secs(270);
@@ -585,92 +648,157 @@ async fn drain_status(
     }))
 }
 
-async fn drain_after_shutdown_signal(gate: anlg_transcribe_proxy::SessionGate) {
-    let force_timeout = wait_for_shutdown_kind().await;
-    gate.begin_drain();
-    tracing::info!(
-        active_streams = gate.active(),
-        force_timeout_ms = force_timeout.map(|timeout| timeout.as_millis() as u64),
-        "api_drain_started"
-    );
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShutdownSignal {
+    Drain,
+    ForceStop,
+}
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShutdownState {
+    Running,
+    Draining,
+    ForceStopping { deadline: tokio::time::Instant },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ShutdownOutcome {
+    Drained,
+    TimedOut,
+}
+
+trait ShutdownSignalSource {
+    async fn recv(&mut self) -> Option<ShutdownSignal>;
+}
+
+#[cfg(unix)]
+struct OsShutdownSignals {
+    terminate: tokio::signal::unix::Signal,
+    interrupt: tokio::signal::unix::Signal,
+    drain: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl OsShutdownSignals {
+    fn new() -> Self {
+        Self {
+            terminate: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                .expect("failed to install SIGTERM signal handler"),
+            interrupt: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
+                .expect("failed to install SIGINT signal handler"),
+            drain: tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())
+                .expect("failed to install SIGUSR1 signal handler"),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl ShutdownSignalSource for OsShutdownSignals {
+    async fn recv(&mut self) -> Option<ShutdownSignal> {
+        // Biased toward force-stop so a simultaneous SIGTERM/SIGINT is never
+        // masked by SIGUSR1. Keeping one persistent set of signal streams across
+        // all state transitions eliminates the SIGUSR1 -> SIGTERM handover window.
+        tokio::select! {
+            biased;
+            res = self.terminate.recv() => res.map(|()| ShutdownSignal::ForceStop),
+            res = self.interrupt.recv() => res.map(|()| ShutdownSignal::ForceStop),
+            res = self.drain.recv() => res.map(|()| ShutdownSignal::Drain),
+        }
+    }
+}
+
+#[cfg(not(unix))]
+struct OsShutdownSignals {
+    stopped: bool,
+}
+
+#[cfg(not(unix))]
+impl OsShutdownSignals {
+    fn new() -> Self {
+        Self { stopped: false }
+    }
+}
+
+#[cfg(not(unix))]
+impl ShutdownSignalSource for OsShutdownSignals {
+    async fn recv(&mut self) -> Option<ShutdownSignal> {
+        if self.stopped {
+            return None;
+        }
+        tokio::signal::ctrl_c()
+            .await
+            .expect("failed to install CTRL+C signal handler");
+        self.stopped = true;
+        Some(ShutdownSignal::ForceStop)
+    }
+}
+
+async fn drive_shutdown(
+    gate: anlg_transcribe_proxy::SessionGate,
+    mut signals: impl ShutdownSignalSource,
+    force_timeout: Duration,
+) -> ShutdownOutcome {
+    let mut state = ShutdownState::Running;
     let idle = gate.wait_until_idle();
     tokio::pin!(idle);
 
-    match force_timeout {
-        Some(timeout) => {
-            if tokio::time::timeout(timeout, idle).await.is_err() {
-                tracing::warn!(active_streams = gate.active(), "api_drain_timeout");
-            }
-        }
-        None => {
-            tokio::select! {
-                _ = &mut idle => {}
-                _ = stop_signal() => {
+    loop {
+        state = match state {
+            ShutdownState::Running => match signals.recv().await {
+                Some(ShutdownSignal::Drain) => {
+                    gate.begin_drain();
                     tracing::info!(
                         active_streams = gate.active(),
-                        "api_drain_force_stop_received"
+                        force_timeout_ms = Option::<u64>::None,
+                        "api_drain_started"
                     );
-                    if tokio::time::timeout(TERM_DRAIN_TIMEOUT, idle).await.is_err() {
-                        tracing::warn!(active_streams = gate.active(), "api_drain_timeout");
+                    ShutdownState::Draining
+                }
+                Some(ShutdownSignal::ForceStop) | None => {
+                    gate.begin_drain();
+                    tracing::info!(
+                        active_streams = gate.active(),
+                        force_timeout_ms = Some(force_timeout.as_millis() as u64),
+                        "api_drain_started"
+                    );
+                    ShutdownState::ForceStopping {
+                        deadline: tokio::time::Instant::now() + force_timeout,
+                    }
+                }
+            },
+            ShutdownState::Draining => {
+                tokio::select! {
+                    biased;
+                    _ = &mut idle => return ShutdownOutcome::Drained,
+                    signal = signals.recv() => match signal {
+                        Some(ShutdownSignal::Drain) => ShutdownState::Draining,
+                        Some(ShutdownSignal::ForceStop) => {
+                            tracing::info!(
+                                active_streams = gate.active(),
+                                "api_drain_force_stop_received"
+                            );
+                            ShutdownState::ForceStopping {
+                                deadline: tokio::time::Instant::now() + force_timeout,
+                            }
+                        }
+                        None => {
+                            idle.await;
+                            return ShutdownOutcome::Drained;
+                        }
                     }
                 }
             }
-        }
-    }
-}
-
-async fn wait_for_shutdown_kind() -> Option<Duration> {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install CTRL+C signal handler");
-    };
-
-    #[cfg(unix)]
-    {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .expect("failed to install SIGTERM signal handler");
-        let mut drain =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::user_defined1())
-                .expect("failed to install SIGUSR1 signal handler");
-
-        tokio::select! {
-            _ = ctrl_c => Some(TERM_DRAIN_TIMEOUT),
-            _ = terminate.recv() => Some(TERM_DRAIN_TIMEOUT),
-            _ = drain.recv() => None,
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        ctrl_c.await;
-        Some(TERM_DRAIN_TIMEOUT)
-    }
-}
-
-async fn stop_signal() {
-    let ctrl_c = async {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install CTRL+C signal handler");
-    };
-
-    #[cfg(unix)]
-    {
-        let mut terminate =
-            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-                .expect("failed to install SIGTERM signal handler");
-        tokio::select! {
-            _ = ctrl_c => {}
-            _ = terminate.recv() => {}
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        ctrl_c.await;
+            ShutdownState::ForceStopping { deadline } => {
+                tokio::select! {
+                    biased;
+                    _ = &mut idle => return ShutdownOutcome::Drained,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        tracing::warn!(active_streams = gate.active(), "api_drain_timeout");
+                        return ShutdownOutcome::TimedOut;
+                    }
+                }
+            }
+        };
     }
 }
 

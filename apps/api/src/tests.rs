@@ -309,7 +309,10 @@ async fn boots_with_minimal_self_hosted_configuration() {
     }
     let (sync_status, sync_body) = request_json(&app, "/health/sync").await;
     assert_eq!(sync_status, StatusCode::OK);
-    assert_eq!(sync_body, json!({"status": "ok", "configured": true}));
+    assert_eq!(
+        sync_body,
+        json!({"status": "ok", "configured": true, "draining": false})
+    );
     for (method, path) in [
         (Method::POST, "/research/search"),
         (Method::POST, "/pyannote/v1/diarize"),
@@ -332,7 +335,10 @@ async fn subsystem_health_routes_are_mounted_unauthenticated_and_secret_free() {
 
     let (sync_status, sync_body) = request_json(&app, "/health/sync").await;
     assert_eq!(sync_status, StatusCode::OK);
-    assert_eq!(sync_body, json!({"status": "ok", "configured": true}));
+    assert_eq!(
+        sync_body,
+        json!({"status": "ok", "configured": true, "draining": false})
+    );
 
     let (transcription_status, transcription_body) =
         request_json(&app, "/health/transcription").await;
@@ -344,7 +350,10 @@ async fn subsystem_health_routes_are_mounted_unauthenticated_and_secret_free() {
 
     let (llm_status, llm_body) = request_json(&app, "/health/llm").await;
     assert_eq!(llm_status, StatusCode::OK);
-    assert_eq!(llm_body, json!({"status": "ok", "configured": true}));
+    assert_eq!(
+        llm_body,
+        json!({"status": "ok", "configured": true, "draining": false})
+    );
 
     let bodies = format!("{sync_body}{transcription_body}{llm_body}");
     for secret in [
@@ -370,7 +379,7 @@ async fn subsystem_health_handlers_report_unavailable_states() {
     assert_eq!(sync_status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         sync_body,
-        json!({"status": "not_configured", "configured": false})
+        json!({"status": "not_configured", "configured": false, "draining": false})
     );
 
     let (transcription_status, transcription_body) =
@@ -378,36 +387,46 @@ async fn subsystem_health_handlers_report_unavailable_states() {
     assert_eq!(transcription_status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         transcription_body,
-        json!({"status": "unavailable", "configured": false, "draining": false})
+        json!({"status": "not_configured", "configured": false, "draining": false})
     );
 
     let (llm_status, llm_body) = request_json(&app, "/health/llm").await;
     assert_eq!(llm_status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
         llm_body,
-        json!({"status": "not_configured", "configured": false})
+        json!({"status": "not_configured", "configured": false, "draining": false})
     );
 }
 
 #[tokio::test]
-async fn transcription_health_reflects_drain_state() {
+async fn subsystem_health_routes_reflect_drain_state_while_liveness_stays_ok() {
     let gate = anlg_transcribe_proxy::SessionGate::new();
-    let app = subsystem_health_app(false, true, false, gate.clone());
+    let app = subsystem_health_app(true, true, true, gate.clone()).route("/health", get(version));
 
-    let (status, body) = request_json(&app, "/health/transcription").await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(
-        body,
-        json!({"status": "ok", "configured": true, "draining": false})
-    );
+    for path in ["/health/sync", "/health/transcription", "/health/llm"] {
+        let (status, body) = request_json(&app, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(
+            body,
+            json!({"status": "ok", "configured": true, "draining": false}),
+            "{path}"
+        );
+    }
 
     gate.begin_drain();
-    let (status, body) = request_json(&app, "/health/transcription").await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(
-        body,
-        json!({"status": "unavailable", "configured": true, "draining": true})
+        request_status(&app, Method::GET, "/health").await,
+        StatusCode::OK
     );
+    for path in ["/health/sync", "/health/transcription", "/health/llm"] {
+        let (status, body) = request_json(&app, path).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{path}");
+        assert_eq!(
+            body,
+            json!({"status": "unavailable", "configured": true, "draining": true}),
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -917,4 +936,224 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
             StatusCode::SERVICE_UNAVAILABLE
         );
     }
+}
+
+struct ChannelShutdownSignals {
+    rx: tokio::sync::mpsc::UnboundedReceiver<ShutdownSignal>,
+}
+
+impl ShutdownSignalSource for ChannelShutdownSignals {
+    async fn recv(&mut self) -> Option<ShutdownSignal> {
+        self.rx.recv().await
+    }
+}
+
+#[tokio::test]
+async fn shutdown_state_machine_preserves_sigterm_across_sigusr1_handover() {
+    let gate = anlg_transcribe_proxy::SessionGate::new();
+    let permit = gate.try_acquire().unwrap();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+    // Queue SIGUSR1 (plus a duplicate SIGUSR1) immediately followed by SIGTERM
+    // before the shutdown loop starts so any drop/re-register handover window
+    // would lose the ForceStop and hang indefinitely.
+    tx.send(ShutdownSignal::Drain).unwrap();
+    tx.send(ShutdownSignal::Drain).unwrap();
+    tx.send(ShutdownSignal::ForceStop).unwrap();
+
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(2),
+        drive_shutdown(
+            gate.clone(),
+            ChannelShutdownSignals { rx },
+            Duration::from_millis(40),
+        ),
+    )
+    .await
+    .expect("ForceStop must bound draining even when queued right behind Drain");
+    assert_eq!(outcome, ShutdownOutcome::TimedOut);
+    assert!(gate.is_draining());
+    drop(permit);
+
+    // Verify ForceStop exits early as soon as active sessions drain before timeout.
+    let gate = anlg_transcribe_proxy::SessionGate::new();
+    let permit = gate.try_acquire().unwrap();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let handle = tokio::spawn(drive_shutdown(
+        gate.clone(),
+        ChannelShutdownSignals { rx },
+        Duration::from_secs(10),
+    ));
+    tx.send(ShutdownSignal::Drain).unwrap();
+    tx.send(ShutdownSignal::ForceStop).unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert!(gate.is_draining());
+    drop(permit);
+    let outcome = tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .expect("shutdown completes once the last session drops")
+        .unwrap();
+    assert_eq!(outcome, ShutdownOutcome::Drained);
+
+    #[cfg(unix)]
+    {
+        let _os_signals = OsShutdownSignals::new();
+    }
+}
+
+#[tokio::test]
+async fn direct_llm_event_stream_tracks_session_gate_and_replays_when_draining() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/auth/v1/.well-known/jwks.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "keys": [{
+                "kty": "EC",
+                "use": "sig",
+                "crv": "P-256",
+                "kid": TEST_KEY_ID,
+                "x": "w7JAoU_gJbZJvV-zCOvU9yFJq0FNC_edCMRM78P8eQQ",
+                "y": "wQg1EytcsEmGrM70Gb53oluoDbVhCZ3Uq3hHMslHVb4",
+                "alg": "ES256"
+            }]
+        })))
+        .mount(&server)
+        .await;
+
+    let mut env = deserialize_api_env([("ANARLOG_SERVICE", "ai")]);
+    env.supabase.supabase_url = server.uri();
+    let config = crate::env::RuntimeConfig::resolve(env).unwrap();
+    let gate = anlg_transcribe_proxy::SessionGate::new();
+    let app = routes::build_ai_routes(
+        &config,
+        gate.clone(),
+        build_analytics_client(&config),
+        routes::llm_rate_limit_builder().build(),
+    );
+
+    let token = token_with_entitlements(&[]);
+    gate.begin_drain();
+
+    // New SSE completion requests are rejected with 503 + fly-replay during drain,
+    // whether signaled by Accept: text/event-stream or JSON `"stream": true`.
+    let sse_rejected = app
+        .clone()
+        .oneshot(
+            Request::post("/llm/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::ACCEPT, "text/event-stream")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(sse_rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(sse_rejected.headers()["fly-replay"], "elsewhere=true");
+    assert_eq!(sse_rejected.headers()[header::RETRY_AFTER], "2");
+    assert_eq!(gate.active(), 0);
+
+    let stream_flag_rejected = app
+        .clone()
+        .oneshot(
+            Request::post("/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-char-task", "chat")
+                .body(Body::from(
+                    r#"{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        stream_flag_rejected.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        stream_flag_rejected.headers()["fly-replay"],
+        "elsewhere=true"
+    );
+    assert_eq!(stream_flag_rejected.headers()[header::RETRY_AFTER], "2");
+    assert_eq!(gate.active(), 0);
+
+    // Residual plain non-streaming HTTP requests are not rejected by the SSE
+    // drain guard so plain HTTP continuity during drain still passes.
+    let plain_response = app
+        .oneshot(
+            Request::post("/llm/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(r#"{"stream":false}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain_response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(gate.active(), 0);
+
+    // An active streaming completion opened with JSON `"stream": true` (without
+    // an SSE Accept header) before drain holds its SessionGate permit until
+    // the final chunk is consumed and forwards the full request body intact.
+    let active_gate = anlg_transcribe_proxy::SessionGate::new();
+    let (tx, rx) = tokio::sync::mpsc::channel::<Result<&'static str, std::io::Error>>(2);
+    let rx = Arc::new(std::sync::Mutex::new(Some(rx)));
+    let expected_body =
+        r#"{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}"#;
+    let stream_app = Router::new()
+        .route(
+            "/chat/completions",
+            axum::routing::post(move |request: Request<Body>| {
+                let rx = rx.lock().unwrap().take().unwrap();
+                async move {
+                    let received = to_bytes(request.into_body(), 16 * 1024).await.unwrap();
+                    assert_eq!(received.as_ref(), expected_body.as_bytes());
+                    Body::from_stream(futures_util::stream::unfold(rx, |mut rx| async {
+                        rx.recv().await.map(|item| (item, rx))
+                    }))
+                }
+            }),
+        )
+        .route_layer(axum::middleware::from_fn_with_state(
+            active_gate.clone(),
+            routes::track_event_stream_session,
+        ));
+    tx.send(Ok("data: first\n\n")).await.unwrap();
+    let response = stream_app
+        .oneshot(
+            Request::post("/chat/completions")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(expected_body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    active_gate.begin_drain();
+    assert_eq!(active_gate.active(), 1);
+    tx.send(Ok("data: [DONE]\n\n")).await.unwrap();
+    drop(tx);
+    let body = response_bytes(response).await;
+    assert_eq!(body, b"data: first\n\ndata: [DONE]\n\n");
+    tokio::time::timeout(Duration::from_secs(2), active_gate.wait_until_idle())
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn sync_live_session_gate_adapter_shares_api_session_gate() {
+    let gate = anlg_transcribe_proxy::SessionGate::new();
+    let adapter = routes::SyncLiveSessionGate(gate.clone());
+    let permit = anlg_api_sync::LiveSessionGate::try_acquire(&adapter).unwrap();
+    assert_eq!(gate.active(), 1);
+
+    gate.begin_drain();
+    assert!(anlg_api_sync::LiveSessionGate::try_acquire(&adapter).is_err());
+    assert_eq!(gate.active(), 1);
+
+    drop(permit);
+    tokio::time::timeout(Duration::from_secs(1), gate.wait_until_idle())
+        .await
+        .unwrap();
 }

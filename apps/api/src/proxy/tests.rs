@@ -329,6 +329,129 @@ async fn new_websocket_handshakes_are_replayed_before_forwarding_during_drain() 
         .unwrap();
     assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(response.headers()["fly-replay"], "elsewhere=true");
+    assert_eq!(response.headers()[header::RETRY_AFTER], "2");
     assert_eq!(gate.active(), 0);
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn event_stream_requests_hold_permits_and_are_replayed_during_drain() {
+    let stop = CancellationToken::new();
+    let (send, recv) = tokio::sync::mpsc::channel::<Result<&'static str, std::io::Error>>(4);
+    let recv = Arc::new(std::sync::Mutex::new(Some(recv)));
+    let upstream = serve(
+        Router::new()
+            .route(
+                "/llm/chat/completions",
+                any(move || {
+                    let recv = recv.lock().unwrap().take();
+                    async move {
+                        let Some(recv) = recv else {
+                            return (StatusCode::INTERNAL_SERVER_ERROR, "unexpected replay")
+                                .into_response();
+                        };
+                        (
+                            [(header::CONTENT_TYPE, "text/event-stream")],
+                            Body::from_stream(futures_util::stream::unfold(
+                                recv,
+                                |mut recv| async { recv.recv().await.map(|item| (item, recv)) },
+                            )),
+                        )
+                            .into_response()
+                    }
+                }),
+            )
+            .route(
+                "/chat/completions",
+                any(|request: Request| async move {
+                    let bytes = axum::body::to_bytes(request.into_body(), 1024 * 1024)
+                        .await
+                        .unwrap();
+                    let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_ne!(payload["stream"], serde_json::Value::Bool(true));
+                    (StatusCode::OK, bytes).into_response()
+                }),
+            ),
+        stop.clone(),
+    )
+    .await;
+
+    let gate = SessionGate::new();
+    let base = gateway(&upstream, &gate, stop.clone()).await;
+    let client = reqwest::Client::new();
+    send.send(Ok("data: chunk1\n\n")).await.unwrap();
+    let mut active_stream = client
+        .post(format!("{base}/llm/chat/completions"))
+        .header(header::ACCEPT, "text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(active_stream.status(), StatusCode::OK);
+    assert_eq!(
+        active_stream.chunk().await.unwrap().unwrap(),
+        "data: chunk1\n\n"
+    );
+
+    gate.begin_drain();
+    assert_eq!(gate.active(), 1);
+
+    // New SSE streams arriving during drain (both with Accept: text/event-stream
+    // and OpenAI-compatible JSON `stream: true` without an SSE Accept header)
+    // must be rejected before hitting upstream.
+    let rejected = client
+        .post(format!("{base}/llm/chat/completions"))
+        .header(header::ACCEPT, "application/json, text/event-stream")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(rejected.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(rejected.headers()["fly-replay"], "elsewhere=true");
+    assert_eq!(rejected.headers()[header::RETRY_AFTER], "2");
+    assert_eq!(gate.active(), 1);
+
+    let rejected_stream_body = client
+        .post(format!("{base}/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-char-task", "chat")
+        .body(r#"{"model":"auto","stream":true,"messages":[{"role":"user","content":"hi"}]}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        rejected_stream_body.status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(
+        rejected_stream_body.headers()["fly-replay"],
+        "elsewhere=true"
+    );
+    assert_eq!(rejected_stream_body.headers()[header::RETRY_AFTER], "2");
+    assert_eq!(gate.active(), 1);
+
+    // Plain non-streaming completion requests during drain still forward intact.
+    let non_stream_body =
+        r#"{"model":"auto","stream":false,"messages":[{"role":"user","content":"hi"}]}"#;
+    let non_stream = client
+        .post(format!("{base}/chat/completions"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(non_stream_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(non_stream.status(), StatusCode::OK);
+    assert_eq!(non_stream.text().await.unwrap(), non_stream_body);
+    assert_eq!(gate.active(), 1);
+
+    // Active SSE stream finishes cleanly and releases its drain permit.
+    send.send(Ok("data: [DONE]\n\n")).await.unwrap();
+    drop(send);
+    assert_eq!(
+        active_stream.chunk().await.unwrap().unwrap(),
+        "data: [DONE]\n\n"
+    );
+    assert!(active_stream.chunk().await.unwrap().is_none());
+    tokio::time::timeout(Duration::from_secs(2), gate.wait_until_idle())
+        .await
+        .unwrap();
     stop.cancel();
 }

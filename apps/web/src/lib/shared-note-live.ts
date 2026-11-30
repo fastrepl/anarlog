@@ -339,10 +339,22 @@ export class SharedNoteLiveClient {
     }
     this.options.onRemoteRevision?.(control.contentRevision);
     if (control.seedRequired && this.fragment.length === 0) {
-      this.doc.transact(
-        () => this.options.seed(this.fragment),
-        LIVE_SEED_ORIGIN,
-      );
+      let seeded = false;
+      const onSeedUpdate = (_update: Uint8Array, origin: unknown) => {
+        if (origin === LIVE_SEED_ORIGIN) seeded = true;
+      };
+      this.doc.on("update", onSeedUpdate);
+      try {
+        this.doc.transact(
+          () => this.options.seed(this.fragment),
+          LIVE_SEED_ORIGIN,
+        );
+      } finally {
+        this.doc.off("update", onSeedUpdate);
+      }
+      if (!seeded && this.socket) {
+        this.socket.send(JSON.stringify({ type: "seedSkipped" }));
+      }
     }
     this.setStatus({ kind: "live", capability: control.capability });
   }
