@@ -57,15 +57,15 @@ export function NoteActionsSheet({
           },
         ]
       : []),
-    ...(listening || !hasRecordingHistory
-      ? [
-          {
-            label: listening ? "Stop listening" : "Start listening",
-            icon: listening ? ("mic.slash" as const) : ("mic" as const),
-            onPress: onToggleListening,
-          },
-        ]
-      : []),
+    {
+      label: listening
+        ? "Stop listening"
+        : hasRecordingHistory
+          ? "Resume listening"
+          : "Start listening",
+      icon: listening ? ("mic.slash" as const) : ("mic" as const),
+      onPress: onToggleListening,
+    },
     { label: "Delete", icon: "trash", onPress: onDelete, destructive: true },
   ] as const;
 

@@ -6,7 +6,7 @@ import {
   type AudioStreamBuffer,
 } from "expo-audio";
 import { useCallback, useRef, useState } from "react";
-import { AppState, PermissionsAndroid, Platform } from "react-native";
+import { Alert, AppState, PermissionsAndroid, Platform } from "react-native";
 
 import {
   beginMobileCapture,
@@ -14,12 +14,17 @@ import {
 } from "@/audio/capture-lifecycle";
 import { pcmAmplitude } from "@/audio/pcm-wav";
 import {
+  prepareSessionRecording,
+  RecordingResumeError,
+} from "@/audio/prepare-session-recording";
+import {
   isRecordingStartCancelled,
   type RecorderPhase,
 } from "@/audio/recorder-status";
-import { SessionWavWriter } from "@/audio/session-wav-writer";
+import type { SessionWavWriter } from "@/audio/session-wav-writer";
 import {
   catalogSessionAudio,
+  clearPendingCapture,
   recordSessionCaptureStart,
 } from "@/data/audio-catalog";
 import {
@@ -31,6 +36,7 @@ import { generateSummaryAfterTranscription } from "@/data/summarize";
 import { transcribeSession } from "@/data/transcribe";
 import { captureAnalytics } from "@/lib/analytics";
 import { captureOperationalError } from "@/lib/error-reporting";
+import { id } from "@/lib/ids";
 import { useMountEffect } from "@/lib/use-mount-effect";
 import {
   endMeetingRecordingActivity,
@@ -83,6 +89,8 @@ export function useSessionRecorder(
   const completionTrackedRef = useRef(false);
   const reportedFailureRef = useRef<string | null>(null);
   const durationRef = useRef(0);
+  const captureStartedAtRef = useRef(0);
+  const continuationTranscriptIdRef = useRef<string | null>(null);
   const captureRegisteredRef = useRef(false);
   const stopRef = useRef<() => Promise<StopResult>>(async () => "noop");
 
@@ -157,9 +165,20 @@ export function useSessionRecorder(
           setLiveStatus(status);
           setLiveTranscript(text);
         },
+        {
+          startedAtMs: Math.round(
+            captureStartedAtRef.current + writer.previousDurationMs,
+          ),
+          resuming: writer.previousDurationMs > 0,
+          ...(continuationTranscriptIdRef.current
+            ? { transcriptId: continuationTranscriptIdRef.current }
+            : {}),
+        },
       );
       liveRef.current?.sendAudio(buffer.data);
-      durationRef.current = Math.round(writer.durationMs);
+      durationRef.current = Math.round(
+        writer.durationMs - writer.previousDurationMs,
+      );
       if (activeRef.current) {
         setAmplitude(pcmAmplitude(buffer.data));
         setDurationMs(durationRef.current);
@@ -245,9 +264,27 @@ export function useSessionRecorder(
         interruptionMode: "doNotMix",
       });
       if (!isCurrent()) return;
-      writerRef.current = new SessionWavWriter(sessionId);
-      await recordSessionCaptureStart(sessionId);
-      if (!isCurrent()) return;
+      const prepared = await prepareSessionRecording(sessionId);
+      writerRef.current = prepared.writer;
+      captureStartedAtRef.current = prepared.startedAtMs;
+      const continuationTranscriptId =
+        prepared.writer.previousDurationMs > 0 ? id() : null;
+      continuationTranscriptIdRef.current = continuationTranscriptId;
+      if (!isCurrent()) {
+        phaseRef.current = "recording";
+        return;
+      }
+      await recordSessionCaptureStart(sessionId, {
+        filename: prepared.writer.file.name,
+        startedAtMs: prepared.startedAtMs,
+        previousSizeBytes: prepared.writer.previousSizeBytes,
+        previousDurationMs: Math.round(prepared.writer.previousDurationMs),
+        ...(continuationTranscriptId ? { continuationTranscriptId } : {}),
+      });
+      if (!isCurrent()) {
+        phaseRef.current = "recording";
+        return;
+      }
       await stream.start();
       if (!isCurrent()) {
         phaseRef.current = "recording";
@@ -273,12 +310,15 @@ export function useSessionRecorder(
       } catch {}
       try {
         writerRef.current?.closeAndDiscardEmpty();
+        if (writerRef.current && !writerRef.current.file.exists)
+          await clearPendingCapture(sessionId);
       } catch (cleanupError) {
         captureOperationalError(cleanupError, {
           operation: "recording_start_cleanup",
         });
       }
       writerRef.current = null;
+      continuationTranscriptIdRef.current = null;
       void liveRef.current?.stop();
       liveRef.current = null;
       await endMeetingRecordingActivity(sessionId).catch((activityError) => {
@@ -287,6 +327,12 @@ export function useSessionRecorder(
         });
       });
       unregisterCapture();
+      if (error instanceof RecordingResumeError) {
+        if (activeRef.current)
+          Alert.alert("Couldn’t resume recording", error.message);
+        setPhase("saved");
+        return;
+      }
       if (isRecordingStartCancelled(error)) {
         setPhase("idle");
         return;
@@ -310,12 +356,13 @@ export function useSessionRecorder(
     const currentOperation = startRef.current;
     if (currentOperation) return currentOperation;
     if (
-      !["idle", "unavailable", "interrupted", "error"].includes(
+      !["idle", "saved", "unavailable", "interrupted", "error"].includes(
         phaseRef.current,
       )
     ) {
       return Promise.resolve();
     }
+    if (stopOperationRef.current || writerRef.current) return Promise.resolve();
     const operation = performStart();
     startRef.current = operation;
     const clearOperation = () => {
@@ -387,18 +434,43 @@ export function useSessionRecorder(
       const writer = writerRef.current;
       if (!writer) throw new Error("Recording file is unavailable");
       const live = liveRef.current;
+      if (writer.durationMs === writer.previousDurationMs) {
+        await live?.stop();
+        writer.closeAndDiscardEmpty();
+        await clearPendingCapture(sessionId);
+        writerRef.current = null;
+        continuationTranscriptIdRef.current = null;
+        liveRef.current = null;
+        unregisterCapture();
+        setPhase("saved");
+        return "saved";
+      }
       writer.finalize();
+      const continuation =
+        writer.previousSizeBytes > 0
+          ? {
+              offsetBytes: writer.previousSizeBytes,
+              offsetMs: Math.round(writer.previousDurationMs),
+              ...(continuationTranscriptIdRef.current
+                ? { replaceTranscriptId: continuationTranscriptIdRef.current }
+                : {}),
+            }
+          : undefined;
       await catalogSessionAudio(sessionId, {
         source: "recording",
-        filename: "audio.wav",
+        filename: writer.file.name,
         contentType: "audio/wav",
+        ...(continuation ? { continuation } : {}),
       });
       const liveComplete = await (live?.stop() ?? Promise.resolve(false));
+      const hasNewWords = live?.hasWords ?? true;
       let transcriptionMode = liveComplete ? "live" : "batch_fallback";
       if (liveComplete) {
-        await markSessionAudioTranscribed(sessionId)
+        await markSessionAudioTranscribed(sessionId, {
+          scheduleSummary: hasNewWords,
+        })
           .then(() => {
-            generateSummaryAfterTranscription(sessionId);
+            if (hasNewWords) generateSummaryAfterTranscription(sessionId);
           })
           .catch((error) => {
             transcriptionMode = "batch_fallback";
@@ -406,10 +478,7 @@ export function useSessionRecorder(
               operation: "transcription_live_mark_complete",
               tags: { mode: "live" },
             });
-            void transcribeSession(sessionId);
           });
-      } else {
-        void transcribeSession(sessionId);
       }
       if (!completionTrackedRef.current) {
         completionTrackedRef.current = true;
@@ -423,8 +492,11 @@ export function useSessionRecorder(
         captureAnalytics("session_completed", properties);
       }
       writerRef.current = null;
+      continuationTranscriptIdRef.current = null;
       liveRef.current = null;
       unregisterCapture();
+      if (transcriptionMode === "batch_fallback")
+        void transcribeSession(sessionId);
       setFailure(null);
       setPhase("saved");
       return "saved";

@@ -1,3 +1,55 @@
+export const PENDING_TRANSCRIPTION_CONTINUATION_PREFIX =
+  "mobile_transcription_continuation:";
+
+export type TranscriptionContinuation = {
+  filename: string;
+  offsetBytes: number;
+  offsetMs: number;
+  replaceTranscriptId?: string;
+};
+
+export function clearTranscriptionContinuationStatement(sessionId: string) {
+  return {
+    sql: "DELETE FROM app_settings WHERE id = ?",
+    params: [`${PENDING_TRANSCRIPTION_CONTINUATION_PREFIX}${sessionId}`],
+  };
+}
+
+export function parseTranscriptionContinuation(
+  valueJson: string | null | undefined,
+  expectedFilename: string,
+): TranscriptionContinuation | null {
+  if (!valueJson) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(valueJson);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const record = parsed as Record<string, unknown>;
+  if (
+    record.filename !== expectedFilename ||
+    typeof record.offsetBytes !== "number" ||
+    !Number.isSafeInteger(record.offsetBytes) ||
+    record.offsetBytes <= 44 ||
+    typeof record.offsetMs !== "number" ||
+    !Number.isFinite(record.offsetMs) ||
+    record.offsetMs < 0
+  ) {
+    return null;
+  }
+  return {
+    filename: record.filename,
+    offsetBytes: record.offsetBytes,
+    offsetMs: Math.round(record.offsetMs),
+    ...(typeof record.replaceTranscriptId === "string" &&
+    record.replaceTranscriptId !== ""
+      ? { replaceTranscriptId: record.replaceTranscriptId }
+      : {}),
+  };
+}
+
 export type SessionAudioRow = {
   id: string;
   filename: string;

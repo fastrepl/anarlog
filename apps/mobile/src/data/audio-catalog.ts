@@ -6,11 +6,20 @@ import { executeTransaction, useLiveQuery } from "@/db";
 import { id, nowIso } from "@/lib/ids";
 
 import {
+  clearTranscriptionContinuationStatement,
   mapSessionAudioRows,
+  PENDING_TRANSCRIPTION_CONTINUATION_PREFIX,
   type SessionAudio,
   type SessionAudioRow,
 } from "./audio-catalog-model";
 import { hashFileSha256 } from "./file-sha256";
+import {
+  completeSupersededUnstartedUploadJobsStatement,
+  recordRetiredSessionAudioFilenameStatement,
+  recordSupersededSessionAudioStatement,
+  removeRetiredSessionAudioFilenamesStatements,
+  retireSupersededSessionAudio,
+} from "./session-audio-retirement";
 
 export type { SessionAudio } from "./audio-catalog-model";
 
@@ -21,7 +30,7 @@ INSERT INTO session_attachments (
   source_id, metadata_json, cloud_sync_enabled, created_at, updated_at, deleted_at
 )
 SELECT ?, workspace_id, id, ?, ?, ?, ?, ?, 'local_file', '',
-  'session_audio', 'primary', json_object('transcript_status', 'processing', 'capture_started_at_ms', CASE WHEN ? THEN json_extract(metadata_json, '$.mobile_capture_started_at_ms') ELSE NULL END), 1, ?, ?, NULL
+  'session_audio', 'primary', json_object('transcript_status', 'processing', 'capture_started_at_ms', CASE WHEN ? THEN COALESCE((SELECT json_extract(value_json, '$.startedAtMs') FROM app_settings WHERE id = 'mobile_capture_pending:' || sessions.id), json_extract(metadata_json, '$.mobile_capture_started_at_ms')) ELSE NULL END), 1, ?, ?, NULL
 FROM sessions
 WHERE id = ? AND deleted_at IS NULL
 ON CONFLICT(id) DO UPDATE SET
@@ -32,8 +41,11 @@ ON CONFLICT(id) DO UPDATE SET
   sha256 = excluded.sha256,
   storage_kind = 'local_file',
   cloud_object_key = '',
-  cloud_sync_enabled = 1,
-  metadata_json = excluded.metadata_json,
+  metadata_json = json_set(
+    CASE WHEN json_valid(session_attachments.metadata_json) THEN session_attachments.metadata_json ELSE '{}' END,
+    '$.transcript_status', 'processing',
+    '$.capture_started_at_ms', json_extract(excluded.metadata_json, '$.capture_started_at_ms')
+  ),
   updated_at = excluded.updated_at,
   deleted_at = NULL
 `;
@@ -55,13 +67,42 @@ ON CONFLICT(attachment_id) DO UPDATE SET
   updated_at = excluded.updated_at
 `;
 
-export async function recordSessionCaptureStart(sessionId: string) {
+export async function recordSessionCaptureStart(
+  sessionId: string,
+  capture: {
+    filename: string;
+    startedAtMs: number;
+    previousSizeBytes?: number;
+    previousDurationMs?: number;
+    continuationTranscriptId?: string;
+  } = { filename: "audio.wav", startedAtMs: Date.now() },
+) {
   await executeTransaction([
     {
       sql: "UPDATE sessions SET metadata_json = json_set(metadata_json, '$.mobile_capture_started_at_ms', ?), updated_at = ? WHERE id = ? AND deleted_at IS NULL",
-      params: [Date.now(), nowIso(), sessionId],
+      params: [capture.startedAtMs, nowIso(), sessionId],
+    },
+    {
+      // Recovery filenames belong to this device, not the synced session metadata.
+      sql: "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+      params: [
+        `mobile_capture_pending:${sessionId}`,
+        JSON.stringify(capture),
+        nowIso(),
+      ],
     },
   ]);
+}
+
+export async function clearPendingCapture(sessionId: string) {
+  await executeTransaction([pendingCaptureClearStatement(sessionId)]);
+}
+
+function pendingCaptureClearStatement(sessionId: string) {
+  return {
+    sql: "DELETE FROM app_settings WHERE id = ?",
+    params: [`mobile_capture_pending:${sessionId}`],
+  };
 }
 
 export async function catalogSessionAudio(
@@ -71,6 +112,12 @@ export async function catalogSessionAudio(
     filename: string;
     contentType: string;
     signal?: AbortSignal;
+    retireFilename?: string;
+    continuation?: {
+      offsetBytes: number;
+      offsetMs: number;
+      replaceTranscriptId?: string;
+    };
   },
 ): Promise<void> {
   const attachmentId = `session-audio:${sessionId}`;
@@ -88,8 +135,43 @@ export async function catalogSessionAudio(
     },
     file.signal,
   );
+  const continuationStatement =
+    file.source === "recording" &&
+    file.continuation &&
+    file.continuation.offsetBytes > 44
+      ? {
+          sql: "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+          params: [
+            `${PENDING_TRANSCRIPTION_CONTINUATION_PREFIX}${sessionId}`,
+            JSON.stringify({
+              filename: file.filename,
+              offsetBytes: file.continuation.offsetBytes,
+              offsetMs: Math.round(file.continuation.offsetMs),
+              ...(file.continuation.replaceTranscriptId
+                ? { replaceTranscriptId: file.continuation.replaceTranscriptId }
+                : {}),
+            }),
+            now,
+          ],
+        }
+      : clearTranscriptionContinuationStatement(sessionId);
 
   await executeTransaction([
+    recordSupersededSessionAudioStatement(sessionId, file.filename, now),
+    ...(file.retireFilename && file.retireFilename !== file.filename
+      ? [
+          recordRetiredSessionAudioFilenameStatement(
+            sessionId,
+            file.retireFilename,
+            now,
+          ),
+        ]
+      : []),
+    ...removeRetiredSessionAudioFilenamesStatements(
+      sessionId,
+      [file.filename],
+      now,
+    ),
     {
       sql: ATTACHMENT_UPSERT_SQL,
       params: [
@@ -109,6 +191,12 @@ export async function catalogSessionAudio(
       sql: LOCAL_STATE_UPSERT_SQL,
       params: [attachmentId, sessionId, file.filename, now, attachmentId],
     },
+    completeSupersededUnstartedUploadJobsStatement(
+      attachmentId,
+      verified.sha256,
+      verified.sizeBytes,
+      now,
+    ),
     {
       sql: `
         INSERT OR IGNORE INTO attachment_transfer_jobs (
@@ -125,7 +213,12 @@ export async function catalogSessionAudio(
       `,
       params: [transferJobId, attachmentId, attachmentId],
     },
+    continuationStatement,
+    ...(file.source === "recording"
+      ? [pendingCaptureClearStatement(sessionId)]
+      : []),
   ]);
+  await retireSupersededSessionAudio(sessionId).catch(() => {});
   requestMobileAttachmentUploads();
 }
 

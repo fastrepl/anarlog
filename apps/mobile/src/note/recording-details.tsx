@@ -27,8 +27,10 @@ export function RecordingDetails({
   return (
     <>
       {audio.data && audio.availableLocally && audio.file && (
-        <View key={`${audio.data.filename}:${audio.data.createdAt}`}>
+        <View key={`${audio.file.uri}:${audio.data.createdAt}`}>
           <AudioChip
+            sessionId={sessionId}
+            relativePath={audio.data.localRelativePath ?? audio.data.filename}
             uri={audio.file.uri}
             filename={audio.data.filename}
             sizeBytes={audio.data.sizeBytes}
@@ -42,7 +44,8 @@ export function RecordingDetails({
       {audio.data &&
         audio.availableLocally &&
         audio.data.transcriptStatus !== "complete" &&
-        hasTranscript === false &&
+        (hasTranscript === false ||
+          audio.data.transcriptStatus === "processing") &&
         (transcription === "running" ? (
           <Text style={styles.transcribeStatus}>Transcribing…</Text>
         ) : (

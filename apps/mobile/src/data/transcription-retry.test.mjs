@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 
 const root = new URL("../", import.meta.url);
 const fixture = (globalThis.transcriptionRetryFixture = {
+  db: null,
+  files: new Map(),
+  uploaded: [],
   sessionId: "live-only-recording",
   provider: {
     provider: "dashscope",
@@ -19,20 +23,89 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   failures: [],
   summaries: [],
   requestError: null,
+  responseBody: null,
 });
 const mocks = {
   "./summarize": `export function generateSummaryAfterTranscription(sessionId) { globalThis.transcriptionRetryFixture.summaries.push(sessionId); }`,
-  "expo-file-system": `export const Paths = {document: '/synthetic'}; export class File { exists = true; size = 1024; }`,
+  "expo-file-system": `export const Paths = {document: '/synthetic'}; export const FileMode = {ReadOnly: 'r', ReadWrite: 'rw'};
+    export class File {
+      constructor(...parts) {
+        this.name = String(parts.at(-1));
+        this.path = parts.map(p => typeof p === 'string' ? p : p.path).join('/');
+        this.uri = 'file://' + this.path;
+      }
+      get exists() {
+        const f = globalThis.transcriptionRetryFixture;
+        return f.files.size > 0 ? f.files.has(this.path) : true;
+      }
+      get size() {
+        const f = globalThis.transcriptionRetryFixture;
+        if (f.files.size === 0) return 1024;
+        const entry = f.files.get(this.path);
+        if (!entry) return 0;
+        return entry instanceof Uint8Array ? entry.length : entry.size;
+      }
+      create(options) {
+        const f = globalThis.transcriptionRetryFixture;
+        if (!options?.overwrite && f.files.has(this.path)) throw new Error('File exists');
+        f.files.set(this.path, new Uint8Array(0));
+      }
+      delete() { globalThis.transcriptionRetryFixture.files.delete(this.path); }
+      open() {
+        const path = this.path;
+        const f = globalThis.transcriptionRetryFixture;
+        if (!f.files.has(path)) throw new Error('Missing file: ' + path);
+        return {
+          offset: 0,
+          readBytes(length) {
+            const entry = f.files.get(path);
+            if (entry && !(entry instanceof Uint8Array)) {
+              const slice = entry.read(this.offset, length);
+              this.offset += slice.length;
+              return slice;
+            }
+            const bytes = entry ?? new Uint8Array(0);
+            const slice = bytes.slice(this.offset, this.offset + length);
+            this.offset += slice.length;
+            return slice;
+          },
+          writeBytes(chunk) {
+            const current = f.files.get(path) ?? new Uint8Array(0);
+            const next = new Uint8Array(Math.max(current.length, this.offset + chunk.length));
+            next.set(current);
+            next.set(chunk, this.offset);
+            f.files.set(path, next);
+            this.offset += chunk.length;
+          },
+          close() {},
+        };
+      }
+    }`,
   "expo/fetch": `export function fetch() { throw new Error('Unexpected hosted request'); }`,
   "react-native": `export const Platform = {OS: 'ios'};`,
   "@/auth/billing": `export class ProRequiredError extends Error {}`,
   "@/db": `const f = globalThis.transcriptionRetryFixture;
     export async function execute(sql, params) {
+      if (f.db) return f.db.prepare(sql).all(...params);
       if (!f.pending) return [];
       if (sql.includes('SELECT attachment.session_id')) return [{session_id: f.sessionId}];
       return [{content_type: 'audio/wav', size_bytes: 1024, local_relative_path: 'audio.wav', capture_started_at_ms: f.captureStartedAt}];
     }
-    export async function executeTransaction(statements) { f.transactions.push(statements); f.pending = false; }
+    export async function executeTransaction(statements) {
+      f.transactions.push(statements);
+      if (f.db) {
+        f.db.exec('BEGIN');
+        try {
+          const result = statements.map(({sql, params}) => f.db.prepare(sql).run(...params).changes);
+          f.db.exec('COMMIT');
+          return result;
+        } catch (error) {
+          f.db.exec('ROLLBACK');
+          throw error;
+        }
+      }
+      f.pending = false;
+    }
   `,
   "@/settings/providers": `export async function resolveProvider() { const f = globalThis.transcriptionRetryFixture; f.resolutions++; return f.provider; }`,
   "@/settings/preferences": `export async function readPreferences() { return {ai_language: 'en', spoken_languages: [], personalization_dictionary_terms: []}; }`,
@@ -40,10 +113,13 @@ const mocks = {
   "@/lib/env": `export const env = {apiUrl: 'https://api.anarlog.test'};`,
   "@/lib/analytics": `export function captureAnalytics() {}`,
   "@/lib/error-reporting": `export function captureOperationalError(error) { globalThis.transcriptionRetryFixture.failures.push(error); }`,
-  "./provider-transcription": `export async function requestProviderTranscription() {
+  "./provider-transcription": `export async function requestProviderTranscription(file) {
     const f = globalThis.transcriptionRetryFixture; f.requests++;
+    if (f.files.has(file.path)) {
+      f.uploaded.push({ path: file.path, bytes: f.files.get(file.path).slice() });
+    }
     if (f.requestError) throw f.requestError;
-    return {status: 200, body: JSON.stringify({text: 'Recovered recording'})};
+    return {status: 200, body: f.responseBody ?? JSON.stringify({text: 'Recovered recording'})};
   }`,
 };
 registerHooks({
@@ -68,6 +144,8 @@ registerHooks({
 
 const { retryPendingTranscriptions, transcribeSession } =
   await import("./transcribe.ts");
+const { beginMobileCapture, endMobileCapture } =
+  await import("../audio/capture-lifecycle.ts");
 
 test("live-only recordings stop automatic retries but can be recovered manually with another provider", async () => {
   await transcribeSession(fixture.sessionId);
@@ -117,4 +195,443 @@ test("temporary request failures remain eligible for automatic retry", async () 
   assert.equal(fixture.requests, requests + 2);
   assert.equal(fixture.pending, false);
   assert.ok(fixture.summaries.includes(fixture.sessionId));
+});
+
+test("batch retry cannot replace transcripts while a resumed capture is still being saved", async () => {
+  fixture.sessionId = "resuming";
+  fixture.pending = true;
+  const requests = fixture.requests;
+  beginMobileCapture(fixture.sessionId);
+  try {
+    await retryPendingTranscriptions();
+    assert.equal(fixture.requests, requests);
+    assert.equal(fixture.pending, true);
+  } finally {
+    endMobileCapture(fixture.sessionId);
+  }
+  await transcribeSession(fixture.sessionId);
+  assert.equal(fixture.pending, false);
+});
+
+test("resumed batch transcription slices only appended audio, preserves edited transcripts, and supports explicit full re-transcribe", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  const originalPcm = new Uint8Array(3200).fill(1);
+  const appendedPcm = new Uint8Array(6400).fill(2);
+  const combined = new Uint8Array(44 + originalPcm.length + appendedPcm.length);
+  combined.set(wavHeader(originalPcm.length + appendedPcm.length, 16000, 1), 0);
+  combined.set(originalPcm, 44);
+  combined.set(appendedPcm, 44 + originalPcm.length);
+  const combinedPath = "/synthetic/sessions/resumed-batch/audio-resume-1.wav";
+  fixture.files.set(combinedPath, combined);
+  fixture.uploaded = [];
+  fixture.db = db;
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Appended words" });
+
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('resumed-batch');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES (
+      'session-audio:resumed-batch', 'resumed-batch', 'audio-resume-1.wav',
+      'audio-resume-1.wav', 'audio/wav', 9644, 'session_audio', 'primary',
+      '{"transcript_status":"processing","capture_started_at_ms":1000}'
+    );
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+      VALUES ('session-audio:resumed-batch', 'resumed-batch', 'audio-resume-1.wav', 'present');
+    INSERT INTO transcripts (id, session_id, source, started_at_ms, words_json)
+      VALUES
+        ('edited-original', 'resumed-batch', 'live_capture', 1000, '[{"text":"Corrected Name","start_ms":0,"end_ms":500}]'),
+        ('unfinished-live', 'resumed-batch', 'live_capture', 1100, '[{"text":"Half","start_ms":0,"end_ms":100}]');
+    INSERT INTO app_settings (id, value_json)
+      VALUES (
+        'mobile_transcription_continuation:resumed-batch',
+        '{"filename":"audio-resume-1.wav","offsetBytes":3244,"offsetMs":100,"replaceTranscriptId":"unfinished-live"}'
+      );
+  `);
+
+  await transcribeSession("resumed-batch");
+
+  assert.equal(fixture.uploaded.length, 1);
+  const uploadedSlice = fixture.uploaded[0];
+  assert.notEqual(uploadedSlice.path, combinedPath);
+  assert.equal(uploadedSlice.bytes.length, 44 + appendedPcm.length);
+  assert.equal(
+    new DataView(uploadedSlice.bytes.buffer).getUint32(40, true),
+    appendedPcm.length,
+  );
+  assert.deepEqual(uploadedSlice.bytes.slice(44), appendedPcm);
+  assert.equal(
+    fixture.files.has(uploadedSlice.path),
+    false,
+    "temporary continuation WAV should be cleaned up after upload",
+  );
+
+  const activeRows = db
+    .prepare(
+      "SELECT id, source, started_at_ms, words_json FROM transcripts WHERE session_id = 'resumed-batch' AND deleted_at IS NULL ORDER BY started_at_ms, id",
+    )
+    .all();
+  assert.equal(activeRows.length, 2);
+  assert.equal(activeRows[0].id, "edited-original");
+  assert.equal(JSON.parse(activeRows[0].words_json)[0].text, "Corrected Name");
+  assert.equal(activeRows[1].source, "batch_transcription");
+  assert.equal(activeRows[1].started_at_ms, 1100);
+  assert.deepEqual(
+    JSON.parse(activeRows[1].words_json).map((word) => word.text),
+    ["Appended", "words"],
+  );
+  const tombstoned = db
+    .prepare("SELECT deleted_at FROM transcripts WHERE id = 'unfinished-live'")
+    .get();
+  assert.ok(tombstoned.deleted_at);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:resumed-batch'",
+      )
+      .get(),
+    undefined,
+  );
+
+  // Explicit whole-session replacement still transcribes the entire combined WAV.
+  fixture.responseBody = JSON.stringify({ text: "Full replacement" });
+  await transcribeSession("resumed-batch", { replaceAll: true });
+  assert.equal(fixture.uploaded.length, 2);
+  assert.equal(fixture.uploaded[1].path, combinedPath);
+  assert.equal(fixture.uploaded[1].bytes.length, combined.length);
+  const replacedRows = db
+    .prepare(
+      "SELECT started_at_ms, words_json FROM transcripts WHERE session_id = 'resumed-batch' AND deleted_at IS NULL",
+    )
+    .all();
+  assert.equal(replacedRows.length, 1);
+  assert.equal(replacedRows[0].started_at_ms, 1000);
+  assert.deepEqual(
+    JSON.parse(replacedRows[0].words_json).map((word) => word.text),
+    ["Full", "replacement"],
+  );
+});
+
+test("silent batch continuation completes without overwriting prior transcripts while malformed responses and transport errors stay retryable", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    fixture.requestError = null;
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+  const combined = new Uint8Array(44 + 3200 + 3200);
+  combined.set(wavHeader(6400, 16000, 1), 0);
+  fixture.files.set(
+    "/synthetic/sessions/silent-batch/audio-resume-silent.wav",
+    combined,
+  );
+  fixture.db = db;
+  fixture.uploaded = [];
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('silent-batch');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES (
+      'session-audio:silent-batch', 'silent-batch', 'audio-resume-silent.wav',
+      'audio-resume-silent.wav', 'audio/wav', 6444, 'session_audio', 'primary',
+      '{"transcript_status":"processing","capture_started_at_ms":1000}'
+    );
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+      VALUES ('session-audio:silent-batch', 'silent-batch', 'audio-resume-silent.wav', 'present');
+    INSERT INTO transcripts (id, session_id, source, started_at_ms, words_json)
+      VALUES ('prior-edited', 'silent-batch', 'live_capture', 1000, '[{"text":"Keep me","start_ms":0,"end_ms":500}]');
+    INSERT INTO app_settings (id, value_json)
+      VALUES (
+        'mobile_transcription_continuation:silent-batch',
+        '{"filename":"audio-resume-silent.wav","offsetBytes":3244,"offsetMs":100}'
+      );
+  `);
+
+  const statusOf = () =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE id = 'session-audio:silent-batch'",
+        )
+        .get().metadata_json,
+    ).transcript_status;
+
+  // Malformed HTTP 200 JSON (missing text / empty channels / malformed word entries) must fail and keep continuation pending.
+  for (const malformed of [
+    JSON.stringify({}),
+    JSON.stringify({ results: {} }),
+    JSON.stringify({ results: { channels: [] } }),
+    JSON.stringify({ results: { channels: [{ alternatives: [] }] } }),
+    JSON.stringify({ results: { channels: [{ alternatives: [{}] }] } }),
+    JSON.stringify({
+      results: { channels: [{ alternatives: [{ words: [] }] }] },
+    }),
+    JSON.stringify({
+      results: {
+        channels: [
+          { alternatives: [{ words: [{ text: "follow up tomorrow" }] }] },
+        ],
+      },
+    }),
+    JSON.stringify({ text: "", words: [{ text: "follow up tomorrow" }] }),
+  ]) {
+    fixture.responseBody = malformed;
+    await transcribeSession("silent-batch");
+    assert.equal(statusOf(), "processing");
+    assert.ok(
+      db
+        .prepare(
+          "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:silent-batch'",
+        )
+        .get(),
+    );
+  }
+
+  // Transport errors must also keep continuation pending for retry.
+  fixture.requestError = new Error("network down");
+  await transcribeSession("silent-batch");
+  assert.equal(statusOf(), "processing");
+  fixture.requestError = null;
+
+  // Validated HTTP 200 no-speech response marks continuation complete without touching prior transcripts.
+  const summariesBefore = fixture.summaries.length;
+  fixture.responseBody = JSON.stringify({ text: "" });
+  await transcribeSession("silent-batch");
+  assert.equal(statusOf(), "complete");
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:silent-batch'",
+      )
+      .get(),
+    undefined,
+  );
+  const rows = db
+    .prepare(
+      "SELECT id, words_json FROM transcripts WHERE session_id = 'silent-batch' AND deleted_at IS NULL",
+    )
+    .all()
+    .map((row) => ({ ...row }));
+  assert.deepEqual(rows, [
+    {
+      id: "prior-edited",
+      words_json: '[{"text":"Keep me","start_ms":0,"end_ms":500}]',
+    },
+  ]);
+  assert.equal(fixture.summaries.length, summariesBefore);
+
+  // Also verify Deepgram/native batch response schema with validated 0 words completes cleanly.
+  db.exec(`
+    UPDATE session_attachments
+    SET metadata_json = json_set(metadata_json, '$.transcript_status', 'processing')
+    WHERE id = 'session-audio:silent-batch';
+    INSERT INTO app_settings (id, value_json)
+      VALUES (
+        'mobile_transcription_continuation:silent-batch',
+        '{"filename":"audio-resume-silent.wav","offsetBytes":3244,"offsetMs":100}'
+      );
+  `);
+  fixture.provider = {
+    provider: "deepgram",
+    model: "nova-3",
+    apiKey: "synthetic-key",
+  };
+  for (const malformed of [
+    JSON.stringify({ error: "unexpected" }),
+    JSON.stringify({ results: { channels: [] } }),
+    JSON.stringify({ results: { channels: [{ alternatives: [] }] } }),
+    JSON.stringify({
+      results: { channels: [{ alternatives: [{ words: [] }] }] },
+    }),
+    JSON.stringify({
+      results: {
+        channels: [
+          { alternatives: [{ words: [{ text: "follow up tomorrow" }] }] },
+        ],
+      },
+    }),
+    JSON.stringify({
+      results: {
+        channels: [
+          { alternatives: [{ transcript: "", words: [{ word: "" }] }] },
+        ],
+      },
+    }),
+  ]) {
+    fixture.responseBody = malformed;
+    await transcribeSession("silent-batch");
+    assert.equal(statusOf(), "processing");
+    assert.ok(
+      db
+        .prepare(
+          "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:silent-batch'",
+        )
+        .get(),
+    );
+  }
+
+  fixture.responseBody = JSON.stringify({
+    results: { channels: [{ alternatives: [{ transcript: "", words: [] }] }] },
+  });
+  await transcribeSession("silent-batch");
+  assert.equal(statusOf(), "complete");
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:silent-batch'",
+      )
+      .get(),
+    undefined,
+  );
+});
+
+test("retryPendingTranscriptions checks continuation slice size instead of combined WAV size", async (t) => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const { MAX_TRANSCRIPTION_AUDIO_BYTES } =
+    await import("./transcription-response.ts");
+  const db = new DatabaseSync(":memory:");
+  t.after(() => {
+    fixture.db = null;
+    fixture.files.clear();
+    fixture.uploaded = [];
+    fixture.responseBody = null;
+    fixture.requestError = null;
+    db.close();
+  });
+  for (const name of [
+    "20260710223922_canonical_data_model.sql",
+    "20260717140000_attachment_local_state.sql",
+  ]) {
+    db.exec(
+      readFileSync(
+        new URL(
+          `../../../../crates/db-app/migrations/${name}`,
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+  }
+
+  const combinedSize = MAX_TRANSCRIPTION_AUDIO_BYTES + 6400;
+  const validOffsetBytes = MAX_TRANSCRIPTION_AUDIO_BYTES;
+  const appendedPcm = new Uint8Array(6400).fill(5);
+  const header = wavHeader(combinedSize - 44, 16000, 1);
+  fixture.files.set("/synthetic/sessions/valid-slice/audio-resume-large.wav", {
+    size: combinedSize,
+    read(offset, length) {
+      if (offset < 44) return header.slice(offset, offset + length);
+      const start = Math.max(0, offset - validOffsetBytes);
+      return appendedPcm.slice(start, start + length);
+    },
+  });
+  fixture.files.set(
+    "/synthetic/sessions/oversized-slice/audio-resume-huge.wav",
+    {
+      size: combinedSize,
+      read(offset, length) {
+        return offset < 44
+          ? header.slice(offset, offset + length)
+          : new Uint8Array(Math.min(length, combinedSize - offset));
+      },
+    },
+  );
+
+  fixture.db = db;
+  fixture.uploaded = [];
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Auto retried slice" });
+
+  db.exec(`
+    INSERT INTO sessions (id) VALUES ('valid-slice'), ('oversized-slice'), ('oversized-full');
+    INSERT INTO session_attachments (
+      id, session_id, filename, relative_path, content_type, size_bytes,
+      source_type, source_id, metadata_json
+    ) VALUES
+      ('session-audio:valid-slice', 'valid-slice', 'audio-resume-large.wav', 'audio-resume-large.wav', 'audio/wav', ${combinedSize}, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}'),
+      ('session-audio:oversized-slice', 'oversized-slice', 'audio-resume-huge.wav', 'audio-resume-huge.wav', 'audio/wav', ${combinedSize}, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}'),
+      ('session-audio:oversized-full', 'oversized-full', 'audio.wav', 'audio.wav', 'audio/wav', ${combinedSize}, 'session_audio', 'primary', '{"transcript_status":"processing","capture_started_at_ms":1000}');
+    INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability) VALUES
+      ('session-audio:valid-slice', 'valid-slice', 'audio-resume-large.wav', 'present'),
+      ('session-audio:oversized-slice', 'oversized-slice', 'audio-resume-huge.wav', 'present'),
+      ('session-audio:oversized-full', 'oversized-full', 'audio.wav', 'present');
+    INSERT INTO app_settings (id, value_json) VALUES
+      ('mobile_transcription_continuation:valid-slice', '{"filename":"audio-resume-large.wav","offsetBytes":${validOffsetBytes},"offsetMs":16000000}'),
+      ('mobile_transcription_continuation:oversized-slice', '{"filename":"audio-resume-huge.wav","offsetBytes":3244,"offsetMs":100}');
+  `);
+
+  await retryPendingTranscriptions();
+
+  assert.equal(fixture.uploaded.length, 1);
+  assert.equal(fixture.uploaded[0].bytes.length, 44 + appendedPcm.length);
+  assert.deepEqual(fixture.uploaded[0].bytes.slice(44), appendedPcm);
+  const statuses = Object.fromEntries(
+    db
+      .prepare(
+        "SELECT session_id, json_extract(metadata_json, '$.transcript_status') AS status FROM session_attachments",
+      )
+      .all()
+      .map((row) => [row.session_id, row.status]),
+  );
+  assert.deepEqual(statuses, {
+    "valid-slice": "complete",
+    "oversized-slice": "processing",
+    "oversized-full": "processing",
+  });
 });
