@@ -149,7 +149,7 @@ function Gate() {
     <>
       {session && auth.billing.isPro && (
         <MobileSyncLifecycle
-          key={`${session.user.id}:${session.access_token}:${cloudSyncEnabled}`}
+          key={`${session.user.id}:${cloudSyncEnabled}`}
           accessToken={session.access_token}
           accountUserId={session.user.id}
           syncEnabled={cloudSyncEnabled}

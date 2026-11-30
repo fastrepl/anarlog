@@ -631,3 +631,222 @@ test("sync activity records later background successes without duplicating uncha
   assert.equal(controller.getActivity().length, initialCount + 1);
   controller.suspend();
 });
+
+test("JWT-rotation remount during recovered enrollment commits and consumes once with the refreshed token", async () => {
+  let saved = null;
+  let enrollCalls = 0;
+  let resolveEnrollment;
+  const claimedTokens = [];
+  const consumedTokens = [];
+  const bootstrappedTokens = [];
+
+  const controller = new MobileSyncController(
+    dependencies({
+      readRecoveryKey: async () => saved,
+      saveRecoveryKey: async (_accountUserId, recoveryKey) => {
+        saved = recoveryKey;
+      },
+      deleteRecoveryKey: async () => {
+        saved = null;
+      },
+      enrollDevice: async () => {
+        enrollCalls += 1;
+        return await new Promise((resolve) => {
+          resolveEnrollment = resolve;
+        });
+      },
+      claimIdentity: async (activeSession) => {
+        claimedTokens.push(activeSession.accessToken);
+      },
+      bootstrap: async (activeSession) => {
+        bootstrappedTokens.push(activeSession.accessToken);
+        return "configured";
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+
+  controller.activate(session);
+  await waitFor(() => resolveEnrollment !== undefined);
+
+  // Simulate an hourly JWT rotation remount (suspend + immediate activate)
+  // while the one-time enrollment recovery is in flight.
+  controller.suspend();
+  controller.activate({ ...session, accessToken: "refreshed-token" });
+
+  resolveEnrollment({
+    status: "recovered",
+    recoveryKey: "one-time-recovered-key",
+    completeEnrollment: async (activeSession) => {
+      consumedTokens.push(activeSession?.accessToken);
+    },
+  });
+
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+  assert.equal(enrollCalls, 1);
+  assert.equal(saved, "one-time-recovered-key");
+  assert.deepEqual(claimedTokens, ["refreshed-token"]);
+  assert.deepEqual(consumedTokens, ["refreshed-token"]);
+  assert.deepEqual(bootstrappedTokens, ["refreshed-token"]);
+  controller.suspend();
+});
+
+test("updating the access token in place rotates native credentials without re-running enrollment", async () => {
+  let enrollCalls = 0;
+  const bootstrappedTokens = [];
+  const controller = new MobileSyncController(
+    dependencies({
+      enrollDevice: async () => {
+        enrollCalls += 1;
+        return { status: "first_device" };
+      },
+      bootstrap: async (activeSession) => {
+        bootstrappedTokens.push(activeSession.accessToken);
+        return "configured";
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+
+  controller.activate(session);
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+
+  controller.updateAccessToken({ ...session, accessToken: "rotated-token" });
+  await waitFor(() => bootstrappedTokens.includes("rotated-token"));
+
+  assert.equal(controller.getSnapshot().phase, "ready");
+  assert.equal(enrollCalls, 0);
+  assert.deepEqual(bootstrappedTokens, ["access-token", "rotated-token"]);
+  controller.suspend();
+});
+
+test("original deactivation stops native sync after reauth recovery without affecting a newer mount", async () => {
+  let stopCount = 0;
+  const bootstrappedTokens = [];
+  const controller = new MobileSyncController(
+    dependencies({
+      bootstrap: async (activeSession) => {
+        bootstrappedTokens.push(activeSession.accessToken);
+        if (activeSession.accessToken === "expired-token") {
+          throw Object.assign(new Error("Unauthorized"), {
+            code: "reauth_required",
+          });
+        }
+        return "configured";
+      },
+      stop: async () => {
+        stopCount += 1;
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+
+  const deactivateFirst = controller.activate({
+    ...session,
+    accessToken: "expired-token",
+  });
+  await waitFor(() => controller.getSnapshot().phase === "reauth_required");
+
+  controller.updateAccessToken({ ...session, accessToken: "fresh-token" });
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+  assert.deepEqual(bootstrappedTokens, ["expired-token", "fresh-token"]);
+
+  const stopsBeforeFirstDeactivate = stopCount;
+  deactivateFirst();
+  await waitFor(() => stopCount === stopsBeforeFirstDeactivate + 1);
+  assert.equal(controller.getSnapshot().phase, "inactive");
+  assert.equal(controller.getSnapshot().running, false);
+
+  const deactivateSecond = controller.activate({
+    ...session,
+    accessToken: "fresh-token",
+  });
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+
+  const deactivateThird = controller.activate({
+    ...session,
+    accessToken: "newer-token",
+  });
+  await waitFor(
+    () =>
+      controller.getSnapshot().phase === "ready" &&
+      bootstrappedTokens.at(-1) === "newer-token",
+  );
+
+  const stopsBeforeStaleCleanups = stopCount;
+  deactivateFirst();
+  deactivateSecond();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.getSnapshot().phase, "ready");
+  assert.equal(controller.getSnapshot().running, true);
+  assert.equal(stopCount, stopsBeforeStaleCleanups);
+
+  deactivateThird();
+  await waitFor(() => stopCount === stopsBeforeStaleCleanups + 1);
+  assert.equal(controller.getSnapshot().phase, "inactive");
+});
+
+test("superseded 401 during in-place token rotation does not block the queued latest token from staying ready", async () => {
+  const bootstrappedTokens = [];
+  const reportedErrors = [];
+  let rejectT1;
+  const controller = new MobileSyncController(
+    dependencies({
+      bootstrap: async (activeSession) => {
+        bootstrappedTokens.push(activeSession.accessToken);
+        if (activeSession.accessToken === "token-1") {
+          return await new Promise((_resolve, reject) => {
+            rejectT1 = reject;
+          });
+        }
+        if (activeSession.accessToken === "token-3") {
+          throw Object.assign(new Error("Unauthorized"), {
+            code: "reauth_required",
+          });
+        }
+        return "configured";
+      },
+      reportError: (error, operation) => {
+        reportedErrors.push({ error, operation });
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+
+  controller.activate({ ...session, accessToken: "token-0" });
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+
+  controller.updateAccessToken({ ...session, accessToken: "token-1" });
+  await waitFor(() => rejectT1 !== undefined);
+
+  // A fresher token arrives before token-1's credential request returns 401.
+  controller.updateAccessToken({ ...session, accessToken: "token-2" });
+  rejectT1(
+    Object.assign(new Error("Unauthorized"), { code: "reauth_required" }),
+  );
+
+  await waitFor(() => bootstrappedTokens.includes("token-2"));
+  assert.equal(controller.getSnapshot().phase, "ready");
+  assert.equal(controller.getSnapshot().running, true);
+  assert.deepEqual(bootstrappedTokens, ["token-0", "token-1", "token-2"]);
+  assert.equal(reportedErrors.length, 0);
+
+  // When the current token itself returns 401, still transition to reauth_required.
+  controller.updateAccessToken({ ...session, accessToken: "token-3" });
+  await waitFor(() => controller.getSnapshot().phase === "reauth_required");
+  assert.equal(reportedErrors.length, 1);
+  assert.equal(reportedErrors[0].operation, "mobile_sync_token_refresh");
+  controller.suspend();
+});
