@@ -895,6 +895,20 @@ int main(int argc, char **argv) {
             self.assertEqual(signed_calls[-1][0], app)
             self.assertIsNotNone(signed_calls[-1][2])
 
+    def test_staged_dmg_size_mb_pads_payload_without_following_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            external = root / "external"
+            external.mkdir()
+            (external / "huge.bin").write_bytes(b"\x00" * (8 * 1024 * 1024))
+
+            stage = root / "stage"
+            stage.mkdir()
+            (stage / "payload.bin").write_bytes(b"\x00" * (2 * 1024 * 1024))
+            (stage / "Applications").symlink_to(external)
+
+            self.assertEqual(bundle.staged_dmg_size_mb(stage), 66)
+
 
 if __name__ == "__main__":
     unittest.main()
