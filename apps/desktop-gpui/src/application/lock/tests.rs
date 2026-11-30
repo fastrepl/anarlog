@@ -1043,3 +1043,321 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     server_stop.store(true, Ordering::Relaxed);
     let _ = server_thread.join();
 }
+
+#[test]
+fn permanent_unlock_keeps_discard_toast_across_app_relock() {
+    use std::{path::PathBuf, time::Duration};
+
+    use desktop_runtime::Profile;
+    use futures::executor::block_on;
+    use gpui::{Entity, Role, size};
+    use serde_json::json;
+
+    use crate::{
+        application::toasts::{self, Toasts},
+        meeting::{
+            MeetingServices,
+            capture::{CAPTURE_TEST_LOCK, CaptureConfig, CaptureService, StartResolver},
+            config::{CloudAccess, ProviderServices},
+            model::Retention,
+            playback::Playback,
+            retention::session_directory,
+            store::TranscriptStore,
+        },
+        ui::a11y::TestA11yWindow,
+    };
+
+    struct TestStorage(PathBuf);
+    impl anlg_storage::StorageRuntime for TestStorage {
+        fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+            Ok(self.0.clone())
+        }
+        fn vault_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+            Ok(self.0.clone())
+        }
+    }
+
+    struct ToastHost {
+        toasts: Entity<Toasts>,
+    }
+    impl gpui::Render for ToastHost {
+        fn render(
+            &mut self,
+            _: &mut Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl gpui::IntoElement {
+            div().size_full().child(self.toasts.clone())
+        }
+    }
+
+    let _capture_lock = block_on(CAPTURE_TEST_LOCK.lock());
+    let tempdir = tempfile::tempdir().unwrap();
+    let vault = tempdir.path().to_path_buf();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: vault.join("library.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+
+    let sql = |query: &str, params: Vec<Value>| {
+        let query = query.to_owned();
+        let reply = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(query, params)
+                    .await
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+            })
+            .unwrap();
+        block_on(reply.receive()).unwrap()
+    };
+
+    let permanent_session = block_on(
+        runtime
+            .create_note("Permanently Unlocked".into())
+            .unwrap()
+            .receive(),
+    )
+    .unwrap()
+    .summary
+    .id;
+    let revealed_session = block_on(
+        runtime
+            .create_note("Temporarily Revealed".into())
+            .unwrap()
+            .receive(),
+    )
+    .unwrap()
+    .summary
+    .id;
+    let started_ms: i64 = 1_764_149_234_123;
+    for session in [&permanent_session, &revealed_session] {
+        let transcript = uuid::Uuid::new_v4().to_string();
+        sql(
+            "UPDATE sessions SET locked = 1 WHERE id = ?",
+            vec![json!(session)],
+        );
+        sql(
+            "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?, ?, ?)",
+            vec![json!(transcript), json!(session), json!(started_ms)],
+        );
+        sql(
+            "INSERT INTO app_settings (id, value_json) VALUES (?, ?)",
+            vec![
+                json!(format!("capture_lifecycle_pending:{}", session.0)),
+                json!(
+                    json!({
+                        "version": 1,
+                        "sessionId": session,
+                        "transcriptId": transcript,
+                        "retainAudio": true,
+                        "startedAt": started_ms,
+                    })
+                    .to_string()
+                ),
+            ],
+        );
+        let partial = session_directory(&vault, session)
+            .unwrap()
+            .join("audio-recovery")
+            .join(format!("{started_ms}-0-0.part"));
+        std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
+        std::fs::write(&partial, b"unreadable-audio").unwrap();
+    }
+
+    let providers = ProviderServices {
+        runtime: runtime.clone(),
+        api_url: "http://127.0.0.1:1".into(),
+        device_fingerprint: "fixture-device".into(),
+        cloud: Arc::new(|| {
+            Box::pin(async {
+                Ok(CloudAccess {
+                    access_token: "fixture-token".into(),
+                    user_id: "fixture-owner".into(),
+                    is_paid: true,
+                })
+            })
+        }),
+        local: Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:1".into()) })),
+        on_device: Arc::new(|| Box::pin(async { Default::default() })),
+        secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
+        secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+    };
+    let start_resolver: StartResolver = {
+        let recovery = providers.recovery_resolver();
+        Arc::new(move |session| {
+            let recovery = recovery.clone();
+            Box::pin(async move {
+                Ok(CaptureConfig {
+                    params: anlg_listener_core::actors::SessionParams {
+                        session_id: session.0.to_string(),
+                        retain_audio: Some(true),
+                        languages: Vec::new(),
+                        onboarding: false,
+                        transcription_mode: anlg_listener_core::TranscriptionMode::Batch,
+                        model: "fixture-batch".into(),
+                        base_url: "http://127.0.0.1:1".into(),
+                        api_key: String::new(),
+                        keywords: Vec::new(),
+                        mic_device: None,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: None,
+                        speaker_assignments: Vec::new(),
+                        capture_started_at_ms: None,
+                        preserve_existing_archive: false,
+                    },
+                    provider: "fixture".into(),
+                    retention: Retention::Forever,
+                    memo: String::new(),
+                    recovery: Some(recovery),
+                })
+            })
+        })
+    };
+    let capture = CaptureService::spawn(
+        runtime.clone(),
+        Arc::new(anlg_audio_mock::MockAudio::new(1)),
+        Arc::new(TestStorage(vault.clone())),
+        start_resolver,
+    )
+    .unwrap();
+    let auth = FakeAuth::default();
+    let meeting_services = MeetingServices {
+        capture: capture.clone(),
+        playback: Playback::spawn().unwrap(),
+        vault: vault.clone(),
+    };
+    let locked_set: HashSet<SessionId> = [permanent_session.clone(), revealed_session.clone()]
+        .into_iter()
+        .collect();
+    let window = TestA11yWindow::open(
+        size(px(800.), px(600.)),
+        {
+            let auth = auth.clone();
+            let runtime = runtime.clone();
+            let meeting_services = meeting_services.clone();
+            let providers = providers.clone();
+            move |cx| {
+                cx.set_global(crate::i18n::LocaleState::default());
+                cx.set_global(device_auth::Installed(Arc::new(auth)));
+                cx.set_global(meeting_services);
+                cx.set_global(providers);
+                cx.set_global(AppLock {
+                    runtime: Some(runtime),
+                    available: true,
+                    enabled: Some(true),
+                    unlocked: true,
+                    locked_notes: Some(locked_set),
+                    ..Default::default()
+                });
+            }
+        },
+        |_, cx| ToastHost {
+            toasts: toasts::install(cx),
+        },
+    );
+
+    let answer_auth = |approved: bool| {
+        let prompt = auth
+            .0
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("an auth prompt is open");
+        let _ = prompt.send(approved);
+        window.platform.dispatcher.run_until_parked();
+    };
+    let status_count = || {
+        window
+            .draw_tree()
+            .all()
+            .into_iter()
+            .filter(|node| node.role() == Role::Status)
+            .count()
+    };
+    let wait_until = |done: &dyn Fn() -> bool| {
+        for _ in 0..1000 {
+            window.platform.dispatcher.run_until_parked();
+            if done() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("timed out waiting for app relock recovery toast state");
+    };
+    let has_marker = |session: &SessionId| {
+        !sql(
+            "SELECT id FROM app_settings WHERE id = ?",
+            vec![json!(format!("capture_lifecycle_pending:{}", session.0))],
+        )
+        .is_empty()
+    };
+
+    // Permanently unlock the first note and temporarily reveal the second note.
+    sql(
+        "UPDATE sessions SET locked = 0 WHERE id = ?",
+        vec![json!(permanent_session)],
+    );
+    window
+        .app
+        .update(|cx| note_lock_changed(permanent_session.clone(), false, cx));
+    wait_until(&|| {
+        status_count() == 1
+            && window
+                .draw_tree()
+                .try_find(Role::Button, "Discard")
+                .is_some()
+    });
+
+    let reveal = window
+        .app
+        .update(|cx| reveal_note(revealed_session.clone(), cx));
+    answer_auth(true);
+    assert!(block_on(reveal));
+    wait_until(&|| status_count() == 2);
+
+    // Relocking and reopening the app dismisses only the temporarily revealed locked note's
+    // Discard toast, keeping the permanently unlocked note's Discard action available.
+    window.app.update(lock_app);
+    let unlock = window.app.update(unlock_app);
+    answer_auth(true);
+    assert!(block_on(unlock));
+    window.app.update(|cx| {
+        assert_eq!(note_access(&permanent_session, cx), NoteAccess::Open);
+        assert_eq!(note_access(&revealed_session, cx), NoteAccess::Locked);
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    window
+        .platform
+        .dispatcher
+        .advance_clock(Duration::from_millis(150));
+    wait_until(&|| {
+        status_count() == 1
+            && window
+                .draw_tree()
+                .try_find(Role::Button, "Discard")
+                .is_some()
+    });
+
+    // Clicking the surviving Discard button clears the permanently unlocked note's marker so
+    // transcript clearing succeeds, while leaving the relocked note's marker intact.
+    let discard_id = window.draw_tree().find(Role::Button, "Discard").id;
+    window.press(discard_id);
+    wait_until(&|| !has_marker(&permanent_session));
+    assert!(has_marker(&revealed_session));
+    block_on(
+        TranscriptStore(runtime.clone())
+            .clear(permanent_session.clone())
+            .unwrap()
+            .receive(),
+    )
+    .expect("clearing transcript must succeed after discarding the permanently unlocked note");
+
+    drop(window);
+    drop(meeting_services);
+    drop(capture);
+    block_on(runtime.shutdown()).unwrap();
+    access::close(&permanent_session.0);
+    access::close(&revealed_session.0);
+}

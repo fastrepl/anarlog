@@ -4703,6 +4703,138 @@ async fn startup_recovery_drops_deleted_primary_chunks_and_recovers_live_inherit
 }
 
 #[tokio::test]
+async fn discard_clears_foreign_transcript_marker_without_touching_owner_or_unknown_audio() {
+    let fixture = Fixture::new().await;
+    let other_session = fixture
+        .runtime
+        .create_note("Other Note".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .summary
+        .id;
+    let other_transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let started_ms: i64 = 1_764_149_234_123;
+    fixture
+        .sql(
+            "INSERT INTO transcripts (id, session_id, started_at_ms, words_json) VALUES (?, ?, ?, ?)",
+            vec![
+                json!(other_transcript),
+                json!(other_session),
+                json!(started_ms),
+                json!("[{\"text\":\"note b words\"}]"),
+            ],
+        )
+        .await;
+
+    let note_a_dir =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let note_a_chunks = note_a_dir.join("audio-recovery");
+    std::fs::create_dir_all(&note_a_chunks).unwrap();
+    silent_chunk(&note_a_chunks.join(format!("{started_ms}-0-1000-0.mp3")));
+    let note_a_audio = note_a_dir.join("audio.mp3");
+    std::fs::write(&note_a_audio, b"note-a-primary-audio").unwrap();
+    std::fs::write(note_a_dir.join(".delete-audio-on-stop"), b"").unwrap();
+
+    let note_b_dir =
+        super::retention::session_directory(&fixture.directory, &other_session).unwrap();
+    std::fs::create_dir_all(&note_b_dir).unwrap();
+    let note_b_audio = note_b_dir.join("audio.mp3");
+    std::fs::write(&note_b_audio, b"note-b-primary-audio").unwrap();
+
+    // Note A's marker references a transcript owned by Note B with retainAudio=false.
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": other_transcript,
+                "retainAudio": false,
+                "startedAt": started_ms,
+            }),
+        )
+        .await;
+
+    let resolver: super::recovery::RecoveryResolver =
+        Arc::new(|_, _| Box::pin(async { Err(super::model::failure("unused")) }));
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reports.len(), 1);
+    assert!(matches!(reports[0].result, Err(ServiceError::Conflict)));
+    assert_eq!(
+        std::fs::read(&note_a_audio).unwrap(),
+        b"note-a-primary-audio",
+        "startup janitor must preserve primary audio when marker transcript belongs to another note"
+    );
+
+    // Discarding Note A's mismatched marker clears Note A's recovery artifacts and marker without
+    // modifying Note B's transcript or deleting primary audio whose ownership is unknown.
+    super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        other_transcript.clone(),
+        false,
+        Activities::default(),
+    )
+    .await
+    .unwrap();
+
+    assert!(
+        !note_a_chunks.exists(),
+        "discard must remove Note A's recovery directory"
+    );
+    assert!(
+        !note_a_dir.join(".delete-audio-on-stop").exists(),
+        "discard must remove Note A's stale delete-on-stop marker"
+    );
+    assert!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id = ?",
+                vec![json!(&key)]
+            )
+            .await
+            .is_empty(),
+        "discard must clear Note A's mismatched pending marker"
+    );
+    assert_eq!(
+        std::fs::read(&note_a_audio).unwrap(),
+        b"note-a-primary-audio",
+        "discard must preserve Note A's primary audio when marker ownership is mismatched"
+    );
+    assert_eq!(
+        std::fs::read(&note_b_audio).unwrap(),
+        b"note-b-primary-audio",
+        "discard must leave Note B's audio untouched"
+    );
+    let note_b_transcript = fixture
+        .sql(
+            "SELECT session_id, ended_at_ms, deleted_at, words_json FROM transcripts WHERE id = ?",
+            vec![json!(other_transcript)],
+        )
+        .await;
+    assert_eq!(note_b_transcript.len(), 1);
+    assert_eq!(note_b_transcript[0]["session_id"], json!(other_session));
+    assert!(note_b_transcript[0]["ended_at_ms"].is_null());
+    assert!(note_b_transcript[0]["deleted_at"].is_null());
+    assert_eq!(
+        note_b_transcript[0]["words_json"],
+        json!("[{\"text\":\"note b words\"}]")
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn retained_startup_recovery_keeps_unreadable_partial_audio_until_discarded() {
     let fixture = Fixture::new().await;
     let directory =

@@ -585,7 +585,7 @@ impl ApplicationView {
                     for capture in interrupted {
                         this.offer_discard(capture, vault.clone(), cx);
                     }
-                    lock::resume_revealed_recoveries(cx);
+                    lock::resume_deferred_recoveries(cx);
                 }
                 Err(error) => {
                     this.pending_product = None;

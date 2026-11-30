@@ -39,6 +39,9 @@ pub struct AppLock {
     /// Bumped by every lock, so an authentication that started earlier cannot unlock.
     epoch: u64,
     revealed: HashSet<SessionId>,
+    /// Sessions whose deferred recovery (for example after Undo during startup) waits until
+    /// meeting services install and the app/note lock state settles.
+    pending_recoveries: HashSet<SessionId>,
     /// `None` until the first read.
     locked_notes: Option<HashSet<SessionId>>,
     /// The gate prompted for this launch already (shipping's `promptedRef`).
@@ -267,23 +270,36 @@ pub fn authenticate(reason: &'static str, cx: &mut App) -> Task<bool> {
 
 pub fn unlock_app(cx: &mut App) -> Task<bool> {
     let epoch = read(cx, |lock| lock.epoch);
-    authenticate_then(OPEN_APP, cx, move |lock, authenticated| {
+    let auth = authenticate_then(OPEN_APP, cx, move |lock, authenticated| {
         let unlocked = authenticated && lock.epoch == epoch;
         lock.unlocked |= unlocked;
+        unlocked
+    });
+    cx.spawn(async move |cx| {
+        let unlocked = auth.await;
+        if unlocked {
+            cx.update(resume_pending_recoveries);
+        }
         unlocked
     })
 }
 
 pub fn lock_app(cx: &mut App) {
     let capturing = capturing(cx);
-    let revealed: Vec<_> = update(cx, |lock| {
+    let (revealed, locked_notes) = update(cx, |lock| {
         lock.epoch += 1;
         lock.unlocked = false;
-        lock.revealed.drain().collect()
+        let locked_notes = lock.locked_notes.clone();
+        (lock.revealed.drain().collect::<Vec<_>>(), locked_notes)
     });
     for id in revealed {
         close_access(&id, capturing.as_ref());
-        if capturing.as_ref() != Some(&id) {
+        // Only dismiss recovery toasts for notes that actually relock; permanently unlocked
+        // notes remain accessible after app authentication and must keep their Discard action.
+        let becomes_locked = locked_notes
+            .as_ref()
+            .is_none_or(|locked| locked.contains(&id));
+        if becomes_locked && capturing.as_ref() != Some(&id) {
             super::toasts::dismiss(&super::recovery_toast_id(&id), cx);
         }
     }
@@ -353,6 +369,7 @@ pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
         if locked {
             notes.insert(id.clone());
             lock.revealed.remove(&id);
+            lock.pending_recoveries.remove(&id);
             close_access(&id, capturing.as_ref());
         } else {
             notes.remove(&id);
@@ -369,16 +386,59 @@ pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
     }
 }
 
-/// Resumes deferred recovery for any locked notes revealed before meeting services installed.
-pub(crate) fn resume_revealed_recoveries(cx: &mut App) {
-    let revealed: Vec<_> = read(cx, |lock| lock.revealed.iter().cloned().collect());
-    for session in revealed {
+/// Removes a confirmed-deleted note from the deferred recovery queue so finalized deletions
+/// are not retried once meeting services install.
+pub(crate) fn cancel_deferred_recovery(session: &SessionId, cx: &mut App) {
+    if cx.has_global::<AppLock>() {
+        cx.update_global::<AppLock, _>(|lock, _| {
+            lock.pending_recoveries.remove(session);
+        });
+    }
+}
+
+/// Resumes deferred recovery for locked notes revealed and notes restored by Undo before
+/// meeting services were installed.
+pub(crate) fn resume_deferred_recoveries(cx: &mut App) {
+    if !cx.has_global::<AppLock>() {
+        return;
+    }
+    let sessions: Vec<_> = cx.update_global::<AppLock, _>(|lock, _| {
+        let mut sessions: Vec<SessionId> = lock.pending_recoveries.drain().collect();
+        for id in &lock.revealed {
+            if !sessions.contains(id) {
+                sessions.push(id.clone());
+            }
+        }
+        sessions
+    });
+    for session in sessions {
+        resume_deferred_recovery(session, cx);
+    }
+}
+
+fn resume_pending_recoveries(cx: &mut App) {
+    if !cx.has_global::<AppLock>() {
+        return;
+    }
+    let sessions: Vec<_> =
+        cx.update_global::<AppLock, _>(|lock, _| lock.pending_recoveries.drain().collect());
+    for session in sessions {
         resume_deferred_recovery(session, cx);
     }
 }
 
 pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
-    if note_access(&session, cx) != NoteAccess::Open || app_locked(cx) {
+    if note_access(&session, cx) == NoteAccess::Locked {
+        return;
+    }
+    let services_ready = cx.has_global::<crate::meeting::MeetingServices>()
+        && cx.has_global::<crate::meeting::config::ProviderServices>();
+    if !services_ready || note_access(&session, cx) == NoteAccess::Unknown || app_locked(cx) {
+        if cx.has_global::<AppLock>() {
+            cx.update_global::<AppLock, _>(|lock, _| {
+                lock.pending_recoveries.insert(session);
+            });
+        }
         return;
     }
     let Some(runtime) = runtime(cx) else {
@@ -418,8 +478,14 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
         match result {
             Ok(Some(capture)) if capture.result.is_err() => {
                 cx.update(|cx| {
-                    if note_access(&capture.session, cx) == NoteAccess::Open && !app_locked(cx) {
-                        super::offer_discard(runtime, vault, activities, capture, cx);
+                    if note_access(&capture.session, cx) == NoteAccess::Open {
+                        if !app_locked(cx) {
+                            super::offer_discard(runtime, vault, activities, capture, cx);
+                        } else if cx.has_global::<AppLock>() {
+                            cx.update_global::<AppLock, _>(|lock, _| {
+                                lock.pending_recoveries.insert(capture.session);
+                            });
+                        }
                     }
                 });
             }
@@ -445,14 +511,24 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
 /// `None` once the runtime closed: a setting that was never read leaves the app open, as
 /// nothing can be read from a closed library either.
 fn set_enabled(enabled: Option<bool>, cx: &mut App) {
-    update(cx, |lock| {
+    let has_pending = update(cx, |lock| {
         lock.enabled = enabled.or(lock.enabled).or(Some(false));
+        !lock.pending_recoveries.is_empty()
     });
     prompt_if_due(cx);
+    if has_pending && !app_locked(cx) {
+        resume_pending_recoveries(cx);
+    }
 }
 
 fn set_locked_notes(locked: HashSet<SessionId>, cx: &mut App) {
-    update(cx, |lock| lock.locked_notes = Some(locked));
+    let has_pending = update(cx, |lock| {
+        lock.locked_notes = Some(locked);
+        !lock.pending_recoveries.is_empty()
+    });
+    if has_pending {
+        resume_pending_recoveries(cx);
+    }
 }
 
 /// The gate's first prompt: once per launch, and only while the main window shows.
@@ -732,6 +808,21 @@ mod presence {
     pub fn ordered_out(_window: &Window) -> bool {
         false
     }
+}
+
+#[cfg(test)]
+pub(crate) fn install_for_test(
+    runtime: RuntimeHandle,
+    locked_notes: HashSet<SessionId>,
+    cx: &mut App,
+) {
+    cx.set_global(AppLock {
+        runtime: Some(runtime),
+        available: true,
+        enabled: Some(false),
+        locked_notes: Some(locked_notes),
+        ..Default::default()
+    });
 }
 
 #[cfg(test)]

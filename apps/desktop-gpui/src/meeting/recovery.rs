@@ -22,8 +22,16 @@ use super::store::{statement, string};
 pub type RecoveryResolver =
     Arc<dyn Fn(SessionId, PathBuf) -> BoxFuture<'static, Result<BatchParams>> + Send + Sync>;
 
-static PENDING_DELETIONS: std::sync::Mutex<BTreeMap<String, usize>> =
-    std::sync::Mutex::new(BTreeMap::new());
+struct PendingDeletionState {
+    holds: BTreeMap<String, usize>,
+    epoch: u64,
+}
+
+static PENDING_DELETIONS: std::sync::Mutex<PendingDeletionState> =
+    std::sync::Mutex::new(PendingDeletionState {
+        holds: BTreeMap::new(),
+        epoch: 0,
+    });
 
 /// Guards a note whose deletion can still be undone so concurrent startup recovery defers
 /// orphan cleanup until Undo restores the note or deletion finalizes.
@@ -31,33 +39,40 @@ pub(crate) struct PendingDeletionHold(String);
 
 impl PendingDeletionHold {
     pub(crate) fn acquire(session: &SessionId) -> Self {
-        let mut holds = PENDING_DELETIONS
+        let mut state = PENDING_DELETIONS
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        *holds.entry(session.0.to_string()).or_insert(0) += 1;
+        state.epoch = state.epoch.wrapping_add(1);
+        *state.holds.entry(session.0.to_string()).or_insert(0) += 1;
         Self(session.0.to_string())
     }
 }
 
 impl Drop for PendingDeletionHold {
     fn drop(&mut self) {
-        let mut holds = PENDING_DELETIONS
+        let mut state = PENDING_DELETIONS
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        if let Some(count) = holds.get_mut(&self.0) {
+        state.epoch = state.epoch.wrapping_add(1);
+        if let Some(count) = state.holds.get_mut(&self.0) {
             *count -= 1;
             if *count == 0 {
-                holds.remove(&self.0);
+                state.holds.remove(&self.0);
             }
         }
     }
 }
 
-fn is_pending_deletion(session: &SessionId) -> bool {
-    PENDING_DELETIONS
+fn pending_deletion_epoch(session: &SessionId) -> Option<u64> {
+    let state = PENDING_DELETIONS
         .lock()
-        .unwrap_or_else(|poison| poison.into_inner())
-        .contains_key(session.0.as_ref())
+        .unwrap_or_else(|poison| poison.into_inner());
+    (!state.holds.contains_key(session.0.as_ref())).then_some(state.epoch)
+}
+
+#[cfg(test)]
+pub(crate) fn is_pending_deletion(session: &SessionId) -> bool {
+    pending_deletion_epoch(session).is_none()
 }
 
 pub struct InterruptedCapture {
@@ -76,14 +91,30 @@ enum RecoveryTargetState {
     LockedSession,
     DeletedSession,
     DeletedTranscript,
+    ForeignTranscript,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InheritedTargetsState {
     HasLive,
+    HasConflict,
     NoneLive,
     LockedSession,
     DeletedSession,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrphanRevalidation {
+    Orphaned(&'static str),
+    Deferred,
+    NotOrphaned,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OrphanCleanupOutcome {
+    Cleaned(&'static str),
+    Deferred,
+    Aborted,
 }
 
 pub(super) const LEGACY_PRE_START_TOLERANCE_MS: i64 = 5_000;
@@ -286,7 +317,7 @@ async fn check_transcript(
             match rows.first() {
                 Some(row) => {
                     if row["session_id"].as_str() != Some(session.0.as_ref()) {
-                        return Err(ServiceError::Conflict);
+                        return Ok(RecoveryTargetState::ForeignTranscript);
                     }
                     if !row["deleted_at"].is_null() {
                         return Ok(RecoveryTargetState::DeletedTranscript);
@@ -305,10 +336,14 @@ async fn check_inherited_targets(
     session: &SessionId,
     inherited: &[CaptureTarget],
 ) -> Result<InheritedTargetsState> {
+    let mut has_conflict = false;
     for target in inherited {
         match check_transcript(runtime, session, &target.transcript).await? {
             RecoveryTargetState::Present | RecoveryTargetState::MissingTranscript => {
                 return Ok(InheritedTargetsState::HasLive);
+            }
+            RecoveryTargetState::ForeignTranscript => {
+                has_conflict = true;
             }
             RecoveryTargetState::DeletedTranscript => {}
             RecoveryTargetState::LockedSession => {
@@ -319,7 +354,61 @@ async fn check_inherited_targets(
             }
         }
     }
-    Ok(InheritedTargetsState::NoneLive)
+    Ok(if has_conflict {
+        InheritedTargetsState::HasConflict
+    } else {
+        InheritedTargetsState::NoneLive
+    })
+}
+
+async fn check_orphan_state(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: &Arc<str>,
+    inherited: &[CaptureTarget],
+) -> Result<OrphanRevalidation> {
+    match check_transcript(runtime, session, transcript).await? {
+        RecoveryTargetState::DeletedSession => Ok(OrphanRevalidation::Orphaned("deleted note")),
+        RecoveryTargetState::DeletedTranscript => {
+            match check_inherited_targets(runtime, session, inherited).await? {
+                InheritedTargetsState::DeletedSession => {
+                    Ok(OrphanRevalidation::Orphaned("deleted note"))
+                }
+                InheritedTargetsState::NoneLive => {
+                    Ok(OrphanRevalidation::Orphaned("deleted transcript"))
+                }
+                InheritedTargetsState::HasLive
+                | InheritedTargetsState::HasConflict
+                | InheritedTargetsState::LockedSession => Ok(OrphanRevalidation::NotOrphaned),
+            }
+        }
+        RecoveryTargetState::Present
+        | RecoveryTargetState::MissingTranscript
+        | RecoveryTargetState::LockedSession
+        | RecoveryTargetState::ForeignTranscript => Ok(OrphanRevalidation::NotOrphaned),
+    }
+}
+
+async fn revalidate_orphaned(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: &Arc<str>,
+    inherited: &[CaptureTarget],
+) -> Result<OrphanRevalidation> {
+    for _ in 0..4 {
+        let Some(epoch_before) = pending_deletion_epoch(session) else {
+            return Ok(OrphanRevalidation::Deferred);
+        };
+        let state = check_orphan_state(runtime, session, transcript, inherited).await?;
+        let Some(epoch_after) = pending_deletion_epoch(session) else {
+            return Ok(OrphanRevalidation::Deferred);
+        };
+        if epoch_after != epoch_before {
+            continue;
+        }
+        return Ok(state);
+    }
+    Ok(OrphanRevalidation::Deferred)
 }
 
 pub(super) async fn ensure_transcript_ready(
@@ -385,7 +474,9 @@ async fn ensure_recovery_transcript_ready(
                 .await?;
         }
         RecoveryTargetState::DeletedTranscript => return Ok(TargetReady::Deleted),
-        RecoveryTargetState::LockedSession | RecoveryTargetState::DeletedSession => {
+        RecoveryTargetState::LockedSession
+        | RecoveryTargetState::DeletedSession
+        | RecoveryTargetState::ForeignTranscript => {
             return Err(ServiceError::Conflict);
         }
     }
@@ -443,7 +534,7 @@ fn protected_archive_sessions_from_rows(rows: &[serde_json::Value]) -> HashSet<S
         match parse_marker_row(row) {
             Ok(parsed)
                 if parsed.preserves_archive()
-                    || row["primary_transcript_deleted"].as_i64().unwrap_or(0) != 0 =>
+                    || row["primary_transcript_unowned"].as_i64().unwrap_or(0) != 0 =>
             {
                 protected.insert(parsed.session.0.to_string());
             }
@@ -475,10 +566,10 @@ pub(super) async fn protected_archive_sessions(runtime: &RuntimeHandle) -> Resul
                                 THEN EXISTS ( \
                                     SELECT 1 FROM transcripts t \
                                     WHERE t.id = json_extract(a.value_json, '$.transcriptId') \
-                                      AND t.deleted_at IS NOT NULL \
+                                      AND (t.deleted_at IS NOT NULL OR t.session_id != substr(a.id, 27)) \
                                 ) \
                                 ELSE 0 \
-                            END AS primary_transcript_deleted \
+                            END AS primary_transcript_unowned \
                      FROM app_settings a \
                      WHERE a.id GLOB 'capture_lifecycle_pending:*' \
                      ORDER BY a.id \
@@ -517,10 +608,10 @@ pub async fn recover_startup(
                                 THEN EXISTS ( \
                                     SELECT 1 FROM transcripts t \
                                     WHERE t.id = json_extract(a.value_json, '$.transcriptId') \
-                                      AND t.deleted_at IS NOT NULL \
+                                      AND (t.deleted_at IS NOT NULL OR t.session_id != substr(a.id, 27)) \
                                 ) \
                                 ELSE 0 \
-                            END AS primary_transcript_deleted \
+                            END AS primary_transcript_unowned \
                      FROM app_settings a \
                      LEFT JOIN sessions s ON s.id = substr(a.id, 27) \
                      WHERE a.id GLOB 'capture_lifecycle_pending:*' \
@@ -628,93 +719,123 @@ async fn recover_marker_row(
         ..
     } = parsed;
     let transcript = primary.transcript.clone();
-    let primary_state = match check_transcript(runtime, &session, &primary.transcript).await {
-        Ok(state) => state,
-        Err(error) => {
-            return Ok(Some(InterruptedCapture {
-                session,
-                transcript,
-                title: string(&row, "title")?.to_owned().into(),
-                retained,
-                result: Err(error),
-            }));
-        }
-    };
-    let orphan_reason = match primary_state {
-        RecoveryTargetState::LockedSession => {
-            tracing::info!(
-                session_id = %session.0,
-                "deferring interrupted capture recovery for locked note"
-            );
-            return Ok(None);
-        }
-        RecoveryTargetState::DeletedSession => {
-            if is_pending_deletion(&session) {
+    let mut primary_state = RecoveryTargetState::Present;
+    for attempt in 0..2 {
+        primary_state = match check_transcript(runtime, &session, &primary.transcript).await {
+            Ok(state) => state,
+            Err(error) => {
+                return Ok(Some(InterruptedCapture {
+                    session,
+                    transcript,
+                    title: string(&row, "title")?.to_owned().into(),
+                    retained,
+                    result: Err(error),
+                }));
+            }
+        };
+        let is_orphan_candidate = match primary_state {
+            RecoveryTargetState::LockedSession => {
                 tracing::info!(
                     session_id = %session.0,
-                    "deferring interrupted capture cleanup while note deletion can still be undone"
+                    "deferring interrupted capture recovery for locked note"
                 );
                 return Ok(None);
             }
-            Some("deleted note")
-        }
-        RecoveryTargetState::DeletedTranscript => {
-            match check_inherited_targets(runtime, &session, &inherited).await {
-                Ok(InheritedTargetsState::LockedSession) => {
-                    tracing::info!(
-                        session_id = %session.0,
-                        "deferring interrupted capture recovery for locked note"
-                    );
-                    return Ok(None);
-                }
-                Ok(InheritedTargetsState::DeletedSession) => {
-                    if is_pending_deletion(&session) {
+            RecoveryTargetState::ForeignTranscript => {
+                return Ok(Some(InterruptedCapture {
+                    session,
+                    transcript,
+                    title: string(&row, "title")?.to_owned().into(),
+                    retained,
+                    result: Err(ServiceError::Conflict),
+                }));
+            }
+            RecoveryTargetState::DeletedSession => true,
+            RecoveryTargetState::DeletedTranscript => {
+                match check_inherited_targets(runtime, &session, &inherited).await {
+                    Ok(InheritedTargetsState::LockedSession) => {
                         tracing::info!(
                             session_id = %session.0,
-                            "deferring interrupted capture cleanup while note deletion can still be undone"
+                            "deferring interrupted capture recovery for locked note"
                         );
                         return Ok(None);
                     }
-                    Some("deleted note")
-                }
-                Ok(InheritedTargetsState::NoneLive) => Some("deleted transcript"),
-                Ok(InheritedTargetsState::HasLive) => None,
-                Err(error) => {
-                    return Ok(Some(InterruptedCapture {
-                        session,
-                        transcript,
-                        title: string(&row, "title")?.to_owned().into(),
-                        retained,
-                        result: Err(error),
-                    }));
+                    Ok(InheritedTargetsState::DeletedSession | InheritedTargetsState::NoneLive) => {
+                        true
+                    }
+                    Ok(InheritedTargetsState::HasLive) => false,
+                    Ok(InheritedTargetsState::HasConflict) => {
+                        return Ok(Some(InterruptedCapture {
+                            session,
+                            transcript,
+                            title: string(&row, "title")?.to_owned().into(),
+                            retained,
+                            result: Err(ServiceError::Conflict),
+                        }));
+                    }
+                    Err(error) => {
+                        return Ok(Some(InterruptedCapture {
+                            session,
+                            transcript,
+                            title: string(&row, "title")?.to_owned().into(),
+                            retained,
+                            result: Err(error),
+                        }));
+                    }
                 }
             }
+            RecoveryTargetState::Present | RecoveryTargetState::MissingTranscript => false,
+        };
+        if !is_orphan_candidate {
+            break;
         }
-        RecoveryTargetState::Present | RecoveryTargetState::MissingTranscript => None,
-    };
-    if let Some(reason) = orphan_reason {
         let cleanup_result = {
             let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
-            discard_orphaned(runtime, vault, session.clone(), transcript.clone()).await
+            discard_orphaned(
+                runtime,
+                vault,
+                session.clone(),
+                transcript.clone(),
+                &inherited,
+            )
+            .await
         };
-        return match cleanup_result {
-            Ok(()) => {
+        match cleanup_result {
+            Ok(OrphanCleanupOutcome::Cleaned(reason)) => {
                 tracing::info!(
                     session_id = %session.0,
                     transcript_id = %transcript,
                     reason,
                     "discarded orphaned interrupted capture marker"
                 );
-                Ok(None)
+                return Ok(None);
             }
-            Err(error) => Ok(Some(InterruptedCapture {
-                session,
-                transcript,
-                title: string(&row, "title")?.to_owned().into(),
-                retained,
-                result: Err(error),
-            })),
-        };
+            Ok(OrphanCleanupOutcome::Deferred) => {
+                tracing::info!(
+                    session_id = %session.0,
+                    "deferring interrupted capture cleanup while note deletion can still be undone"
+                );
+                return Ok(None);
+            }
+            Ok(OrphanCleanupOutcome::Aborted) => {
+                tracing::info!(
+                    session_id = %session.0,
+                    "aborted orphaned interrupted capture cleanup after session state changed"
+                );
+                if attempt == 1 {
+                    return Ok(None);
+                }
+            }
+            Err(error) => {
+                return Ok(Some(InterruptedCapture {
+                    session,
+                    transcript,
+                    title: string(&row, "title")?.to_owned().into(),
+                    retained,
+                    result: Err(error),
+                }));
+            }
+        }
     }
     let result = async {
         let directory = session_directory(vault, &session)?;
@@ -982,9 +1103,18 @@ async fn recover_marker_row(
             runtime,
             session.clone(),
             primary.transcript.clone(),
-            None,
-            prepared.contains(&primary.transcript),
-            false,
+            FinalizeMarkerOptions {
+                extra_closed_transcript: None,
+                primary_transcript: if primary_deleted {
+                    PrimaryTranscriptClose::Skip
+                } else if prepared.contains(&primary.transcript) {
+                    PrimaryTranscriptClose::RequirePresent
+                } else {
+                    PrimaryTranscriptClose::CloseIfPresent
+                },
+                discard_processing_audio: false,
+                require_marker: true,
+            },
         )
         .await
     }
@@ -999,6 +1129,8 @@ async fn recover_marker_row(
 }
 
 /// Cleans up an orphaned recovery marker whose note or transcript was deleted/replaced.
+/// Callers must hold the per-session audio lock. Revalidates the pending-deletion hold epoch and
+/// SQLite deletion state under that lock so a concurrent Undo restore is never wiped.
 /// Because the marker does not record a primary recording version, current primary recordings
 /// (such as a newer uploaded audio file) are preserved; only recovery-owned artifacts and the
 /// stale marker row are removed.
@@ -1007,10 +1139,40 @@ async fn discard_orphaned(
     vault: &Path,
     session: SessionId,
     transcript: Arc<str>,
+    inherited: &[CaptureTarget],
+) -> Result<OrphanCleanupOutcome> {
+    let reason = match revalidate_orphaned(runtime, &session, &transcript, inherited).await? {
+        OrphanRevalidation::Orphaned(reason) => reason,
+        OrphanRevalidation::Deferred => return Ok(OrphanCleanupOutcome::Deferred),
+        OrphanRevalidation::NotOrphaned => return Ok(OrphanCleanupOutcome::Aborted),
+    };
+    discard_recovery_artifacts_and_marker(runtime, vault, session, transcript, false).await?;
+    Ok(OrphanCleanupOutcome::Cleaned(reason))
+}
+
+/// Removes only recovery-owned artifacts and the matching pending marker row without touching
+/// primary recordings of unknown ownership or transcripts owned by another note.
+async fn discard_recovery_artifacts_and_marker(
+    runtime: &RuntimeHandle,
+    vault: &Path,
+    session: SessionId,
+    transcript: Arc<str>,
+    require_marker: bool,
 ) -> Result<()> {
     let directory = session_directory(vault, &session)?;
     cleanup_recovery_artifacts(directory, true).await?;
-    finalize_marker(runtime, session, transcript, None, false, false).await
+    finalize_marker(
+        runtime,
+        session,
+        transcript,
+        FinalizeMarkerOptions {
+            extra_closed_transcript: None,
+            primary_transcript: PrimaryTranscriptClose::Skip,
+            discard_processing_audio: false,
+            require_marker,
+        },
+    )
+    .await
 }
 
 async fn cleanup_recovery_artifacts(directory: PathBuf, remove_recovery_dir: bool) -> Result<()> {
@@ -1464,30 +1626,50 @@ pub async fn discard(
             ));
         }
         let target_state = check_transcript(runtime, &session, &transcript).await?;
+        let primary_unowned = matches!(
+            target_state,
+            RecoveryTargetState::DeletedTranscript | RecoveryTargetState::ForeignTranscript
+        );
         if marker.inherited.is_empty() {
-            if matches!(
-                target_state,
-                RecoveryTargetState::DeletedSession | RecoveryTargetState::DeletedTranscript
-            ) {
-                return discard_orphaned(runtime, vault, session, transcript).await;
+            if target_state == RecoveryTargetState::DeletedSession || primary_unowned {
+                return discard_recovery_artifacts_and_marker(
+                    runtime, vault, session, transcript, true,
+                )
+                .await;
             }
             let keep_archive = retained || marker.preserve_existing_archive;
             discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
             // Only a discarded retained attempt may mark a `processing` primary attachment
             // `discarded`; `preserve_existing_archive` alone can protect an untranscribed upload.
-            return finalize_marker(runtime, session, transcript, None, false, retained).await;
+            return finalize_marker(
+                runtime,
+                session,
+                transcript,
+                FinalizeMarkerOptions {
+                    extra_closed_transcript: None,
+                    primary_transcript: PrimaryTranscriptClose::CloseIfPresent,
+                    discard_processing_audio: retained,
+                    require_marker: true,
+                },
+            )
+            .await;
         }
         if target_state == RecoveryTargetState::DeletedSession {
-            return discard_orphaned(runtime, vault, session, transcript).await;
+            return discard_recovery_artifacts_and_marker(
+                runtime, vault, session, transcript, true,
+            )
+            .await;
         }
-        let primary_deleted = target_state == RecoveryTargetState::DeletedTranscript;
-        if primary_deleted
+        if primary_unowned
             && matches!(
                 check_inherited_targets(runtime, &session, &marker.inherited).await?,
                 InheritedTargetsState::DeletedSession | InheritedTargetsState::NoneLive
             )
         {
-            return discard_orphaned(runtime, vault, session, transcript).await;
+            return discard_recovery_artifacts_and_marker(
+                runtime, vault, session, transcript, true,
+            )
+            .await;
         }
         let mut remaining = marker.inherited.clone();
         // Sort oldest first before popping so we always promote the newest remaining target,
@@ -1498,9 +1680,10 @@ pub async fn discard(
             promoted.retained || remaining.iter().any(|target| target.retained);
         // The shared archive holds every pending attempt's audio, so keep it whenever any of them
         // — the discarded, promoted, or still-inherited attempts — was retained, or when the
-        // primary transcript was deleted/replaced so ownership of the current recording is unknown.
+        // primary transcript was deleted/replaced or owned by another note so ownership of the
+        // current recording is unknown.
         let keep_archive =
-            primary_deleted || retained || marker.preserve_existing_archive || remaining_retained;
+            primary_unowned || retained || marker.preserve_existing_archive || remaining_retained;
         discard_target_chunks(
             &directory,
             &marker.primary,
@@ -1509,7 +1692,7 @@ pub async fn discard(
             keep_archive,
         )
         .await?;
-        let preserve_archive = primary_deleted
+        let preserve_archive = primary_unowned
             || marker.preserve_existing_archive
             || (keep_archive && !promoted.retained);
         let replacement = recovery_marker(
@@ -1523,8 +1706,8 @@ pub async fn discard(
             runtime,
             &session,
             replacement,
-            Some(&marker.primary.transcript),
-            !primary_deleted && retained && !remaining_retained,
+            (!primary_unowned).then_some(&marker.primary.transcript),
+            !primary_unowned && retained && !remaining_retained,
         )
         .await;
     }
@@ -1545,14 +1728,24 @@ pub async fn discard(
     }
     let target_state = check_transcript(runtime, &session, &transcript).await?;
     if target_state == RecoveryTargetState::DeletedSession {
-        return discard_orphaned(runtime, vault, session, marker.primary.transcript).await;
+        return discard_recovery_artifacts_and_marker(
+            runtime,
+            vault,
+            session,
+            marker.primary.transcript,
+            true,
+        )
+        .await;
     }
-    let target_deleted = target_state == RecoveryTargetState::DeletedTranscript;
+    let target_unowned = matches!(
+        target_state,
+        RecoveryTargetState::DeletedTranscript | RecoveryTargetState::ForeignTranscript
+    );
     let mut remaining = marker.inherited.clone();
     remaining.remove(index);
     let remaining_retained = marker.retained || remaining.iter().any(|target| target.retained);
     let keep_archive =
-        target_deleted || retained || marker.preserve_existing_archive || remaining_retained;
+        target_unowned || retained || marker.preserve_existing_archive || remaining_retained;
     discard_target_chunks(
         &directory,
         &marker.primary,
@@ -1572,14 +1765,17 @@ pub async fn discard(
             runtime,
             session,
             marker.primary.transcript,
-            Some(transcript),
-            false,
-            (!target_deleted && retained) || marker.retained,
+            FinalizeMarkerOptions {
+                extra_closed_transcript: (!target_unowned).then_some(transcript),
+                primary_transcript: PrimaryTranscriptClose::CloseIfPresent,
+                discard_processing_audio: (!target_unowned && retained) || marker.retained,
+                require_marker: true,
+            },
         )
         .await;
     }
     let preserve_archive =
-        target_deleted || marker.preserve_existing_archive || (keep_archive && !marker.retained);
+        target_unowned || marker.preserve_existing_archive || (keep_archive && !marker.retained);
     let replacement = recovery_marker(
         &session,
         &marker.primary,
@@ -1591,8 +1787,8 @@ pub async fn discard(
         runtime,
         &session,
         replacement,
-        Some(&transcript),
-        !target_deleted && retained && !remaining_retained,
+        (!target_unowned).then_some(&transcript),
+        !target_unowned && retained && !remaining_retained,
     )
     .await
 }
@@ -1663,7 +1859,9 @@ async fn unreadable_partial(
                     true
                 }
                 RecoveryTargetState::Present | RecoveryTargetState::MissingTranscript => false,
-                RecoveryTargetState::LockedSession | RecoveryTargetState::DeletedSession => {
+                RecoveryTargetState::LockedSession
+                | RecoveryTargetState::DeletedSession
+                | RecoveryTargetState::ForeignTranscript => {
                     return Err(ServiceError::Conflict);
                 }
             },
@@ -1736,32 +1934,67 @@ pub async fn acknowledge_finalization(
     session: SessionId,
     transcript: Arc<str>,
 ) -> Result<()> {
-    finalize_marker(runtime, session, transcript, None, true, false).await
+    finalize_marker(
+        runtime,
+        session,
+        transcript,
+        FinalizeMarkerOptions {
+            extra_closed_transcript: None,
+            primary_transcript: PrimaryTranscriptClose::RequirePresent,
+            discard_processing_audio: false,
+            require_marker: true,
+        },
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum PrimaryTranscriptClose {
+    Skip,
+    CloseIfPresent,
+    RequirePresent,
+}
+
+struct FinalizeMarkerOptions {
+    extra_closed_transcript: Option<Arc<str>>,
+    primary_transcript: PrimaryTranscriptClose,
+    discard_processing_audio: bool,
+    require_marker: bool,
 }
 
 async fn finalize_marker(
     runtime: &RuntimeHandle,
     session: SessionId,
     transcript: Arc<str>,
-    extra_closed_transcript: Option<Arc<str>>,
-    require_transcript: bool,
-    discard_processing_audio: bool,
+    options: FinalizeMarkerOptions,
 ) -> Result<()> {
     runtime.submit(move |services| async move {
-        let mut statements = vec![
-            statement("UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST(unixepoch('now') * 1000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
-                vec![json!(transcript), json!(session)], require_transcript.then_some(1)),
-            statement("DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
-                vec![json!(format!("capture_lifecycle_pending:{}", session.0)), json!(transcript)], Some(1)),
-        ];
-        if let Some(extra) = extra_closed_transcript {
+        let mut statements = Vec::new();
+        if !matches!(options.primary_transcript, PrimaryTranscriptClose::Skip) {
+            let expected = matches!(
+                options.primary_transcript,
+                PrimaryTranscriptClose::RequirePresent
+            )
+            .then_some(1);
+            statements.push(statement(
+                "UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST(unixepoch('now') * 1000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
+                vec![json!(transcript), json!(session)],
+                expected,
+            ));
+        }
+        statements.push(statement(
+            "DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
+            vec![json!(format!("capture_lifecycle_pending:{}", session.0)), json!(transcript)],
+            options.require_marker.then_some(1),
+        ));
+        if let Some(extra) = options.extra_closed_transcript {
             statements.push(statement(
                 "UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST(unixepoch('now') * 1000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
                 vec![json!(extra), json!(session)],
                 None,
             ));
         }
-        if discard_processing_audio {
+        if options.discard_processing_audio {
             statements.push(discard_processing_audio_statement(&session));
         }
         services.executor.execute_transaction(statements).await.map_err(failure)?;
