@@ -21,7 +21,7 @@
     },
     {
       "name": "fmt-check",
-      "command": "base=\"$(git fetch -q origin main && git merge-base origin/main HEAD)\" && git diff --name-only --diff-filter=ACMR -z \"$base\" | grep -zv '\\.swift$' | xargs -0 --no-run-if-empty pnpm exec dprint check --allow-no-files"
+      "command": "base=\"$(git fetch -q origin main && git merge-base origin/main HEAD)\" && { git diff --name-only --diff-filter=ACMR -z \"$base\"; git ls-files --others --exclude-standard -z; } | grep -zv '\\.swift$' | xargs -0 --no-run-if-empty pnpm exec dprint check --allow-no-files"
     },
     {
       "name": "ci",
