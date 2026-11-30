@@ -880,15 +880,21 @@ def bundle_macos(
         )
 
 
-def render_linux_desktop_entry(config):
+def render_linux_desktop_entry(config, bundle_kind: str):
+    if bundle_kind not in ("deb", "appimage"):
+        raise ValueError(f"Unsupported Linux bundle_kind: {bundle_kind!r}")
     product = config["productName"]
     exe = config["mainBinaryName"]
+    # .deb installs to /usr/bin/<exe>; an absolute Exec keeps an auto-installed
+    # ~/.local/bin/<exe> CLI shim earlier on PATH from taking over menu launches.
+    # AppImage keeps a bare Exec so AppRun invokes the bundled binary on its private PATH.
+    exec_cmd = f"/usr/bin/{exe}" if bundle_kind == "deb" else exe
     schemes = deep_link_schemes(config)
     lines = [
         "[Desktop Entry]",
         "Categories=Utility;Office;",
         f"Comment={product}",
-        f"Exec={exe} %u",
+        f"Exec={exec_cmd} %u",
         f"Icon={exe}",
         f"Name={product}",
         f"StartupWMClass={exe}",
@@ -966,7 +972,9 @@ def stage_linux_root(
             sys.exit(f"Missing resource {src}")
         copy_entry(src, usr_lib / dest_rel)
 
-    (apps_dir / f"{product}.desktop").write_text(render_linux_desktop_entry(config))
+    (apps_dir / f"{product}.desktop").write_text(
+        render_linux_desktop_entry(config, bundle_kind)
+    )
 
     icon_map = {
         "32x32.png": "32x32",
@@ -1778,6 +1786,22 @@ def verify_linux_layout(root, product, exe, config, scope, checks):
         )
 
 
+def verify_linux_desktop_entry(desktop, expected_exec, config, scope, checks):
+    if not desktop.is_file():
+        checks.expect(False, f"Missing {desktop.name}{scope}")
+        return
+    entry = desktop.read_text()
+    checks.expect(
+        f"Exec={expected_exec}" in entry.splitlines(),
+        f"{desktop.name}{scope} does not have Exec={expected_exec}",
+    )
+    for scheme in deep_link_schemes(config):
+        checks.expect(
+            f"x-scheme-handler/{scheme}" in entry,
+            f"{desktop.name}{scope} lacks {scheme}://",
+        )
+
+
 def verify_linux_appimage(config, args, appimage, checks):
     product, exe = config["productName"], config["mainBinaryName"]
     with tempfile.TemporaryDirectory() as directory:
@@ -1793,7 +1817,22 @@ def verify_linux_appimage(config, args, appimage, checks):
                 bool(stat.S_IMODE(apprun.stat().st_mode) & 0o111),
                 f"AppRun in {appimage.name} is not executable",
             )
-        verify_linux_layout(root, product, exe, config, f" in {appimage.name}", checks)
+        scope = f" in {appimage.name}"
+        verify_linux_layout(root, product, exe, config, scope, checks)
+        verify_linux_desktop_entry(
+            root / "usr/share/applications" / f"{product}.desktop",
+            f"{exe} %u",
+            config,
+            scope,
+            checks,
+        )
+        verify_linux_desktop_entry(
+            root / f"{product}.desktop",
+            f"{exe} %u",
+            config,
+            f" (top-level){scope}",
+            checks,
+        )
         binary = root / "usr/bin" / exe
         if can_run_linux_target(args.target):
             check_binary(
@@ -1871,14 +1910,13 @@ def verify_linux(config, args, checks):
             args,
             checks,
         )
-        desktop = root / "usr/share/applications" / f"{product}.desktop"
-        entry = desktop.read_text() if desktop.is_file() else ""
-        checks.expect(f"Exec={exe}" in entry, f"{desktop.name} does not launch {exe}")
-        for scheme in deep_link_schemes(config):
-            checks.expect(
-                f"x-scheme-handler/{scheme}" in entry,
-                f"{desktop.name} lacks {scheme}://",
-            )
+        verify_linux_desktop_entry(
+            root / "usr/share/applications" / f"{product}.desktop",
+            f"/usr/bin/{exe} %u",
+            config,
+            "",
+            checks,
+        )
 
 
 def verify_windows(config, args, checks):
