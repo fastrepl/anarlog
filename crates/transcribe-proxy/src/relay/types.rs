@@ -5,14 +5,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::extract::ws::{Message as AxumMessage, WebSocket};
-use futures_util::SinkExt;
 use futures_util::stream::{SplitSink, SplitStream};
+use futures_util::{Sink, SinkExt};
 use owhisper_interface::stream::StreamResponse;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 pub const DEFAULT_CLOSE_CODE: u16 = 1011;
 pub const MAX_STARTUP_REPLAY_BYTES: usize = 512 * 1024;
 pub(crate) const UPSTREAM_CLOSE_TIMEOUT: Duration = Duration::from_millis(250);
+pub(crate) const GUARDED_CLIENT_SEND_TIMEOUT: Duration = UPSTREAM_CLOSE_TIMEOUT;
 
 pub type OnCloseCallback =
     Arc<dyn Fn(Duration) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
@@ -105,6 +106,65 @@ pub(crate) async fn send_upstream_close_best_effort(
             "upstream_close_timed_out"
         );
     }
+}
+
+pub(crate) async fn send_client_close_best_effort<S>(sender: &mut S, code: u16, reason: String)
+where
+    S: Sink<AxumMessage> + Unpin,
+{
+    let close = convert::to_axum_close(code, reason);
+    if tokio::time::timeout(UPSTREAM_CLOSE_TIMEOUT, sender.send(close))
+        .await
+        .is_err()
+    {
+        tracing::debug!(
+            anarlog.timeout_ms = UPSTREAM_CLOSE_TIMEOUT.as_millis() as u64,
+            "client_close_timed_out"
+        );
+    }
+}
+
+pub(crate) async fn forward_client_text_with_failover<S>(
+    client_sender: &mut S,
+    text: String,
+    commits_upstream: bool,
+    startup_failover: &StartupFailoverState,
+    shutdown_tx: &tokio::sync::broadcast::Sender<ShutdownSignal>,
+) -> bool
+where
+    S: Sink<AxumMessage> + Unpin,
+{
+    let permit = match startup_failover
+        .begin_client_forward(commits_upstream)
+        .await
+    {
+        ClientForwardPermit::SendUnrestricted => None,
+        ClientForwardPermit::SendGuarded(guard) => Some(guard),
+        ClientForwardPermit::DropFailedOver => return false,
+    };
+
+    let send_future = client_sender.send(AxumMessage::Text(text.into()));
+    let sent = match permit.as_ref() {
+        Some(_) => tokio::time::timeout(GUARDED_CLIENT_SEND_TIMEOUT, send_future)
+            .await
+            .is_ok_and(|result| result.is_ok()),
+        None => send_future.await.is_ok(),
+    };
+
+    if sent {
+        return true;
+    }
+
+    // Disarm and publish Close while still holding the send gate so a timed-out or
+    // failed guarded write cannot hand a half-flushed client socket to a retry attempt.
+    if startup_failover.disarm().is_disarmed() {
+        let _ = shutdown_tx.send(ShutdownSignal::Close {
+            code: DEFAULT_CLOSE_CODE,
+            reason: "client_send_failed".to_string(),
+        });
+    }
+    drop(permit);
+    false
 }
 
 #[derive(Clone, Debug)]
@@ -817,6 +877,103 @@ mod tests {
             failover.begin_client_forward(true).await,
             ClientForwardPermit::DropFailedOver
         ));
+    }
+
+    #[tokio::test]
+    async fn guarded_client_send_timeout_unblocks_failover_trigger_and_disarms() {
+        use std::task::{Context, Poll};
+
+        struct BlockingClientSink {
+            started: Option<tokio::sync::oneshot::Sender<()>>,
+        }
+
+        impl Sink<AxumMessage> for BlockingClientSink {
+            type Error = ();
+
+            fn poll_ready(
+                mut self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                if let Some(started) = self.started.take() {
+                    let _ = started.send(());
+                }
+                Poll::Pending
+            }
+
+            fn start_send(self: Pin<&mut Self>, _item: AxumMessage) -> Result<(), Self::Error> {
+                Ok(())
+            }
+
+            fn poll_flush(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Pending
+            }
+
+            fn poll_close(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        let failover = Arc::new(StartupFailoverState::new(
+            StartupFailoverMode::FailoverWithReplay,
+        ));
+        let (shutdown_tx, mut shutdown_rx) = tokio::sync::broadcast::channel::<ShutdownSignal>(4);
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+
+        let failover_for_send = failover.clone();
+        let shutdown_tx_for_send = shutdown_tx.clone();
+        let send_task = tokio::spawn(async move {
+            let mut sink = BlockingClientSink {
+                started: Some(started_tx),
+            };
+            forward_client_text_with_failover(
+                &mut sink,
+                r#"{"type":"Metadata"}"#.to_string(),
+                false,
+                &failover_for_send,
+                &shutdown_tx_for_send,
+            )
+            .await
+        });
+
+        started_rx
+            .await
+            .expect("guarded send should acquire the gate and start writing");
+
+        let triggered = tokio::time::timeout(
+            GUARDED_CLIENT_SEND_TIMEOUT + Duration::from_secs(1),
+            failover.trigger("upstream_ready_timeout", None),
+        )
+        .await
+        .expect("failover trigger must not hang unboundedly behind a stalled client write");
+
+        assert!(
+            !triggered,
+            "timed-out guarded send must disarm failover before releasing the gate"
+        );
+        assert!(!send_task.await.unwrap());
+        assert!(!failover.is_armed());
+        assert!(!failover.is_failed_over());
+        assert_eq!(
+            shutdown_rx.try_recv(),
+            Ok(ShutdownSignal::Close {
+                code: DEFAULT_CLOSE_CODE,
+                reason: "client_send_failed".to_string(),
+            })
+        );
+
+        let mut close_sink = BlockingClientSink { started: None };
+        tokio::time::timeout(
+            UPSTREAM_CLOSE_TIMEOUT + Duration::from_secs(1),
+            send_client_close_best_effort(&mut close_sink, 1000, "done".to_string()),
+        )
+        .await
+        .expect("bounded client close must time out on a stalled sink");
     }
 
     #[test]

@@ -1993,7 +1993,7 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
     let sent_chunks_for_sender = sent_chunks.clone();
     let sender_exhausted_for_sender = sender_exhausted.clone();
 
-    let send_task = tokio::spawn(async move {
+    let mut send_task = tokio::spawn(async move {
         if client_tx
             .send(Message::Binary(first_audio.into()))
             .await
@@ -2029,7 +2029,8 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
 
     let mut messages = Vec::new();
     let mut close_info = None;
-    let collect_result = tokio::time::timeout(TIMEOUT, async {
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    let collect_result = tokio::time::timeout_at(deadline, async {
         while let Some(msg) = client_rx.next().await {
             match msg {
                 Ok(Message::Text(text)) => {
@@ -2049,7 +2050,13 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
         collect_result.is_ok(),
         "client should receive structured error and close promptly"
     );
-    let _ = send_task.await;
+    let send_result = tokio::time::timeout_at(deadline, &mut send_task).await;
+    if send_result.is_err() {
+        send_task.abort();
+    }
+    send_result
+        .expect("client audio sender should unblock and finish promptly after shutdown")
+        .expect("client sender task panicked");
 
     assert!(
         stalled_during_write.load(Ordering::Acquire),

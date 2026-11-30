@@ -18,14 +18,15 @@ use owhisper_client::Provider;
 use super::builder::WebSocketProxyBuilder;
 use super::pending::{FlushError, PendingItem, PendingQueue};
 use super::types::{
-    ClientBinaryMessage, ClientBinaryMessageMapper, ClientForwardPermit, ClientMessageFilter,
-    ClientReceiver, ClientSender, ControlMessageTypes, DEFAULT_CLOSE_CODE, FirstMessageTransformer,
-    InitialMessage, OnCloseCallback, ReadyNotifier, ReadyWaiter, ReplayObservation,
-    ResponseTransformer, ShutdownSignal, StartupFailoverMode, StartupFailoverState,
-    StartupReplayBuffer, StreamingRunOutcome, TerminalProviderError, UpstreamEvent,
-    UpstreamReceiver, UpstreamSender, convert, is_control_message, is_retryable_startup_close_code,
-    is_retryable_startup_error, ready_channel, recv_shutdown, send_upstream_close_best_effort,
-    text_commits_upstream, wait_until_ready,
+    ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, ClientReceiver,
+    ClientSender, ControlMessageTypes, DEFAULT_CLOSE_CODE, FirstMessageTransformer, InitialMessage,
+    OnCloseCallback, ReadyNotifier, ReadyWaiter, ReplayObservation, ResponseTransformer,
+    ShutdownSignal, StartupFailoverMode, StartupFailoverState, StartupReplayBuffer,
+    StreamingRunOutcome, TerminalProviderError, UpstreamEvent, UpstreamReceiver, UpstreamSender,
+    convert, forward_client_text_with_failover, is_control_message,
+    is_retryable_startup_close_code, is_retryable_startup_error, ready_channel, recv_shutdown,
+    send_client_close_best_effort, send_upstream_close_best_effort, text_commits_upstream,
+    wait_until_ready,
 };
 
 pub(crate) const UPSTREAM_READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -575,6 +576,11 @@ impl WebSocketProxy {
                         let _ = shutdown_tx.send(ShutdownSignal::Failover);
                         break;
                     }
+                    if let Ok(signal) = shutdown_rx.try_recv() {
+                        Self::forward_shutdown_close_to_upstream(&mut upstream_sender, Some(signal))
+                            .await;
+                        break;
+                    }
                     if startup_failover.disarm().is_failed_over() {
                         break;
                     }
@@ -738,7 +744,7 @@ impl WebSocketProxy {
 
                 signal = recv_shutdown(&mut shutdown_rx) => {
                     if let Some(ShutdownSignal::Close { code, reason }) = signal {
-                        let _ = client_sender.send(convert::to_axum_close(code, reason)).await;
+                        send_client_close_best_effort(&mut client_sender, code, reason).await;
                     }
                     break;
                 }
@@ -870,24 +876,16 @@ impl WebSocketProxy {
                                 None => text_str.to_string(),
                             };
 
-                            let _permit = match startup_failover
-                                .begin_client_forward(text_commits_upstream(&output_text))
-                                .await
+                            let commits = text_commits_upstream(&output_text);
+                            if !forward_client_text_with_failover(
+                                &mut client_sender,
+                                output_text,
+                                commits,
+                                &startup_failover,
+                                &shutdown_tx,
+                            )
+                            .await
                             {
-                                ClientForwardPermit::SendUnrestricted => None,
-                                ClientForwardPermit::SendGuarded(guard) => Some(guard),
-                                ClientForwardPermit::DropFailedOver => break,
-                            };
-
-                            if client_sender.send(Message::Text(output_text.into())).await.is_err() {
-                                drop(_permit);
-                                if startup_failover.disarm().is_failed_over() {
-                                    break;
-                                }
-                                let _ = shutdown_tx.send(ShutdownSignal::Close {
-                                    code: DEFAULT_CLOSE_CODE,
-                                    reason: "client_send_failed".to_string(),
-                                });
                                 break;
                             }
                         }
@@ -941,26 +939,26 @@ impl WebSocketProxy {
                             }
                             let (code, reason) =
                                 convert::extract_tungstenite_close(frame, "upstream_closed");
-                            let signal = if code == 1000 {
+                            if code == 1000 {
                                 tracing::info!(
                                     anarlog.ws.close.code = code,
                                     anarlog.ws.close.reason = %reason,
                                     "ws_upstream_close_received"
                                 );
-                                let _ = client_sender
-                                    .send(convert::to_axum_close(code, reason.clone()))
+                                let _ = shutdown_tx.send(ShutdownSignal::Close {
+                                    code,
+                                    reason: reason.clone(),
+                                });
+                                send_client_close_best_effort(&mut client_sender, code, reason)
                                     .await;
-                                ShutdownSignal::Close { code, reason }
                             } else {
                                 tracing::warn!(
                                     anarlog.ws.close.code = code,
                                     anarlog.ws.close.reason = %reason,
                                     "ws_upstream_abnormal_close"
                                 );
-                                ShutdownSignal::Abort
-                            };
-
-                            let _ = shutdown_tx.send(signal);
+                                let _ = shutdown_tx.send(ShutdownSignal::Abort);
+                            }
                             break;
                         }
                         TungsteniteMessage::Frame(_) => {}

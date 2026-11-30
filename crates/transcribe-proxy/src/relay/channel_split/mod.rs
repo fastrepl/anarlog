@@ -19,50 +19,20 @@ use tokio_tungstenite::{
 use owhisper_client::Provider;
 
 use self::coordinator::{CoordinatorAction, SplitCoordinator, SplitEvent};
-use self::io::{GatedUpstream, relay_client_to_upstreams, relay_upstream_to_events, send_text};
+use self::io::{GatedUpstream, relay_client_to_upstreams, relay_upstream_to_events};
 use self::payload::{FinalizeMode, rewrite_split_response};
 use super::types::{
-    ClientBinaryMessageMapper, ClientForwardPermit, ClientMessageFilter, ClientSender,
-    DEFAULT_CLOSE_CODE, InitialMessage, OnCloseCallback, ResponseTransformer, ShutdownSignal,
-    StartupFailoverMode, StartupFailoverState, StartupReplayBuffer, StreamingRunOutcome,
-    TerminalProviderError, UpstreamEvent, convert, is_retryable_startup_error, ready_channel,
-    recv_shutdown, text_commits_upstream,
+    ClientBinaryMessageMapper, ClientMessageFilter, InitialMessage, OnCloseCallback,
+    ResponseTransformer, ShutdownSignal, StartupFailoverMode, StartupFailoverState,
+    StartupReplayBuffer, StreamingRunOutcome, TerminalProviderError, UpstreamEvent, convert,
+    forward_client_text_with_failover, is_retryable_startup_error, ready_channel, recv_shutdown,
+    text_commits_upstream,
 };
 
 fn proxy_debug_enabled() -> bool {
     std::env::var("LISTENER_DEBUG")
         .map(|value| !value.is_empty() && value != "0" && value != "false")
         .unwrap_or(false)
-}
-
-async fn forward_client_text(
-    client_tx: &mut ClientSender,
-    text: String,
-    commits_upstream: bool,
-    startup_failover: &StartupFailoverState,
-    shutdown_tx: &tokio::sync::broadcast::Sender<ShutdownSignal>,
-) -> bool {
-    let _permit = match startup_failover
-        .begin_client_forward(commits_upstream)
-        .await
-    {
-        ClientForwardPermit::SendUnrestricted => None,
-        ClientForwardPermit::SendGuarded(guard) => Some(guard),
-        ClientForwardPermit::DropFailedOver => return false,
-    };
-
-    if send_text(client_tx, text).await {
-        return true;
-    }
-
-    drop(_permit);
-    if startup_failover.disarm().is_disarmed() {
-        let _ = shutdown_tx.send(ShutdownSignal::Close {
-            code: DEFAULT_CLOSE_CODE,
-            reason: "client_send_failed".to_string(),
-        });
-    }
-    false
 }
 
 #[derive(Clone)]
@@ -357,6 +327,10 @@ impl ChannelSplitProxy {
                     }
 
                     let actions = match event {
+                        SplitEvent::FinalizeRequested => {
+                            coordinator.handle_finalize_requested();
+                            Vec::new()
+                        }
                         SplitEvent::Text { channel, raw } => {
                             let raw_log = proxy_debug_enabled().then(|| raw.clone());
                             let detected_error = Provider::detect_any_error(raw.as_bytes());
@@ -445,6 +419,7 @@ impl ChannelSplitProxy {
                             }
 
                             let actions = coordinator.handle_text(
+                                channel,
                                 rewritten,
                                 passthrough_text,
                                 upstream_error,
@@ -516,7 +491,7 @@ impl ChannelSplitProxy {
                         match action {
                             CoordinatorAction::ForwardText(text) => {
                                 let commits = text_commits_upstream(&text);
-                                if !forward_client_text(
+                                if !forward_client_text_with_failover(
                                     &mut client_tx,
                                     text,
                                     commits,
@@ -534,7 +509,7 @@ impl ChannelSplitProxy {
                                 let Some(text) = response.into_text() else {
                                     continue;
                                 };
-                                if !forward_client_text(
+                                if !forward_client_text_with_failover(
                                     &mut client_tx,
                                     text,
                                     commits_upstream,

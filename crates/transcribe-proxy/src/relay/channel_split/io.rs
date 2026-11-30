@@ -8,10 +8,10 @@ use super::super::handler::UPSTREAM_READY_TIMEOUT;
 use super::super::pending::{FlushError, PendingItem, PendingQueue};
 use super::super::types::{
     ClientBinaryMessage, ClientBinaryMessageMapper, ClientMessageFilter, ClientReceiver,
-    ClientSender, DEFAULT_CLOSE_CODE, ReadyNotifier, ReadyWaiter, ReplayObservation,
-    ShutdownSignal, StartupFailoverState, StartupReplayBuffer, UpstreamEvent, UpstreamReceiver,
-    UpstreamSender, convert, is_retryable_startup_close_code, recv_shutdown,
-    send_upstream_close_best_effort, wait_until_ready,
+    DEFAULT_CLOSE_CODE, ReadyNotifier, ReadyWaiter, ReplayObservation, ShutdownSignal,
+    StartupFailoverState, StartupReplayBuffer, UpstreamEvent, UpstreamReceiver, UpstreamSender,
+    convert, is_retryable_startup_close_code, recv_shutdown, send_upstream_close_best_effort,
+    wait_until_ready,
 };
 use super::coordinator::SplitEvent;
 
@@ -164,10 +164,6 @@ fn upstream_receive_error_signal(error: &impl std::fmt::Display) -> ShutdownSign
     }
 }
 
-pub(super) async fn send_text(client_tx: &mut ClientSender, text: String) -> bool {
-    client_tx.send(Message::Text(text.into())).await.is_ok()
-}
-
 async fn close_split_upstreams_best_effort(
     mic_tx: &mut GatedUpstream,
     spk_tx: &mut GatedUpstream,
@@ -289,6 +285,10 @@ async fn forward_split_data_message(
         }
         Message::Text(text) => {
             let text_str = text.to_string();
+            let is_finalize = matches!(
+                serde_json::from_str::<owhisper_interface::ControlMessage>(&text_str),
+                Ok(owhisper_interface::ControlMessage::Finalize)
+            );
             let apply = |filter: &Option<ClientMessageFilter>| match filter {
                 Some(filter) => filter(text_str.clone()),
                 None => Some(text_str.clone()),
@@ -297,6 +297,10 @@ async fn forward_split_data_message(
             let spk_forwarded = apply(&client_message_filters[1]);
             if mic_forwarded.is_none() && spk_forwarded.is_none() {
                 return false;
+            }
+
+            if is_finalize && event_tx.send(SplitEvent::FinalizeRequested).await.is_err() {
+                return true;
             }
 
             if let Some(text) = mic_forwarded {
@@ -444,6 +448,10 @@ pub(super) async fn relay_client_to_upstreams(
                         "startup_upstream_ready_timeout_failing_over"
                     );
                     let _ = shutdown_tx.send(ShutdownSignal::Failover);
+                    break;
+                }
+                if let Ok(signal) = shutdown_rx.try_recv() {
+                    forward_shutdown_close(&mut mic_tx, &mut spk_tx, Some(signal)).await;
                     break;
                 }
                 if startup_failover.disarm().is_failed_over() {

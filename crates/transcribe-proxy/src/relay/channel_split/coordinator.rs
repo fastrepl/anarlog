@@ -4,6 +4,7 @@ use super::payload::{FinalizeMode, RewrittenSplitResponse};
 
 #[derive(Debug)]
 pub(super) enum SplitEvent {
+    FinalizeRequested,
     Text {
         channel: usize,
         raw: String,
@@ -39,10 +40,31 @@ enum ChannelPhase {
     Closed,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SplitChannelState {
+    phase: ChannelPhase,
+    last_finalize_generation: Option<u64>,
+}
+
+impl Default for SplitChannelState {
+    fn default() -> Self {
+        Self {
+            phase: ChannelPhase::Open,
+            last_finalize_generation: None,
+        }
+    }
+}
+
+struct PendingFinalize {
+    channel: usize,
+    generation: u64,
+    response: RewrittenSplitResponse,
+}
+
 enum PendingFinalizeState {
     Empty,
-    Buffered(Box<RewrittenSplitResponse>),
-    Released,
+    Buffered(Box<PendingFinalize>),
+    Released { generation: u64 },
 }
 
 /// Coordinates two mono upstream streams merged into a single stereo downstream stream.
@@ -50,33 +72,42 @@ enum PendingFinalizeState {
 /// Downstream clients treat the proxy as native stereo and stop collecting on the first
 /// `from_finalize: true` response. Because split upstreams without an explicit completion
 /// event (such as Soniox) can emit multiple finalize-bearing frames before closing, the
-/// coordinator keeps the latest finalize-bearing response buffered and only marks it
-/// terminal once both split upstreams have closed cleanly or emitted their configured
-/// completion event (such as DashScope `task-finished`).
+/// coordinator keeps the latest finalize-bearing response buffered while its emitting
+/// channel remains open, and releases it as terminal once both split upstreams have closed
+/// cleanly (including via a configured completion event such as DashScope `task-finished`)
+/// or the emitting channel closes cleanly after its sibling has answered the same finalize
+/// generation.
 pub(super) struct SplitCoordinator {
-    channels: [ChannelPhase; 2],
+    channels: [SplitChannelState; 2],
     finalize: PendingFinalizeState,
+    current_finalize_generation: u64,
 }
 
 impl Default for SplitCoordinator {
     fn default() -> Self {
         Self {
-            channels: [ChannelPhase::Open; 2],
+            channels: [SplitChannelState::default(); 2],
             finalize: PendingFinalizeState::Empty,
+            current_finalize_generation: 0,
         }
     }
 }
 
 impl SplitCoordinator {
+    pub(super) fn handle_finalize_requested(&mut self) {
+        self.current_finalize_generation += 1;
+    }
+
     pub(super) fn has_committing_pending_finalize(&self) -> bool {
         matches!(
             &self.finalize,
-            PendingFinalizeState::Buffered(response) if response.commits_upstream()
+            PendingFinalizeState::Buffered(pending) if pending.response.commits_upstream()
         )
     }
 
     pub(super) fn handle_text(
         &mut self,
+        channel: usize,
         rewritten: Option<RewrittenSplitResponse>,
         passthrough_text: Option<String>,
         upstream_error: Option<(u16, String)>,
@@ -88,13 +119,18 @@ impl SplitCoordinator {
         }
 
         if let Some(rewritten) = rewritten {
+            if rewritten.had_finalize() {
+                self.channels[channel].last_finalize_generation =
+                    Some(self.current_finalize_generation);
+            }
+
             let (immediate, finalize) = rewritten.split_mixed_finalize();
             if let Some(rewritten) = immediate {
                 actions.push(CoordinatorAction::ForwardRewritten(rewritten));
             }
 
             if let Some(finalize_response) = finalize {
-                self.handle_finalize_response(finalize_response, &mut actions);
+                self.handle_finalize_response(channel, finalize_response, &mut actions);
             }
         } else if let Some(text) = passthrough_text {
             actions.push(CoordinatorAction::ForwardText(text));
@@ -119,7 +155,7 @@ impl SplitCoordinator {
         code: u16,
         reason: String,
     ) -> Vec<CoordinatorAction> {
-        self.channels[channel] = ChannelPhase::Closed;
+        self.channels[channel].phase = ChannelPhase::Closed;
         let mut actions = Vec::new();
 
         if code != 1000 {
@@ -134,8 +170,11 @@ impl SplitCoordinator {
             return actions;
         }
 
-        if self.all_channels_closed() {
+        if self.should_release_pending_terminal(channel) {
             self.release_pending_terminal(&mut actions);
+        }
+
+        if self.all_channels_closed() {
             actions.push(CoordinatorAction::CloseDownstream {
                 code,
                 reason: reason.clone(),
@@ -191,41 +230,73 @@ impl SplitCoordinator {
 
     fn handle_finalize_response(
         &mut self,
+        channel: usize,
         mut response: RewrittenSplitResponse,
         actions: &mut Vec<CoordinatorAction>,
     ) {
+        let generation = self.current_finalize_generation;
         match std::mem::replace(&mut self.finalize, PendingFinalizeState::Empty) {
-            PendingFinalizeState::Empty => {
-                self.finalize = PendingFinalizeState::Buffered(Box::new(response));
-            }
-            PendingFinalizeState::Buffered(mut previous) => {
-                previous.apply_finalize_mode(FinalizeMode::NonTerminal);
-                actions.push(CoordinatorAction::ForwardRewritten(*previous));
-                self.finalize = PendingFinalizeState::Buffered(Box::new(response));
-            }
-            PendingFinalizeState::Released => {
+            PendingFinalizeState::Released {
+                generation: released_generation,
+            } if released_generation == generation => {
                 response.apply_finalize_mode(FinalizeMode::NonTerminal);
                 actions.push(CoordinatorAction::ForwardRewritten(response));
-                self.finalize = PendingFinalizeState::Released;
+                self.finalize = PendingFinalizeState::Released {
+                    generation: released_generation,
+                };
+            }
+            PendingFinalizeState::Empty | PendingFinalizeState::Released { .. } => {
+                self.finalize = PendingFinalizeState::Buffered(Box::new(PendingFinalize {
+                    channel,
+                    generation,
+                    response,
+                }));
+            }
+            PendingFinalizeState::Buffered(mut previous) => {
+                previous
+                    .response
+                    .apply_finalize_mode(FinalizeMode::NonTerminal);
+                actions.push(CoordinatorAction::ForwardRewritten(previous.response));
+                self.finalize = PendingFinalizeState::Buffered(Box::new(PendingFinalize {
+                    channel,
+                    generation,
+                    response,
+                }));
             }
         }
     }
 
+    fn should_release_pending_terminal(&self, closing_channel: usize) -> bool {
+        let PendingFinalizeState::Buffered(pending) = &self.finalize else {
+            return false;
+        };
+
+        self.all_channels_closed()
+            || (pending.channel == closing_channel
+                && self.channels[1 - closing_channel].last_finalize_generation
+                    == Some(pending.generation))
+    }
+
     fn release_pending_terminal(&mut self, actions: &mut Vec<CoordinatorAction>) {
-        if let PendingFinalizeState::Buffered(mut response) =
-            std::mem::replace(&mut self.finalize, PendingFinalizeState::Released)
+        if matches!(self.finalize, PendingFinalizeState::Buffered(_))
+            && let PendingFinalizeState::Buffered(mut pending) =
+                std::mem::replace(&mut self.finalize, PendingFinalizeState::Empty)
         {
-            response.apply_finalize_mode(FinalizeMode::Terminal);
-            actions.push(CoordinatorAction::ForwardRewritten(*response));
+            pending.response.apply_finalize_mode(FinalizeMode::Terminal);
+            actions.push(CoordinatorAction::ForwardRewritten(pending.response));
+            self.finalize = PendingFinalizeState::Released {
+                generation: pending.generation,
+            };
         }
     }
 
     fn flush_pending(&mut self, actions: &mut Vec<CoordinatorAction>, mode: FinalizeMode) {
-        if let PendingFinalizeState::Buffered(mut response) =
-            std::mem::replace(&mut self.finalize, PendingFinalizeState::Empty)
+        if matches!(self.finalize, PendingFinalizeState::Buffered(_))
+            && let PendingFinalizeState::Buffered(mut pending) =
+                std::mem::replace(&mut self.finalize, PendingFinalizeState::Empty)
         {
-            response.apply_finalize_mode(mode);
-            actions.push(CoordinatorAction::ForwardRewritten(*response));
+            pending.response.apply_finalize_mode(mode);
+            actions.push(CoordinatorAction::ForwardRewritten(pending.response));
         }
     }
 
@@ -238,7 +309,7 @@ impl SplitCoordinator {
     fn all_channels_closed(&self) -> bool {
         self.channels
             .iter()
-            .all(|phase| *phase == ChannelPhase::Closed)
+            .all(|channel| channel.phase == ChannelPhase::Closed)
     }
 }
 
@@ -322,11 +393,11 @@ mod tests {
     }
 
     #[test]
-    fn keeps_replacing_pending_finalize_until_both_channels_close() {
+    fn keeps_replacing_pending_finalize_until_emitting_channel_closes() {
         let mut coordinator = SplitCoordinator::default();
         assert!(
             coordinator
-                .handle_text(Some(finalize_result("first", 0)), None, None)
+                .handle_text(0, Some(finalize_result("first", 0)), None, None)
                 .is_empty()
         );
         let close_actions = coordinator.handle_upstream_closed(1, 1000, "done".to_string());
@@ -335,7 +406,8 @@ mod tests {
             "pending finalize should stay buffered while the emitting channel is still open"
         );
 
-        let later_actions = coordinator.handle_text(Some(finalize_result("later", 0)), None, None);
+        let later_actions =
+            coordinator.handle_text(0, Some(finalize_result("later", 0)), None, None);
         assert_eq!(later_actions.len(), 1);
         assert_finalize_action(later_actions.into_iter().next().unwrap(), "first", false);
 
@@ -347,35 +419,112 @@ mod tests {
     }
 
     #[test]
-    fn sibling_normal_close_does_not_terminate_while_other_channel_has_trailing_speech() {
+    fn sibling_normal_close_does_not_terminate_while_emitting_channel_has_trailing_speech() {
         let mut coordinator = SplitCoordinator::default();
+        coordinator.handle_finalize_requested();
         assert!(
             coordinator
-                .handle_text(Some(finalize_result("mic-first", 0)), None, None)
+                .handle_text(0, Some(finalize_result("mic-done", 0)), None, None)
                 .is_empty()
         );
 
-        let spk_actions = coordinator.handle_text(Some(finalize_result("spk-done", 1)), None, None);
+        let spk_actions =
+            coordinator.handle_text(1, Some(finalize_result("spk-first", 1)), None, None);
         assert_eq!(spk_actions.len(), 1);
-        assert_finalize_action(spk_actions.into_iter().next().unwrap(), "mic-first", false);
+        assert_finalize_action(spk_actions.into_iter().next().unwrap(), "mic-done", false);
 
-        // Channel 1 closes cleanly while channel 0 is still open and has trailing speech.
-        let spk_close = coordinator.handle_upstream_closed(1, 1000, "spk done".to_string());
+        // Channel 0 closes cleanly while channel 1 (the emitting channel) is still open
+        // and has trailing finalize-bearing speech.
+        let mic_close = coordinator.handle_upstream_closed(0, 1000, "mic done".to_string());
         assert!(
-            spk_close.is_empty(),
-            "closing one channel must not emit a terminal finalize while the sibling is still open"
+            mic_close.is_empty(),
+            "closing the non-emitting sibling must not release a terminal finalize while the emitting channel is still open"
         );
 
-        let mic_trailing =
-            coordinator.handle_text(Some(finalize_result("mic-second", 0)), None, None);
-        assert_eq!(mic_trailing.len(), 1);
-        assert_finalize_action(mic_trailing.into_iter().next().unwrap(), "spk-done", false);
+        let spk_trailing =
+            coordinator.handle_text(1, Some(finalize_result("spk-second", 1)), None, None);
+        assert_eq!(spk_trailing.len(), 1);
+        assert_finalize_action(spk_trailing.into_iter().next().unwrap(), "spk-first", false);
+
+        let spk_close = coordinator.handle_upstream_closed(1, 1000, "spk done".to_string());
+        let mut iter = spk_close.into_iter();
+        assert_finalize_action(iter.next().unwrap(), "spk-second", true);
+        assert_close_downstream(iter.next().unwrap(), 1000, "spk done");
+        assert_shutdown_close(iter.next().unwrap(), 1000, "spk done");
+    }
+
+    #[test]
+    fn emitting_channel_close_releases_terminal_finalize_after_sibling_answered() {
+        let mut coordinator = SplitCoordinator::default();
+        coordinator.handle_finalize_requested();
+
+        assert!(
+            coordinator
+                .handle_text(1, Some(finalize_result("spk-done", 1)), None, None)
+                .is_empty()
+        );
+
+        let mic_actions =
+            coordinator.handle_text(0, Some(finalize_result("mic-done", 0)), None, None);
+        assert_eq!(mic_actions.len(), 1);
+        assert_finalize_action(mic_actions.into_iter().next().unwrap(), "spk-done", false);
+
+        // Mic closes cleanly after speaker already answered the same finalize generation,
+        // while speaker remains open.
+        let mic_close = coordinator.handle_upstream_closed(0, 1000, "mic done".to_string());
+        assert_eq!(mic_close.len(), 1);
+        assert_finalize_action(mic_close.into_iter().next().unwrap(), "mic-done", true);
+
+        // Any late finalize from the still-open speaker in the same generation stays non-terminal.
+        let late_same_gen =
+            coordinator.handle_text(1, Some(finalize_result("spk-late", 1)), None, None);
+        assert_eq!(late_same_gen.len(), 1);
+        assert_finalize_action(late_same_gen.into_iter().next().unwrap(), "spk-late", false);
+
+        // A subsequent finalize generation can still emit its own terminal finalize when speaker closes.
+        coordinator.handle_finalize_requested();
+        assert!(
+            coordinator
+                .handle_text(1, Some(finalize_result("spk-next", 1)), None, None)
+                .is_empty()
+        );
+
+        let spk_close = coordinator.handle_upstream_closed(1, 1000, "spk done".to_string());
+        assert_eq!(spk_close.len(), 3);
+        let mut iter = spk_close.into_iter();
+        assert_finalize_action(iter.next().unwrap(), "spk-next", true);
+        assert_close_downstream(iter.next().unwrap(), 1000, "spk done");
+        assert_shutdown_close(iter.next().unwrap(), 1000, "spk done");
+    }
+
+    #[test]
+    fn emitting_channel_close_does_not_release_when_sibling_answered_older_generation() {
+        let mut coordinator = SplitCoordinator::default();
+        coordinator.handle_finalize_requested();
+        assert!(
+            coordinator
+                .handle_text(1, Some(finalize_result("spk-gen1", 1)), None, None)
+                .is_empty()
+        );
+
+        coordinator.handle_finalize_requested();
+        let mic_actions =
+            coordinator.handle_text(0, Some(finalize_result("mic-gen2", 0)), None, None);
+        assert_eq!(mic_actions.len(), 1);
+        assert_finalize_action(mic_actions.into_iter().next().unwrap(), "spk-gen1", false);
 
         let mic_close = coordinator.handle_upstream_closed(0, 1000, "mic done".to_string());
-        let mut iter = mic_close.into_iter();
-        assert_finalize_action(iter.next().unwrap(), "mic-second", true);
-        assert_close_downstream(iter.next().unwrap(), 1000, "mic done");
-        assert_shutdown_close(iter.next().unwrap(), 1000, "mic done");
+        assert!(
+            mic_close.is_empty(),
+            "buffered gen-2 finalize must not release while open sibling only answered gen-1"
+        );
+
+        let spk_close = coordinator.handle_upstream_closed(1, 1000, "spk done".to_string());
+        assert_eq!(spk_close.len(), 3);
+        let mut iter = spk_close.into_iter();
+        assert_finalize_action(iter.next().unwrap(), "mic-gen2", true);
+        assert_close_downstream(iter.next().unwrap(), 1000, "spk done");
+        assert_shutdown_close(iter.next().unwrap(), 1000, "spk done");
     }
 
     #[test]
@@ -385,7 +534,7 @@ mod tests {
         );
 
         let mut coordinator = SplitCoordinator::default();
-        let actions = coordinator.handle_text(Some(mixed), None, None);
+        let actions = coordinator.handle_text(0, Some(mixed), None, None);
         assert_eq!(actions.len(), 1);
         assert_finalize_action(actions.into_iter().next().unwrap(), "live", false);
 
@@ -405,13 +554,13 @@ mod tests {
 
         assert!(
             coordinator
-                .handle_text(Some(finalize_result("", 0)), None, None)
+                .handle_text(0, Some(finalize_result("", 0)), None, None)
                 .is_empty()
         );
         let actions = coordinator.handle_upstream_closed(0, 1000, "upstream_task_finished".into());
         assert!(actions.is_empty());
 
-        let actions = coordinator.handle_text(Some(finalize_result("", 1)), None, None);
+        let actions = coordinator.handle_text(1, Some(finalize_result("", 1)), None, None);
         assert_eq!(actions.len(), 1);
         assert_finalize_action(actions.into_iter().next().unwrap(), "", false);
 
@@ -423,7 +572,7 @@ mod tests {
         assert_shutdown_close(iter.next().unwrap(), 1000, "upstream_task_finished");
 
         // Any hypothetical late finalize after terminal release stays non-terminal.
-        let late = coordinator.handle_text(Some(finalize_result("late", 0)), None, None);
+        let late = coordinator.handle_text(0, Some(finalize_result("late", 0)), None, None);
         assert_eq!(late.len(), 1);
         assert_finalize_action(late.into_iter().next().unwrap(), "late", false);
     }
@@ -433,7 +582,7 @@ mod tests {
         let mut coordinator = SplitCoordinator::default();
         assert!(
             coordinator
-                .handle_text(Some(finalize_result("buffered-mic", 0)), None, None)
+                .handle_text(0, Some(finalize_result("buffered-mic", 0)), None, None)
                 .is_empty()
         );
         assert!(coordinator.has_committing_pending_finalize());
@@ -449,7 +598,7 @@ mod tests {
         let mut coordinator = SplitCoordinator::default();
         assert!(
             coordinator
-                .handle_text(Some(finalize_result("last-utterance", 0)), None, None)
+                .handle_text(0, Some(finalize_result("last-utterance", 0)), None, None)
                 .is_empty()
         );
 
@@ -471,7 +620,7 @@ mod tests {
         let mut coordinator = SplitCoordinator::default();
         assert!(
             coordinator
-                .handle_text(Some(finalize_result("first", 0)), None, None)
+                .handle_text(0, Some(finalize_result("first", 0)), None, None)
                 .is_empty()
         );
 
@@ -489,7 +638,7 @@ mod tests {
         let mut coordinator = SplitCoordinator::default();
         assert!(
             coordinator
-                .handle_text(Some(finalize_result("first", 0)), None, None)
+                .handle_text(0, Some(finalize_result("first", 0)), None, None)
                 .is_empty()
         );
 
@@ -510,7 +659,7 @@ mod tests {
         let mut coordinator = SplitCoordinator::default();
         assert!(
             coordinator
-                .handle_text(Some(finalize_result("attempt1-buffered", 0)), None, None)
+                .handle_text(0, Some(finalize_result("attempt1-buffered", 0)), None, None)
                 .is_empty()
         );
 
