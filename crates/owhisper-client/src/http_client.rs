@@ -6,7 +6,7 @@ pub fn create_client() -> ClientWithMiddleware {
 }
 
 pub fn create_client_with_headers(extra_headers: &[(String, String)]) -> ClientWithMiddleware {
-    let mut builder = reqwest::Client::builder();
+    let mut builder = reqwest::Client::builder().user_agent("Anarlog");
     if !extra_headers.is_empty() {
         let mut headers = reqwest::header::HeaderMap::new();
         for (name, value) in extra_headers {
