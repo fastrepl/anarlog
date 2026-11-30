@@ -1447,3 +1447,164 @@ async fn prepare_schema_does_not_rewrite_cloudsync_for_net_zero_payload_hash_alt
     assert_eq!(versions_before, versions_after);
     assert_eq!(hash_before, hash_after);
 }
+
+fn migration_steps_through_version(max_version: i64) -> &'static [anlg_db_migrate::MigrationStep] {
+    let steps: Vec<_> = APP_MIGRATION_STEPS
+        .iter()
+        .copied()
+        .filter(|step| {
+            step.id
+                .split_once('_')
+                .and_then(|(version, _)| version.parse::<i64>().ok())
+                .unwrap()
+                <= max_version
+        })
+        .collect();
+    Box::leak(steps.into_boxed_slice())
+}
+
+#[tokio::test]
+async fn prepare_schema_recovers_upgrade_interrupted_between_e2ee_replica_and_witness() {
+    let clean_db = test_db().await;
+
+    for (stop_version, expect_local_payload) in [(20260717120000, false), (20260717192000, true)] {
+        let db = Db::connect_memory_plain().await.unwrap();
+        anlg_db_migrate::migrate(
+            &db,
+            anlg_db_migrate::DbSchema {
+                steps: migration_steps_through_version(stop_version),
+                validate_cloudsync_table: cloudsync_alter_guard_required,
+            },
+        )
+        .await
+        .unwrap();
+
+        let local_payload_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM pragma_table_info('e2ee_local_state') WHERE name = 'payload'
+            )",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        let witness_table_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'e2ee_witness_records'
+            )",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(local_payload_exists, expect_local_payload);
+        assert!(!witness_table_exists);
+
+        prepare_schema(&db).await.unwrap();
+
+        let payload_hash_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM pragma_table_info('e2ee_records') WHERE name = 'payload_hash'
+            )",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert!(!payload_hash_exists);
+
+        let applied_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM _sqlx_migrations WHERE success = 1")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(applied_count, APP_MIGRATION_STEPS.len() as i64);
+        assert_eq!(
+            e2ee_schema_objects(&db).await,
+            e2ee_schema_objects(&clean_db).await
+        );
+    }
+}
+
+#[cfg(any(
+    all(test, target_os = "macos", target_arch = "aarch64"),
+    all(test, target_os = "macos", target_arch = "x86_64"),
+    all(test, target_os = "linux", target_env = "gnu", target_arch = "aarch64"),
+    all(test, target_os = "linux", target_env = "gnu", target_arch = "x86_64"),
+    all(
+        test,
+        target_os = "linux",
+        target_env = "musl",
+        target_arch = "aarch64"
+    ),
+    all(test, target_os = "linux", target_env = "musl", target_arch = "x86_64"),
+    all(test, target_os = "windows", target_arch = "x86_64"),
+))]
+#[tokio::test]
+async fn prepare_schema_preserves_single_cloudsync_alter_window_after_interrupted_e2ee_setup() {
+    async fn open_cloudsync_db(path: &std::path::Path) -> Db {
+        Db::open(anlg_db_core::DbOpenOptions {
+            storage: anlg_db_core::DbStorage::Local(path),
+            cloudsync_enabled: true,
+            journal_mode_wal: true,
+            foreign_keys: true,
+            max_connections: Some(1),
+        })
+        .await
+        .unwrap()
+    }
+
+    for stop_version in [20260717120000, 20260717192000] {
+        let dir = tempfile::tempdir().unwrap();
+        let db = open_cloudsync_db(&dir.path().join("app.db")).await;
+        anlg_db_migrate::migrate(
+            &db,
+            anlg_db_migrate::DbSchema {
+                steps: migration_steps_through_version(stop_version),
+                validate_cloudsync_table: cloudsync_alter_guard_required,
+            },
+        )
+        .await
+        .unwrap();
+        db.cloudsync_init("e2ee_records", None, None).await.unwrap();
+
+        let versions_before: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM cloudsync_schema_versions")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        let hash_before: i64 = sqlx::query_scalar(
+            "SELECT hash FROM cloudsync_schema_versions ORDER BY seq DESC LIMIT 1",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+
+        prepare_schema(&db).await.unwrap();
+
+        let versions_after: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM cloudsync_schema_versions")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        let hash_after: i64 = sqlx::query_scalar(
+            "SELECT hash FROM cloudsync_schema_versions ORDER BY seq DESC LIMIT 1",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(versions_before, versions_after);
+        assert_eq!(hash_before, hash_after);
+        assert!(
+            anlg_db_core::cloudsync_is_enabled_on(db.pool(), "e2ee_records")
+                .await
+                .unwrap()
+        );
+        let payload_hash_exists: bool = sqlx::query_scalar(
+            "SELECT EXISTS(
+                SELECT 1 FROM pragma_table_info('e2ee_records') WHERE name = 'payload_hash'
+            )",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert!(!payload_hash_exists);
+    }
+}

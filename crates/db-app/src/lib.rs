@@ -664,6 +664,7 @@ const LEGACY_ATTACHMENT_TRANSFER_JOBS_CHECKSUM: &str = "fd846a54c653d8e737371a95
 const CURRENT_ATTACHMENT_TRANSFER_JOBS_CHECKSUM: &str = "9250233e7b51b83bb74ef4e4af159a9c2bbc753ee64751cac8316968b66bb1b2e0e224770d8b63a631350183dc81c2e0";
 const LEGACY_ATTACHMENT_TRANSFER_JOBS_SCHEMA_CHECKSUM: &str = "5702d2831ccfe75bfca957aa6d37cacc54347090c0d106aaaa9c3af124fcf7e57e49b0432ad5191ff3075f2d9d489916";
 const CURRENT_ATTACHMENT_TRANSFER_JOBS_SCHEMA_CHECKSUM: &str = "3beb182b60f84e0f53ae6069fc7a6e4ba28e51e87d37e4fda7e5ab9b8e8ca713bd43bb8bd79100c6116a4d23dfff55ef";
+const E2EE_RECORD_PAYLOAD_HASH_MIGRATION_ID: &str = "20260815100300_e2ee_record_payload_hash";
 const E2EE_RECORD_PAYLOAD_HASH_MIGRATION_VERSION: i64 = 20260815100300;
 const E2EE_PAYLOAD_HASH_LOCAL_STATE_MIGRATION_VERSION: i64 = 20260816100100;
 const E2EE_REPLICA_PAYLOAD_HASHES_MIGRATION_VERSION: i64 = 20260816100000;
@@ -1249,9 +1250,20 @@ async fn repair_legacy_shared_session_cache_migration(
     Ok(())
 }
 
-async fn successful_migration_exists(
+fn schema_before_e2ee_payload_hash() -> anlg_db_migrate::DbSchema {
+    let index = APP_MIGRATION_STEPS
+        .iter()
+        .position(|step| step.id == E2EE_RECORD_PAYLOAD_HASH_MIGRATION_ID)
+        .expect("e2ee_record_payload_hash step must exist in APP_MIGRATION_STEPS");
+    anlg_db_migrate::DbSchema {
+        steps: &APP_MIGRATION_STEPS[..index],
+        validate_cloudsync_table: cloudsync_alter_guard_required,
+    }
+}
+
+async fn migration_record_exists_at_or_after(
     pool: &sqlx::SqlitePool,
-    version: i64,
+    min_version: i64,
 ) -> Result<bool, sqlx::Error> {
     let migration_table_exists: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -1264,21 +1276,16 @@ async fn successful_migration_exists(
     if !migration_table_exists {
         return Ok(false);
     }
-    sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM _sqlx_migrations WHERE version = ? AND success = 1
-        )",
-    )
-    .bind(version)
-    .fetch_one(pool)
-    .await
+    migration_record_exists_at_or_after_on(pool, min_version).await
 }
 
 async fn apply_net_zero_e2ee_payload_hash_alters(
     db: &anlg_db_core::Db,
     on_migration_progress: &mut (impl FnMut(anlg_db_migrate::MigrationProgress) + Send),
 ) -> Result<(), AppSchemaError> {
-    if successful_migration_exists(db.pool(), E2EE_RECORD_PAYLOAD_HASH_MIGRATION_VERSION).await? {
+    if migration_record_exists_at_or_after(db.pool(), E2EE_RECORD_PAYLOAD_HASH_MIGRATION_VERSION)
+        .await?
+    {
         return Ok(());
     }
     let e2ee_records_exists: bool = sqlx::query_scalar(
@@ -1290,6 +1297,30 @@ async fn apply_net_zero_e2ee_payload_hash_alters(
     .await?;
     if !e2ee_records_exists {
         return Ok(());
+    }
+
+    // Apply every ordered prerequisite strictly before the payload-hash group
+    // first so an interrupted setup after 20260717120000 or 20260717192000
+    // creates local.payload, e2ee_witness_records, and earlier E2EE objects
+    // before the grouped backfill runs inside a single CloudSync alter window.
+    match anlg_db_migrate::migrate_with_progress(
+        db,
+        schema_before_e2ee_payload_hash(),
+        &mut *on_migration_progress,
+    )
+    .await
+    {
+        Ok(()) => {}
+        Err(
+            anlg_db_migrate::MigrateError::SchemaFromNewerApp { .. }
+            | anlg_db_migrate::MigrateError::DatabaseAhead { .. },
+        ) => {
+            // The prefix manifest only knows versions < 20260815100300; if a
+            // concurrent opener or newer build already advanced past it, defer
+            // to the full-manifest runner immediately below.
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
     }
 
     const PAIR: &[(i64, &str, &str)] = &[
@@ -1322,7 +1353,7 @@ async fn apply_net_zero_e2ee_payload_hash_alters(
     }
 
     let mut transaction = db.pool().begin_with("BEGIN IMMEDIATE").await?;
-    if successful_migration_exists_on(
+    if migration_record_exists_at_or_after_on(
         &mut *transaction,
         E2EE_RECORD_PAYLOAD_HASH_MIGRATION_VERSION,
     )
@@ -1346,9 +1377,6 @@ async fn apply_net_zero_e2ee_payload_hash_alters(
             completed: index,
             total: PAIR.len(),
         });
-        if successful_migration_exists_on(&mut *transaction, *version).await? {
-            continue;
-        }
         sqlx::raw_sql(sqlx::AssertSqlSafe(*sql))
             .execute(&mut *transaction)
             .await?;
@@ -1372,19 +1400,19 @@ async fn apply_net_zero_e2ee_payload_hash_alters(
     Ok(())
 }
 
-async fn successful_migration_exists_on<'e, E>(
+async fn migration_record_exists_at_or_after_on<'e, E>(
     executor: E,
-    version: i64,
+    min_version: i64,
 ) -> Result<bool, sqlx::Error>
 where
     E: sqlx::Executor<'e, Database = sqlx::Sqlite>,
 {
     sqlx::query_scalar(
         "SELECT EXISTS(
-            SELECT 1 FROM _sqlx_migrations WHERE version = ? AND success = 1
+            SELECT 1 FROM _sqlx_migrations WHERE version >= ?
         )",
     )
-    .bind(version)
+    .bind(min_version)
     .fetch_one(executor)
     .await
 }
