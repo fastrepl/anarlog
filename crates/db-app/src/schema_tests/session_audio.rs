@@ -314,3 +314,88 @@ async fn begin_session_audio_unlink_keeps_failed_unlink_retryable_and_scopes_to_
             .unwrap();
     assert_eq!(phase_b, "queued");
 }
+
+#[tokio::test]
+async fn session_audio_absence_fences_inflight_uploads_and_queues_orphan_delete_for_evicted_version()
+ {
+    let db = test_db().await;
+    let pool = db.pool();
+    let sha_a = "a".repeat(64);
+    let sha_b = "b".repeat(64);
+    sqlx::query("INSERT INTO sessions (id, workspace_id) VALUES ('s1', 'ws1')")
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO session_attachments (
+           id, workspace_id, session_id, filename, relative_path, content_type,
+           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+           source_type, source_id
+         ) VALUES (
+           'session-audio:s1', 'ws1', 's1', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+           256, ?, 'local_file', '', 1, 'session_audio', 'primary'
+         )",
+    )
+    .bind(&sha_a)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+         VALUES ('session-audio:s1', 's1', 'audio.mp3', 'present')",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO attachment_transfer_jobs (
+           id, attachment_id, session_id, workspace_id, direction,
+           expected_sha256, expected_size_bytes, object_key, cache_id, phase, attempt_count
+         ) VALUES
+           ('job-up-a', 'session-audio:s1', 's1', 'ws1', 'upload',
+            ?, 256, 'ws1/audio-a.anb1', 'up-cache-a', 'transferring', 1),
+           ('job-up-b', 'session-audio:s1', 's1', 'ws1', 'upload',
+            ?, 512, '', '', 'queued', 0)",
+    )
+    .bind(&sha_a)
+    .bind(&sha_b)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    assert!(
+        begin_session_audio_unlink(pool, "s1", &sha_a)
+            .await
+            .unwrap()
+    );
+
+    let (phase_a, attempt_a, cache_a): (String, i64, String) = sqlx::query_as(
+        "SELECT phase, attempt_count, cache_id FROM attachment_transfer_jobs WHERE id = 'job-up-a'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(phase_a, "completed");
+    assert_eq!(attempt_a, 2);
+    assert_eq!(cache_a, "");
+
+    let orphan_deletes: Vec<(String, String)> = sqlx::query_as(
+        "SELECT object_key, phase FROM attachment_transfer_jobs
+         WHERE attachment_id = 'session-audio:s1' AND direction = 'delete'",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        orphan_deletes,
+        vec![("ws1/audio-a.anb1".to_string(), "queued".to_string())]
+    );
+
+    // Newer version B's upload job must remain untouched.
+    let phase_b: String =
+        sqlx::query_scalar("SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-up-b'")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(phase_b, "queued");
+}

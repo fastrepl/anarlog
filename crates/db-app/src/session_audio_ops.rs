@@ -1,6 +1,7 @@
 use sqlx::SqlitePool;
 
 use crate::CAPTURE_LIFECYCLE_SETTING_PREFIX;
+use crate::attachment_ops::{OrphanUploadCandidate, enqueue_orphan_upload_delete};
 
 const SESSION_AUDIO_ATTACHMENT_PREFIX: &str = "session-audio:";
 
@@ -289,10 +290,62 @@ async fn record_session_audio_absence(
     .execute(&mut *tx)
     .await?
     .rows_affected();
+    // Schedule cleanup for any matching upload that already reserved a remote object before
+    // fencing it so local eviction/deletion never strands an unattached private-cloud object.
+    let orphan_uploads = sqlx::query_as::<_, OrphanUploadCandidate>(
+        "SELECT job.attachment_id, job.session_id, job.workspace_id,
+                job.expected_sha256, job.expected_size_bytes, job.object_key
+         FROM attachment_transfer_jobs AS job
+         WHERE job.session_id = ?1
+           AND job.direction = 'upload'
+           AND job.phase <> 'completed'
+           AND job.object_key <> ''
+           AND (
+             (?2 <> '' AND job.expected_sha256 = ?2)
+             OR EXISTS (
+               SELECT 1
+               FROM session_attachments AS attachment
+               WHERE attachment.id = job.attachment_id
+                 AND attachment.session_id = ?1
+                 AND attachment.source_type = 'session_audio'
+                 AND attachment.source_id = 'primary'
+                 AND attachment.deleted_at IS NOT NULL
+             )
+           )
+           AND (
+             job.attachment_id = ?3
+             OR job.attachment_id IN (
+               SELECT id FROM session_attachments
+               WHERE session_id = ?1
+                 AND source_type = 'session_audio'
+                 AND source_id = 'primary'
+             )
+           )
+         ORDER BY job.created_at, job.id",
+    )
+    .bind(session_id)
+    .bind(expected_sha256)
+    .bind(&attachment_id)
+    .fetch_all(&mut *tx)
+    .await?;
+    for candidate in orphan_uploads {
+        enqueue_orphan_upload_delete(
+            &mut tx,
+            &uuid::Uuid::new_v4().to_string(),
+            &candidate.attachment_id,
+            &candidate.session_id,
+            &candidate.workspace_id,
+            &candidate.expected_sha256,
+            candidate.expected_size_bytes,
+            &candidate.object_key,
+        )
+        .await?;
+    }
+
     // Invalidate queued, retrying, failed, and active (preparing/ready/transferring/finalizing)
-    // downloads for the exact evicted version and bump `attempt_count` so an in-flight restore
-    // commit cannot publish that file back after unlink, without cancelling downloads for newer
-    // replacement versions.
+    // uploads and downloads for the exact evicted version and bump `attempt_count` so neither an
+    // in-flight restore nor an in-flight upload can commit stale state after unlink, without
+    // cancelling transfers for newer replacement versions.
     sqlx::query(
         "UPDATE attachment_transfer_jobs
          SET phase = 'completed',
@@ -302,7 +355,7 @@ async fn record_session_audio_absence(
              last_error = '',
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE session_id = ?1
-           AND direction = 'download'
+           AND direction IN ('upload', 'download')
            AND phase <> 'completed'
            AND (
              (?2 <> '' AND expected_sha256 = ?2)

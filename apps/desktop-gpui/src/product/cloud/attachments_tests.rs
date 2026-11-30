@@ -5739,3 +5739,377 @@ async fn session_audio_restore_publication_waits_for_session_audio_lock() {
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn opt_out_of_retention_evicted_audio_preserves_cloud_backup_in_full_and_delete_only_modes() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("opt-out-retention-evicted.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Evicted Opt-Out").await;
+    let vault = dir.path().join("vault");
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
+
+    let sha = sha256_hex(b"ID3-retention-evicted-audio");
+    let att_id = format!("session-audio:{}", session_id.0);
+    let object_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let sha_clone = sha.clone();
+        let key_clone = object_key.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (
+                       ?, ?, ?, 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                       27, ?, 'private_cloud', ?, 1, 'session_audio', 'primary'
+                     )",
+                )
+                .bind(&att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(&sha_clone)
+                .bind(&key_clone)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (
+                       attachment_id, session_id, relative_path, availability, absent_sha256
+                     ) VALUES (?, ?, 'audio.mp3', 'absent', ?)",
+                )
+                .bind(&att)
+                .bind(sess.0.as_ref())
+                .bind(&sha_clone)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    // Opting out of retention-evicted audio must not enqueue any download or delete job, so both
+    // Full and DeleteOnly passes perform zero network transfers (no mocks mounted) and leave the
+    // cloud backup and eviction marker intact.
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), false)
+            .await
+            .unwrap()
+    );
+    let full_report = runner
+        .run_pass_with_mode(AttachmentSyncPassMode::Full, &CancellationToken::new())
+        .await
+        .unwrap();
+    assert_eq!(full_report.processed, 0);
+    assert!(full_report.restored.is_empty());
+    assert_eq!(full_report.deleted, 0);
+
+    // Also verify a pre-existing stale queued disabled-download job is cleanly retired in
+    // DeleteOnly mode rather than stranding `Removing` forever.
+    {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let sha_clone = sha.clone();
+        let key_clone = object_key.clone();
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO attachment_transfer_jobs (
+                       id, attachment_id, session_id, workspace_id, direction,
+                       expected_sha256, expected_size_bytes, object_key, phase
+                     ) VALUES ('stale-evicted-dl', ?, ?, ?, 'download', ?, 27, ?, 'queued')",
+                )
+                .bind(&att)
+                .bind(sess.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(&sha_clone)
+                .bind(&key_clone)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let delete_only_report = runner
+        .run_pass_with_mode(
+            AttachmentSyncPassMode::DeleteOnly,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(delete_only_report.processed, 0);
+    assert!(delete_only_report.restored.is_empty());
+
+    let (stored_key, avail, absent_sha, pending_jobs): (String, String, String, i64) = {
+        let att = att_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let (key, avail, absent): (String, String, String) = sqlx::query_as(
+                    "SELECT a.cloud_object_key, l.availability, l.absent_sha256
+                     FROM session_attachments AS a
+                     JOIN attachment_local_state AS l ON l.attachment_id = a.id
+                     WHERE a.id = ?",
+                )
+                .bind(&att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                let pending: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM attachment_transfer_jobs
+                     WHERE attachment_id = ? AND phase <> 'completed'",
+                )
+                .bind(&att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                Ok((key, avail, absent, pending))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(stored_key, object_key);
+    assert_eq!(avail, "absent");
+    assert_eq!(absent_sha, sha);
+    assert_eq!(pending_jobs, 0);
+    assert!(
+        !vault
+            .join("sessions")
+            .join(session_id.0.as_ref())
+            .join("audio.mp3")
+            .exists()
+    );
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn delete_guard_commit_waits_for_session_audio_lock_and_does_not_resurrect_retention_evicted_audio()
+ {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("delete-guard-retention-race.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Delete Guard Retention Race").await;
+    let vault = dir.path().join("vault");
+    let session_dir = vault.join("sessions").join(session_id.0.as_ref());
+    std::fs::create_dir_all(&session_dir).unwrap();
+    let audio_bytes = b"ID3-audio-evicted-during-schedule-delete".to_vec();
+    let audio_sha = sha256_hex(&audio_bytes);
+    let audio_path = session_dir.join("audio.mp3");
+    std::fs::write(&audio_path, &audio_bytes).unwrap();
+
+    let activities = crate::meeting::retention::Activities::default();
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths)
+        .with_session_audio_locks(activities.session_audio_locks());
+
+    let att_id = format!("session-audio:{}", session_id.0);
+    let object_key = format!("{ACCOUNT}/{}.anb1", Uuid::new_v4());
+    {
+        let sess = session_id.clone();
+        let att = att_id.clone();
+        let sha = audio_sha.clone();
+        let key = object_key.clone();
+        let len = audio_bytes.len() as i64;
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT INTO session_attachments (
+                       id, workspace_id, session_id, filename, relative_path, content_type,
+                       size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                       source_type, source_id
+                     ) VALUES (
+                       ?, ?, ?, 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                       ?, ?, 'private_cloud', ?, 1, 'session_audio', 'primary'
+                     )",
+                )
+                .bind(&att)
+                .bind(ACCOUNT)
+                .bind(sess.0.as_ref())
+                .bind(len)
+                .bind(&sha)
+                .bind(&key)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                     VALUES (?, ?, 'audio.mp3', 'present')",
+                )
+                .bind(&att)
+                .bind(sess.0.as_ref())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), att_id.clone(), false)
+            .await
+            .unwrap()
+    );
+
+    let (delete_hit_tx, delete_hit_rx) = tokio::sync::oneshot::channel::<()>();
+    let delete_hit_tx = Arc::new(std::sync::Mutex::new(Some(delete_hit_tx)));
+    let _mock_delete = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/delete"))
+        .respond_with(move |req: &WireRequest| {
+            let body: serde_json::Value = req.body_json().unwrap();
+            if let Some(tx) = delete_hit_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            ResponseTemplate::new(200)
+                .set_delay(Duration::from_millis(80))
+                .set_body_json(json!({
+                    "objectKey": body["objectKey"],
+                    "attachmentRef": body["attachmentRef"],
+                    "versionRef": body["versionRef"],
+                    "deleteRequestId": body["deleteRequestId"],
+                    "deleteFenceId": "fence-retention-race",
+                    "deleteGeneration": 1,
+                    "deleteNotBefore": "2026-11-30T00:00:00Z"
+                }))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let delete_task = tokio::spawn({
+        let runner = runner.clone();
+        async move { runner.run_pass(&CancellationToken::new()).await }
+    });
+
+    // Wait until `schedule_delete` is in flight, then run retention eviction under the shared
+    // session audio lock and hold the lock briefly so `commit_delete_guard` must serialize on it.
+    tokio::time::timeout(Duration::from_secs(5), delete_hit_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    let retention_guard = activities.lock_session_audio(session_id.0.as_ref()).await;
+    {
+        let sess = session_id.clone();
+        let sha = audio_sha.clone();
+        runtime
+            .submit(move |services| async move {
+                anlg_db_app::begin_session_audio_unlink(services.db.pool(), sess.0.as_ref(), &sha)
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    std::fs::remove_file(&audio_path).unwrap();
+    {
+        let sess = session_id.clone();
+        let sha = audio_sha.clone();
+        runtime
+            .submit(move |services| async move {
+                anlg_db_app::finish_session_audio_unlink(services.db.pool(), sess.0.as_ref(), &sha)
+                    .await
+                    .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(
+        !delete_task.is_finished(),
+        "commit_delete_guard must wait while retention holds the session audio lock"
+    );
+    drop(retention_guard);
+
+    let report = tokio::time::timeout(Duration::from_secs(5), delete_task)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.deleted, 1);
+    assert_eq!(report.failed, 0);
+
+    // Local audio must remain evicted and `absent_sha256` preserved while `cloud_object_key` is
+    // cleared and the delete job completes.
+    assert!(
+        !audio_path.exists(),
+        "commit_delete_guard must not resurrect retention-evicted audio.mp3"
+    );
+    let (storage_kind, cloud_key, avail, absent_sha, pending_unlink): (
+        String,
+        String,
+        String,
+        String,
+        i64,
+    ) = {
+        let att = att_id.clone();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                Ok(sqlx::query_as(
+                    "SELECT a.storage_kind, a.cloud_object_key, l.availability,
+                            l.absent_sha256, l.pending_unlink
+                     FROM session_attachments AS a
+                     JOIN attachment_local_state AS l ON l.attachment_id = a.id
+                     WHERE a.id = ?",
+                )
+                .bind(&att)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+    };
+    assert_eq!(storage_kind, "local_file");
+    assert!(cloud_key.is_empty());
+    assert_eq!(avail, "absent");
+    assert_eq!(absent_sha, audio_sha);
+    assert_eq!(pending_unlink, 0);
+
+    runtime.shutdown().await.unwrap();
+}

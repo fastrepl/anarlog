@@ -377,6 +377,45 @@ struct RetentionCandidate {
     expired: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum RetentionAction {
+    Skip,
+    /// Synced or manual tombstone: fence catalog hash (if any) and remove all local audio artifacts.
+    UnlinkTombstone {
+        fence_sha256: String,
+    },
+    /// Resume an unfinished version-scoped unlink (even under `Retention::Forever`).
+    ResumePendingUnlink {
+        target_sha256: String,
+    },
+    /// Evict an expired primary audio version (or leftover uncataloged capture artifacts).
+    EvictExpired {
+        target_sha256: Option<String>,
+    },
+}
+
+impl RetentionAction {
+    fn fence_sha256(&self) -> Option<&str> {
+        match self {
+            Self::Skip => None,
+            Self::UnlinkTombstone { fence_sha256 } => Some(fence_sha256.as_str()),
+            Self::ResumePendingUnlink { target_sha256 } => Some(target_sha256.as_str()),
+            Self::EvictExpired { target_sha256 } => target_sha256.as_deref(),
+        }
+    }
+
+    fn unlink_target(&self) -> UnlinkTarget {
+        match self {
+            Self::UnlinkTombstone { .. } => UnlinkTarget::All,
+            Self::ResumePendingUnlink { target_sha256 } => {
+                UnlinkTarget::Version(Some(target_sha256.clone()))
+            }
+            Self::EvictExpired { target_sha256 } => UnlinkTarget::Version(target_sha256.clone()),
+            Self::Skip => UnlinkTarget::Version(None),
+        }
+    }
+}
+
 impl RetentionCandidate {
     fn from_row(row: &Value, retention: Retention, cutoff: i64) -> Result<Self> {
         let id = string(row, "id")?.to_owned();
@@ -402,6 +441,56 @@ impl RetentionCandidate {
 
     fn eligible(&self) -> bool {
         self.tombstone || self.pending_unlink || self.expired
+    }
+
+    fn plan_action(
+        &self,
+        had_audio: bool,
+        primary_files: &[anlg_fs_sync_core::audio::AudioFileMetadata],
+    ) -> RetentionAction {
+        if !self.eligible() {
+            return RetentionAction::Skip;
+        }
+        if !had_audio && !self.tombstone && !self.local_present && !self.pending_unlink {
+            return RetentionAction::Skip;
+        }
+        if self.tombstone {
+            return RetentionAction::UnlinkTombstone {
+                fence_sha256: self.catalog_sha256.clone(),
+            };
+        }
+        if !self.expired && self.pending_unlink {
+            return RetentionAction::ResumePendingUnlink {
+                target_sha256: self.absent_sha256.clone(),
+            };
+        }
+        if !primary_files.is_empty() {
+            let target_sha256 = if !self.catalog_sha256.is_empty()
+                && primary_files
+                    .iter()
+                    .any(|meta| meta.sha256 == self.catalog_sha256)
+            {
+                self.catalog_sha256.clone()
+            } else {
+                primary_files[0].sha256.clone()
+            };
+            return RetentionAction::EvictExpired {
+                target_sha256: Some(target_sha256),
+            };
+        }
+        if self.pending_unlink {
+            return RetentionAction::ResumePendingUnlink {
+                target_sha256: self.absent_sha256.clone(),
+            };
+        }
+        if self.local_present {
+            return RetentionAction::EvictExpired {
+                target_sha256: Some(self.catalog_sha256.clone()),
+            };
+        }
+        RetentionAction::EvictExpired {
+            target_sha256: None,
+        }
     }
 }
 
@@ -603,39 +692,16 @@ where
             } else {
                 (false, Vec::new())
             };
-            if !had_audio && !current.tombstone && !current.local_present && !current.pending_unlink
-            {
+            let action = current.plan_action(had_audio, &primary_files);
+            if action == RetentionAction::Skip {
                 continue;
             }
-            let target_sha256 = if current.tombstone {
-                Some(current.catalog_sha256.clone())
-            } else if !current.expired && current.pending_unlink {
-                Some(current.absent_sha256.clone())
-            } else if !primary_files.is_empty() {
-                if !current.catalog_sha256.is_empty()
-                    && primary_files
-                        .iter()
-                        .any(|meta| meta.sha256 == current.catalog_sha256)
-                {
-                    Some(current.catalog_sha256.clone())
-                } else {
-                    Some(primary_files[0].sha256.clone())
-                }
-            } else if current.pending_unlink {
-                Some(current.absent_sha256.clone())
-            } else if current.local_present {
-                Some(current.catalog_sha256.clone())
-            } else {
-                None
-            };
-            let unlink_target = if current.tombstone {
-                UnlinkTarget::All
-            } else {
-                UnlinkTarget::Version(target_sha256.clone())
-            };
-            // Invalidate in-flight restores and record pending unlink for the exact evicted
-            // version BEFORE unlinking on disk so a concurrent restore commit cannot publish the
-            // recording back, while an interrupted or failed unlink remains retryable.
+            let target_sha256 = action.fence_sha256().map(str::to_owned);
+            let unlink_target = action.unlink_target();
+            // Invalidate in-flight uploads and restores and record pending unlink for the exact
+            // evicted version BEFORE unlinking on disk so neither a concurrent restore nor a
+            // concurrent upload can commit stale state after unlink, while an interrupted or
+            // failed unlink remains retryable.
             if let Some(target_sha) = target_sha256.clone() {
                 let id = session.clone();
                 runtime

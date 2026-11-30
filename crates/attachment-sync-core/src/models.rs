@@ -153,6 +153,60 @@ impl AttachmentTransferPhase {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentLocalPresence {
+    /// Verified local file is present on disk and not pending unlink.
+    Present,
+    /// Local copy is absent (never downloaded or missing), not retention-evicted.
+    Absent,
+    /// Current `session_audio` version was locally evicted (or has pending unlink) by retention.
+    RetentionEvicted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReconcileTransferAction {
+    None,
+    EnqueueUpload,
+    EnqueueDownload,
+    EnqueueDelete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaimedTransferDecision {
+    Execute,
+    CompleteNoOp,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadStepOutcome {
+    /// Attachment remained eligible and the upload transfer advanced to the requested state.
+    Proceed,
+    /// Attachment became ineligible or the upload attempt was fenced while in flight; any reserved
+    /// remote object was queued for orphan deletion and this attempt should stop cleanly.
+    AbortedForCleanup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadCommitOutcome {
+    /// Attachment remained eligible; `cloud_object_key` was attached and the upload completed.
+    Committed,
+    /// Attachment became ineligible (opted out, tombstoned, replaced, or evicted) or the upload
+    /// attempt was fenced while in flight; `cloud_object_key` was not attached and remote cleanup
+    /// was enqueued unless a live eligible attachment already owns the object.
+    OrphanDeleteEnqueued,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeleteCommitLocalDisposition {
+    /// No live catalog attachment references the deleted cloud object.
+    NoLiveReference,
+    /// Local `session_audio` was evicted or marked pending unlink by retention while delete was in
+    /// flight; never resurrect the local file or clear retention absence markers.
+    PreserveRetentionAbsence,
+    /// Live attachment still depends on its local copy; ensure canonical bytes are present on disk.
+    RestoreLocal(LocalAttachment),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AttachmentTransferJob {
     pub id: String,
@@ -173,7 +227,37 @@ pub struct AttachmentTransferJob {
     pub current_object_key: String,
     pub attachment_deleted: bool,
     pub local_present: bool,
+    pub retention_evicted: bool,
     pub attachment_version_matches: bool,
+}
+
+impl AttachmentTransferJob {
+    pub fn upload_decision(&self) -> ClaimedTransferDecision {
+        if self.cloud_sync_enabled
+            && !self.attachment_deleted
+            && self.local_present
+            && !self.retention_evicted
+            && self.attachment_version_matches
+        {
+            ClaimedTransferDecision::Execute
+        } else {
+            ClaimedTransferDecision::CompleteNoOp
+        }
+    }
+
+    pub fn download_decision(&self) -> ClaimedTransferDecision {
+        if !self.attachment_deleted
+            && !self.local_present
+            && self.attachment_version_matches
+            && !self.object_key.is_empty()
+            && self.current_object_key == self.object_key
+            && !(!self.cloud_sync_enabled && self.retention_evicted)
+        {
+            ClaimedTransferDecision::Execute
+        } else {
+            ClaimedTransferDecision::CompleteNoOp
+        }
+    }
 }
 
 #[derive(Debug, Clone, FromRow, PartialEq, Eq)]
@@ -207,6 +291,17 @@ pub struct DeleteSourcePreflight {
     pub cloud_sync_enabled: Option<i64>,
     pub deleted_at: Option<String>,
     pub local_availability: String,
+    pub local_absent_sha256: String,
+    pub local_pending_unlink: i64,
+}
+
+impl DeleteSourcePreflight {
+    pub fn is_retention_evicted(&self) -> bool {
+        self.source_type.as_deref() == Some("session_audio")
+            && (self.local_availability == "absent" || self.local_pending_unlink != 0)
+            && !self.local_absent_sha256.is_empty()
+            && self.attachment_sha256.as_deref() == Some(self.local_absent_sha256.as_str())
+    }
 }
 
 #[cfg(test)]

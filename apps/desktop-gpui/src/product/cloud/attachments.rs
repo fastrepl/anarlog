@@ -13,13 +13,14 @@ use std::{
 
 use anlg_attachment_sync_core::{
     AttachmentBackupClient, AttachmentBackupDeleteRequest, AttachmentTransferDirection,
-    AttachmentTransferJob, AttachmentTransferPhase, DeleteGuardOutcome, DownloadControl,
-    DownloadOperation, Error as CoreError, GrantAttachmentBackupUploadRequest, LocalAttachment,
-    PrivateAttachmentUpload, PromoteAttachmentBackupRequest, ReserveAttachmentBackupRequest,
-    RestoredAttachment, ScheduledAttachmentBackupDelete, TransferPaths, TusUploadConfig,
-    claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_transfer_cache,
-    commit_delete_guard, complete_cancelled_delete_transfer, complete_upload,
-    complete_without_transfer, defer_delete_for_preservation, describe_upload,
+    AttachmentTransferJob, AttachmentTransferPhase, ClaimedTransferDecision, DeleteGuardOutcome,
+    DownloadControl, DownloadOperation, Error as CoreError, GrantAttachmentBackupUploadRequest,
+    LocalAttachment, PrivateAttachmentUpload, PromoteAttachmentBackupRequest,
+    ReserveAttachmentBackupRequest, RestoredAttachment, ScheduledAttachmentBackupDelete,
+    TransferPaths, TusUploadConfig, UploadCommitOutcome, UploadStepOutcome,
+    claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_linked_delete_guard,
+    cleanup_transfer_cache, commit_delete_guard, complete_cancelled_delete_transfer,
+    complete_upload, complete_without_transfer, defer_delete_for_preservation, describe_upload,
     download_and_restore_with_commit_lock, fail_transfer_job, is_delete_cancelled,
     is_delete_too_late, is_dependency_appeared, list_due_delete_transfer_workspace_ids,
     mark_transfer_phase, prepare_delete_guard, prepare_delete_transfer, prepare_upload,
@@ -627,11 +628,7 @@ impl AttachmentSyncRunner {
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
     ) -> std::result::Result<bool, TransferError> {
-        if !job.cloud_sync_enabled
-            || job.attachment_deleted
-            || !job.local_present
-            || !job.attachment_version_matches
-        {
+        if job.upload_decision() == ClaimedTransferDecision::CompleteNoOp {
             complete_without_transfer(pool, job).await?;
             return Ok(false);
         }
@@ -658,7 +655,13 @@ impl AttachmentSyncRunner {
                 cancel,
             )
             .await?;
-        set_upload_reservation(pool, job, &reservation.object_id, &reservation.object_key).await?;
+        if set_upload_reservation(pool, job, &reservation.object_id, &reservation.object_key)
+            .await?
+            == UploadStepOutcome::AbortedForCleanup
+        {
+            cleanup_cache_best_effort(pool, &self.paths, job, &job.cache_id).await;
+            return Ok(false);
+        }
 
         if reservation.object_state == "current" || reservation.object_state == "ready" {
             let result = async {
@@ -674,8 +677,11 @@ impl AttachmentSyncRunner {
                     )
                     .await?
                 };
-                complete_upload(pool, job, &object_key).await?;
-                Ok::<bool, TransferError>(true)
+                let committed = matches!(
+                    complete_upload(pool, job, &object_key).await?,
+                    UploadCommitOutcome::Committed
+                );
+                Ok::<bool, TransferError>(committed)
             }
             .await;
             cleanup_cache_best_effort(pool, &self.paths, job, &job.cache_id).await;
@@ -724,7 +730,11 @@ impl AttachmentSyncRunner {
                 .as_deref()
                 .filter(|token| !token.is_empty())
             {
-                mark_transfer_phase(pool, job, AttachmentTransferPhase::Transferring).await?;
+                if mark_transfer_phase(pool, job, AttachmentTransferPhase::Transferring).await?
+                    == UploadStepOutcome::AbortedForCleanup
+                {
+                    return Ok::<bool, TransferError>(false);
+                }
                 let supabase_url = self.cloud.supabase_url();
                 let request = PrivateAttachmentUpload {
                     object_key: &grant.object_key,
@@ -753,7 +763,11 @@ impl AttachmentSyncRunner {
                 .await?;
             }
 
-            mark_transfer_phase(pool, job, AttachmentTransferPhase::Finalizing).await?;
+            if mark_transfer_phase(pool, job, AttachmentTransferPhase::Finalizing).await?
+                == UploadStepOutcome::AbortedForCleanup
+            {
+                return Ok::<bool, TransferError>(false);
+            }
             client.finalize(&reservation.object_key, cancel).await?;
             let object_key = promote_upload(
                 client,
@@ -763,8 +777,11 @@ impl AttachmentSyncRunner {
                 cancel,
             )
             .await?;
-            complete_upload(pool, job, &object_key).await?;
-            Ok::<bool, TransferError>(true)
+            let committed = matches!(
+                complete_upload(pool, job, &object_key).await?,
+                UploadCommitOutcome::Committed
+            );
+            Ok::<bool, TransferError>(committed)
         }
         .await;
 
@@ -779,11 +796,7 @@ impl AttachmentSyncRunner {
         job: &AttachmentTransferJob,
         cancel: &CancellationToken,
     ) -> std::result::Result<Option<RestoredAttachment>, TransferError> {
-        if job.attachment_deleted
-            || job.local_present
-            || !job.attachment_version_matches
-            || job.current_object_key != job.object_key
-        {
+        if job.download_decision() == ClaimedTransferDecision::CompleteNoOp {
             complete_without_transfer(pool, job).await?;
             return Ok(None);
         }
@@ -955,6 +968,7 @@ impl AttachmentSyncRunner {
         if !should_delete {
             client.cancel_delete(&request, cancel).await?;
             complete_cancelled_delete_transfer(pool, job).await?;
+            cleanup_linked_delete_guard(&self.paths, &job.cache_id).await;
             return Ok(false);
         }
         if matches!(guard.outcome, DeleteGuardOutcome::Skip) {
@@ -968,6 +982,9 @@ impl AttachmentSyncRunner {
             Ok(None) => {}
             Err(error) if is_delete_cancelled(&error) => {
                 complete_cancelled_delete_transfer(pool, job).await?;
+                if let DeleteGuardOutcome::DeleteWithGuard { guard_id } = &guard.outcome {
+                    cleanup_linked_delete_guard(&self.paths, guard_id).await;
+                }
                 return Ok(false);
             }
             Err(error) if is_dependency_appeared(&error) => {
@@ -996,7 +1013,9 @@ impl AttachmentSyncRunner {
         .map_err(CoreError::from)?;
         let write_guard = self.cloud.synced_write_guard();
         let session_audio_locks = self.session_audio_locks.clone();
-        let audio_session_id = is_session_audio.then(|| job.session_id.clone());
+        let audio_session_id = (is_session_audio
+            || job.attachment_id.starts_with("session-audio:"))
+        .then(|| job.session_id.clone());
         commit_delete_guard(
             pool,
             &self.paths,
