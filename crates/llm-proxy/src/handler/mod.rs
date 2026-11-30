@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use axum::{
     Json, Router,
     extract::{FromRequestParts, State},
@@ -156,7 +157,7 @@ pub fn router(config: LlmProxyConfig) -> Router {
     let state = AppState {
         config,
         client: Client::builder()
-            .user_agent("Anarlog")
+            .user_agent(ANARLOG_USER_AGENT)
             .build()
             .expect("valid Anarlog user agent"),
     };
@@ -195,7 +196,7 @@ pub fn chat_completions_router(config: LlmProxyConfig) -> Router {
     let state = AppState {
         config,
         client: Client::builder()
-            .user_agent("Anarlog")
+            .user_agent(ANARLOG_USER_AGENT)
             .build()
             .expect("valid Anarlog user agent"),
     };

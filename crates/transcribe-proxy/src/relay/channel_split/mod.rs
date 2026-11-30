@@ -21,7 +21,7 @@ use owhisper_client::Provider;
 use self::coordinator::{CoordinatorAction, SplitCoordinator, SplitEvent};
 use self::io::{GatedUpstream, relay_client_to_upstreams, relay_upstream_to_events, send_text};
 use self::payload::{FinalizeMode, rewrite_split_response};
-use super::UPSTREAM_USER_AGENT;
+use super::ANARLOG_USER_AGENT;
 use super::types::{
     ClientBinaryMessageMapper, ClientMessageFilter, DEFAULT_CLOSE_CODE, InitialMessage,
     OnCloseCallback, ResponseTransformer, ShutdownSignal, StartupFailoverMode,
@@ -105,7 +105,7 @@ impl ChannelSplitProxy {
             .map_err(|error| crate::ProxyError::InvalidRequest(error.to_string()))?;
         req.headers_mut().insert(
             "user-agent",
-            axum::http::HeaderValue::from_static(UPSTREAM_USER_AGENT),
+            axum::http::HeaderValue::from_static(ANARLOG_USER_AGENT),
         );
         anlg_observability::inject_current_trace_context(req.headers_mut());
 

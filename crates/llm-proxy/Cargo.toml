@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 anlg-analytics = { workspace = true }
 anlg-api-env = { workspace = true }
+anlg-http = { workspace = true }
 anlg-observability = { workspace = true }
 anlg-openrouter = { workspace = true }
 anlg-user-error = { workspace = true }

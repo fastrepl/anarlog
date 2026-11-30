@@ -3,6 +3,7 @@
 
 use std::{ops::Range, sync::Arc};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use futures::future::BoxFuture;
 use gpui::{
     AnyElement, Context, FontStyle, FontWeight, HighlightStyle, Hsla, InteractiveText, Render,
@@ -74,7 +75,7 @@ pub fn http(runtime: desktop_runtime::RuntimeHandle) -> Fetch {
             };
             let response = reqwest::Client::new()
                 .get(url)
-                .header("User-Agent", "Anarlog")
+                .header("User-Agent", ANARLOG_USER_AGENT)
                 .send()
                 .await
                 .ok()

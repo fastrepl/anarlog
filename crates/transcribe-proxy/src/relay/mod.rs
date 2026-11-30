@@ -8,6 +8,7 @@ mod upstream_error;
 use std::collections::HashMap;
 use std::time::Duration;
 
+pub(crate) use anlg_http::ANARLOG_USER_AGENT;
 use axum::body::Body;
 use axum::extract::ws::{WebSocket, WebSocketUpgrade};
 use axum::http::Response;
@@ -25,8 +26,6 @@ pub use upstream_error::{UpstreamError, detect_upstream_error};
 
 use crate::provider_selector::SelectedProvider;
 use channel_split::ChannelSplitProxy;
-
-pub(crate) const UPSTREAM_USER_AGENT: &str = "Anarlog";
 
 #[derive(Clone, Copy)]
 pub enum StreamingTransport {
