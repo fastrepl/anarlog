@@ -6,6 +6,7 @@ import * as Y from "yjs";
 import { z } from "zod";
 
 import {
+  canonicalizeSharedNoteWebEditBody,
   parseGatewaySharedNote,
   type SharedNoteDocument,
   type SharedNoteSnapshot,
@@ -929,6 +930,7 @@ export class SharedNoteFlushController {
   private readonly initialTitle: string;
   private currentTitle: string;
   private readonly attachmentIds: string[];
+  private readonly allowedAttachmentIds: ReadonlySet<string>;
   private readonly initialRevision: number;
   private readonly initialSnapshot: Pick<
     SharedNoteSnapshot,
@@ -977,6 +979,7 @@ export class SharedNoteFlushController {
     this.client = options.client;
     this.shareId = options.shareId;
     this.attachmentIds = [...options.attachmentIds];
+    this.allowedAttachmentIds = new Set(this.attachmentIds);
     this.initialRevision = options.initialRevision;
     this.initialSnapshot = options.initialSnapshot ?? null;
     this.initialTitle = this.initialSnapshot?.title ?? options.fallbackTitle;
@@ -1235,14 +1238,19 @@ export class SharedNoteFlushController {
     );
   }
 
+  private canonicalizeSaveBody(body: unknown): unknown {
+    return canonicalizeSharedNoteWebEditBody(body, this.allowedAttachmentIds);
+  }
+
   private readCurrentDraft(): DraftSnapshot {
-    const body = this.readBody(this.client.fragment);
+    const rawBody = this.readBody(this.client.fragment);
+    const body = this.canonicalizeSaveBody(rawBody);
     const title = this.currentTitle;
     return {
       title,
       body,
       signatureHash: snapshotSignatureHash(title, body),
-      bodyHash: editorBodyHash(body),
+      bodyHash: editorBodyHash(rawBody),
     };
   }
 
@@ -1516,7 +1524,6 @@ export class SharedNoteFlushController {
     const generation = ++this.conflictRecheckGeneration;
     this.conflictRecheckInFlight = true;
     this.pendingRecheckSignal = null;
-    let succeeded = false;
     void (async () => {
       try {
         const remoteSnapshot = await this.readCurrentSnapshot();
@@ -1528,7 +1535,6 @@ export class SharedNoteFlushController {
         ) {
           return;
         }
-        succeeded = true;
         this.observedRemoteRevision = Math.max(
           this.observedRemoteRevision,
           remoteSnapshot.contentRevision,
@@ -1573,7 +1579,6 @@ export class SharedNoteFlushController {
           this.pendingRecheckSignal = null;
           if (
             nextSignal !== null &&
-            (succeeded || nextSignal > signalRevision) &&
             !this.destroyed &&
             this.canFlushNow() &&
             this.conflict.kind === "blocked" &&
@@ -1760,7 +1765,9 @@ export class SharedNoteFlushController {
       // Re-read the live fragment right before every request so conflict retries
       // never overwrite newer edits with a stale pre-conflict body snapshot, and
       // mark already-captured queued edits as included in this request.
-      const body = this.readBody(this.client.fragment);
+      const body = this.canonicalizeSaveBody(
+        this.readBody(this.client.fragment),
+      );
       const title = this.currentTitle;
       this.dirty = false;
       if (this.phase === "flush_queued") {

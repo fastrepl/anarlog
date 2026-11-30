@@ -213,7 +213,7 @@ export function SharedNoteLiveSurface({
           {...surfaceProps}
         />
         {editable && synced && !liveDocReconciled && hasConflict && (
-          <p className="text-color-muted mt-4 text-xs" role="status">
+          <p className="text-color-muted mt-4 text-sm" role="status">
             A newer version of this shared note was published elsewhere. Live
             editing is paused until the collaborative document catches up to the
             latest published copy.
@@ -231,13 +231,13 @@ export function SharedNoteLiveSurface({
         collaboration={{ fragment: client.fragment }}
       />
       {saveResult?.status === "forbidden" && (
-        <p className="text-color-muted mt-4 text-xs" role="status">
+        <p className="text-color-muted mt-4 text-sm" role="status">
           Your edits are live for collaborators but could not be saved to the
           shared note.
         </p>
       )}
       {hasConflict && (
-        <p className="text-color-muted mt-4 text-xs" role="status">
+        <p className="text-color-muted mt-4 text-sm" role="status">
           A newer version of this shared note was published elsewhere. Reload to
           see the latest copy before saving changes.
         </p>

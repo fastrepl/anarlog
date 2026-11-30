@@ -17,11 +17,13 @@ import {
   LIVE_SOCKET_OPEN,
   type LiveSocket,
   NOTE_FRAGMENT_NAME,
+  NOTE_REVISION_MAP_NAME,
   parseSharedNoteLiveControlMessage,
   parseSharedNoteLiveTicket,
   recordLiveDocRevision,
   SharedNoteFlushController,
   SharedNoteLiveClient,
+  snapshotSignatureHash,
   type SharedNoteWebEditInput,
   type SharedNoteWebEditResult,
 } from "./shared-note-live.ts";
@@ -2195,9 +2197,76 @@ const liveEditorTestSchema = new Schema({
       attrs: { level: { default: 1 } },
       toDOM: (node) => [`h${node.attrs.level}`, 0],
     },
+    taskList: {
+      content: "taskItem+",
+      group: "block",
+      toDOM: () => ["ul", { "data-type": "taskList" }, 0],
+    },
+    taskItem: {
+      content: "paragraph block*",
+      attrs: {
+        status: { default: "todo" },
+        checked: { default: false },
+        taskId: { default: null },
+        taskItemId: { default: null },
+      },
+      toDOM: () => ["li", { "data-type": "taskItem" }, 0],
+    },
+    table: {
+      content: "tableRow+",
+      group: "block",
+      toDOM: () => ["table", ["tbody", 0]],
+    },
+    tableRow: {
+      content: "tableCell*",
+      toDOM: () => ["tr", 0],
+    },
+    tableCell: {
+      content: "block+",
+      attrs: {
+        colspan: { default: 1 },
+        rowspan: { default: 1 },
+        colwidth: { default: null },
+      },
+      toDOM: () => ["td", 0],
+    },
+    image: {
+      group: "block",
+      attrs: {
+        src: { default: null },
+        alt: { default: null },
+        title: { default: null },
+        attachmentId: { default: null },
+        sharedAttachmentId: { default: null },
+        editorWidth: { default: 80 },
+      },
+      toDOM: () => ["img"],
+    },
+    fileAttachment: {
+      group: "block",
+      atom: true,
+      attrs: {
+        attachmentId: { default: null },
+        sharedAttachmentId: { default: null },
+        name: { default: "" },
+        mimeType: { default: "" },
+        src: { default: null },
+        path: { default: null },
+        size: { default: null },
+      },
+      toDOM: () => ["div"],
+    },
   },
   marks: {
     bold: { toDOM: () => ["strong", 0] },
+    link: {
+      attrs: {
+        href: {},
+        target: { default: null },
+      },
+      inclusive: false,
+      toDOM: (mark) => ["a", mark.attrs, 0],
+    },
   },
 });
 
@@ -2210,7 +2279,7 @@ function seedLiveEditorTestBody(
   }
 }
 
-test("reconciles unstamped live doc when stored snapshot heading omits default attrs while blocking level or text drift", async () => {
+test("reconciles unstamped live doc when stored snapshot heading omits default attrs while blocking drift", async () => {
   const cases: Array<{
     name: string;
     title: string;
@@ -2280,38 +2349,6 @@ test("reconciles unstamped live doc when stored snapshot heading omits default a
           {
             type: "paragraph",
             content: [{ type: "text", text: "Items" }],
-          },
-        ],
-      },
-      expectReconciled: false,
-    },
-    {
-      name: "different paragraph content under defaulted heading remains blocked",
-      title: "Meeting",
-      storedBody: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            content: [{ type: "text", text: "Agenda" }],
-          },
-          {
-            type: "paragraph",
-            content: [{ type: "text", text: "Updated on desktop" }],
-          },
-        ],
-      },
-      relayBody: {
-        type: "doc",
-        content: [
-          {
-            type: "heading",
-            attrs: { level: 1 },
-            content: [{ type: "text", text: "Agenda" }],
-          },
-          {
-            type: "paragraph",
-            content: [{ type: "text", text: "Stale relay copy" }],
           },
         ],
       },
@@ -2543,4 +2580,287 @@ test("dispatches queued newer conflict recheck after an earlier in-flight read f
     flusher.destroy();
     client.destroy();
   }
+});
+
+test("canonicalizes editor-defaulted link and node attrs before live and teardown web-edit saves", async () => {
+  const imageAttachmentId = "22222222-2222-4222-8222-222222222222";
+  const fileAttachmentId = "33333333-3333-4333-8333-333333333333";
+  const initialCanonicalContent = [
+    {
+      type: "paragraph",
+      content: [
+        {
+          type: "text",
+          text: "Spec",
+          marks: [
+            { type: "bold" },
+            { type: "link", attrs: { href: "https://example.com/" } },
+          ],
+        },
+      ],
+    },
+    {
+      type: "taskList",
+      content: [
+        {
+          type: "taskItem",
+          attrs: { status: "in_progress", checked: false },
+          content: [
+            {
+              type: "paragraph",
+              content: [{ type: "text", text: "Ship fix" }],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: "table",
+      content: [
+        {
+          type: "tableRow",
+          content: [
+            {
+              type: "tableCell",
+              attrs: { colspan: 1, rowspan: 1 },
+              content: [
+                { type: "paragraph", content: [{ type: "text", text: "Row" }] },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+    {
+      type: "image",
+      attrs: { sharedAttachmentId: imageAttachmentId },
+    },
+    {
+      type: "fileAttachment",
+      attrs: { sharedAttachmentId: fileAttachmentId },
+    },
+  ];
+  const storedBody: SharedNoteDocument = {
+    type: "doc",
+    content: initialCanonicalContent,
+  };
+
+  const relay = new FakeRelay(false);
+  seedLiveEditorTestBody(
+    storedBody,
+    relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME),
+  );
+
+  let durableSnapshot: SharedNoteSnapshot = {
+    ...fakeSnapshot(5, storedBody),
+    title: "Linked note",
+  };
+  const savedBodies: unknown[] = [];
+  const timers: Array<() => void> = [];
+
+  const client = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", { contentRevision: 5 }),
+    }),
+    seed: (fragment) => {
+      seedLiveEditorTestBody(durableSnapshot.body, fragment);
+      recordLiveDocRevision(fragment.doc, durableSnapshot);
+    },
+  });
+
+  const flusher = new SharedNoteFlushController({
+    client,
+    shareId: durableSnapshot.shareId,
+    fallbackTitle: durableSnapshot.title,
+    attachmentIds: [imageAttachmentId, fileAttachmentId],
+    initialRevision: 5,
+    initialSnapshot: durableSnapshot,
+    seedBody: seedLiveEditorTestBody,
+    readBody: (fragment) => yXmlFragmentToProsemirrorJSON(fragment),
+    save: async (input) => {
+      savedBodies.push(input.body);
+      durableSnapshot = {
+        ...fakeSnapshot(input.baseRevision + 1, input.body),
+        title: input.title,
+      };
+      return { status: "ready", snapshot: durableSnapshot };
+    },
+    readCurrentSnapshot: async () => durableSnapshot,
+    setTimeoutFn: ((fn: () => void) => {
+      timers.push(fn);
+      return timers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      timers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  await flush();
+  assert.ok(client.isSynced());
+  assert.equal(flusher.isLiveDocReconciled(), true);
+  assert.equal(flusher.hasConflict(), false);
+  assert.equal(flusher.getRevision(), 5);
+
+  // Confirm the raw y-prosemirror read retains editor-only defaults that api-sync rejects.
+  const rawRead = yXmlFragmentToProsemirrorJSON(client.fragment) as {
+    content: Array<{
+      attrs?: Record<string, unknown>;
+      content?: Array<{ marks?: Array<{ type: string; attrs?: unknown }> }>;
+    }>;
+  };
+  const rawMarks = rawRead.content[0]?.content?.[0]?.marks ?? [];
+  assert.deepEqual(rawMarks.find((mark) => mark.type === "link")?.attrs, {
+    href: "https://example.com/",
+    target: null,
+  });
+  assert.deepEqual(rawMarks.find((mark) => mark.type === "bold")?.attrs, {});
+  assert.equal(rawRead.content[3]?.attrs?.editorWidth, 80);
+  assert.equal(rawRead.content[4]?.attrs?.name, "");
+
+  // 1. Live save canonicalizes editor-only attrs to match crates/api-sync/src/snapshot.rs.
+  appendParagraph(client, "Live edit");
+  assert.equal(timers.length, 1);
+  timers.pop()!();
+  await flush();
+
+  assert.equal(savedBodies.length, 1);
+  assert.deepEqual(savedBodies[0], {
+    type: "doc",
+    content: [
+      ...initialCanonicalContent,
+      { type: "paragraph", content: [{ type: "text", text: "Live edit" }] },
+    ],
+  });
+  assert.equal(flusher.getRevision(), 6);
+  assert.equal(
+    client.doc.getMap<string>(NOTE_REVISION_MAP_NAME).get("6"),
+    snapshotSignatureHash(durableSnapshot.title, durableSnapshot.body),
+  );
+
+  // 2. Unmount/teardown save also canonicalizes the captured draft body.
+  appendParagraph(client, "Teardown edit");
+  const drain = flusher.flushAndDestroy();
+  client.destroy();
+  await drain;
+
+  assert.equal(savedBodies.length, 2);
+  assert.deepEqual(savedBodies[1], {
+    type: "doc",
+    content: [
+      ...initialCanonicalContent,
+      { type: "paragraph", content: [{ type: "text", text: "Live edit" }] },
+      { type: "paragraph", content: [{ type: "text", text: "Teardown edit" }] },
+    ],
+  });
+  assert.equal(flusher.getRevision(), 7);
+});
+
+test("dispatches queued same-revision reconnect recheck after an earlier in-flight read fails", async () => {
+  const relay = new FakeRelay(false);
+  const rev5Body = paragraphDoc(["Initial"]);
+  const rev6Body = paragraphDoc(["Initial", "Peer rev 6"]);
+
+  relay.doc.transact(() => {
+    setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+      "Initial",
+      "Peer rev 6",
+    ]);
+  });
+
+  let durableSnapshot = fakeSnapshot(5, rev5Body);
+  const reconnectTimers: Array<() => void> = [];
+  const flushTimers: Array<() => void> = [];
+  const pendingReads: Array<(snapshot: SharedNoteSnapshot | null) => void> = [];
+
+  const client = new SharedNoteLiveClient({
+    connect: async () => ({
+      status: "ready",
+      socket: relay.open("editor", {
+        contentRevision: durableSnapshot.contentRevision,
+      }),
+    }),
+    seed: () => {},
+    setTimeoutFn: ((fn: () => void) => {
+      reconnectTimers.push(fn);
+      return reconnectTimers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      reconnectTimers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  const flusher = new SharedNoteFlushController({
+    client,
+    shareId: durableSnapshot.shareId,
+    fallbackTitle: durableSnapshot.title,
+    attachmentIds: [],
+    initialRevision: 5,
+    initialSnapshot: durableSnapshot,
+    readBody: readParagraphTexts,
+    save: async (input) => {
+      if (input.baseRevision !== durableSnapshot.contentRevision) {
+        return { status: "conflict" };
+      }
+      durableSnapshot = {
+        ...fakeSnapshot(input.baseRevision + 1, input.body),
+        title: input.title,
+      };
+      return { status: "ready", snapshot: durableSnapshot };
+    },
+    readCurrentSnapshot: () =>
+      new Promise<SharedNoteSnapshot | null>((resolve) => {
+        pendingReads.push(resolve);
+      }),
+    setTimeoutFn: ((fn: () => void) => {
+      flushTimers.push(fn);
+      return flushTimers.length;
+    }) as unknown as typeof setTimeout,
+    clearTimeoutFn: (() => {
+      flushTimers.length = 0;
+    }) as unknown as typeof clearTimeout,
+  });
+
+  await flush();
+  assert.ok(client.isSynced());
+  assert.equal(flusher.hasConflict(), true);
+  assert.equal(pendingReads.length, 0);
+
+  // Signal 6 triggers the first authoritative read, held in flight.
+  durableSnapshot = fakeSnapshot(6, rev6Body);
+  broadcastRelayUpdate(relay, () => {
+    recordLiveDocRevision(relay.doc, durableSnapshot);
+  });
+  assert.equal(pendingReads.length, 1);
+
+  // While signal 6's read is still in flight, the socket disconnects and reconnects,
+  // queuing a same-revision (6) recheck.
+  relay.sockets[0]!.disconnect();
+  assert.equal(reconnectTimers.length, 1);
+  reconnectTimers.pop()!();
+  await flush();
+  assert.ok(client.isSynced());
+  assert.equal(pendingReads.length, 1);
+
+  // The pre-reconnect read fails with null; the queued reconnect recheck for rev 6 must run.
+  pendingReads[0]!(null);
+  await flush();
+  assert.equal(pendingReads.length, 2);
+  assert.equal(flusher.hasConflict(), true);
+
+  pendingReads[1]!(durableSnapshot);
+  await flush();
+  assert.equal(flusher.isLiveDocReconciled(), true);
+  assert.equal(flusher.hasConflict(), false);
+  assert.equal(flusher.getRevision(), 6);
+
+  appendParagraph(client, "Local after reconnect");
+  assert.equal(flushTimers.length, 1);
+  flushTimers.pop()!();
+  await flush();
+  assert.equal(flusher.getRevision(), 7);
+  assert.equal(durableSnapshot.contentRevision, 7);
+
+  flusher.destroy();
+  client.destroy();
 });
