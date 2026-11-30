@@ -3,16 +3,13 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 use anlg_audio::AudioProvider;
 use desktop_runtime::{Result, ServiceError};
 use futures::StreamExt;
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
-use tokio_util::sync::CancellationToken;
 
 use super::preview::{Preview, PreviewConfig};
 
@@ -37,16 +34,37 @@ pub struct Recorded {
     pub transcript: Option<String>,
 }
 
+enum StopMode {
+    Finalize,
+    Discard,
+}
+
 struct Active {
     owner: String,
-    cancellation: CancellationToken,
+    stop: oneshot::Sender<StopMode>,
     task: JoinHandle<Result<Recorded>>,
-    finalize: Arc<AtomicBool>,
+}
+
+enum RecorderState {
+    Idle,
+    Recording(Active),
+    Releasing,
+}
+
+struct ClearReleasing<'a>(&'a Mutex<RecorderState>);
+
+impl Drop for ClearReleasing<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*state, RecorderState::Releasing) {
+            *state = RecorderState::Idle;
+        }
+    }
 }
 
 pub struct Recorder {
     runtime: tokio::runtime::Handle,
-    active: Mutex<Option<Active>>,
+    state: Mutex<RecorderState>,
     completed: Mutex<HashSet<PathBuf>>,
 }
 
@@ -62,7 +80,7 @@ impl Recorder {
     pub fn new(runtime: tokio::runtime::Handle) -> Self {
         Self {
             runtime,
-            active: Mutex::new(None),
+            state: Mutex::new(RecorderState::Idle),
             completed: Mutex::new(HashSet::new()),
         }
     }
@@ -76,8 +94,8 @@ impl Recorder {
         preview: Option<PreviewConfig>,
         updates: Option<Updates>,
     ) -> Result<()> {
-        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if active.is_some() {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(*state, RecorderState::Idle) {
             return Err(already_recording());
         }
         // Capture streams spawn their reader on the current Tokio runtime.
@@ -91,28 +109,24 @@ impl Recorder {
             .tempfile()
             .and_then(|file| file.keep().map_err(|error| error.error))
             .map_err(|error| failed(format!("voice recording failed: {error}")))?;
-        let cancellation = CancellationToken::new();
-        let finalize = Arc::new(AtomicBool::new(false));
+        let (stop_tx, stop_rx) = oneshot::channel();
         let task = {
-            let cancellation = cancellation.clone();
-            let finalize = finalize.clone();
             let handle = self.runtime.clone();
             self.runtime.spawn(async move {
                 let preview = preview
                     .zip(updates.clone())
                     .map(|(config, updates)| Preview::start(&handle, config, updates));
-                let result = record(stream, cancellation, &path, preview, updates, finalize).await;
+                let result = record(stream, stop_rx, &path, preview, updates).await;
                 if result.is_err() {
                     let _ = std::fs::remove_file(&path);
                 }
                 result
             })
         };
-        *active = Some(Active {
+        *state = RecorderState::Recording(Active {
             owner,
-            cancellation,
+            stop: stop_tx,
             task,
-            finalize,
         });
         Ok(())
     }
@@ -121,8 +135,8 @@ impl Recorder {
         let active = self
             .take(owner)?
             .ok_or_else(|| failed("voice recording is not active"))?;
-        active.finalize.store(true, Ordering::SeqCst);
-        active.cancellation.cancel();
+        let _clear = ClearReleasing(&self.state);
+        let _ = active.stop.send(StopMode::Finalize);
         let recorded = active
             .task
             .await
@@ -138,7 +152,8 @@ impl Recorder {
         let Some(active) = self.take(owner)? else {
             return Ok(());
         };
-        active.cancellation.cancel();
+        let _clear = ClearReleasing(&self.state);
+        let _ = active.stop.send(StopMode::Discard);
         match active.task.await {
             Ok(Ok(recorded)) => {
                 let _ = std::fs::remove_file(recorded.path);
@@ -167,11 +182,22 @@ impl Recorder {
     }
 
     fn take(&self, owner: &str) -> Result<Option<Active>> {
-        let mut active = self.active.lock().unwrap_or_else(|e| e.into_inner());
-        if active.as_ref().is_some_and(|active| active.owner != owner) {
-            return Err(already_recording());
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match std::mem::replace(&mut *state, RecorderState::Idle) {
+            RecorderState::Idle => Ok(None),
+            RecorderState::Recording(active) if active.owner == owner => {
+                *state = RecorderState::Releasing;
+                Ok(Some(active))
+            }
+            RecorderState::Recording(active) => {
+                *state = RecorderState::Recording(active);
+                Err(already_recording())
+            }
+            RecorderState::Releasing => {
+                *state = RecorderState::Releasing;
+                Err(already_recording())
+            }
         }
-        Ok(active.take())
     }
 }
 
@@ -184,11 +210,10 @@ pub fn amplitude(samples: &[f32]) -> f32 {
 
 async fn record(
     mut stream: anlg_audio::CaptureStream,
-    cancellation: CancellationToken,
+    mut stop: oneshot::Receiver<StopMode>,
     path: &Path,
     mut preview: Option<Preview>,
     updates: Option<Updates>,
-    finalize: Arc<AtomicBool>,
 ) -> Result<Recorded> {
     let spec = hound::WavSpec {
         channels: 1,
@@ -201,9 +226,13 @@ async fn record(
     let deadline = tokio::time::sleep(std::time::Duration::from_secs(MAX_RECORDING_SECONDS));
     tokio::pin!(deadline);
     let mut samples_written = 0_u64;
+    let mut stop_mode = StopMode::Discard;
     loop {
         tokio::select! {
-            _ = cancellation.cancelled() => break,
+            mode = &mut stop => {
+                stop_mode = mode.unwrap_or(StopMode::Discard);
+                break;
+            }
             _ = &mut deadline => break,
             next = stream.next() => {
                 let Some(frame) = next else { break };
@@ -223,8 +252,8 @@ async fn record(
         }
     }
     writer.finalize().map_err(recording)?;
-    let transcript = match preview {
-        Some(preview) if finalize.load(Ordering::SeqCst) => preview.finish().await,
+    let transcript = match (preview, stop_mode) {
+        (Some(preview), StopMode::Finalize) => preview.finish().await,
         _ => None,
     };
     Ok(Recorded {
