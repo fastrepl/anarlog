@@ -377,9 +377,9 @@ export class SessionLiveTranscription {
     )) {
       if (event.type === "error") {
         this.fail(new Error(event.message), "response");
-        continue;
+        return;
       }
-      if (event.type === "terminal") {
+      if (event.type === "terminal" || event.type === "finalized") {
         this.finalizeResolve?.("acknowledged");
         continue;
       }

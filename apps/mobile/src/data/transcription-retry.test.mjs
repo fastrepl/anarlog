@@ -408,11 +408,24 @@ test("silent batch continuation completes without overwriting prior transcripts 
         .get().metadata_json,
     ).transcript_status;
 
-  // Malformed HTTP 200 JSON (missing text / invalid results) must fail and keep continuation pending.
+  // Malformed HTTP 200 JSON (missing text / empty channels / malformed word entries) must fail and keep continuation pending.
   for (const malformed of [
     JSON.stringify({}),
     JSON.stringify({ results: {} }),
+    JSON.stringify({ results: { channels: [] } }),
+    JSON.stringify({ results: { channels: [{ alternatives: [] }] } }),
     JSON.stringify({ results: { channels: [{ alternatives: [{}] }] } }),
+    JSON.stringify({
+      results: { channels: [{ alternatives: [{ words: [] }] }] },
+    }),
+    JSON.stringify({
+      results: {
+        channels: [
+          { alternatives: [{ words: [{ text: "follow up tomorrow" }] }] },
+        ],
+      },
+    }),
+    JSON.stringify({ text: "", words: [{ text: "follow up tomorrow" }] }),
   ]) {
     fixture.responseBody = malformed;
     await transcribeSession("silent-batch");
@@ -475,9 +488,39 @@ test("silent batch continuation completes without overwriting prior transcripts 
     model: "nova-3",
     apiKey: "synthetic-key",
   };
-  fixture.responseBody = JSON.stringify({ error: "unexpected" });
-  await transcribeSession("silent-batch");
-  assert.equal(statusOf(), "processing");
+  for (const malformed of [
+    JSON.stringify({ error: "unexpected" }),
+    JSON.stringify({ results: { channels: [] } }),
+    JSON.stringify({ results: { channels: [{ alternatives: [] }] } }),
+    JSON.stringify({
+      results: { channels: [{ alternatives: [{ words: [] }] }] },
+    }),
+    JSON.stringify({
+      results: {
+        channels: [
+          { alternatives: [{ words: [{ text: "follow up tomorrow" }] }] },
+        ],
+      },
+    }),
+    JSON.stringify({
+      results: {
+        channels: [
+          { alternatives: [{ transcript: "", words: [{ word: "" }] }] },
+        ],
+      },
+    }),
+  ]) {
+    fixture.responseBody = malformed;
+    await transcribeSession("silent-batch");
+    assert.equal(statusOf(), "processing");
+    assert.ok(
+      db
+        .prepare(
+          "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:silent-batch'",
+        )
+        .get(),
+    );
+  }
 
   fixture.responseBody = JSON.stringify({
     results: { channels: [{ alternatives: [{ transcript: "", words: [] }] }] },

@@ -544,7 +544,7 @@ test("a cleanly finalized silent resumed live stream completes without replacing
   );
 });
 
-test("resumed hosted live stream falls back to batch on finalize timeout or unacknowledged socket close", async (t) => {
+test("resumed hosted live stream recognizes from_finalize Results and falls back on timeout or unacknowledged socket close", async (t) => {
   const now = Date.UTC(2026, 8, 6);
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now });
   fixture.provider = null;
@@ -553,7 +553,91 @@ test("resumed hosted live stream falls back to batch on finalize timeout or unac
     entitlements: ["hyprnote_pro"],
   });
 
-  // 1. Open hosted socket receives only tentative text and never acknowledges Finalize before 3s timeout.
+  // 1. Hosted proxy (Soniox) acknowledges silent resume with an empty final Results carrying from_finalize: true.
+  const ackLive = new SessionLiveTranscription("note-ack", 16000, 1, () => {}, {
+    startedAtMs: 6000,
+    resuming: true,
+    transcriptId: "cont-ack",
+  });
+  await settle();
+  const ackSocket = fixture.sockets.at(-1);
+  ackSocket.open();
+  ackLive.sendAudio(new ArrayBuffer(3200));
+  let ackSettled = false;
+  const ackStop = ackLive.stop().then((result) => {
+    ackSettled = true;
+    return result;
+  });
+  await settle();
+  ackSocket.onmessage?.({
+    data: JSON.stringify({
+      type: "Results",
+      start: 0,
+      duration: 0,
+      is_final: true,
+      speech_final: true,
+      from_finalize: true,
+      channel_index: [0, 1],
+      channel: {
+        alternatives: [
+          { transcript: "", words: [], confidence: 1, languages: [] },
+        ],
+      },
+    }),
+  });
+  await settle();
+  assert.equal(ackSettled, true);
+  assert.equal(await ackStop, true);
+  assert.equal(ackLive.hasWords, false);
+  assert.ok(ackSocket.sent.includes(JSON.stringify({ type: "CloseStream" })));
+
+  // 2. Final Results with from_finalize: true and words persists those words while acknowledging stop.
+  const wordsLive = new SessionLiveTranscription(
+    "note-ack-words",
+    16000,
+    1,
+    () => {},
+    { startedAtMs: 6000, resuming: true, transcriptId: "cont-ack-words" },
+  );
+  await settle();
+  const wordsSocket = fixture.sockets.at(-1);
+  wordsSocket.open();
+  wordsLive.sendAudio(new ArrayBuffer(3200));
+  let wordsSettled = false;
+  const wordsStop = wordsLive.stop().then((result) => {
+    wordsSettled = true;
+    return result;
+  });
+  await settle();
+  wordsSocket.onmessage?.({
+    data: JSON.stringify({
+      type: "Results",
+      start: 0,
+      duration: 1,
+      is_final: true,
+      speech_final: true,
+      from_finalize: true,
+      channel_index: [0, 1],
+      channel: {
+        alternatives: [
+          {
+            transcript: "Flushed",
+            words: [{ word: "Flushed", start: 0, end: 1 }],
+          },
+        ],
+      },
+    }),
+  });
+  await settle();
+  assert.equal(wordsSettled, true);
+  assert.equal(await wordsStop, true);
+  assert.equal(wordsLive.hasWords, true);
+  assert.equal(
+    JSON.parse(fixture.transactions.at(-1)[0].params[0])[0].text,
+    "Flushed",
+  );
+
+  // 3. Open hosted socket receives only tentative text and never acknowledges Finalize before 3s timeout.
   const timedOutLive = new SessionLiveTranscription(
     "note-timeout",
     16000,
@@ -572,7 +656,7 @@ test("resumed hosted live stream falls back to batch on finalize timeout or unac
   assert.equal(await timeoutStop, false);
   assert.equal(timedOutLive.hasWords, false);
 
-  // 2. Open hosted socket closes during Finalize without emitting a terminal Metadata acknowledgment.
+  // 4. Open hosted socket closes during Finalize without emitting a terminal or from_finalize acknowledgment.
   const closedLive = new SessionLiveTranscription(
     "note-closed",
     16000,

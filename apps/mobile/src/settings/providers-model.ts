@@ -488,6 +488,19 @@ export function validateProviderApiKey(value: string): string {
   return key;
 }
 
+function validateTranscriptionWords(words: unknown): void {
+  if (!Array.isArray(words)) throw new Error("Invalid transcription response");
+  for (const entry of words) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error("Invalid transcription response");
+    }
+    const word = (entry as { word?: unknown }).word;
+    if (typeof word !== "string" || word.trim() === "") {
+      throw new Error("Invalid transcription response");
+    }
+  }
+}
+
 export function normalizeTranscriptionResponse(
   provider: string,
   payload: unknown,
@@ -505,14 +518,15 @@ export function normalizeTranscriptionResponse(
     !Array.isArray(data.results)
   ) {
     const results = data.results as { channels?: unknown };
-    if (!Array.isArray(results.channels))
+    if (!Array.isArray(results.channels) || results.channels.length === 0)
       throw new Error("Invalid transcription response");
     for (const channel of results.channels) {
       if (
         !channel ||
         typeof channel !== "object" ||
         Array.isArray(channel) ||
-        !Array.isArray((channel as { alternatives?: unknown }).alternatives)
+        !Array.isArray((channel as { alternatives?: unknown }).alternatives) ||
+        (channel as { alternatives: unknown[] }).alternatives.length === 0
       ) {
         throw new Error("Invalid transcription response");
       }
@@ -527,11 +541,17 @@ export function normalizeTranscriptionResponse(
         }
         const alt = alternative as { transcript?: unknown; words?: unknown };
         if (
-          (alt.transcript !== undefined &&
-            typeof alt.transcript !== "string") ||
-          (alt.words !== undefined && !Array.isArray(alt.words)) ||
-          (alt.transcript === undefined && alt.words === undefined)
+          alt.transcript !== undefined &&
+          typeof alt.transcript !== "string"
         ) {
+          throw new Error("Invalid transcription response");
+        }
+        if (alt.words !== undefined) {
+          validateTranscriptionWords(alt.words);
+        }
+        const hasTranscript = typeof alt.transcript === "string";
+        const hasWords = Array.isArray(alt.words) && alt.words.length > 0;
+        if (!hasTranscript && !hasWords) {
           throw new Error("Invalid transcription response");
         }
       }
@@ -542,8 +562,7 @@ export function normalizeTranscriptionResponse(
     throw new Error("Invalid transcription response");
   if (typeof data.text !== "string")
     throw new Error("Invalid transcription response");
-  if (data.words !== undefined && !Array.isArray(data.words))
-    throw new Error("Invalid transcription response");
+  if (data.words !== undefined) validateTranscriptionWords(data.words);
   return {
     results: {
       channels: [

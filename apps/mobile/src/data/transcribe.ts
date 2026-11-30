@@ -253,6 +253,7 @@ function mapBatchResponse(
 ): {
   words: WordRecord[];
   hints: HintRecord[];
+  explicitNoSpeech: boolean;
 } {
   const channels =
     (
@@ -267,11 +268,21 @@ function mapBatchResponse(
 
   const words: WordRecord[] = [];
   const hints: HintRecord[] = [];
+  let explicitNoSpeech = channels.length > 0;
   channels.forEach((channel, channelIndex) => {
     const alternative = channel?.alternatives?.[0];
+    if (!alternative) {
+      explicitNoSpeech = false;
+      return;
+    }
     const channelWordCount = words.length;
-    for (const word of alternative?.words ?? []) {
-      if (typeof word?.word !== "string" || word.word === "") continue;
+    for (const word of alternative.words ?? []) {
+      if (typeof word?.word !== "string" || word.word.trim() === "") {
+        throw transcriptionFailure(
+          "Invalid transcription response",
+          "response",
+        );
+      }
       if (words.length >= MAX_TRANSCRIPTION_WORDS) {
         throw transcriptionFailure(
           "STT response has too many words",
@@ -281,22 +292,29 @@ function mapBatchResponse(
       }
       const wordId = id();
       const wordChannel =
-        typeof word.channel === "number" ? word.channel : channelIndex;
+        typeof word.channel === "number" && Number.isFinite(word.channel)
+          ? word.channel
+          : channelIndex;
       words.push({
         id: wordId,
         text:
-          typeof word.punctuated_word === "string" && word.punctuated_word
+          typeof word.punctuated_word === "string" &&
+          word.punctuated_word.trim() !== ""
             ? word.punctuated_word
             : word.word,
         start_ms: Math.round(
-          (typeof word.start === "number" ? word.start : 0) * 1000,
+          (typeof word.start === "number" && Number.isFinite(word.start)
+            ? word.start
+            : 0) * 1000,
         ),
         end_ms: Math.round(
-          (typeof word.end === "number" ? word.end : 0) * 1000,
+          (typeof word.end === "number" && Number.isFinite(word.end)
+            ? word.end
+            : 0) * 1000,
         ),
         channel: wordChannel,
       });
-      if (typeof word.speaker === "number") {
+      if (typeof word.speaker === "number" && Number.isFinite(word.speaker)) {
         hints.push({
           id: id(),
           word_id: wordId,
@@ -311,7 +329,7 @@ function mapBatchResponse(
     }
     if (
       words.length === channelWordCount &&
-      typeof alternative?.transcript === "string" &&
+      typeof alternative.transcript === "string" &&
       alternative.transcript.trim() !== ""
     ) {
       words.push(
@@ -322,8 +340,15 @@ function mapBatchResponse(
         ),
       );
     }
+    if (
+      typeof alternative.transcript !== "string" ||
+      alternative.transcript.trim() !== "" ||
+      (alternative.words !== undefined && alternative.words.length > 0)
+    ) {
+      explicitNoSpeech = false;
+    }
   });
-  return { words, hints };
+  return { words, hints, explicitNoSpeech };
 }
 
 const REQUEST_TIMEOUT_BASE_MS = 60_000;
@@ -687,10 +712,13 @@ async function runTranscription(
     throw withTranscriptionStage(error, "response");
   }
   response.body = "";
-  const { words, hints } = mapBatchResponse(payload, provider.provider);
+  const { words, hints, explicitNoSpeech } = mapBatchResponse(
+    payload,
+    provider.provider,
+  );
   payload = null;
   if (words.length === 0) {
-    if (continuation) {
+    if (continuation && explicitNoSpeech) {
       // Validated no-speech continuation: preserve prior transcripts and clear
       // the continuation marker so silence in an appended segment does not
       // permanently block future resumes.

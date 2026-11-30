@@ -39,6 +39,7 @@ export type HostedTranscriptEvent =
       hints: LiveSpeakerHint[];
     }
   | { type: "terminal" }
+  | { type: "finalized" }
   | { type: "error"; message: string };
 
 function finiteNumber(value: unknown, fallback: number): number {
@@ -190,6 +191,7 @@ function parsePayload(
       : [{ type: "partial", text: transcript.trim() }];
   }
 
+  const fromFinalize = response.from_finalize === true;
   const segmentId = `${channel}:${Math.round(start * 1_000)}`;
   const { words, hints } = mapFinalWords({
     transcriptId,
@@ -201,12 +203,22 @@ function parsePayload(
     start,
     duration,
   });
-  if (provider === "nari" && words.length === 0) {
-    return [{ type: "partial", text: "" }];
+  const events: HostedTranscriptEvent[] = [];
+  if (words.length > 0) {
+    events.push({
+      type: "final",
+      segmentId,
+      text: transcript.trim(),
+      words,
+      hints,
+    });
+  } else if (provider === "nari") {
+    events.push({ type: "partial", text: "" });
   }
-  return words.length === 0
-    ? []
-    : [{ type: "final", segmentId, text: transcript.trim(), words, hints }];
+  if (fromFinalize) {
+    events.push({ type: "finalized" });
+  }
+  return events;
 }
 
 export function parseHostedTranscriptionMessage(
