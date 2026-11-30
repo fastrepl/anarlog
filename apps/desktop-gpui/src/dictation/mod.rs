@@ -19,8 +19,8 @@ use anlg_audio::AudioProvider;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
 use futures::{StreamExt, channel::mpsc::UnboundedReceiver, future::BoxFuture};
 use gpui::{
-    App, AppContext, Context, Entity, EventEmitter, Global, SharedString, Subscription, Task,
-    WindowHandle,
+    AnyWindowHandle, App, AppContext, ClipboardItem, Context, Entity, EventEmitter, Global,
+    Keystroke, SharedString, Subscription, Task, WeakFocusHandle, WindowHandle,
 };
 
 use crate::{
@@ -265,9 +265,18 @@ enum OverlayState {
 }
 
 struct Started {
-    target: String,
+    /// The other app's field from the platform capture; `None` when dictating into Anarlog.
+    target: Option<String>,
     request: Arc<transcribe::Request>,
     preview: bool,
+}
+
+/// One of Anarlog's own fields. The platform capture skips Anarlog itself, and GPUI fields take
+/// no Accessibility writes, so the text goes through the focused element's input handler.
+#[derive(Clone)]
+struct InAppTarget {
+    window: AnyWindowHandle,
+    focus: WeakFocusHandle,
 }
 
 struct Run {
@@ -275,6 +284,7 @@ struct Run {
     access_epoch: u64,
     cancellation: CancellationToken,
     live_preview: bool,
+    in_app: Option<InAppTarget>,
     started: Option<Started>,
     starting: Option<tokio::sync::oneshot::Receiver<bool>>,
     _start: Task<()>,
@@ -1024,6 +1034,8 @@ impl Dictation {
             return;
         }
 
+        let in_app = in_app_target(cx);
+        let capture_target = in_app.is_none();
         let cancellation = CancellationToken::new();
         let (sender, mut updates) = futures::channel::mpsc::unbounded();
         let updates_task = {
@@ -1060,10 +1072,17 @@ impl Dictation {
                 if cancellation.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
-                let insertion = services.insertion.clone();
-                let target = tokio::task::spawn_blocking(move || insertion.capture())
-                    .await
-                    .map_err(|error| failed(error.to_string()))??;
+                let target = match capture_target {
+                    true => {
+                        let insertion = services.insertion.clone();
+                        Some(
+                            tokio::task::spawn_blocking(move || insertion.capture())
+                                .await
+                                .map_err(|error| failed(error.to_string()))??,
+                        )
+                    }
+                    false => None,
+                };
                 if cancellation.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
@@ -1133,6 +1152,7 @@ impl Dictation {
             access_epoch,
             cancellation,
             live_preview,
+            in_app,
             started: None,
             starting: Some(start_done_rx),
             _start: start_task,
@@ -1382,12 +1402,24 @@ impl Dictation {
                         this.update_status(cx, |status| {
                             status.last_transcript = text.clone().into();
                         });
-                        let insertion = this.services.insertion.clone();
-                        Some(
-                            this.services
-                                .runtime
-                                .spawn_blocking(move || insertion.insert(&target, &text)),
-                        )
+                        let in_app = this.run.as_ref().and_then(|run| run.in_app.clone());
+                        Some(match (in_app, target) {
+                            (Some(field), _) => {
+                                let outcome = this.insert_in_app(&field, &text, cx);
+                                this.services.runtime.spawn(async move { outcome })
+                            }
+                            (None, Some(target)) => {
+                                let insertion = this.services.insertion.clone();
+                                this.services
+                                    .runtime
+                                    .spawn_blocking(move || insertion.insert(&target, &text))
+                            }
+                            (None, None) => this.services.runtime.spawn(async {
+                                Err(failed(
+                                    "No text field is focused. Click into the field you want to dictate into, then try again.",
+                                ))
+                            }),
+                        })
                     });
                     match insert {
                         Ok(Some(task)) => {
@@ -1450,6 +1482,41 @@ impl Dictation {
             });
         })
         .detach();
+    }
+
+    /// Types the transcript into the Anarlog field that was focused when dictation started.
+    /// If focus moved elsewhere, the text is copied instead so it is not lost.
+    fn insert_in_app(
+        &self,
+        target: &InAppTarget,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        insertion::validate(text)?;
+        let inserted = target
+            .window
+            .update(cx, |_, window, cx| {
+                target
+                    .focus
+                    .upgrade()
+                    .is_some_and(|focus| focus.is_focused(window))
+                    && window.dispatch_keystroke(
+                        Keystroke {
+                            modifiers: Default::default(),
+                            key: String::new(),
+                            key_char: Some(text.to_owned()),
+                        },
+                        cx,
+                    )
+            })
+            .unwrap_or(false);
+        if inserted {
+            return Ok(());
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        Err(failed(
+            "The field you were dictating into is no longer focused. Your text was copied to the clipboard.",
+        ))
     }
 
     fn open_overlay(&mut self, panel: Panel, cx: &mut Context<Self>) -> bool {
@@ -1642,6 +1709,25 @@ impl Drop for ChatRecording {
             }
         });
     }
+}
+
+/// The focused element of Anarlog's active window, when Anarlog is frontmost. The dictation panel
+/// never becomes key, so it is never the one focused.
+fn in_app_target(cx: &mut App) -> Option<InAppTarget> {
+    let window = cx.active_window()?;
+    window
+        .update(cx, |_, window, cx| {
+            window
+                .is_window_active()
+                .then(|| window.focused(cx))
+                .flatten()
+        })
+        .ok()
+        .flatten()
+        .map(|focus| InAppTarget {
+            window,
+            focus: focus.downgrade(),
+        })
 }
 
 #[cfg(target_os = "macos")]
