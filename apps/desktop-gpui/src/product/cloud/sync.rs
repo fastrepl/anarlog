@@ -422,7 +422,6 @@ impl Sync {
                     ("x-anarlog-cloudsync-transports", TRANSPORTS.into()),
                     ("x-device-fingerprint", config.device_fingerprint.clone()),
                     ("x-anarlog-device-name", config.device_name.clone()),
-                    ("x-anarlog-client-version", super::client_version_header()),
                 ],
             )
             .await?;

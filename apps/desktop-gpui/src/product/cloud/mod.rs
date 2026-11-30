@@ -43,10 +43,6 @@ use auth::{Auth, AuthLease, Identity, SecureAuthProvider, SecureStore, SessionSt
 pub use transport::CloudConfig;
 use transport::{Transport, failure};
 
-pub(super) fn client_version_header() -> String {
-    format!("desktop@{}", crate::platform::package::VERSION)
-}
-
 pub trait CloudHost: Send + Sync {
     fn open_url(&self, url: Url) -> BoxFuture<'static, Result<()>>;
     /// Opens a sign-in, checkout or integration page with the browser hand-off card.
@@ -478,7 +474,6 @@ impl Core {
                         "x-anarlog-device-name",
                         self.auth.transport.config.device_name.clone(),
                     ),
-                    ("x-anarlog-client-version", client_version_header()),
                 ],
             )
             .await?;

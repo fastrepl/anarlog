@@ -578,13 +578,7 @@ impl CloudApi {
                 .map_err(|error| ApiError::new("unauthorized", error.to_string()))?;
             let response = auth
                 .transport
-                .send(
-                    method.clone(),
-                    url.clone(),
-                    Some(token),
-                    body,
-                    &[("x-anarlog-client-version", super::client_version_header())],
-                )
+                .send(method.clone(), url.clone(), Some(token), body, &[])
                 .await
                 .map_err(|error| ApiError::new("network", error.to_string()))?;
             match response.status {
