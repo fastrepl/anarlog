@@ -116,7 +116,15 @@ impl Recorder {
                 let preview = preview
                     .zip(updates.clone())
                     .map(|(config, updates)| Preview::start(&handle, config, updates));
-                let result = record(stream, stop_rx, &path, preview, updates).await;
+                let result = record(
+                    stream,
+                    stop_rx,
+                    &path,
+                    preview,
+                    updates,
+                    tokio::time::sleep(std::time::Duration::from_secs(MAX_RECORDING_SECONDS)),
+                )
+                .await;
                 if result.is_err() {
                     let _ = std::fs::remove_file(&path);
                 }
@@ -214,6 +222,7 @@ async fn record(
     path: &Path,
     mut preview: Option<Preview>,
     updates: Option<Updates>,
+    deadline: impl std::future::Future<Output = ()>,
 ) -> Result<Recorded> {
     let spec = hound::WavSpec {
         channels: 1,
@@ -223,14 +232,13 @@ async fn record(
     };
     let recording = |error: hound::Error| failed(format!("voice recording failed: {error}"));
     let mut writer = hound::WavWriter::create(path, spec).map_err(recording)?;
-    let deadline = tokio::time::sleep(std::time::Duration::from_secs(MAX_RECORDING_SECONDS));
     tokio::pin!(deadline);
     let mut samples_written = 0_u64;
-    let mut stop_mode = StopMode::Discard;
+    let mut stop_mode: Option<StopMode> = None;
     loop {
         tokio::select! {
             mode = &mut stop => {
-                stop_mode = mode.unwrap_or(StopMode::Discard);
+                stop_mode = Some(mode.unwrap_or(StopMode::Discard));
                 break;
             }
             _ = &mut deadline => break,
@@ -252,6 +260,7 @@ async fn record(
         }
     }
     writer.finalize().map_err(recording)?;
+    let stop_mode = stop_mode.unwrap_or_else(|| stop.try_recv().unwrap_or(StopMode::Discard));
     let transcript = match (preview, stop_mode) {
         (Some(preview), StopMode::Finalize) => preview.finish().await,
         _ => None,
@@ -261,4 +270,99 @@ async fn record(
         duration_ms: samples_written.saturating_mul(1_000) / u64::from(SAMPLE_RATE),
         transcript,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
+
+    fn test_preview(runtime: &tokio::runtime::Handle, text: &'static str) -> Preview {
+        let (sender, mut receiver) = mpsc::channel(4);
+        let cancellation = CancellationToken::new();
+        let cancelled = cancellation.clone();
+        let task = runtime.spawn(async move {
+            tokio::select! {
+                biased;
+                _ = cancelled.cancelled() => Err(()),
+                () = async { while receiver.recv().await.is_some() {} } => Ok(text.to_owned()),
+            }
+        });
+        Preview::from_task(sender, task, cancellation)
+    }
+
+    #[test]
+    fn queued_finalize_still_finalizes_live_preview_when_deadline_or_stream_exits() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+
+        runtime.block_on(async {
+            // Simultaneous deadline expiry must still honor a queued Finalize.
+            for attempt in 0..32 {
+                let path = dir.path().join(format!("deadline-finalize-{attempt}.wav"));
+                let (stop_tx, stop_rx) = oneshot::channel();
+                stop_tx.send(StopMode::Finalize).ok().unwrap();
+                let preview = test_preview(runtime.handle(), "finalized at deadline");
+                let recorded = record(
+                    anlg_audio::CaptureStream::new(futures::stream::pending()),
+                    stop_rx,
+                    &path,
+                    Some(preview),
+                    None,
+                    std::future::ready(()),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    recorded.transcript.as_deref(),
+                    Some("finalized at deadline")
+                );
+            }
+
+            // Explicit Discard queued at deadline must still discard the preview.
+            for attempt in 0..16 {
+                let path = dir.path().join(format!("deadline-discard-{attempt}.wav"));
+                let (stop_tx, stop_rx) = oneshot::channel();
+                stop_tx.send(StopMode::Discard).ok().unwrap();
+                let preview = test_preview(runtime.handle(), "should be discarded");
+                let recorded = record(
+                    anlg_audio::CaptureStream::new(futures::stream::pending()),
+                    stop_rx,
+                    &path,
+                    Some(preview),
+                    None,
+                    std::future::ready(()),
+                )
+                .await
+                .unwrap();
+                assert_eq!(recorded.transcript, None);
+            }
+
+            // Clean stream exit must also honor a queued Finalize.
+            for attempt in 0..32 {
+                let path = dir.path().join(format!("stream-finalize-{attempt}.wav"));
+                let (stop_tx, stop_rx) = oneshot::channel();
+                stop_tx.send(StopMode::Finalize).ok().unwrap();
+                let preview = test_preview(runtime.handle(), "finalized on stream exit");
+                let recorded = record(
+                    anlg_audio::CaptureStream::new(futures::stream::empty()),
+                    stop_rx,
+                    &path,
+                    Some(preview),
+                    None,
+                    std::future::pending(),
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    recorded.transcript.as_deref(),
+                    Some("finalized on stream exit")
+                );
+            }
+        });
+    }
 }

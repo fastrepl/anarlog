@@ -998,14 +998,13 @@ mod tests {
         });
         window
             .update(cx, |modal, _, cx| {
-                assert_eq!(modal.form.format, Format::Markdown);
-                assert!(modal.form.memo);
                 modal.export(cx);
             })
             .unwrap();
         settle(cx, &|_| revealed.lock().unwrap().is_some());
         let path = revealed.lock().unwrap().clone().unwrap();
         assert_eq!(path.parent(), Some(exports.path()));
+        assert_eq!(path.extension().and_then(|ext| ext.to_str()), Some("md"));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("## Memo\nMemo line"));
         assert!(text.contains("## Summary\n## Shown summary"));
@@ -1182,19 +1181,50 @@ mod tests {
         );
         let modal = modal_slot.borrow().clone().unwrap();
 
+        let assert_selections = |tree: &crate::ui::a11y::test_tree::Tree,
+                                 selected_format: &str,
+                                 memo: bool,
+                                 summary: bool,
+                                 transcript: bool| {
+            for (_, label) in FORMATS {
+                assert_eq!(
+                    tree.find(Role::RadioButton, label).toggled(),
+                    Some(crate::ui::a11y::toggled(label == selected_format)),
+                    "radio {label:?} toggled state"
+                );
+            }
+            for (label, expected) in [
+                ("Memo", memo),
+                ("Summary", summary),
+                ("Transcript", transcript),
+            ] {
+                assert_eq!(
+                    tree.find(Role::CheckBox, label).toggled(),
+                    Some(crate::ui::a11y::toggled(expected)),
+                    "checkbox {label:?} toggled state"
+                );
+            }
+        };
+
         // While Loading, Export is disabled and invoking export() is ignored.
         let loading_tree = window.draw_tree();
         assert!(loading_tree.find(Role::Button, "Export").disabled());
+        window.press(loading_tree.find(Role::Button, "Export").id);
         window.app.update(|cx| {
             modal.update(cx, |modal, cx| modal.export(cx));
-            assert!(!modal.read(cx).is_exporting());
-            assert!(!modal.read(cx).is_ready());
         });
+        let still_loading_tree = window.draw_tree();
+        assert!(still_loading_tree.find(Role::Button, "Export").disabled());
+        assert!(
+            still_loading_tree
+                .try_find(Role::Button, "Exporting...")
+                .is_none()
+        );
 
         // User edits radio/checkbox while Loading; a late initial snapshot hydrates only untouched
         // fields and transitions Loading -> Ready without clobbering user choices.
-        window.press(loading_tree.find(Role::RadioButton, "Markdown").id);
-        window.press(loading_tree.find(Role::CheckBox, "Memo").id);
+        window.press(still_loading_tree.find(Role::RadioButton, "Markdown").id);
+        window.press(still_loading_tree.find(Role::CheckBox, "Memo").id);
         let initial_snapshot = snapshot_with(&[
             ("export_format", json!("org")),
             ("export_include_memo", json!(false)),
@@ -1205,15 +1235,10 @@ mod tests {
             modal.update(cx, |modal, cx| {
                 modal.apply_settings_snapshot(initial_snapshot, cx);
             });
-            let modal = modal.read(cx);
-            assert!(modal.is_ready());
-            assert_eq!(modal.form.format, Format::Markdown);
-            assert!(modal.form.memo);
-            assert!(!modal.form.summary);
-            assert!(modal.form.transcript);
         });
         let ready_tree = window.draw_tree();
         assert!(!ready_tree.find(Role::Button, "Export").disabled());
+        assert_selections(&ready_tree, "Markdown", true, false, true);
 
         // Subsequent snapshot in Ready still never overwrites locally edited fields.
         window.press(ready_tree.find(Role::CheckBox, "Transcript").id);
@@ -1227,12 +1252,10 @@ mod tests {
             modal.update(cx, |modal, cx| {
                 modal.apply_settings_snapshot(later_snapshot, cx);
             });
-            let modal = modal.read(cx);
-            assert_eq!(modal.form.format, Format::Markdown);
-            assert!(modal.form.memo);
-            assert!(modal.form.summary);
-            assert!(!modal.form.transcript);
         });
+        let updated_tree = window.draw_tree();
+        assert!(!updated_tree.find(Role::Button, "Export").disabled());
+        assert_selections(&updated_tree, "Markdown", true, true, false);
 
         // While Exporting, submit button and every form control render disabled and ignore edits.
         window.app.update(|cx| {
@@ -1266,21 +1289,24 @@ mod tests {
             assert!(checkbox.disabled());
             assert_eq!(checkbox.effective_language(), Some("en"));
         }
+        assert_selections(&exporting_tree, "Markdown", true, true, false);
         window.press(exporting_tree.find(Role::RadioButton, "Org").id);
         window.press(exporting_tree.find(Role::CheckBox, "Memo").id);
-        window.app.update(|cx| {
-            modal.update(cx, |modal, cx| {
-                modal.set_format(Format::Org, cx);
-                modal.toggle_memo(cx);
-                modal.toggle_summary(cx);
-                modal.toggle_transcript(cx);
-            });
-            let modal = modal.read(cx);
-            assert_eq!(modal.form.format, Format::Markdown);
-            assert!(modal.form.memo);
-            assert!(modal.form.summary);
-            assert!(!modal.form.transcript);
-        });
+        window.press(exporting_tree.find(Role::CheckBox, "Summary").id);
+        window.press(exporting_tree.find(Role::CheckBox, "Transcript").id);
+        let after_press_tree = window.draw_tree();
+        assert!(
+            after_press_tree
+                .find(Role::Button, "Exporting...")
+                .disabled()
+        );
+        for (_, label) in FORMATS {
+            assert!(after_press_tree.find(Role::RadioButton, label).disabled());
+        }
+        for label in ["Memo", "Summary", "Transcript"] {
+            assert!(after_press_tree.find(Role::CheckBox, label).disabled());
+        }
+        assert_selections(&after_press_tree, "Markdown", true, true, false);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

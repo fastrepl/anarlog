@@ -77,6 +77,19 @@ impl Preview {
             .ok()?
             .ok()
     }
+
+    #[cfg(test)]
+    pub(super) fn from_task(
+        sender: mpsc::Sender<ListenClientInput>,
+        task: JoinHandle<Result<String, ()>>,
+        cancellation: CancellationToken,
+    ) -> Self {
+        Self {
+            sender: Some(sender),
+            task: Some(task),
+            cancellation,
+        }
+    }
 }
 
 impl Drop for Preview {

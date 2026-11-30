@@ -276,6 +276,8 @@ struct Run {
     cancellation: CancellationToken,
     live_preview: bool,
     started: Option<Started>,
+    starting: Option<tokio::sync::oneshot::Receiver<bool>>,
+    _start: Task<()>,
     _updates: Task<()>,
 }
 
@@ -294,6 +296,8 @@ pub struct Dictation {
     timer: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
+    #[cfg(test)]
+    finish_worker_done: Option<std::sync::mpsc::Sender<bool>>,
 }
 
 impl EventEmitter<DictationFailed> for Dictation {}
@@ -439,6 +443,8 @@ impl Dictation {
             timer: None,
             _subscriptions: subscriptions,
             _tasks: tasks,
+            #[cfg(test)]
+            finish_worker_done: None,
         }
     }
 
@@ -928,12 +934,16 @@ impl Dictation {
     /// Tears down any in-flight dictation run and synchronously resets `Controller`, `Run`,
     /// `OverlayState`, `timer`, and `DictationStatus.phase` to `Phase::Idle` in lockstep.
     fn abort_active_run(&mut self, cx: &mut Context<Self>) {
-        let should_release_mic =
-            self.controller.phase() == Phase::Recording && !self.controller.is_releasing();
-        if let Some(run) = self.run.take() {
+        let phase = self.controller.phase();
+        let releasing = self.controller.is_releasing();
+        if let Some(mut run) = self.run.take() {
             run.cancellation.cancel();
-            if should_release_mic {
-                self.release(run.owner, cx);
+            if !releasing {
+                if let Some(start_done) = run.starting.take() {
+                    self.release_when(run.owner, Some(start_done), cx);
+                } else if phase == Phase::Recording {
+                    self.release(run.owner, cx);
+                }
             }
         }
         self.controller.reset();
@@ -1031,19 +1041,13 @@ impl Dictation {
                 }
             })
         };
-        self.run = Some(Run {
-            owner: owner.clone(),
-            access_epoch,
-            cancellation: cancellation.clone(),
-            live_preview,
-            started: None,
-            _updates: updates_task,
-        });
+        let (start_done_tx, start_done_rx) = tokio::sync::oneshot::channel();
         let meeting = LiveState::global(cx).is_some_and(|live| live.read(cx).current().is_some());
         let providers = cx.try_global::<ProviderServices>().cloned();
         let services = self.services.clone();
         let work = {
             let owner = owner.clone();
+            let cancellation = cancellation.clone();
             let services = services.clone();
             let mut releasing = services.releasing.subscribe();
             async move {
@@ -1060,13 +1064,21 @@ impl Dictation {
                 let target = tokio::task::spawn_blocking(move || insertion.capture())
                     .await
                     .map_err(|error| failed(error.to_string()))??;
+                if cancellation.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let providers = providers
                     .ok_or_else(|| failed("Speech-to-text is still starting. Try again."))?;
-                let request = Arc::new(transcribe::Request {
-                    preferences: crate::meeting::config::preferences(&providers.runtime).await?,
-                });
+                let preferences = cancellation
+                    .run_until_cancelled(crate::meeting::config::preferences(&providers.runtime))
+                    .await
+                    .ok_or(ServiceError::Cancelled)??;
+                let request = Arc::new(transcribe::Request { preferences });
                 let preview = match live_preview {
-                    true => transcribe::preview(&providers, &request).await,
+                    true => cancellation
+                        .run_until_cancelled(transcribe::preview(&providers, &request))
+                        .await
+                        .ok_or(ServiceError::Cancelled)?,
                     false => None,
                 };
                 let has_preview = preview.is_some();
@@ -1102,14 +1114,30 @@ impl Dictation {
                 })
             }
         };
-        let task = services.runtime.spawn(work);
-        cx.spawn(async move |this, cx| {
+        let task = services.runtime.spawn(async move {
+            let result = work.await;
+            let _ = start_done_tx.send(result.is_ok());
+            result
+        });
+        let start_owner = owner.clone();
+        let start_task = cx.spawn(async move |this, cx| {
             let result = task
                 .await
                 .unwrap_or_else(|error| Err(failed(error.to_string())));
-            let _ = this.update(cx, |this, cx| this.started(owner, access_epoch, result, cx));
-        })
-        .detach();
+            let _ = this.update(cx, |this, cx| {
+                this.started(start_owner, access_epoch, result, cx)
+            });
+        });
+        self.run = Some(Run {
+            owner,
+            access_epoch,
+            cancellation,
+            live_preview,
+            started: None,
+            starting: Some(start_done_rx),
+            _start: start_task,
+            _updates: updates_task,
+        });
     }
 
     fn started(
@@ -1124,6 +1152,9 @@ impl Dictation {
                 self.release(owner, cx);
             }
             return;
+        }
+        if let Some(run) = &mut self.run {
+            run.starting = None;
         }
         match result {
             Ok(started) => {
@@ -1192,11 +1223,30 @@ impl Dictation {
 
     /// Releases a recording that opened after its dictation was abandoned.
     fn release(&self, owner: String, cx: &mut Context<Self>) {
+        self.release_when(owner, None, cx);
+    }
+
+    /// Registers a `Services::releasing` fence before returning so a resumed start waits for any
+    /// in-flight `start()` / `recorder.cancel()` cleanup to finish before opening the microphone.
+    fn release_when(
+        &self,
+        owner: String,
+        wait: Option<tokio::sync::oneshot::Receiver<bool>>,
+        cx: &mut Context<Self>,
+    ) {
         let recorder = self.services.recorder.clone();
         let guard = ReleaseGuard::acquire(&self.services.releasing);
         let task = self.services.runtime.spawn(async move {
             let _guard = guard;
-            recorder.cancel(&owner).await
+            let needs_cancel = match wait {
+                Some(wait) => wait.await.unwrap_or(true),
+                None => true,
+            };
+            if needs_cancel {
+                recorder.cancel(&owner).await
+            } else {
+                Ok(())
+            }
         });
         cx.background_executor()
             .spawn(async move {
@@ -1266,6 +1316,8 @@ impl Dictation {
         let services = self.services.clone();
         let providers = cx.try_global::<ProviderServices>().cloned();
         let stop_guard = ReleaseGuard::acquire(&self.services.releasing);
+        #[cfg(test)]
+        let finish_worker_done = self.finish_worker_done.clone();
         let task = self.services.runtime.spawn(async move {
             let stop_started = std::time::Instant::now();
             let recorded = {
@@ -1305,6 +1357,10 @@ impl Dictation {
                 Ok(Some((text, source, stop_to_text_ms, transcript_ms)))
             }
             .await;
+            #[cfg(test)]
+            if let Some(done) = finish_worker_done {
+                let _ = done.send(matches!(result, Ok(Some(_))));
+            }
             Ok::<_, ServiceError>((result, path))
         });
         cx.spawn(async move |this, cx| {
@@ -2347,26 +2403,85 @@ mod tests {
     ) {
         use std::sync::{Mutex, atomic::AtomicBool};
 
-        struct GatedInsertion {
-            entered: Arc<Mutex<Option<std::sync::mpsc::Sender<()>>>>,
-            release: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
+        struct RecordingInsertion {
+            captured: std::sync::mpsc::Sender<()>,
             inserted: Arc<Mutex<Vec<String>>>,
         }
 
-        impl Insertion for GatedInsertion {
+        impl Insertion for RecordingInsertion {
             fn capture(&self) -> Result<String> {
-                if let Some(entered) = self.entered.lock().unwrap().take() {
-                    let _ = entered.send(());
-                }
-                if let Some(release) = self.release.lock().unwrap().take() {
-                    let _ = release.recv();
-                }
+                let _ = self.captured.send(());
                 Ok("field".into())
             }
 
             fn insert(&self, _: &str, text: &str) -> Result<()> {
                 self.inserted.lock().unwrap().push(text.to_owned());
                 Ok(())
+            }
+        }
+
+        struct GatedOpenMicAudio {
+            inner: anlg_audio_mock::MockAudio,
+            entered: Arc<Mutex<Option<std::sync::mpsc::Sender<()>>>>,
+            release: Arc<Mutex<Option<std::sync::mpsc::Receiver<()>>>>,
+        }
+
+        impl AudioProvider for GatedOpenMicAudio {
+            fn open_capture(
+                &self,
+                config: anlg_audio::CaptureConfig,
+            ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+                self.inner.open_capture(config)
+            }
+
+            fn open_speaker_capture(
+                &self,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+                self.inner.open_speaker_capture(sample_rate, chunk_size)
+            }
+
+            fn open_mic_capture(
+                &self,
+                device: Option<String>,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+                if let Some(entered) = self.entered.lock().unwrap().take() {
+                    let _ = entered.send(());
+                }
+                if let Some(release) = self.release.lock().unwrap().take() {
+                    let _ = release.recv();
+                }
+                self.inner.open_mic_capture(device, sample_rate, chunk_size)
+            }
+
+            fn default_device_name(&self) -> String {
+                self.inner.default_device_name()
+            }
+
+            fn list_mic_devices(&self) -> Vec<String> {
+                self.inner.list_mic_devices()
+            }
+
+            fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+                self.inner.play_silence()
+            }
+
+            fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+                self.inner.play_bytes(bytes)
+            }
+
+            fn probe_mic(
+                &self,
+                device: Option<String>,
+            ) -> std::result::Result<(), anlg_audio::Error> {
+                self.inner.probe_mic(device)
+            }
+
+            fn probe_speaker(&self) -> std::result::Result<(), anlg_audio::Error> {
+                self.inner.probe_speaker()
             }
         }
 
@@ -2385,8 +2500,9 @@ mod tests {
             serde_json::json!("Control+Alt+Space"),
         );
 
-        let (capture_entered_tx, capture_entered_rx) = std::sync::mpsc::channel();
-        let (capture_release_tx, capture_release_rx) = std::sync::mpsc::channel();
+        let (captured_tx, captured_rx) = std::sync::mpsc::channel();
+        let (mic_entered_tx, mic_entered_rx) = std::sync::mpsc::channel();
+        let (mic_release_tx, mic_release_rx) = std::sync::mpsc::channel();
         let inserted = Arc::new(Mutex::new(Vec::<String>::new()));
 
         let transcribe_entered: Arc<Mutex<Vec<tokio::sync::oneshot::Sender<()>>>> =
@@ -2433,10 +2549,13 @@ mod tests {
             recorder: Arc::new(Recorder::new(tokio.handle().clone())),
             releasing: Arc::new(tokio::sync::watch::channel(0).0),
             runtime: tokio,
-            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
-            insertion: Arc::new(GatedInsertion {
-                entered: Arc::new(Mutex::new(Some(capture_entered_tx))),
-                release: Arc::new(Mutex::new(Some(capture_release_rx))),
+            audio: Arc::new(GatedOpenMicAudio {
+                inner: anlg_audio_mock::MockAudio::new(1),
+                entered: Arc::new(Mutex::new(Some(mic_entered_tx))),
+                release: Arc::new(Mutex::new(Some(mic_release_rx))),
+            }),
+            insertion: Arc::new(RecordingInsertion {
+                captured: captured_tx,
                 inserted: inserted.clone(),
             }),
             authorize_microphone: Arc::new(|| Ok(())),
@@ -2464,9 +2583,14 @@ mod tests {
             status.read_with(cx, |status, _| status.ready)
         });
 
-        // 1. Suspend while Starting in hands-free mode resets Controller and Status in lockstep.
+        // 1. Suspend while Starting (mid-`Recorder::start`) resets Controller and Status in
+        // lockstep and fences an immediate resumed press behind `Services::releasing` until the
+        // abandoned microphone owner finishes cleanup.
         dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
-        capture_entered_rx
+        captured_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        mic_entered_rx
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
         dictation.read_with(cx, |this, cx| {
@@ -2481,19 +2605,30 @@ mod tests {
             assert!(matches!(this.overlay, OverlayState::Closed));
             assert!(this.run.is_none());
         });
-        let _ = capture_release_tx.send(());
         status.update(cx, |status, cx| status.set_capturing_shortcut(false, cx));
         settle_until(cx, "dictation did not resume", |cx| {
             status.read_with(cx, |status, _| status.ready)
         });
 
-        // Subsequent shortcut press starts a fresh recording cleanly (hands-free not corrupted).
+        // Press the shortcut again BEFORE the abandoned `open_mic_capture` returns: the new run
+        // must wait on the releasing fence instead of colliding in `Recorder::start`.
         dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        captured_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert_eq!(status.phase, Phase::Starting);
+            assert_eq!(status.error, None);
+        });
+        let _ = mic_release_tx.send(());
         settle_until(
             cx,
             "fresh run after Starting suspend did not record",
             |cx| status.read_with(cx, |status, _| status.phase == Phase::Recording),
         );
+        status.read_with(cx, |status, _| assert_eq!(status.error, None));
 
         // 2. Suspend while Transcribing resets Controller and Status in lockstep.
         dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
@@ -2651,11 +2786,16 @@ mod tests {
                 cx,
             )
         });
+        let (worker_done_tx, worker_done_rx) = std::sync::mpsc::channel::<bool>();
+        dictation.update(cx, |this, _| {
+            this.finish_worker_done = Some(worker_done_tx);
+        });
         settle_until(cx, "dictation did not become ready", |cx| {
             status.read_with(cx, |status, _| status.ready)
         });
 
-        // Case 1: Pro expires after transcription completes on Tokio but before GPUI delivers it.
+        // Case 1: Pro expires after the worker produces a non-empty transcript on Tokio but before
+        // GPUI delivers it, exercising `can_deliver_run` rather than early cancellation.
         dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
         settle_until(cx, "dictation did not reach Recording", |cx| {
             status.read_with(cx, |status, _| status.phase == Phase::Recording)
@@ -2664,12 +2804,20 @@ mod tests {
         let wav_path = finished_rx
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        // Give the Tokio task a moment to complete `Ok(Some(...))` before disarming on GPUI.
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            worker_done_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            "finish worker must produce a non-empty transcript rather than early cancellation"
+        );
         cx.update(|cx| {
             crate::product::account::set(crate::product::account::Account::default(), cx);
             dictation.update(cx, |this, cx| this.sync(cx));
         });
+        assert!(
+            wav_path.exists(),
+            "GPUI delivery must still be pending after Pro expiry so can_deliver_run is exercised"
+        );
         settle_until(
             cx,
             "late finish did not discard wav after Pro expiry",
@@ -2682,7 +2830,7 @@ mod tests {
         assert!(inserted.lock().unwrap().is_empty());
 
         // Case 2: Dictation is disabled AND immediately re-enabled (advancing the epoch) before
-        // GPUI delivers the prior epoch's finished transcript.
+        // GPUI delivers the prior epoch's finished non-empty transcript.
         *next_transcript.lock().unwrap() = "pre-disable secret".into();
         cx.update(|cx| crate::product::account::set(pro_account(), cx));
         settle_until(cx, "dictation did not re-arm", |cx| {
@@ -2699,7 +2847,12 @@ mod tests {
         let wav_path = finished_rx
             .recv_timeout(std::time::Duration::from_secs(5))
             .unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            worker_done_rx
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap(),
+            "finish worker must produce a non-empty transcript before disable/re-enable"
+        );
         // Disable then immediately re-enable dictation without letting the late finish deliver.
         let disabled_snapshot = {
             let mut snapshot =
@@ -2720,6 +2873,10 @@ mod tests {
             this.sync(cx);
             assert_eq!(this.access.epoch(), Some(epoch_before + 1));
         });
+        assert!(
+            wav_path.exists(),
+            "GPUI delivery must still be pending after disable/re-enable so can_deliver_run is exercised"
+        );
         settle_until(
             cx,
             "late finish did not discard wav after disable/re-enable",
