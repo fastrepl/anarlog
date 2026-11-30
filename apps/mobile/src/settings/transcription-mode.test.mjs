@@ -44,7 +44,10 @@ const BATCH_ONLY_PROVIDERS = new Set([
 ]);
 
 const MIXED_LIVE_MODELS = {
-  assemblyai: new Set(["universal-3-5-pro-realtime"]),
+  assemblyai: new Set([
+    "universal-3-6-pro-realtime",
+    "universal-3-5-pro-realtime",
+  ]),
   openai: new Set(["gpt-live-transcribe"]),
   google_generative_ai: new Set(["gemini-3.5-transcribe-live"]),
   elevenlabs: new Set(["scribe_v2_realtime"]),
@@ -115,6 +118,7 @@ test("mobile model modes classify every preset remote model consistently with de
 test("a saved recording uses the corresponding batch model after live failure", () => {
   for (const [provider, live, batch] of [
     ["assemblyai", "universal-3-5-pro-realtime", "universal-3-5-pro"],
+    ["assemblyai", "universal-3-6-pro-realtime", "universal-3-5-pro"],
     ["openai", "gpt-live-transcribe", "gpt-transcribe"],
     ["deepgram", "flux-general-en", "nova-3-general"],
     ["soniox", "stt-rt-v6", "stt-async-v6"],

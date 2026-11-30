@@ -24,6 +24,7 @@ fn provider_supports_model(
             model,
             "universal-3-5-pro"
                 | "universal-3-5-pro-realtime"
+                | "universal-3-6-pro-realtime"
                 | "universal-3-pro"
                 | "u3-rt-pro"
                 | "universal-2"
@@ -184,6 +185,17 @@ mod tests {
         };
         resolve_model_batch(Provider::Gladia, &mut gladia_solaria3_multi_lang);
         assert_eq!(gladia_solaria3_multi_lang.model, None);
+
+        let mut assemblyai_u36_live = ListenParams {
+            model: Some("universal-3-6-pro-realtime".to_string()),
+            languages: vec![ISO639::En.into()],
+            ..Default::default()
+        };
+        resolve_model_live(Provider::AssemblyAI, &mut assemblyai_u36_live);
+        assert_eq!(
+            assemblyai_u36_live.model.as_deref(),
+            Some("universal-3-6-pro-realtime")
+        );
 
         let mut gladia_solaria1 = ListenParams {
             model: Some("solaria-1".to_string()),

@@ -98,6 +98,12 @@ pub fn resolve_transcription_mode(
         return TranscriptionMode::Batch;
     }
 
+    if adapter_kind == AdapterKind::AssemblyAI
+        && matches!(model, "universal-3-pro" | "universal-3-5-pro")
+    {
+        return TranscriptionMode::Batch;
+    }
+
     if adapter_kind == AdapterKind::ElevenLabs
         && model == Provider::ElevenLabs.default_batch_model()
     {
@@ -240,6 +246,22 @@ mod tests {
                 vec![],
                 TranscriptionMode::Batch,
                 "openai batch models forced to batch",
+            ),
+            (
+                "https://api.assemblyai.com",
+                "universal-3-5-pro",
+                TranscriptionMode::Live,
+                vec![],
+                TranscriptionMode::Batch,
+                "assemblyai batch model forced to batch",
+            ),
+            (
+                "https://api.assemblyai.com",
+                "universal-3-6-pro-realtime",
+                TranscriptionMode::Live,
+                vec![],
+                TranscriptionMode::Live,
+                "assemblyai universal-3-6-pro-realtime stays live",
             ),
             (
                 "https://api.elevenlabs.io/v1",
