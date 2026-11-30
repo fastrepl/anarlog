@@ -214,8 +214,8 @@ function SecurityPage() {
               {certificationStatus.planned}{" "}
               {certificationStatus.hostedTrustCenter}
             </p>
-            <div className="mt-6 rounded-2xl border border-[#eadfce] bg-[#fffaf0] px-5 py-4 text-sm leading-6 text-[#4f4940]">
-              <p className="font-medium text-[#181613]">
+            <div className="border-border-subtle bg-surface-subtle text-fg-secondary mt-6 border px-5 py-4 text-sm leading-6">
+              <p className="text-fg font-medium">
                 European DPO &amp; Works Council (Betriebsrat) packet
               </p>
               <p className="mt-1">
@@ -225,7 +225,7 @@ function SecurityPage() {
                   cta="eu"
                   location="packet"
                   page="security"
-                  className="text-sm text-[#181613]"
+                  className="text-fg text-sm"
                 >
                   EU &amp; GDPR overview
                 </EnterpriseCtaLink>
@@ -235,7 +235,7 @@ function SecurityPage() {
                   cta="docs"
                   location="packet"
                   page="security"
-                  className="text-sm text-[#181613]"
+                  className="text-fg text-sm"
                 >
                   DPIA &amp; Works Council guide
                 </EnterpriseCtaLink>
@@ -245,7 +245,7 @@ function SecurityPage() {
                   cta="docs"
                   location="packet"
                   page="security"
-                  className="text-sm text-[#181613]"
+                  className="text-fg text-sm"
                 >
                   SIG Lite / CAIQ questionnaire answers
                 </EnterpriseCtaLink>

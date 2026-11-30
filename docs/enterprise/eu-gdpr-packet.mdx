@@ -70,6 +70,10 @@ Anarlog distinguishes transport disclosure from legal consent:
 
 Deploy one of these fail-closed files beside `app.db` (see [Managed deployment and MDM](/enterprise/managed-deployment) for full schema validation rules). If the file is malformed, Anarlog refuses to start rather than falling back to unlocked defaults.
 
+<Note>
+  `"audio_retention": "none"` requires a live-streaming transcription provider and model (batch-only providers such as Azure Speech, Speechmatics, and `local_file` require a retention window like `"oneDay"`). Shortening `audio_retention` also applies to existing recordings on disk on the next 60-second retention sweep, so roll out tighter retention to a pilot group first.
+</Note>
+
 ### 1. Fully local (Soniqo on-device STT + Ollama + zero audio kept)
 
 ```json
@@ -83,7 +87,7 @@ Deploy one of these fail-closed files beside `app.db` (see [Managed deployment a
     "audio_retention": "none",
     "save_recordings": false,
     "current_stt_provider": "soniqo",
-    "current_stt_model": "parakeet-tdt-0.6b-v3-int8",
+    "current_stt_model": "soniqo-parakeet-streaming",
     "current_llm_provider": "ollama",
     "current_llm_model": "llama3.2",
     "ai_provider:llm:ollama": {
@@ -126,7 +130,9 @@ Employees paste their own Mistral API key (or provisioned key stored in the OS k
 }
 ```
 
-### 3. Internal HTTPS AI gateway (e.g., Bifrost or LiteLLM in your EU VPC)
+### 3. Internal HTTPS LLM gateway (e.g., Bifrost or LiteLLM in your EU VPC) + on-device STT
+
+Pair an internal OpenAI-compatible LLM gateway with on-device Soniqo streaming transcription (or, if routing transcription through a separate **Deepgram-compatible** STT gateway, pin `current_stt_provider: "custom"` + `ai_provider:stt:custom` and provision its STT API key in secure settings):
 
 ```json
 {
@@ -137,13 +143,8 @@ Employees paste their own Mistral API key (or provisioned key stored in the OS k
     "cloud_sync_enabled": false,
     "audio_retention": "none",
     "save_recordings": false,
-    "current_stt_provider": "custom",
-    "current_stt_model": "whisper-1",
-    "ai_provider:stt:custom": {
-      "type": "stt",
-      "base_url": "https://ai-gateway.internal.company.eu/v1",
-      "api_key": ""
-    },
+    "current_stt_provider": "soniqo",
+    "current_stt_model": "soniqo-parakeet-streaming",
     "current_llm_provider": "custom",
     "current_llm_model": "claude-sonnet-4-5",
     "ai_provider:llm:custom": {

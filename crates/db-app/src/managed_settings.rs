@@ -54,8 +54,9 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             | "crash_reporting_consent"
             | "cloud_sync_enabled"
             | "automatic_updates" => value == &Value::Bool(false),
-            "intelligence_disabled" => value == &Value::Bool(true),
-            "auto_start_scheduled_meetings" | "save_recordings" => value.is_boolean(),
+            "intelligence_disabled" | "auto_start_scheduled_meetings" | "save_recordings" => {
+                value.is_boolean()
+            }
             "current_llm_provider" => value.as_str().is_some_and(|s| {
                 matches!(
                     s,
@@ -112,6 +113,24 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
         if !valid {
             return Err(invalid());
         }
+    }
+    let retention_none =
+        doc.settings.get("audio_retention").and_then(Value::as_str) == Some("none");
+    let stt_provider = doc
+        .settings
+        .get("current_stt_provider")
+        .and_then(Value::as_str);
+    let stt_model = doc
+        .settings
+        .get("current_stt_model")
+        .and_then(Value::as_str);
+    if retention_none
+        && (matches!(
+            stt_provider,
+            Some("local_file" | "speechmatics" | "azure_speech")
+        ) || matches!(stt_model, Some("local-file" | "soniqo-parakeet-batch")))
+    {
+        return Err(invalid());
     }
     Ok(doc)
 }
@@ -180,6 +199,9 @@ mod tests {
             r#"{"schema_version":1,"settings":{"ai_provider:llm:mistral":{"type":"llm","base_url":"http://api.mistral.ai/v1","api_key":""}}}"#,
             r#"{"schema_version":1,"settings":{"ai_provider:llm:ollama":{"type":"llm","base_url":"http://192.168.1.50:11434/v1","api_key":""}}}"#,
             r#"{"schema_version":1,"settings":{"ai_provider:stt:custom":{"type":"stt","base_url":"https://user:pass@stt.example.com/v1","api_key":""}}}"#,
+            r#"{"schema_version":1,"settings":{"audio_retention":"none","current_stt_provider":"azure_speech","current_stt_model":"fast-transcription"}}"#,
+            r#"{"schema_version":1,"settings":{"audio_retention":"none","current_stt_provider":"speechmatics","current_stt_model":"enhanced"}}"#,
+            r#"{"schema_version":1,"settings":{"audio_retention":"none","current_stt_provider":"soniqo","current_stt_model":"soniqo-parakeet-batch"}}"#,
         ] {
             assert!(
                 validate(text.as_bytes()).is_err(),
@@ -190,21 +212,9 @@ mod tests {
 
     #[test]
     fn retention_and_eu_or_local_providers_are_accepted() {
-        for retention in [
-            "none",
-            "oneDay",
-            "threeDays",
-            "oneWeek",
-            "oneMonth",
-            "forever",
-        ] {
-            let payload =
-                format!(r#"{{"schema_version":1,"settings":{{"audio_retention":"{retention}"}}}}"#);
-            assert!(
-                validate(payload.as_bytes()).is_ok(),
-                "expected ok for retention {retention}"
-            );
-        }
+        assert!(
+            validate(br#"{"schema_version":1,"settings":{"audio_retention":"oneDay","current_stt_provider":"azure_speech","current_stt_model":"fast-transcription","intelligence_disabled":false}}"#).is_ok()
+        );
 
         let valid_eu_local = br#"{
             "schema_version": 1,

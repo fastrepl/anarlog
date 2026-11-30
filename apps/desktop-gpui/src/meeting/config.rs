@@ -266,11 +266,12 @@ impl ProviderServices {
                 .await?
                 .unwrap_or_else(|| config["api_key"].as_str().unwrap_or_default().into());
             if connection.api_key.trim().is_empty()
-                && (matches!(kind, ProviderKind::Stt)
-                    || !matches!(
-                        connection.provider.as_str(),
-                        "ollama" | "lmstudio" | "custom" | "apple_foundation"
-                    ))
+                && ((matches!(kind, ProviderKind::Stt) && connection.provider != "nvidia")
+                    || (matches!(kind, ProviderKind::Llm)
+                        && !matches!(
+                            connection.provider.as_str(),
+                            "ollama" | "lmstudio" | "custom" | "apple_foundation"
+                        )))
             {
                 return Err(failure("Save this provider's API key in secure settings."));
             }
@@ -297,6 +298,14 @@ impl ProviderServices {
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);
         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
+        let mut base_url = connection.base_url;
+        if connection.provider == "nvidia"
+            && let Ok(mut parsed) = reqwest::Url::parse(&base_url)
+            && !parsed.query_pairs().any(|(key, _)| key == "provider")
+        {
+            parsed.query_pairs_mut().append_pair("provider", "nvidia");
+            base_url = parsed.into();
+        }
         let mut params = SessionParams {
             session_id: session.0.to_string(),
             retain_audio: Some(retention != Retention::Never),
@@ -310,7 +319,7 @@ impl ProviderServices {
                 TranscriptionMode::Live
             },
             model: connection.model,
-            base_url: connection.base_url,
+            base_url,
             api_key: connection.api_key,
             keywords,
             mic_device: Some(preferences.text("microphone_device")).filter(|s| !s.is_empty()),
