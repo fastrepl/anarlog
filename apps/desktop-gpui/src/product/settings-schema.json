@@ -477,6 +477,14 @@
     ],
     "default": false
   },
+  "auto_summarize_meetings": {
+    "type": "boolean",
+    "path": [
+      "ai",
+      "auto_summarize_meetings"
+    ],
+    "default": true
+  },
   "auto_summary_prompt": {
     "type": "string",
     "path": [

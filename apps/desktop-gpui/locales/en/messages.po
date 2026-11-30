@@ -5976,6 +5976,10 @@ msgstr "Suggested from your corrections"
 msgid "Suggested templates"
 msgstr "Suggested templates"
 
+#: src/product/pages.rs
+msgid "Summarize meetings automatically"
+msgstr "Summarize meetings automatically"
+
 #: src/contacts/details.tsx
 #: src/edit/tab-content.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
