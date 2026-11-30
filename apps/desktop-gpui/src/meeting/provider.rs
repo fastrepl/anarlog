@@ -4,6 +4,7 @@ use std::{
     time::Duration,
 };
 
+use anlg_http::ANARLOG_USER_AGENT;
 use desktop_runtime::{CancellationToken, Result, ServiceError};
 use futures::{
     StreamExt,
@@ -71,6 +72,7 @@ impl HttpProvider {
         };
         Ok(Self {
             client: reqwest::Client::builder()
+                .user_agent(ANARLOG_USER_AGENT)
                 .connect_timeout(Duration::from_secs(15))
                 .redirect(reqwest::redirect::Policy::none())
                 .build()

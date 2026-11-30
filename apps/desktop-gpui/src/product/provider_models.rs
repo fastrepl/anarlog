@@ -1,5 +1,6 @@
 use std::{collections::HashSet, sync::OnceLock, time::Duration};
 
+use anlg_http::ANARLOG_USER_AGENT;
 use futures::stream::{self, StreamExt};
 use serde_json::{Value, json};
 
@@ -418,6 +419,7 @@ fn http_client() -> Option<&'static reqwest::Client> {
     CLIENT
         .get_or_init(|| {
             reqwest::Client::builder()
+                .user_agent(ANARLOG_USER_AGENT)
                 .timeout(REQUEST_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none())
                 .build()
