@@ -497,6 +497,48 @@ impl StarterReservation {
     }
 }
 
+#[cfg(test)]
+type AfterReserveHook = (
+    std::sync::mpsc::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(test)]
+fn after_reserve_hooks() -> &'static Mutex<std::collections::HashMap<SessionId, AfterReserveHook>> {
+    static HOOKS: OnceLock<Mutex<std::collections::HashMap<SessionId, AfterReserveHook>>> =
+        OnceLock::new();
+    HOOKS.get_or_init(Mutex::default)
+}
+
+#[cfg(test)]
+pub(super) struct AfterReserveGuard(SessionId);
+
+#[cfg(test)]
+impl Drop for AfterReserveGuard {
+    fn drop(&mut self) {
+        if let Ok(mut hooks) = after_reserve_hooks().lock() {
+            hooks.remove(&self.0);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn pause_after_reserve_for_test(
+    session: SessionId,
+) -> (
+    std::sync::mpsc::Receiver<()>,
+    tokio::sync::oneshot::Sender<()>,
+    AfterReserveGuard,
+) {
+    let (reserved_tx, reserved_rx) = std::sync::mpsc::channel();
+    let (continue_tx, continue_rx) = tokio::sync::oneshot::channel();
+    after_reserve_hooks()
+        .lock()
+        .unwrap()
+        .insert(session.clone(), (reserved_tx, continue_rx));
+    (reserved_rx, continue_tx, AfterReserveGuard(session))
+}
+
 async fn reserve_or_abort(
     reservation: Option<&StarterReservation>,
     shutdown_requested: &CancellationToken,
@@ -508,6 +550,15 @@ async fn reserve_or_abort(
         return Ok(());
     };
     reservation.reserve().await?;
+    #[cfg(test)]
+    if let Some((reserved_tx, continue_rx)) = after_reserve_hooks()
+        .lock()
+        .ok()
+        .and_then(|mut hooks| hooks.remove(&reservation.session))
+    {
+        let _ = reserved_tx.send(());
+        let _ = continue_rx.await;
+    }
     if shutdown_requested.is_cancelled() {
         if let Err(error) = reservation.release().await {
             tracing::warn!(

@@ -81,6 +81,9 @@ pub struct ApplicationView {
     runtime: RuntimeHandle,
     window: gpui::AnyWindowHandle,
     focus: gpui::FocusHandle,
+    restore_focus: Option<gpui::FocusHandle>,
+    #[cfg(test)]
+    force_window_chrome: bool,
     notifications: notifications::Notifications,
     schedule: meeting_schedule::MeetingSchedule,
     preferences_task: Option<gpui::Task<()>>,
@@ -211,7 +214,11 @@ impl ApplicationView {
             cx.on_focus_lost(window, |this, window, cx| {
                 if this.closing || this.writers_paused {
                     this.focus.focus(window, cx);
-                } else if this.product.is_none() {
+                } else if this.product.is_none()
+                    && !this.instruction.read(cx).is_active()
+                    && !startup::is_active(cx)
+                    && lock::gate(window, cx).is_none()
+                {
                     cx.focus_view(&this.workspace, window);
                     cx.notify();
                 }
@@ -614,6 +621,9 @@ impl ApplicationView {
         Self {
             window: window.window_handle(),
             focus: cx.focus_handle(),
+            restore_focus: None,
+            #[cfg(test)]
+            force_window_chrome: false,
             notifications: notifications::Notifications::default(),
             schedule: Default::default(),
             preferences_task: None,
@@ -911,6 +921,14 @@ impl ApplicationView {
             }
         }
         self.schedule_capture_phase(cx);
+    }
+
+    pub(super) fn has_window_chrome(&self) -> bool {
+        #[cfg(test)]
+        if self.force_window_chrome {
+            return true;
+        }
+        !cfg!(target_os = "macos")
     }
 
     fn sync_input_blocked(&self, cx: &mut gpui::App) {
@@ -2172,17 +2190,50 @@ impl Render for ApplicationView {
         self.sync_notice(window, cx);
         let input_blocked = self.closing || self.writers_paused;
         self.sync_input_blocked(cx);
-        if input_blocked
-            && (window.focused(cx).is_none()
-                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx)))
-        {
-            self.focus.focus(window, cx);
+        let startup_active = startup::is_active(cx);
+        let lock_gate = (!startup_active).then(|| lock::gate(window, cx)).flatten();
+        let instruction_active =
+            !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
+        if input_blocked {
+            if self.restore_focus.is_none()
+                && let Some(focused) = window.focused(cx)
+                && focused != self.focus
+                && focused.is_rendered(window)
+            {
+                self.restore_focus = Some(focused);
+            }
+            if window
+                .focused(cx)
+                .is_none_or(|focused| !focused.is_rendered(window))
+                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx))
+            {
+                self.focus.focus(window, cx);
+            }
+        } else {
+            let restore = self.restore_focus.take();
+            if self.focus.is_focused(window) {
+                if !startup_active
+                    && lock_gate.is_none()
+                    && let Some(previous) =
+                        restore.filter(|handle| handle != &self.focus && handle.is_rendered(window))
+                {
+                    previous.focus(window, cx);
+                } else if !startup_active
+                    && lock_gate.is_none()
+                    && !instruction_active
+                    && self.product.is_none()
+                {
+                    self.workspace.focus_handle(cx).focus(window, cx);
+                } else {
+                    window.blur(cx);
+                }
+            }
         }
         let body = if let Some(gate) = startup::gate(window, cx) {
             gate.into_any_element()
-        } else if let Some(gate) = lock::gate(window, cx) {
+        } else if let Some(gate) = lock_gate {
             gate.into_any_element()
-        } else if self.instruction.read(cx).is_active() {
+        } else if instruction_active {
             // Shipping's `/app/instruction` route replaces the app while the browser hand-off runs.
             self.instruction_root(cx).into_any_element()
         } else {
@@ -2199,7 +2250,7 @@ impl Render for ApplicationView {
                         cx.stop_propagation();
                     }
                 }))
-                .when(!cfg!(target_os = "macos"), |view| {
+                .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
                 .child(
@@ -2294,7 +2345,7 @@ impl Render for ApplicationView {
         };
         let root = div()
             .size_full()
-            .track_focus(&self.focus)
+            .when(input_blocked, |view| view.track_focus(&self.focus))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 if this.closing || this.writers_paused {
                     if is_quit_shortcut(&event.keystroke) {

@@ -32,6 +32,7 @@ pub struct NoteWindow {
     editor: Option<Entity<EditorPane>>,
     chat: Entity<ChatView>,
     focus: FocusHandle,
+    restore_focus: Option<FocusHandle>,
     closing: bool,
     /// Writers are paused or the app is quitting: the note and its chat stay visible under an
     /// input/accessibility-blocking overlay so nothing here can write until relaunch or resume.
@@ -138,6 +139,7 @@ impl NoteWindow {
             editor: None,
             chat,
             focus: cx.focus_handle(),
+            restore_focus: None,
             closing: false,
             paused: false,
             close_after_title: false,
@@ -275,6 +277,11 @@ impl NoteWindow {
         self.editor.clone()
     }
 
+    #[cfg(test)]
+    pub(crate) fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.closing {
             return;
@@ -346,19 +353,41 @@ impl Render for NoteWindow {
         let colors = theme(window);
         let input_blocked = self.paused || self.closing;
         self.sync_input_blocked(cx);
-        if input_blocked
-            && (window.focused(cx).is_none()
-                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx)))
-        {
-            self.focus.focus(window, cx);
+        let lock_gate = crate::application::lock::gate(window, cx);
+        if input_blocked {
+            if self.restore_focus.is_none()
+                && let Some(focused) = window.focused(cx)
+                && focused != self.focus
+                && focused.is_rendered(window)
+            {
+                self.restore_focus = Some(focused);
+            }
+            if window
+                .focused(cx)
+                .is_none_or(|focused| !focused.is_rendered(window))
+                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx))
+            {
+                self.focus.focus(window, cx);
+            }
+        } else {
+            let restore = self.restore_focus.take();
+            if self.focus.is_focused(window) {
+                if lock_gate.is_some() {
+                    window.blur(cx);
+                } else if let Some(previous) =
+                    restore.filter(|handle| handle != &self.focus && handle.is_rendered(window))
+                {
+                    previous.focus(window, cx);
+                }
+            }
         }
         // Shipping wraps every window in `AppLockGate`; the note and its chat hide with the app.
-        let body = if let Some(gate) = crate::application::lock::gate(window, cx) {
+        let body = if let Some(gate) = lock_gate {
             div()
                 .id("note-window")
                 .size_full()
                 .font_family(system_font(cx))
-                .track_focus(&self.focus)
+                .when(input_blocked, |view| view.track_focus(&self.focus))
                 .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .child(gate)
                 .into_any_element()

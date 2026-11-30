@@ -1012,9 +1012,6 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        let (conn_seen_tx, conn_seen_rx) = std::sync::mpsc::channel();
-        let (release_conn_tx, release_conn_rx) = std::sync::mpsc::channel();
-        let (conn_sent_tx, conn_sent_rx) = std::sync::mpsc::channel();
         let stop_server = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_flag = stop_server.clone();
         let unexpected_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1053,10 +1050,6 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
                     .unwrap()
                     .contains("/nango/connections")
             );
-            let _ = conn_seen_tx.send(());
-            release_conn_rx
-                .recv_timeout(Duration::from_secs(5))
-                .unwrap();
             let body = json!({
                 "connections": [{
                     "integration_id": "notion",
@@ -1072,7 +1065,6 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
             )
             .unwrap();
             drop(stream);
-            let _ = conn_sent_tx.send(());
             while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _)) => {
@@ -1087,6 +1079,8 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
             }
         });
 
+        let (reserved_rx, continue_tx, _reserve_guard) =
+            super::automation_runner::pause_after_reserve_for_test(session.clone());
         let client = super::automation_runner::AutomationClient::new(
             &address,
             "fixture-token".into(),
@@ -1100,28 +1094,42 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
             Some(client),
         )
         .unwrap();
-        conn_seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Wait deterministically until `reserve_starter` has actually committed the reservation
+        // before triggering shutdown so rollback is always exercised.
+        reserved_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let reserved = execute(
+            &runtime,
+            "SELECT value_json FROM app_settings WHERE id='automation_notion_update_processed'",
+            vec![],
+        )
+        .await;
+        let reserved_processed =
+            super::mutations::decode_json_text(reserved[0]["value_json"].as_str().unwrap())
+                .unwrap();
+        let reserved_ids: Vec<&str> = reserved_processed
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            reserved_ids,
+            vec!["earlier-session", session.0.as_ref()],
+            "reserve_starter must commit the pending session before shutdown cancels"
+        );
 
-        // Hold the database queue while `/nango/connections` completes so `reserve_starter` is
-        // pending in the queue when shutdown begins, then release as soon as shutdown cancels.
-        let (db_blocked_tx, db_blocked_rx) = std::sync::mpsc::channel();
-        let blocker = runtime
-            .submit(move |services| async move {
-                let _ = db_blocked_tx.send(());
-                services.shutdown_requested.cancelled().await;
-                Ok(())
-            })
-            .unwrap();
-        db_blocked_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        release_conn_tx.send(()).unwrap();
-        conn_sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        std::thread::sleep(Duration::from_millis(50));
-
+        let mut runtime_state = runtime.state();
         let quitting = {
             let runtime = runtime.clone();
             std::thread::spawn(move || block_on(runtime.shutdown()))
         };
-        blocker.receive().await.unwrap();
+        while matches!(
+            *runtime_state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Ready
+        ) {
+            runtime_state.changed().await.unwrap();
+        }
+        continue_tx.send(()).unwrap();
         let messages = starters.receive().await.unwrap();
         assert_eq!(messages, ["Anarlog quit before this step"]);
         quitting.join().unwrap().unwrap();

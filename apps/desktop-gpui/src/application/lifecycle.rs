@@ -4850,4 +4850,357 @@ mod tests {
 
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
+
+    #[gpui::test]
+    fn title_bar_drag_clicks_keep_chrome_shortcuts_active_and_unblocking_restores_focus(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::channel::oneshot;
+
+        let fixture = open_app_with_detached_note(cx);
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.force_window_chrome = true;
+                cx.notify();
+            });
+        });
+
+        let main_summary_focus = cx.read(|cx| fixture.main_summary.focus_handle(cx));
+        let detached_summary_focus = cx.read(|cx| fixture.detached_summary.focus_handle(cx));
+        let workspace_focus = cx.read(|cx| fixture.app_entity.read(cx).workspace.focus_handle(cx));
+        let app_root_focus = cx.read(|cx| fixture.app_entity.read(cx).focus.clone());
+        let note_root_focus = cx.read(|cx| {
+            fixture
+                .detached_window
+                .downcast::<crate::note_window::NoteWindow>()
+                .unwrap()
+                .read(cx)
+                .unwrap()
+                .focus_handle()
+        });
+
+        let draw_window = |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+                    .unwrap();
+            });
+            cx.run_until_parked();
+        };
+        let click_point = |window: gpui::AnyWindowHandle,
+                           position: gpui::Point<gpui::Pixels>,
+                           cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                cx.update_window(window, |_, window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                            button: gpui::MouseButton::Left,
+                            position,
+                            modifiers: gpui::Modifiers::none(),
+                            click_count: 1,
+                            first_mouse: false,
+                        }),
+                        cx,
+                    );
+                    window.dispatch_event(
+                        gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                            button: gpui::MouseButton::Left,
+                            position,
+                            modifiers: gpui::Modifiers::none(),
+                            click_count: 1,
+                        }),
+                        cx,
+                    );
+                    window.draw(cx).clear(cx);
+                })
+                .unwrap();
+            });
+            cx.run_until_parked();
+        };
+        let dispatch_key = |window: gpui::AnyWindowHandle,
+                            key: &'static str,
+                            is_held: bool,
+                            cx: &mut gpui::TestAppContext|
+         -> gpui::DispatchEventResult {
+            let keystroke = gpui::Keystroke::parse(key).unwrap();
+            cx.update(|cx| {
+                cx.update_window(window, |_, window, cx| {
+                    window.dispatch_event(
+                        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                            keystroke,
+                            is_held,
+                            prefer_character_input: false,
+                        }),
+                        cx,
+                    )
+                })
+                .unwrap()
+            })
+        };
+        let pause_and_wait = |cx: &mut gpui::TestAppContext| {
+            let pause = cx.update(|cx| {
+                fixture
+                    .app_entity
+                    .update(cx, |app, cx| app.pause_writers(cx))
+            });
+            let (tx, mut rx) = oneshot::channel();
+            cx.spawn(async move |_| {
+                let _ = tx.send(pause.await);
+            })
+            .detach();
+            wait_until(cx, |_| {
+                rx.try_recv().ok().flatten().transpose().unwrap().is_some()
+            });
+        };
+
+        // Active state: root wrapper must not track focus; clicking the title-bar drag area must
+        // preserve content focus so F11 and menu shortcuts still reach `chrome_key`.
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, cx| {
+                main_summary_focus.focus(window, cx);
+            })
+            .unwrap();
+            cx.update_window(fixture.detached_window, |_, window, cx| {
+                detached_summary_focus.focus(window, cx);
+            })
+            .unwrap();
+        });
+        let drag_center = {
+            let mut visual = gpui::VisualTestContext::from_window(fixture.main_window, cx);
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            visual.run_until_parked();
+            visual
+                .debug_bounds("window-drag")
+                .expect("title bar drag area should render when window chrome is active")
+                .center()
+        };
+        draw_window(fixture.detached_window, cx);
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                assert!(
+                    !app_root_focus.is_rendered(window),
+                    "outer application wrapper must not be a focus target while active"
+                );
+                assert!(main_summary_focus.is_focused(window));
+            })
+            .unwrap();
+        });
+
+        click_point(fixture.main_window, drag_center, cx);
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                assert!(
+                    !app_root_focus.is_focused(window),
+                    "clicking the title-bar drag area while active must not focus the outer wrapper"
+                );
+                assert!(main_summary_focus.is_focused(window));
+            })
+            .unwrap();
+        });
+        let is_fullscreen =
+            |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| -> bool {
+                cx.update(|cx| {
+                    cx.update_window(window, |_, window, _| window.is_fullscreen())
+                        .unwrap()
+                })
+            };
+        assert!(!is_fullscreen(fixture.main_window, cx));
+        assert!(
+            !dispatch_key(fixture.main_window, "f11", false, cx).propagate,
+            "F11 must reach chrome_key after clicking the title-bar drag area"
+        );
+        assert!(
+            is_fullscreen(fixture.main_window, cx),
+            "F11 must toggle fullscreen after clicking the title-bar drag area"
+        );
+        assert!(
+            !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
+            "Alt+F must reach chrome_key after clicking the title-bar drag area"
+        );
+        cx.read(|cx| assert_eq!(fixture.app_entity.read(cx).chrome.menu(), Some(0)));
+        assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
+        cx.read(|cx| assert_eq!(fixture.app_entity.read(cx).chrome.menu(), None));
+
+        // While paused (input-blocked), clicking the drag area focuses the outer wrapper and
+        // chrome shortcuts stay blocked; resuming writers must restore prior content focus so
+        // shortcuts immediately work again without manual refocus.
+        pause_and_wait(cx);
+        draw_window(fixture.main_window, cx);
+        draw_window(fixture.detached_window, cx);
+        click_point(fixture.main_window, drag_center, cx);
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                assert!(app_root_focus.is_rendered(window));
+                assert!(app_root_focus.is_focused(window));
+            })
+            .unwrap();
+            cx.update_window(fixture.detached_window, |_, window, cx| {
+                window.blur(cx);
+                window.draw(cx).clear(cx);
+                assert!(note_root_focus.is_focused(window));
+            })
+            .unwrap();
+        });
+        assert!(!dispatch_key(fixture.main_window, "f11", false, cx).propagate);
+        assert!(
+            is_fullscreen(fixture.main_window, cx),
+            "F11 must stay blocked while writers are paused"
+        );
+        assert!(!dispatch_key(fixture.main_window, "alt-f", false, cx).propagate);
+        cx.read(|cx| assert_eq!(fixture.app_entity.read(cx).chrome.menu(), None));
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.resume_writers(cx));
+        });
+        // Dispatch immediately after resuming (before any extra draw) to prove unblocking restores
+        // focus off the root wrapper on the synchronous pre-dispatch render.
+        assert!(
+            !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
+            "Alt+F must work immediately after resuming writers"
+        );
+        cx.read(|cx| assert_eq!(fixture.app_entity.read(cx).chrome.menu(), Some(0)));
+        assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
+        draw_window(fixture.main_window, cx);
+        draw_window(fixture.detached_window, cx);
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                assert!(!app_root_focus.is_rendered(window));
+                assert!(!app_root_focus.is_focused(window));
+                assert!(main_summary_focus.is_focused(window));
+            })
+            .unwrap();
+            cx.update_window(fixture.detached_window, |_, window, _| {
+                assert!(
+                    detached_summary_focus.is_focused(window),
+                    "detached note window must restore prior content focus after unblocking"
+                );
+            })
+            .unwrap();
+        });
+
+        // If no content was focused when blocking began, unblocking falls back to workspace focus
+        // rather than leaving focus stranded on the unrendered root wrapper.
+        let pause = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, cx| {
+                window.blur(cx);
+            })
+            .unwrap();
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.pause_writers(cx))
+        });
+        let (pause_tx, mut pause_rx) = oneshot::channel();
+        cx.spawn(async move |_| {
+            let _ = pause_tx.send(pause.await);
+        })
+        .detach();
+        wait_until(cx, |_| {
+            pause_rx
+                .try_recv()
+                .ok()
+                .flatten()
+                .transpose()
+                .unwrap()
+                .is_some()
+        });
+        draw_window(fixture.main_window, cx);
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                assert!(app_root_focus.is_focused(window));
+            })
+            .unwrap();
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.resume_writers(cx));
+        });
+        draw_window(fixture.main_window, cx);
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                assert!(!app_root_focus.is_focused(window));
+                assert!(workspace_focus.is_focused(window));
+            })
+            .unwrap();
+        });
+        click_point(fixture.main_window, drag_center, cx);
+        assert!(
+            !dispatch_key(fixture.main_window, "f11", false, cx).propagate,
+            "F11 must still work after unblocking and clicking the drag area"
+        );
+        assert!(
+            !is_fullscreen(fixture.main_window, cx),
+            "F11 must toggle fullscreen back off after unblocking and clicking the drag area"
+        );
+
+        // During a timed-out quit drain with root focus, held quit repeats are still swallowed and
+        // a fresh quit press still force-quits.
+        let (flush_started_tx, mut flush_started_rx) = oneshot::channel::<()>();
+        let (release_flush, held_flush) = oneshot::channel::<()>();
+        let flush_started_tx = Arc::new(std::sync::Mutex::new(Some(flush_started_tx)));
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .register_flush(Box::new(move || {
+                    let started = flush_started_tx.clone();
+                    Box::pin(async move {
+                        if let Some(tx) = started.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        let _ = held_flush.await;
+                        Ok(())
+                    })
+                }))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx));
+        });
+        wait_until(cx, |_| flush_started_rx.try_recv().ok().flatten().is_some());
+        cx.executor().advance_clock(Duration::from_secs(13));
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.closing && app.drain_timed_out && !app.drained
+            })
+        });
+        draw_window(fixture.main_window, cx);
+        click_point(fixture.main_window, drag_center, cx);
+        cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| {
+                assert!(app_root_focus.is_focused(window));
+            })
+            .unwrap();
+        });
+        let quit_key = if cfg!(target_os = "macos") {
+            "cmd-q"
+        } else {
+            "ctrl-q"
+        };
+        assert!(
+            !dispatch_key(fixture.main_window, quit_key, true, cx).propagate,
+            "held quit repeat during timed-out drain must be swallowed"
+        );
+        cx.run_until_parked();
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(app.closing && app.drain_timed_out && !app.drained);
+        });
+        assert!(
+            !dispatch_key(fixture.main_window, quit_key, false, cx).propagate,
+            "fresh quit press during timed-out drain must force-quit"
+        );
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained && !app.closing && !app.drain_timed_out
+            })
+        });
+
+        let _ = release_flush.send(());
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
 }
