@@ -708,16 +708,41 @@ function bytesToHex(bytes: Uint8Array): string {
   return hex;
 }
 
+function isSharedNoteDocument(value: unknown): value is SharedNoteDocument {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { type?: unknown }).type === "doc"
+  );
+}
+
 function snapshotEditorBody(title: string, body: unknown): unknown {
-  return typeof body === "object" &&
-    body !== null &&
-    (body as { type?: unknown }).type === "doc"
-    ? withoutDuplicateLeadingTitle(body as SharedNoteDocument, title)
+  return isSharedNoteDocument(body)
+    ? withoutDuplicateLeadingTitle(body, title)
     : body;
 }
 
 function editorBodyHash(body: unknown): string {
   return bytesToHex(sha256.digest(textEncoder.encode(canonicalJson(body))));
+}
+
+function normalizeLiveSnapshotBody(
+  body: SharedNoteDocument,
+  seedBody: (body: SharedNoteDocument, fragment: Y.XmlFragment) => void,
+  readBody: (fragment: Y.XmlFragment) => unknown,
+): unknown {
+  const doc = new Y.Doc();
+  try {
+    const fragment = doc.getXmlFragment(NOTE_FRAGMENT_NAME);
+    doc.transact(() => {
+      seedBody(body, fragment);
+    }, LIVE_SEED_ORIGIN);
+    return readBody(fragment);
+  } catch {
+    return body;
+  } finally {
+    doc.destroy();
+  }
 }
 
 export function snapshotSignatureHash(title: string, body: unknown): string {
@@ -730,13 +755,17 @@ export function snapshotSignatureHash(title: string, body: unknown): string {
 
 function snapshotTarget(
   snapshot: Pick<SharedNoteSnapshot, "contentRevision" | "title" | "body">,
+  normalizeBody?: (body: SharedNoteDocument) => unknown,
 ): ConflictTarget {
+  const editorBody = snapshotEditorBody(snapshot.title, snapshot.body);
+  const seededBody =
+    normalizeBody && isSharedNoteDocument(editorBody)
+      ? normalizeBody(editorBody)
+      : editorBody;
   return {
     revision: snapshot.contentRevision,
     signatureHash: snapshotSignatureHash(snapshot.title, snapshot.body),
-    seededBodyHash: editorBodyHash(
-      snapshotEditorBody(snapshot.title, snapshot.body),
-    ),
+    seededBodyHash: editorBodyHash(seededBody),
     title: snapshot.title,
   };
 }
@@ -859,6 +888,14 @@ export interface SharedNoteFlushControllerOptions {
     SharedNoteSnapshot,
     "contentRevision" | "title" | "body"
   >;
+  /**
+   * Optional body seeder paired with `readBody` (matching the live client's
+   * `seed` implementation). When supplied, stored snapshot bodies are
+   * normalized through an ephemeral `seedBody` -> `readBody` round-trip before
+   * computing `seededBodyHash`, so schema-defaulted attributes and live
+   * serializer output compare equal to an unstamped relay document.
+   */
+  seedBody?: (body: SharedNoteDocument, fragment: Y.XmlFragment) => void;
   readBody: (fragment: Y.XmlFragment) => unknown;
   save: (input: SharedNoteWebEditInput) => Promise<SharedNoteWebEditResult>;
   readCurrentSnapshot: () => Promise<SharedNoteSnapshot | null>;
@@ -898,6 +935,9 @@ export class SharedNoteFlushController {
     "contentRevision" | "title" | "body"
   > | null;
   private readonly initialSnapshotTarget: ConflictTarget | null;
+  private readonly seedBody:
+    | ((body: SharedNoteDocument, fragment: Y.XmlFragment) => void)
+    | null;
   private readonly readBody: (fragment: Y.XmlFragment) => unknown;
   private readonly save: (
     input: SharedNoteWebEditInput,
@@ -941,8 +981,10 @@ export class SharedNoteFlushController {
     this.initialSnapshot = options.initialSnapshot ?? null;
     this.initialTitle = this.initialSnapshot?.title ?? options.fallbackTitle;
     this.currentTitle = this.initialTitle;
+    this.seedBody = options.seedBody ?? null;
+    this.readBody = options.readBody;
     this.initialSnapshotTarget = this.initialSnapshot
-      ? snapshotTarget(this.initialSnapshot)
+      ? this.targetForSnapshot(this.initialSnapshot)
       : null;
     this.draftBaseRevision =
       this.initialSnapshot === null ? options.initialRevision : null;
@@ -951,7 +993,6 @@ export class SharedNoteFlushController {
       options.initialRevision,
       this.initialSnapshot?.contentRevision ?? 0,
     );
-    this.readBody = options.readBody;
     this.save = options.save;
     this.readCurrentSnapshot = options.readCurrentSnapshot;
     this.createMutationId =
@@ -1180,6 +1221,18 @@ export class SharedNoteFlushController {
       this.flushTimer = null;
       this.flushNow();
     }, delayMs);
+  }
+
+  private targetForSnapshot(
+    snapshot: Pick<SharedNoteSnapshot, "contentRevision" | "title" | "body">,
+  ): ConflictTarget {
+    const seedBody = this.seedBody;
+    return snapshotTarget(
+      snapshot,
+      seedBody
+        ? (body) => normalizeLiveSnapshotBody(body, seedBody, this.readBody)
+        : undefined,
+    );
   }
 
   private readCurrentDraft(): DraftSnapshot {
@@ -1496,7 +1549,7 @@ export class SharedNoteFlushController {
         ) {
           this.conflict = {
             ...this.conflict,
-            target: snapshotTarget(remoteSnapshot),
+            target: this.targetForSnapshot(remoteSnapshot),
           };
         }
         if (
@@ -1519,8 +1572,8 @@ export class SharedNoteFlushController {
           const nextSignal = this.pendingRecheckSignal;
           this.pendingRecheckSignal = null;
           if (
-            succeeded &&
             nextSignal !== null &&
+            (succeeded || nextSignal > signalRevision) &&
             !this.destroyed &&
             this.canFlushNow() &&
             this.conflict.kind === "blocked" &&
@@ -1662,7 +1715,7 @@ export class SharedNoteFlushController {
       this.observedRemoteRevision,
       remoteSnapshot.contentRevision,
     );
-    const target = snapshotTarget(remoteSnapshot);
+    const target = this.targetForSnapshot(remoteSnapshot);
     const current = readCurrent();
     if (current === null) {
       return { kind: "blocked", target };
@@ -1788,7 +1841,7 @@ export class SharedNoteFlushController {
       );
       if (docStillActive) {
         recordLiveDocRevision(flushDoc, result.snapshot);
-        const savedTarget = snapshotTarget(result.snapshot);
+        const savedTarget = this.targetForSnapshot(result.snapshot);
         if (this.latestSyncedBaseline === baselineBeforeAttempt) {
           this.latestSyncedBaseline = {
             signatureHash: savedTarget.signatureHash,

@@ -2,6 +2,11 @@ import * as decoding from "lib0/decoding";
 import * as encoding from "lib0/encoding";
 import assert from "node:assert/strict";
 import test from "node:test";
+import { Schema } from "prosemirror-model";
+import {
+  prosemirrorJSONToYXmlFragment,
+  yXmlFragmentToProsemirrorJSON,
+} from "y-prosemirror";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
 
@@ -20,7 +25,11 @@ import {
   type SharedNoteWebEditInput,
   type SharedNoteWebEditResult,
 } from "./shared-note-live.ts";
-import type { SharedNoteSnapshot } from "./shared-notes.ts";
+import {
+  type SharedNoteDocument,
+  type SharedNoteSnapshot,
+  withoutDuplicateLeadingTitle,
+} from "./shared-notes.ts";
 
 /** In-memory socket paired with a yjs doc standing in for the relay. */
 class FakeRelay {
@@ -2169,4 +2178,369 @@ test("reconciles repeated CAS conflicts during flushAndDestroy using captured re
     "paragraph:Peer rev 7",
     "paragraph:Final unmount note",
   ]);
+});
+
+const liveEditorTestSchema = new Schema({
+  nodes: {
+    doc: { content: "block+" },
+    paragraph: {
+      content: "inline*",
+      group: "block",
+      toDOM: () => ["p", 0],
+    },
+    text: { group: "inline" },
+    heading: {
+      content: "inline*",
+      group: "block",
+      attrs: { level: { default: 1 } },
+      toDOM: (node) => [`h${node.attrs.level}`, 0],
+    },
+  },
+  marks: {
+    bold: { toDOM: () => ["strong", 0] },
+  },
+});
+
+function seedLiveEditorTestBody(
+  body: SharedNoteDocument,
+  fragment: Y.XmlFragment,
+): void {
+  if (fragment.length === 0) {
+    prosemirrorJSONToYXmlFragment(liveEditorTestSchema, body, fragment);
+  }
+}
+
+test("reconciles unstamped live doc when stored snapshot heading omits default attrs while blocking level or text drift", async () => {
+  const cases: Array<{
+    name: string;
+    title: string;
+    storedBody: SharedNoteDocument;
+    relayBody: SharedNoteDocument;
+    expectReconciled: boolean;
+  }> = [
+    {
+      name: "stored heading omitting attrs and bold mark match seeded relay body",
+      title: "Meeting",
+      storedBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            content: [{ type: "text", text: "Agenda" }],
+          },
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Items", marks: [{ type: "bold" }] },
+            ],
+          },
+        ],
+      },
+      relayBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            content: [{ type: "text", text: "Agenda" }],
+          },
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "Items", marks: [{ type: "bold" }] },
+            ],
+          },
+        ],
+      },
+      expectReconciled: true,
+    },
+    {
+      name: "different heading level in unstamped relay remains blocked",
+      title: "Meeting",
+      storedBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            content: [{ type: "text", text: "Agenda" }],
+          },
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Items" }],
+          },
+        ],
+      },
+      relayBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 2 },
+            content: [{ type: "text", text: "Agenda" }],
+          },
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Items" }],
+          },
+        ],
+      },
+      expectReconciled: false,
+    },
+    {
+      name: "different paragraph content under defaulted heading remains blocked",
+      title: "Meeting",
+      storedBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            content: [{ type: "text", text: "Agenda" }],
+          },
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Updated on desktop" }],
+          },
+        ],
+      },
+      relayBody: {
+        type: "doc",
+        content: [
+          {
+            type: "heading",
+            attrs: { level: 1 },
+            content: [{ type: "text", text: "Agenda" }],
+          },
+          {
+            type: "paragraph",
+            content: [{ type: "text", text: "Stale relay copy" }],
+          },
+        ],
+      },
+      expectReconciled: false,
+    },
+  ];
+
+  for (const entry of cases) {
+    const relay = new FakeRelay(false);
+    // Populate an unstamped relay through the production ProseMirror -> Yjs seed path.
+    seedLiveEditorTestBody(
+      withoutDuplicateLeadingTitle(entry.relayBody, entry.title),
+      relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME),
+    );
+
+    let durableSnapshot: SharedNoteSnapshot = {
+      ...fakeSnapshot(5, entry.storedBody),
+      title: entry.title,
+    };
+    const client = new SharedNoteLiveClient({
+      connect: async () => ({
+        status: "ready",
+        socket: relay.open("editor", { contentRevision: 5 }),
+      }),
+      seed: (fragment) => {
+        seedLiveEditorTestBody(
+          withoutDuplicateLeadingTitle(
+            durableSnapshot.body,
+            durableSnapshot.title,
+          ),
+          fragment,
+        );
+        recordLiveDocRevision(fragment.doc, durableSnapshot);
+      },
+    });
+
+    const timers: Array<() => void> = [];
+    const flusher = new SharedNoteFlushController({
+      client,
+      shareId: durableSnapshot.shareId,
+      fallbackTitle: durableSnapshot.title,
+      attachmentIds: [],
+      initialRevision: 5,
+      initialSnapshot: durableSnapshot,
+      seedBody: seedLiveEditorTestBody,
+      readBody: (fragment) => yXmlFragmentToProsemirrorJSON(fragment),
+      save: async (input) => {
+        durableSnapshot = {
+          ...fakeSnapshot(input.baseRevision + 1, input.body),
+          title: input.title,
+        };
+        return { status: "ready", snapshot: durableSnapshot };
+      },
+      readCurrentSnapshot: async () => durableSnapshot,
+      setTimeoutFn: ((fn: () => void) => {
+        timers.push(fn);
+        return timers.length;
+      }) as unknown as typeof setTimeout,
+      clearTimeoutFn: (() => {
+        timers.length = 0;
+      }) as unknown as typeof clearTimeout,
+    });
+
+    await flush();
+    assert.ok(client.isSynced(), entry.name);
+    assert.equal(
+      flusher.isLiveDocReconciled(),
+      entry.expectReconciled,
+      entry.name,
+    );
+    assert.equal(flusher.hasConflict(), !entry.expectReconciled, entry.name);
+    assert.equal(
+      flusher.getRevision(),
+      entry.expectReconciled ? 5 : null,
+      entry.name,
+    );
+
+    appendParagraph(client, "Follow-up");
+    if (entry.expectReconciled) {
+      assert.equal(timers.length, 1, entry.name);
+      timers.pop()!();
+      await flush();
+      assert.equal(flusher.getRevision(), 6, entry.name);
+      assert.equal(durableSnapshot.contentRevision, 6, entry.name);
+      assert.equal(durableSnapshot.title, entry.title, entry.name);
+      assert.deepEqual(durableSnapshot.body.content?.[0]?.attrs, { level: 1 });
+      assert.equal(
+        durableSnapshot.body.content?.[2]?.content?.[0]?.text,
+        "Follow-up",
+        entry.name,
+      );
+    } else {
+      assert.equal(timers.length, 0, entry.name);
+      flusher.flushNow();
+      await flush();
+      assert.equal(durableSnapshot.contentRevision, 5, entry.name);
+    }
+
+    flusher.destroy();
+    client.destroy();
+  }
+});
+
+test("dispatches queued newer conflict recheck after an earlier in-flight read fails", async () => {
+  for (const failureMode of ["null", "reject"] as const) {
+    const relay = new FakeRelay(false);
+    const rev5Body = paragraphDoc(["Initial"]);
+    const rev6Body = paragraphDoc(["Initial", "Peer rev 6"]);
+    const rev7Body = paragraphDoc(["Initial", "Peer rev 6", "Peer rev 7"]);
+
+    relay.doc.transact(() => {
+      setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
+        "Initial",
+        "Peer rev 6",
+      ]);
+    });
+
+    let durableSnapshot = fakeSnapshot(5, rev5Body);
+    const timers: Array<() => void> = [];
+    const pendingReads: Array<{
+      resolve: (snapshot: SharedNoteSnapshot | null) => void;
+      reject: (error: Error) => void;
+    }> = [];
+
+    const client = new SharedNoteLiveClient({
+      connect: async () => ({
+        status: "ready",
+        socket: relay.open("editor", { contentRevision: 5 }),
+      }),
+      seed: () => {},
+    });
+
+    const flusher = new SharedNoteFlushController({
+      client,
+      shareId: durableSnapshot.shareId,
+      fallbackTitle: durableSnapshot.title,
+      attachmentIds: [],
+      initialRevision: 5,
+      initialSnapshot: durableSnapshot,
+      readBody: readParagraphTexts,
+      save: async (input) => {
+        if (input.baseRevision !== durableSnapshot.contentRevision) {
+          return { status: "conflict" };
+        }
+        durableSnapshot = {
+          ...fakeSnapshot(input.baseRevision + 1, input.body),
+          title: input.title,
+        };
+        return { status: "ready", snapshot: durableSnapshot };
+      },
+      readCurrentSnapshot: () =>
+        new Promise<SharedNoteSnapshot | null>((resolve, reject) => {
+          pendingReads.push({ resolve, reject });
+        }),
+      setTimeoutFn: ((fn: () => void) => {
+        timers.push(fn);
+        return timers.length;
+      }) as unknown as typeof setTimeout,
+      clearTimeoutFn: (() => {
+        timers.length = 0;
+      }) as unknown as typeof clearTimeout,
+    });
+
+    await flush();
+    assert.ok(client.isSynced(), failureMode);
+    assert.equal(flusher.isLiveDocReconciled(), false, failureMode);
+    assert.equal(flusher.hasConflict(), true, failureMode);
+    assert.equal(pendingReads.length, 0, failureMode);
+
+    // Signal 6 triggers the first authoritative snapshot read, held in flight.
+    durableSnapshot = fakeSnapshot(6, rev6Body);
+    broadcastRelayUpdate(relay, () => {
+      recordLiveDocRevision(relay.doc, durableSnapshot);
+    });
+    assert.equal(pendingReads.length, 1, failureMode);
+
+    // While signal 6's read is in flight, signal 7 arrives and queues behind it.
+    durableSnapshot = fakeSnapshot(7, rev7Body);
+    broadcastRelayUpdate(relay, () => {
+      relay.doc.transact(() => {
+        const paragraph = new Y.XmlElement("paragraph");
+        paragraph.insert(0, [new Y.XmlText("Peer rev 7")]);
+        relay.doc
+          .getXmlFragment(NOTE_FRAGMENT_NAME)
+          .insert(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME).length, [
+            paragraph,
+          ]);
+      });
+      recordLiveDocRevision(relay.doc, durableSnapshot);
+    });
+    assert.equal(pendingReads.length, 1, failureMode);
+
+    // Fail the first read (for signal 6): signal 7 must still dispatch one follow-up read.
+    const firstRead = pendingReads[0]!;
+    if (failureMode === "null") {
+      firstRead.resolve(null);
+    } else {
+      firstRead.reject(new Error("transient read failure"));
+    }
+    await flush();
+    assert.equal(pendingReads.length, 2, failureMode);
+    assert.equal(flusher.hasConflict(), true, failureMode);
+
+    // Resolving the follow-up read for signal 7 reconciles cleanly without further reads.
+    pendingReads[1]!.resolve(durableSnapshot);
+    await flush();
+    assert.equal(pendingReads.length, 2, failureMode);
+    assert.equal(flusher.isLiveDocReconciled(), true, failureMode);
+    assert.equal(flusher.hasConflict(), false, failureMode);
+    assert.equal(flusher.getRevision(), 7, failureMode);
+
+    // Subsequent edits save cleanly against rev 7.
+    appendParagraph(client, "Local after rev 7");
+    assert.equal(timers.length, 1, failureMode);
+    timers.pop()!();
+    await flush();
+    assert.equal(flusher.getRevision(), 8, failureMode);
+    assert.equal(durableSnapshot.contentRevision, 8, failureMode);
+    assert.deepEqual(
+      durableSnapshot.body,
+      paragraphDoc([
+        "Initial",
+        "Peer rev 6",
+        "Peer rev 7",
+        "Local after rev 7",
+      ]),
+    );
+
+    flusher.destroy();
+    client.destroy();
+  }
 });

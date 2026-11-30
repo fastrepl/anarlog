@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import { yXmlFragmentToProsemirrorJSON } from "y-prosemirror";
+import type * as Y from "yjs";
 
 import { schema, seedFragment } from "@anlg/editor/note";
 
@@ -22,9 +23,18 @@ import {
   type SharedNoteWebEditInput,
 } from "@/lib/shared-note-live";
 import {
+  type SharedNoteDocument,
   type SharedNoteSnapshot,
   withoutDuplicateLeadingTitle,
 } from "@/lib/shared-notes";
+
+function seedLiveBody(body: SharedNoteDocument, fragment: Y.XmlFragment): void {
+  seedFragment(schema, body, fragment);
+}
+
+function readLiveBody(fragment: Y.XmlFragment): unknown {
+  return yXmlFragmentToProsemirrorJSON(fragment);
+}
 
 interface LiveSession {
   client: SharedNoteLiveClient;
@@ -92,8 +102,7 @@ export function SharedNoteLiveSurface({
     const client = new SharedNoteLiveClient({
       connect,
       seed: (fragment) => {
-        seedFragment(
-          schema,
+        seedLiveBody(
           withoutDuplicateLeadingTitle(snapshot.body, snapshot.title),
           fragment,
         );
@@ -115,7 +124,8 @@ export function SharedNoteLiveSurface({
       attachmentIds: snapshot.attachments.map((attachment) => attachment.id),
       initialRevision: snapshot.contentRevision,
       initialSnapshot: snapshot,
-      readBody: (fragment) => yXmlFragmentToProsemirrorJSON(fragment),
+      seedBody: seedLiveBody,
+      readBody: readLiveBody,
       save: (input) =>
         mountedRef.current
           ? saveAsync(input)
