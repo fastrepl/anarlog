@@ -671,6 +671,7 @@ fn merge(
             continue;
         }
         let mut runs: Vec<(SegmentKey, SharedString, Vec<SegmentWord>)> = Vec::new();
+        let mut cached_fallback: Option<SharedString> = None;
         for word in &segment.words {
             let resolved = word
                 .id
@@ -682,8 +683,18 @@ fn merge(
                 None if !word.is_final => runs
                     .last()
                     .map(|(key, label, _)| (key.clone(), label.clone()))
-                    .unwrap_or_else(|| (segment.key.clone(), fallback_label(&rows, &mut labeler))),
-                None => (segment.key.clone(), fallback_label(&rows, &mut labeler)),
+                    .unwrap_or_else(|| {
+                        let label = cached_fallback
+                            .get_or_insert_with(|| fallback_label(&rows, &mut labeler))
+                            .clone();
+                        (segment.key.clone(), label)
+                    }),
+                None => {
+                    let label = cached_fallback
+                        .get_or_insert_with(|| fallback_label(&rows, &mut labeler))
+                        .clone();
+                    (segment.key.clone(), label)
+                }
             };
             match runs.last_mut() {
                 Some((last_key, last_label, words)) if *last_key == key && *last_label == label => {

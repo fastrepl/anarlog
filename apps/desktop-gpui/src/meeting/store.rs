@@ -34,8 +34,9 @@ pub enum SpeakerScope {
         channel: i32,
         speaker_index: i32,
     },
-    /// Every segment in this session rendering with the same unnumbered speaker key
-    /// and rendered speaker label, persisted as a word-scoped (`"segment"`) assignment.
+    /// Every segment in the selected transcript (and across other session transcripts when the
+    /// speaker is already identified or on `DirectMic`) rendering with the same unnumbered speaker
+    /// key and rendered speaker label, persisted as a word-scoped (`"segment"`) assignment.
     AllUnnumbered {
         key: anlg_transcript::SegmentKey,
         speaker_label: String,
@@ -400,12 +401,20 @@ impl TranscriptStore {
                     for assignment in &assignments {
                         if let SpeakerScope::AllUnnumbered { key, speaker_label } = &assignment.scope
                         {
-                            for word_id in same_speaker_word_ids_in_transcript(
+                            let (target_key, target_label) = resolved_speaker_target(
                                 rendered,
-                                &snapshot_words,
                                 &assignment.anchor,
                                 key,
                                 speaker_label,
+                            );
+                            if !can_expand_unnumbered_across_transcripts(target_key) {
+                                continue;
+                            }
+                            for word_id in matching_speaker_word_ids(
+                                rendered,
+                                &snapshot_words,
+                                target_key,
+                                target_label,
                             ) {
                                 if seen.insert(word_id.clone()) {
                                     word_ids.push(word_id);
@@ -627,16 +636,13 @@ fn unify_speaker_index(snapshot: &mut Transcript, word_ids: &[String], speaker_i
     snapshot.hints = hints;
 }
 
-/// Collects the word IDs in `transcript_words` belonging to every rendered segment
-/// that shares both the target segment's `SegmentKey` and its rendered `speaker_label`.
-pub(crate) fn same_speaker_word_ids_in_transcript(
-    rendered: &[RenderedTranscriptSegment],
-    transcript_words: &std::collections::HashSet<&str>,
+fn resolved_speaker_target<'a>(
+    rendered: &'a [RenderedTranscriptSegment],
     anchor: &str,
-    fallback_key: &anlg_transcript::SegmentKey,
-    fallback_label: &str,
-) -> Vec<String> {
-    let (target_key, target_label) = rendered
+    fallback_key: &'a anlg_transcript::SegmentKey,
+    fallback_label: &'a str,
+) -> (&'a anlg_transcript::SegmentKey, &'a str) {
+    rendered
         .iter()
         .find(|segment| {
             segment
@@ -645,7 +651,15 @@ pub(crate) fn same_speaker_word_ids_in_transcript(
                 .any(|word| word.id.as_deref() == Some(anchor))
         })
         .map(|segment| (&segment.key, segment.speaker_label.as_str()))
-        .unwrap_or((fallback_key, fallback_label));
+        .unwrap_or((fallback_key, fallback_label))
+}
+
+fn matching_speaker_word_ids(
+    rendered: &[RenderedTranscriptSegment],
+    transcript_words: &std::collections::HashSet<&str>,
+    target_key: &anlg_transcript::SegmentKey,
+    target_label: &str,
+) -> Vec<String> {
     let mut word_ids = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for segment in rendered {
@@ -662,6 +676,30 @@ pub(crate) fn same_speaker_word_ids_in_transcript(
         }
     }
     word_ids
+}
+
+/// Only expand an unnumbered `Apply to all` assignment into unselected transcripts
+/// when there is independent identity evidence: an already-assigned person or the
+/// local owner's `DirectMic` channel. Unidentified remote and mixed-channel turns
+/// stay within the selected transcript(s) so separate resumed calls do not overwrite
+/// each other.
+fn can_expand_unnumbered_across_transcripts(target_key: &anlg_transcript::SegmentKey) -> bool {
+    target_key.speaker_human_id.is_some()
+        || target_key.channel == anlg_transcript::ChannelProfile::DirectMic
+}
+
+/// Collects the word IDs in `transcript_words` belonging to every rendered segment
+/// that shares both the target segment's `SegmentKey` and its rendered `speaker_label`.
+pub(crate) fn same_speaker_word_ids_in_transcript(
+    rendered: &[RenderedTranscriptSegment],
+    transcript_words: &std::collections::HashSet<&str>,
+    anchor: &str,
+    fallback_key: &anlg_transcript::SegmentKey,
+    fallback_label: &str,
+) -> Vec<String> {
+    let (target_key, target_label) =
+        resolved_speaker_target(rendered, anchor, fallback_key, fallback_label);
+    matching_speaker_word_ids(rendered, transcript_words, target_key, target_label)
 }
 
 fn apply_assignment(snapshot: &mut Transcript, assignment: &SpeakerAssignment) -> Result<()> {
@@ -1323,6 +1361,220 @@ mod tests {
         assert_eq!(w5, "Bob");
         assert_ne!(w2, "Bob");
         assert_ne!(w4, "Bob");
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn unnumbered_remote_and_mixed_apply_to_all_stays_within_selected_transcript() {
+        use anlg_transcript::{ChannelProfile, FinalizedWord, SegmentKey, WordState};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |sql: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql("INSERT INTO sessions (id, title) VALUES ('s', 'Two Calls')").await;
+        sql("INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob'), ('carol', 'Carol')").await;
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES
+              ('t1', 's', 0, 2000, '[{"id":"r1a","text":"AliceTurn1","start_ms":0,"end_ms":200,"channel":1},{"id":"m1a","text":"Mixed1a","start_ms":300,"end_ms":500,"channel":2},{"id":"r1b","text":"AliceTurn2","start_ms":600,"end_ms":800,"channel":1},{"id":"m1b","text":"Mixed1b","start_ms":900,"end_ms":1100,"channel":2}]'),
+              ('t2', 's', 5000, 7000, '[{"id":"r2","text":"BobTurn","start_ms":0,"end_ms":200,"channel":1},{"id":"m2","text":"Mixed2","start_ms":300,"end_ms":500,"channel":2}]')"#,
+        )
+        .await;
+
+        let store = TranscriptStore(runtime.clone());
+        store
+            .journal(
+                "t2".into(),
+                "delta-remote".into(),
+                LiveTranscriptDelta {
+                    new_words: vec![FinalizedWord {
+                        id: "r2_live".into(),
+                        text: "BobLive".into(),
+                        start_ms: 600,
+                        end_ms: 800,
+                        channel: 1,
+                        state: WordState::Final,
+                        speaker_index: None,
+                    }],
+                    replaced_ids: Vec::new(),
+                    partials: Vec::new(),
+                },
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let label_for = |word_id: &'static str| {
+            let store = store.clone();
+            async move {
+                let loaded = store
+                    .load(SessionId("s".into()), CancellationToken::new())
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                loaded
+                    .segments
+                    .iter()
+                    .find(|seg| seg.words.iter().any(|w| w.id.as_deref() == Some(word_id)))
+                    .map(|seg| seg.speaker_label.clone())
+                    .unwrap()
+            }
+        };
+
+        let remote_label = label_for("r1a").await;
+        let mixed_label = label_for("m1a").await;
+        assert_eq!(label_for("r2").await, remote_label);
+        assert_eq!(label_for("m2").await, mixed_label);
+
+        let remote_key = SegmentKey {
+            channel: ChannelProfile::RemoteParty,
+            speaker_index: None,
+            speaker_human_id: None,
+        };
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t1".into(),
+                    anchor: "r1a".into(),
+                    human_id: "alice".into(),
+                    scope: SpeakerScope::AllUnnumbered {
+                        key: remote_key.clone(),
+                        speaker_label: remote_label,
+                    },
+                },
+                None,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert_eq!(label_for("r1a").await, "Alice");
+        assert_eq!(
+            label_for("r1b").await,
+            "Alice",
+            "other remote turns in the selected transcript must be named"
+        );
+        assert_ne!(
+            label_for("r2").await,
+            "Alice",
+            "second call's remote caller must not be overwritten"
+        );
+        assert_ne!(
+            label_for("r2_live").await,
+            "Alice",
+            "second call's live remote turn must not be overwritten"
+        );
+
+        let mixed_key = SegmentKey {
+            channel: ChannelProfile::MixedCapture,
+            speaker_index: None,
+            speaker_human_id: None,
+        };
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t1".into(),
+                    anchor: "m1a".into(),
+                    human_id: "bob".into(),
+                    scope: SpeakerScope::AllUnnumbered {
+                        key: mixed_key,
+                        speaker_label: mixed_label,
+                    },
+                },
+                None,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert_eq!(label_for("m1a").await, "Bob");
+        assert_eq!(
+            label_for("m1b").await,
+            "Bob",
+            "other mixed-channel turns in the selected transcript must be named"
+        );
+        assert_ne!(
+            label_for("m2").await,
+            "Bob",
+            "second call's mixed-channel turn must not be overwritten"
+        );
+
+        // Once t2 explicitly shares Alice's identity, renaming Alice with previous_human
+        // still propagates across both transcripts while leaving unrelated turns intact.
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t2".into(),
+                    anchor: "r2".into(),
+                    human_id: "alice".into(),
+                    scope: SpeakerScope::Segment {
+                        word_ids: vec!["r2".into()],
+                    },
+                },
+                None,
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        store
+            .assign_participant(
+                SessionId("s".into()),
+                SpeakerAssignment {
+                    transcript_id: "t1".into(),
+                    anchor: "r1a".into(),
+                    human_id: "carol".into(),
+                    scope: SpeakerScope::AllUnnumbered {
+                        key: SegmentKey {
+                            speaker_human_id: Some("alice".into()),
+                            ..remote_key
+                        },
+                        speaker_label: "Alice".into(),
+                    },
+                },
+                Some("alice".into()),
+                None,
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        assert_eq!(label_for("r1a").await, "Carol");
+        assert_eq!(label_for("r1b").await, "Carol");
+        assert_eq!(label_for("r2").await, "Carol");
+        assert_ne!(label_for("r2_live").await, "Carol");
 
         runtime.shutdown().await.unwrap();
     }

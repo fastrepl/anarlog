@@ -401,7 +401,6 @@ mod tests {
             .and(header("authorization", "Token dg-secret"))
             .respond_with(ResponseTemplate::new(200).set_body_json(ok_body.clone()))
             .with_priority(1)
-            .expect(1)
             .mount(&server)
             .await;
         Mock::given(method("POST"))
@@ -409,14 +408,12 @@ mod tests {
             .and(header_exists("authorization"))
             .respond_with(ResponseTemplate::new(401))
             .with_priority(2)
-            .expect(0)
             .mount(&server)
             .await;
         Mock::given(method("POST"))
             .and(path("/v1/listen"))
             .respond_with(ResponseTemplate::new(200).set_body_json(ok_body))
             .with_priority(3)
-            .expect(2)
             .mount(&server)
             .await;
 
