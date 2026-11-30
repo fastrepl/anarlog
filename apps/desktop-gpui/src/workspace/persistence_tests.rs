@@ -995,6 +995,209 @@ fn a_signed_out_starter_run_leaves_the_note_for_a_later_delivery() {
 }
 
 #[test]
+fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
+    block_on(async {
+        let (directory, runtime) = start().await;
+        let session = note_with_summary(&runtime).await;
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES ('automation_notion_update_enabled','true'),('automation_notion_update_page',?),('automation_notion_update_processed',?)",
+            vec![
+                json!(json!(r#"{"id":"P1","name":"Weekly"}"#).to_string()),
+                json!(json!(r#"["earlier-session"]"#).to_string()),
+            ],
+        )
+        .await;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let (conn_seen_tx, conn_seen_rx) = std::sync::mpsc::channel();
+        let (release_conn_tx, release_conn_rx) = std::sync::mpsc::channel();
+        let (conn_sent_tx, conn_sent_rx) = std::sync::mpsc::channel();
+        let stop_server = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_flag = stop_server.clone();
+        let unexpected_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let unexpected_count = unexpected_requests.clone();
+        let server = std::thread::spawn(move || {
+            let started = std::time::Instant::now();
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(started.elapsed() < Duration::from_secs(15));
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0; 4096];
+            loop {
+                let size = stream.read(&mut buffer).unwrap();
+                assert!(size > 0);
+                bytes.extend_from_slice(&buffer[..size]);
+                if bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            let header = std::str::from_utf8(&bytes).unwrap();
+            assert!(
+                header
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .contains("/nango/connections")
+            );
+            let _ = conn_seen_tx.send(());
+            release_conn_rx
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            let body = json!({
+                "connections": [{
+                    "integration_id": "notion",
+                    "connection_id": "conn-1",
+                    "status": "active"
+                }]
+            })
+            .to_string();
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            drop(stream);
+            let _ = conn_sent_tx.send(());
+            while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        unexpected_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        drop(stream);
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            }
+        });
+
+        let client = super::automation_runner::AutomationClient::new(
+            &address,
+            "fixture-token".into(),
+            "Fixture".into(),
+        )
+        .unwrap();
+        let starters = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session.clone(),
+            Some(client),
+        )
+        .unwrap();
+        conn_seen_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // Hold the database queue while `/nango/connections` completes so `reserve_starter` is
+        // pending in the queue when shutdown begins, then release as soon as shutdown cancels.
+        let (db_blocked_tx, db_blocked_rx) = std::sync::mpsc::channel();
+        let blocker = runtime
+            .submit(move |services| async move {
+                let _ = db_blocked_tx.send(());
+                services.shutdown_requested.cancelled().await;
+                Ok(())
+            })
+            .unwrap();
+        db_blocked_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        release_conn_tx.send(()).unwrap();
+        conn_sent_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+
+        let quitting = {
+            let runtime = runtime.clone();
+            std::thread::spawn(move || block_on(runtime.shutdown()))
+        };
+        blocker.receive().await.unwrap();
+        let messages = starters.receive().await.unwrap();
+        assert_eq!(messages, ["Anarlog quit before this step"]);
+        quitting.join().unwrap().unwrap();
+        stop_server.store(true, std::sync::atomic::Ordering::SeqCst);
+        server.join().unwrap();
+        assert_eq!(
+            unexpected_requests.load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "cancelled starter must not dispatch a destination request"
+        );
+
+        // Relaunching on the same database must allow the unsent starter to deliver the note
+        // while preserving earlier delivered session IDs.
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("workspace.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let stored = execute(
+            &runtime,
+            "SELECT value_json FROM app_settings WHERE id='automation_notion_update_processed'",
+            vec![],
+        )
+        .await;
+        let processed =
+            super::mutations::decode_json_text(stored[0]["value_json"].as_str().unwrap()).unwrap();
+        let ids: Vec<&str> = processed
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        assert_eq!(
+            ids,
+            vec!["earlier-session"],
+            "cancelled starter reservation must be released without dropping prior sessions"
+        );
+
+        let (retry_address, worker) = provider_fixture(vec![
+            (
+                "/nango/connections",
+                200,
+                json!({
+                    "connections": [{
+                        "integration_id": "notion",
+                        "connection_id": "conn-1",
+                        "status": "active"
+                    }]
+                }),
+            ),
+            ("/notion/append-update", 200, json!({"ok": true})),
+        ]);
+        let retry_client = super::automation_runner::AutomationClient::new(
+            &retry_address,
+            "fixture-token".into(),
+            "Fixture".into(),
+        )
+        .unwrap();
+        let retried = super::automation_runner::run_starters(
+            &runtime,
+            super::automation_runner::Trigger::NoteEnhanced,
+            session,
+            Some(retry_client),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+        assert_eq!(retried, ["Weekly"]);
+        let bodies = worker.join().unwrap();
+        assert_eq!(bodies[1]["page_id"], "P1");
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
 fn selecting_a_template_for_a_note_keeps_its_memo() {
     block_on(async {
         let (_directory, runtime) = start().await;

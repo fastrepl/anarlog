@@ -4164,16 +4164,6 @@ mod tests {
             draw_has_summary(fixture.detached_window, cx),
             "detached note window must stay rendered while closing"
         );
-        cx.read(|cx| {
-            let detached = fixture
-                .detached_window
-                .downcast::<crate::note_window::NoteWindow>()
-                .unwrap();
-            assert!(
-                detached.read(cx).unwrap().is_paused(),
-                "ordinary quit must activate input-blocking pause state on detached note windows"
-            );
-        });
 
         // Real GPUI key-down dispatch on focused windows must swallow non-quit input while
         // letting quit shortcuts propagate (on both main and detached windows).
@@ -4248,7 +4238,8 @@ mod tests {
         enum EscapeHatch {
             SecondQuit,
             ToastAction,
-            QuitShortcutKeyDown,
+            MainQuitShortcutKeyDown,
+            DetachedQuitShortcutKeyDown,
         }
 
         #[cfg(target_os = "macos")]
@@ -4273,7 +4264,8 @@ mod tests {
         for hatch in [
             EscapeHatch::SecondQuit,
             EscapeHatch::ToastAction,
-            EscapeHatch::QuitShortcutKeyDown,
+            EscapeHatch::MainQuitShortcutKeyDown,
+            EscapeHatch::DetachedQuitShortcutKeyDown,
         ] {
             #[cfg(target_os = "macos")]
             let (script, marker, _clear) = {
@@ -4374,23 +4366,71 @@ mod tests {
                             .update(cx, |app, cx| app.request_quit(cx));
                     });
                 }
-                EscapeHatch::QuitShortcutKeyDown => {
-                    let main_focus = cx.read(|cx| fixture.main_summary.focus_handle(cx));
-                    cx.update(|cx| {
-                        cx.update_window(fixture.main_window, |_, window, cx| {
-                            main_focus.focus(window, cx);
-                            window.draw(cx).clear(cx);
-                            window.dispatch_event(
-                                gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                                    keystroke: gpui::Keystroke::parse(quit_key).unwrap(),
-                                    is_held: false,
-                                    prefer_character_input: false,
-                                }),
-                                cx,
-                            )
+                EscapeHatch::MainQuitShortcutKeyDown | EscapeHatch::DetachedQuitShortcutKeyDown => {
+                    let (target_window, child_focus) = match hatch {
+                        EscapeHatch::MainQuitShortcutKeyDown => (
+                            fixture.main_window,
+                            cx.read(|cx| fixture.main_summary.focus_handle(cx)),
+                        ),
+                        EscapeHatch::DetachedQuitShortcutKeyDown => (
+                            fixture.detached_window,
+                            cx.read(|cx| fixture.detached_summary.focus_handle(cx)),
+                        ),
+                        _ => unreachable!(),
+                    };
+                    let dispatch_quit = |window: gpui::AnyWindowHandle,
+                                         focus: Option<gpui::FocusHandle>,
+                                         is_held: bool,
+                                         cx: &mut gpui::TestAppContext|
+                     -> gpui::DispatchEventResult {
+                        cx.update(|cx| {
+                            cx.update_window(window, |_, window, cx| {
+                                match focus {
+                                    Some(focus) => {
+                                        focus.focus(window, cx);
+                                        window.draw(cx).clear(cx);
+                                    }
+                                    None => window.blur(cx),
+                                }
+                                window.dispatch_event(
+                                    gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+                                        keystroke: gpui::Keystroke::parse(quit_key).unwrap(),
+                                        is_held,
+                                        prefer_character_input: false,
+                                    }),
+                                    cx,
+                                )
+                            })
+                            .unwrap()
                         })
-                        .unwrap()
-                    });
+                    };
+                    // Held auto-repeat key-downs (e.g. holding Ctrl+Q across the deadline on
+                    // Wayland) must be ignored and swallowed without force-quitting, both when a
+                    // child is focused and when the window falls back to root focus.
+                    for focus in [Some(child_focus), None] {
+                        let held = dispatch_quit(target_window, focus, true, cx);
+                        assert!(
+                            !held.propagate,
+                            "held quit shortcut repeat after drain deadline must be swallowed"
+                        );
+                        cx.run_until_parked();
+                        cx.read(|cx| {
+                            let app = fixture.app_entity.read(cx);
+                            assert!(
+                                app.closing && app.drain_timed_out && !app.drained,
+                                "held quit shortcut repeat must not force-quit after drain deadline"
+                            );
+                        });
+                        #[cfg(target_os = "macos")]
+                        assert!(!marker.exists());
+                    }
+                    // A fresh press (`is_held: false`) must force-quit even when window focus was
+                    // cleared and falls back to the window root.
+                    let fresh = dispatch_quit(target_window, None, false, cx);
+                    assert!(
+                        !fresh.propagate,
+                        "fresh quit shortcut force-quit after drain deadline must stop propagation"
+                    );
                 }
             }
 

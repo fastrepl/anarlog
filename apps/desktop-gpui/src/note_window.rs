@@ -25,6 +25,7 @@ use crate::{
 pub struct NoteWindow {
     id: SessionId,
     window: gpui::AnyWindowHandle,
+    app: Option<WeakEntity<crate::application::ApplicationView>>,
     runtime: RuntimeHandle,
     vault: PathBuf,
     note: Entity<NoteView>,
@@ -81,6 +82,11 @@ impl NoteWindow {
             false
         });
         let subscriptions = vec![
+            cx.on_focus_lost(window, |this, window, cx| {
+                if this.paused || this.closing {
+                    this.focus.focus(window, cx);
+                }
+            }),
             cx.observe_in(&chat, window, |this, _, window, cx| {
                 this.fit_right_panel(window, cx)
             }),
@@ -125,6 +131,7 @@ impl NoteWindow {
         Self {
             id,
             window: window.window_handle(),
+            app: None,
             runtime,
             vault,
             note,
@@ -230,9 +237,30 @@ impl NoteWindow {
         self.note.update(cx, |note, cx| note.resume_summaries(cx));
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_paused(&self) -> bool {
-        self.paused
+    pub(crate) fn set_app(&mut self, app: WeakEntity<crate::application::ApplicationView>) {
+        self.app = Some(app);
+    }
+
+    fn capture_input_block_key(
+        &mut self,
+        event: &KeyDownEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !(self.paused || self.closing) {
+            return;
+        }
+        if crate::application::is_quit_shortcut(&event.keystroke) {
+            if let Some(app) = &self.app
+                && app
+                    .update(cx, |app, cx| app.handle_quit_shortcut_key_down(event, cx))
+                    .unwrap_or(false)
+            {
+                cx.stop_propagation();
+            }
+            return;
+        }
+        cx.stop_propagation();
     }
 
     #[cfg(test)]
@@ -316,18 +344,26 @@ impl NoteWindow {
 impl Render for NoteWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let input_blocked = self.paused || self.closing;
+        self.sync_input_blocked(cx);
+        if input_blocked
+            && (window.focused(cx).is_none()
+                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx)))
+        {
+            self.focus.focus(window, cx);
+        }
         // Shipping wraps every window in `AppLockGate`; the note and its chat hide with the app.
         let body = if let Some(gate) = crate::application::lock::gate(window, cx) {
             div()
                 .id("note-window")
                 .size_full()
                 .font_family(system_font(cx))
+                .track_focus(&self.focus)
+                .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .child(gate)
                 .into_any_element()
         } else {
             let route = Route::Session(self.id.clone());
-            let input_blocked = self.paused || self.closing;
-            self.sync_input_blocked(cx);
             div()
                 .id("note-window")
                 .relative()
@@ -337,14 +373,7 @@ impl Render for NoteWindow {
                 .text_color(colors.foreground)
                 .bg(colors.background)
                 .track_focus(&self.focus)
-                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if this.paused || this.closing {
-                        if crate::application::is_quit_shortcut(&event.keystroke) {
-                            return;
-                        }
-                        cx.stop_propagation();
-                    }
-                }))
+                .capture_key_down(cx.listener(Self::capture_input_block_key))
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
                         this.escape(window, cx);

@@ -80,6 +80,7 @@ struct PendingProduct {
 pub struct ApplicationView {
     runtime: RuntimeHandle,
     window: gpui::AnyWindowHandle,
+    focus: gpui::FocusHandle,
     notifications: notifications::Notifications,
     schedule: meeting_schedule::MeetingSchedule,
     preferences_task: Option<gpui::Task<()>>,
@@ -208,7 +209,9 @@ impl ApplicationView {
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| {
-                if this.product.is_none() && !this.closing && !this.writers_paused {
+                if this.closing || this.writers_paused {
+                    this.focus.focus(window, cx);
+                } else if this.product.is_none() {
                     cx.focus_view(&this.workspace, window);
                     cx.notify();
                 }
@@ -598,11 +601,9 @@ impl ApplicationView {
                 if !(this.closing || this.writers_paused) {
                     return;
                 }
+                // Let quit shortcuts pass through to raw `KeyDownEvent` handlers so held
+                // auto-repeat events (`event.is_held`) cannot trigger force-quit.
                 if is_quit_shortcut(&event.keystroke) {
-                    if this.drain_timed_out {
-                        this.force_quit_after_drain(cx);
-                        cx.stop_propagation();
-                    }
                     return;
                 }
                 if crate::ui::a11y::is_window_input_blocked(window, cx) {
@@ -612,6 +613,7 @@ impl ApplicationView {
         }));
         Self {
             window: window.window_handle(),
+            focus: cx.focus_handle(),
             notifications: notifications::Notifications::default(),
             schedule: Default::default(),
             preferences_task: None,
@@ -1158,12 +1160,15 @@ impl ApplicationView {
                     let runtime = this.runtime.clone();
                     let vault = this.editor_vault.clone();
                     let workspace = this.workspace.downgrade();
+                    let app = cx.weak_entity();
                     let window = cx
                         .open_window(options, move |window, cx| {
                             cx.new(|cx| {
-                                crate::note_window::NoteWindow::new(
+                                let mut view = crate::note_window::NoteWindow::new(
                                     runtime, note, vault, workspace, window, cx,
-                                )
+                                );
+                                view.set_app(app);
+                                view
                             })
                         })
                         .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
@@ -2092,6 +2097,23 @@ impl ApplicationView {
         quit_drained(cx);
     }
 
+    /// Handles a raw quit-shortcut `KeyDownEvent` while input is blocked. Returns `true` when
+    /// the drain deadline has already passed (force-quitting on a fresh press and swallowing
+    /// held repeats so auto-repeat cannot bypass the drain).
+    pub(crate) fn handle_quit_shortcut_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.drain_timed_out {
+            return false;
+        }
+        if !event.is_held {
+            self.force_quit_after_drain(cx);
+        }
+        true
+    }
+
     /// Notes stay read-only once the runtime began shutting down. The drain keeps running and
     /// the app quits when it finishes; once the drain deadline is exceeded, "Quit Anyway" or a
     /// second explicit quit exits immediately without waiting further.
@@ -2150,6 +2172,12 @@ impl Render for ApplicationView {
         self.sync_notice(window, cx);
         let input_blocked = self.closing || self.writers_paused;
         self.sync_input_blocked(cx);
+        if input_blocked
+            && (window.focused(cx).is_none()
+                || (self.focus.is_rendered(window) && !self.focus.contains_focused(window, cx)))
+        {
+            self.focus.focus(window, cx);
+        }
         let body = if let Some(gate) = startup::gate(window, cx) {
             gate.into_any_element()
         } else if let Some(gate) = lock::gate(window, cx) {
@@ -2166,18 +2194,8 @@ impl Render for ApplicationView {
                 .bg(colors.background)
                 .text_color(colors.foreground)
                 .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if this.closing || this.writers_paused {
-                        if is_quit_shortcut(&event.keystroke) {
-                            if this.drain_timed_out && !event.is_held {
-                                this.force_quit_after_drain(cx);
-                                cx.stop_propagation();
-                            }
-                            return;
-                        }
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if this.chrome_key(event, window, cx) {
+                    if !(this.closing || this.writers_paused) && this.chrome_key(event, window, cx)
+                    {
                         cx.stop_propagation();
                     }
                 }))
@@ -2274,9 +2292,24 @@ impl Render for ApplicationView {
                 })
                 .into_any_element()
         };
+        let root = div()
+            .size_full()
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                if this.closing || this.writers_paused {
+                    if is_quit_shortcut(&event.keystroke) {
+                        if this.handle_quit_shortcut_key_down(event, cx) {
+                            cx.stop_propagation();
+                        }
+                        return;
+                    }
+                    cx.stop_propagation();
+                }
+            }))
+            .child(body);
         // Untranslated workspace subtrees stay tagged as English; localized views wrap themselves
         // in `LocalizedRoot` / resolved-language scopes.
-        crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, body)
+        crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, root)
     }
 }
 

@@ -485,7 +485,10 @@ impl super::ApplicationView {
             .size_full()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
                 let modifiers = event.keystroke.modifiers;
-                if event.keystroke.key == "q" && (modifiers.platform || modifiers.control) {
+                if !event.is_held
+                    && event.keystroke.key == "q"
+                    && (modifiers.platform || modifiers.control)
+                {
                     this.request_quit(cx);
                     cx.stop_propagation();
                 }
