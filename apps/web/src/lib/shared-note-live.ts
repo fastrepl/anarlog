@@ -6,7 +6,9 @@ import { z } from "zod";
 
 import {
   parseGatewaySharedNote,
+  type SharedNoteDocument,
   type SharedNoteSnapshot,
+  withoutDuplicateLeadingTitle,
 } from "./shared-notes.ts";
 
 export const MAX_SHARED_NOTE_DOCUMENT_BYTES = 2 * 1024 * 1024;
@@ -24,6 +26,7 @@ const RECONNECT_BASE_MS = 1_000;
 const RECONNECT_MAX_MS = 30_000;
 const DEFAULT_FLUSH_DEBOUNCE_MS = 2_000;
 const DEFAULT_MAX_AUTO_RETRIES = 3;
+const MAX_INCORPORATED_SNAPSHOTS = 32;
 
 const liveCapabilitySchema = z.enum(["editor", "viewer"]);
 export type SharedNoteLiveCapability = z.infer<typeof liveCapabilitySchema>;
@@ -131,13 +134,6 @@ export interface LiveSocket {
   send(data: string | ArrayBufferLike | ArrayBufferView): void;
   close(code?: number, reason?: string): void;
 }
-
-export type ConnectionPhase =
-  | "disconnected"
-  | "connecting"
-  | "syncing"
-  | "ready"
-  | "resetting";
 
 export type SharedNoteLiveStatus =
   | { kind: "connecting" }
@@ -264,10 +260,6 @@ export class SharedNoteLiveClient {
 
   get fragment(): Y.XmlFragment {
     return this.doc.getXmlFragment(NOTE_FRAGMENT_NAME);
-  }
-
-  getPhase(): ConnectionPhase {
-    return this.state.phase;
   }
 
   getStatus(): SharedNoteLiveStatus {
@@ -622,7 +614,30 @@ export class SharedNoteLiveClient {
   }
 }
 
-export type FlushPhase = "idle" | "flushing" | "flush_queued";
+type FlushPhase = "idle" | "flushing" | "flush_queued";
+
+interface CapturedDraft {
+  title: string;
+  body: unknown;
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, entryValue]) => entryValue !== undefined)
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+    return `{${entries
+      .map(
+        ([key, entryValue]) =>
+          `${JSON.stringify(key)}:${canonicalJson(entryValue)}`,
+      )
+      .join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
 
 export interface SharedNoteWebEditInput {
   shareId: string;
@@ -641,7 +656,7 @@ export interface SharedNoteFlushControllerOptions {
   initialRevision: number;
   readBody: (fragment: Y.XmlFragment) => unknown;
   save: (input: SharedNoteWebEditInput) => Promise<SharedNoteWebEditResult>;
-  readCurrentRevision: () => Promise<number | null>;
+  readCurrentSnapshot: () => Promise<SharedNoteSnapshot | null>;
   createMutationId?: () => string;
   debounceMs?: number;
   maxAutoRetries?: number;
@@ -654,10 +669,15 @@ export interface SharedNoteFlushControllerOptions {
  *
  * Enforces:
  * - At most one flush in flight at a time (`idle` -> `flushing` -> `flush_queued`).
+ * - Keeps the draft's CAS base revision separate from observed remote revisions so
+ *   reconnecting or retrying after an out-of-band publish never overwrites unmerged
+ *   durable edits without incorporating their content.
  * - Conflict retries and queued flushes always re-read the CURRENT live `Y.Doc`
- *   fragment instead of replaying a stale pre-conflict snapshot.
+ *   fragment and mark captured edits flushed so retries never double-publish.
  * - Local edits made before or during a transient disconnect stay marked dirty
  *   and automatically drain once the live client reconnects and reaches `"ready"`.
+ * - `flushAndDestroy()` captures any unsaved edits before the `Y.Doc` is torn
+ *   down so an outliving drain publishes the final draft after unmount.
  */
 export class SharedNoteFlushController {
   private readonly client: SharedNoteLiveClient;
@@ -668,7 +688,7 @@ export class SharedNoteFlushController {
   private readonly save: (
     input: SharedNoteWebEditInput,
   ) => Promise<SharedNoteWebEditResult>;
-  private readonly readCurrentRevision: () => Promise<number | null>;
+  private readonly readCurrentSnapshot: () => Promise<SharedNoteSnapshot | null>;
   private readonly createMutationId: () => string;
   private readonly debounceMs: number;
   private readonly maxAutoRetries: number;
@@ -677,25 +697,31 @@ export class SharedNoteFlushController {
 
   private phase: FlushPhase = "idle";
   private dirty = false;
-  private revision: number;
+  private draftBaseRevision: number;
+  private observedRemoteRevision: number;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private failedFlushes = 0;
   private flushForbidden = false;
+  private conflictBlocked = false;
   private destroyed = false;
   private wasReady: boolean;
   private boundDoc: Y.Doc;
   private unsubscribeClient: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
+  private readonly incorporatedSnapshots = new Set<string>();
+  private pendingUnmountDraft: CapturedDraft | null = null;
+  private drainPromise: Promise<void> | null = null;
 
   constructor(options: SharedNoteFlushControllerOptions) {
     this.client = options.client;
     this.shareId = options.shareId;
     this.fallbackTitle = options.fallbackTitle;
     this.attachmentIds = [...options.attachmentIds];
-    this.revision = options.initialRevision;
+    this.draftBaseRevision = options.initialRevision;
+    this.observedRemoteRevision = options.initialRevision;
     this.readBody = options.readBody;
     this.save = options.save;
-    this.readCurrentRevision = options.readCurrentRevision;
+    this.readCurrentSnapshot = options.readCurrentSnapshot;
     this.createMutationId =
       options.createMutationId ?? (() => crypto.randomUUID());
     this.debounceMs = options.debounceMs ?? DEFAULT_FLUSH_DEBOUNCE_MS;
@@ -704,22 +730,29 @@ export class SharedNoteFlushController {
     this.clearTimeoutFn = options.clearTimeoutFn ?? clearTimeout;
     this.wasReady = this.canFlushNow();
     this.boundDoc = this.client.doc;
+    if (this.wasReady) {
+      this.recordCurrentDocSnapshot();
+    }
     this.boundDoc.on("update", this.onDocUpdate);
     this.unsubscribeClient = this.client.subscribe(() =>
       this.handleClientChange(),
     );
   }
 
-  getPhase(): FlushPhase {
-    return this.phase;
-  }
-
   isDirty(): boolean {
     return this.dirty;
   }
 
+  hasConflict(): boolean {
+    return this.conflictBlocked;
+  }
+
   getRevision(): number {
-    return this.revision;
+    return this.draftBaseRevision;
+  }
+
+  getObservedRemoteRevision(): number {
+    return this.observedRemoteRevision;
   }
 
   subscribe(listener: () => void): () => void {
@@ -730,13 +763,21 @@ export class SharedNoteFlushController {
   }
 
   observeRemoteRevision(contentRevision: number): void {
-    this.revision = Math.max(this.revision, contentRevision);
+    // Only record what the server reported; never advance `draftBaseRevision`
+    // without proving that revision's content is incorporated in the live Y.Doc.
+    this.observedRemoteRevision = Math.max(
+      this.observedRemoteRevision,
+      contentRevision,
+    );
   }
 
   handleReset(): void {
+    if (this.destroyed) return;
     this.dirty = false;
     this.failedFlushes = 0;
     this.flushForbidden = false;
+    this.conflictBlocked = false;
+    this.incorporatedSnapshots.clear();
     this.clearFlushTimer();
     if (this.phase === "flush_queued") {
       this.phase = "flushing";
@@ -745,7 +786,7 @@ export class SharedNoteFlushController {
   }
 
   flushNow(): void {
-    if (this.destroyed || !this.dirty) return;
+    if (this.destroyed || !this.dirty || this.conflictBlocked) return;
     if (!this.canFlushNow()) {
       // Keep `dirty = true` with no timer so reconnecting to `"ready"` drains it.
       this.clearFlushTimer();
@@ -765,28 +806,75 @@ export class SharedNoteFlushController {
     this.dirty = false;
     this.phase = "flushing";
     this.notify();
-    void this.runFlushLoop();
+    this.startDrainLoop();
   }
 
-  destroy(): void {
-    if (this.destroyed) return;
+  /**
+   * Captures any unsaved edits synchronously before the editor/Y.Doc tears down,
+   * detaches UI subscriptions, and lets an outliving drain publish the final
+   * draft after any in-flight save settles.
+   */
+  flushAndDestroy(): Promise<void> {
+    if (this.destroyed) {
+      return this.drainPromise ?? Promise.resolve();
+    }
+    const hasUnsavedChanges = this.dirty || this.phase === "flush_queued";
+    if (
+      hasUnsavedChanges &&
+      this.canFlushNow() &&
+      !this.flushForbidden &&
+      !this.conflictBlocked
+    ) {
+      const body = this.readBody(this.client.fragment);
+      const title = titleFromDocument(body, this.fallbackTitle);
+      this.pendingUnmountDraft = { title, body };
+    }
     this.destroyed = true;
     this.clearFlushTimer();
     this.boundDoc.off("update", this.onDocUpdate);
     this.unsubscribeClient?.();
     this.unsubscribeClient = null;
+    this.listeners.clear();
+
+    if (this.phase === "idle" && this.pendingUnmountDraft !== null) {
+      this.dirty = false;
+      this.phase = "flushing";
+      this.startDrainLoop();
+    }
+    return this.drainPromise ?? Promise.resolve();
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.pendingUnmountDraft = null;
+    this.clearFlushTimer();
+    this.boundDoc.off("update", this.onDocUpdate);
+    this.unsubscribeClient?.();
+    this.unsubscribeClient = null;
+    this.listeners.clear();
+  }
+
+  private startDrainLoop(): void {
+    const loop = this.runFlushLoop().finally(() => {
+      if (this.drainPromise === loop) {
+        this.drainPromise = null;
+      }
+    });
+    this.drainPromise = loop;
   }
 
   private canFlushNow(): boolean {
     const status = this.client.getStatus();
     return (
-      this.client.getPhase() === "ready" &&
+      this.client.isSynced() &&
       status.kind === "live" &&
       status.capability === "editor"
     );
   }
 
   private notify(): void {
+    if (this.destroyed) return;
     for (const listener of this.listeners) listener();
   }
 
@@ -806,23 +894,77 @@ export class SharedNoteFlushController {
     }, delayMs);
   }
 
+  private snapshotSignature(title: string, body: unknown): string {
+    const normalizedBody =
+      typeof body === "object" &&
+      body !== null &&
+      (body as { type?: unknown }).type === "doc"
+        ? withoutDuplicateLeadingTitle(body as SharedNoteDocument, title)
+        : body;
+    return canonicalJson({
+      title: title.trim(),
+      body: normalizedBody,
+    });
+  }
+
+  private recordIncorporatedSnapshot(title: string, body: unknown): void {
+    const signature = this.snapshotSignature(title, body);
+    this.incorporatedSnapshots.delete(signature);
+    this.incorporatedSnapshots.add(signature);
+    while (this.incorporatedSnapshots.size > MAX_INCORPORATED_SNAPSHOTS) {
+      const oldest = this.incorporatedSnapshots.values().next().value;
+      if (oldest === undefined) break;
+      this.incorporatedSnapshots.delete(oldest);
+    }
+  }
+
+  private recordCurrentDocSnapshot(): void {
+    const body = this.readBody(this.client.fragment);
+    this.recordIncorporatedSnapshot(
+      titleFromDocument(body, this.fallbackTitle),
+      body,
+    );
+  }
+
+  private hasIncorporatedSnapshot(
+    remote: SharedNoteSnapshot,
+    currentTitle: string,
+    currentBody: unknown,
+  ): boolean {
+    const remoteSignature = this.snapshotSignature(remote.title, remote.body);
+    if (this.incorporatedSnapshots.has(remoteSignature)) {
+      return true;
+    }
+    return (
+      this.snapshotSignature(currentTitle, currentBody) === remoteSignature
+    );
+  }
+
   private readonly onDocUpdate = (
     _update: Uint8Array,
     origin: unknown,
     doc: Y.Doc,
   ): void => {
+    if (this.destroyed || doc !== this.client.doc) {
+      return;
+    }
+    if (origin === this.client) {
+      if (this.canFlushNow()) {
+        this.recordCurrentDocSnapshot();
+      }
+      return;
+    }
     // Only edits authored in this tab are flushed: remote peers flush their
     // own, and relay-applied updates carry the client as origin.
-    if (
-      this.destroyed ||
-      origin === this.client ||
-      origin === LIVE_SEED_ORIGIN ||
-      doc !== this.client.doc
-    ) {
+    if (origin === LIVE_SEED_ORIGIN) {
       return;
     }
     this.dirty = true;
     this.flushForbidden = false;
+    if (this.conflictBlocked) {
+      this.notify();
+      return;
+    }
     if (this.phase === "flushing") {
       this.clearFlushTimer();
       this.phase = "flush_queued";
@@ -848,11 +990,13 @@ export class SharedNoteFlushController {
     this.wasReady = nowReady;
     if (becameReady) {
       this.failedFlushes = 0;
+      this.recordCurrentDocSnapshot();
     }
     if (
       nowReady &&
       this.dirty &&
       !this.flushForbidden &&
+      !this.conflictBlocked &&
       this.phase === "idle" &&
       this.flushTimer === null
     ) {
@@ -860,18 +1004,46 @@ export class SharedNoteFlushController {
     }
   }
 
+  private async tryAdoptIncorporatedConflict(
+    readCurrent: () => CapturedDraft | null,
+  ): Promise<boolean> {
+    const remoteSnapshot = await this.readCurrentSnapshot();
+    if (remoteSnapshot === null) return false;
+    this.observedRemoteRevision = Math.max(
+      this.observedRemoteRevision,
+      remoteSnapshot.contentRevision,
+    );
+    const current = readCurrent();
+    if (current === null) return false;
+    if (
+      remoteSnapshot.contentRevision > this.draftBaseRevision &&
+      this.hasIncorporatedSnapshot(remoteSnapshot, current.title, current.body)
+    ) {
+      this.draftBaseRevision = remoteSnapshot.contentRevision;
+      return true;
+    }
+    return false;
+  }
+
   private async executeFlushAttempt(
     flushDoc: Y.Doc,
   ): Promise<SharedNoteWebEditResult> {
     const attempt = async (): Promise<SharedNoteWebEditResult> => {
       // Re-read the live fragment right before every request so conflict retries
-      // never overwrite newer edits with a stale pre-conflict body snapshot.
+      // never overwrite newer edits with a stale pre-conflict body snapshot, and
+      // mark already-captured queued edits as included in this request.
       const body = this.readBody(this.client.fragment);
+      const title = titleFromDocument(body, this.fallbackTitle);
+      this.dirty = false;
+      if (this.phase === "flush_queued") {
+        this.phase = "flushing";
+      }
+      this.recordIncorporatedSnapshot(title, body);
       return this.save({
         shareId: this.shareId,
-        baseRevision: this.revision,
+        baseRevision: this.draftBaseRevision,
         mutationId: this.createMutationId(),
-        title: titleFromDocument(body, this.fallbackTitle),
+        title,
         body,
         attachmentIds: this.attachmentIds,
       });
@@ -883,25 +1055,104 @@ export class SharedNoteFlushController {
       !this.destroyed &&
       this.client.doc === flushDoc
     ) {
-      const currentRevision = await this.readCurrentRevision();
+      const adopted = await this.tryAdoptIncorporatedConflict(() => {
+        if (
+          this.destroyed ||
+          this.client.doc !== flushDoc ||
+          !this.canFlushNow()
+        ) {
+          return null;
+        }
+        const body = this.readBody(this.client.fragment);
+        return { title: titleFromDocument(body, this.fallbackTitle), body };
+      });
       if (
-        currentRevision !== null &&
+        adopted &&
         !this.destroyed &&
         this.client.doc === flushDoc &&
         this.canFlushNow()
       ) {
-        this.revision = Math.max(this.revision, currentRevision);
         result = await attempt();
       }
     }
     if (result.status === "ready") {
-      this.revision = Math.max(this.revision, result.snapshot.contentRevision);
+      this.draftBaseRevision = Math.max(
+        this.draftBaseRevision,
+        result.snapshot.contentRevision,
+      );
+      this.observedRemoteRevision = Math.max(
+        this.observedRemoteRevision,
+        result.snapshot.contentRevision,
+      );
+      this.recordIncorporatedSnapshot(
+        result.snapshot.title,
+        result.snapshot.body,
+      );
+    }
+    return result;
+  }
+
+  private async saveCapturedDraft(
+    draft: CapturedDraft,
+  ): Promise<SharedNoteWebEditResult> {
+    const attempt = async (): Promise<SharedNoteWebEditResult> => {
+      this.recordIncorporatedSnapshot(draft.title, draft.body);
+      return this.save({
+        shareId: this.shareId,
+        baseRevision: this.draftBaseRevision,
+        mutationId: this.createMutationId(),
+        title: draft.title,
+        body: draft.body,
+        attachmentIds: this.attachmentIds,
+      });
+    };
+
+    let result = await attempt();
+    if (result.status === "conflict") {
+      const adopted = await this.tryAdoptIncorporatedConflict(() => draft);
+      if (adopted) {
+        result = await attempt();
+      }
+    }
+    if (result.status === "ready") {
+      this.draftBaseRevision = Math.max(
+        this.draftBaseRevision,
+        result.snapshot.contentRevision,
+      );
+      this.observedRemoteRevision = Math.max(
+        this.observedRemoteRevision,
+        result.snapshot.contentRevision,
+      );
+      this.recordIncorporatedSnapshot(
+        result.snapshot.title,
+        result.snapshot.body,
+      );
+      this.dirty = false;
+    } else if (result.status === "conflict") {
+      this.conflictBlocked = true;
+      this.dirty = true;
+    } else {
+      this.dirty = true;
     }
     return result;
   }
 
   private async runFlushLoop(): Promise<void> {
-    while (!this.destroyed) {
+    while (true) {
+      if (this.destroyed) {
+        if (this.pendingUnmountDraft !== null) {
+          const finalDraft = this.pendingUnmountDraft;
+          this.pendingUnmountDraft = null;
+          try {
+            await this.saveCapturedDraft(finalDraft);
+          } catch {
+            this.dirty = true;
+          }
+        }
+        this.phase = "idle";
+        return;
+      }
+
       const flushDoc = this.client.doc;
       let result: SharedNoteWebEditResult;
       try {
@@ -909,13 +1160,49 @@ export class SharedNoteFlushController {
       } catch {
         result = { status: "error" };
       }
+
       if (this.destroyed) {
+        const finalDraft = this.pendingUnmountDraft;
+        this.pendingUnmountDraft = null;
+        if (finalDraft !== null) {
+          if (result.status === "ready") {
+            try {
+              await this.saveCapturedDraft(finalDraft);
+            } catch {
+              this.dirty = true;
+            }
+          } else if (result.status === "conflict") {
+            try {
+              const adopted = await this.tryAdoptIncorporatedConflict(
+                () => finalDraft,
+              );
+              if (adopted) {
+                await this.saveCapturedDraft(finalDraft);
+              } else {
+                this.conflictBlocked = true;
+                this.dirty = true;
+              }
+            } catch {
+              this.dirty = true;
+            }
+          } else {
+            this.dirty = true;
+          }
+        } else if (result.status === "conflict") {
+          this.conflictBlocked = true;
+          this.dirty = true;
+        }
         this.phase = "idle";
-        this.notify();
         return;
       }
+
       if (this.client.doc !== flushDoc) {
-        if (this.dirty && !this.flushForbidden && this.canFlushNow()) {
+        if (
+          this.dirty &&
+          !this.flushForbidden &&
+          !this.conflictBlocked &&
+          this.canFlushNow()
+        ) {
           this.dirty = false;
           this.phase = "flushing";
           this.notify();
@@ -929,6 +1216,7 @@ export class SharedNoteFlushController {
       if (result.status === "ready") {
         this.failedFlushes = 0;
         this.flushForbidden = false;
+        this.conflictBlocked = false;
         if (this.phase === "flush_queued" || this.dirty) {
           if (this.canFlushNow()) {
             this.dirty = false;
@@ -952,6 +1240,8 @@ export class SharedNoteFlushController {
       this.failedFlushes += 1;
       if (result.status === "forbidden") {
         this.flushForbidden = true;
+      } else if (result.status === "conflict") {
+        this.conflictBlocked = true;
       } else if (
         this.failedFlushes <= this.maxAutoRetries &&
         this.canFlushNow()

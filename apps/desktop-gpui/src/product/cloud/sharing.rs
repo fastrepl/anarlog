@@ -520,14 +520,32 @@ impl Core {
                     .map_err(|_| {
                         failure("Share deleted remotely; local journal cleanup needs retry")
                     })?;
+                let mut tx = services
+                    .db
+                    .pool()
+                    .begin_with("BEGIN IMMEDIATE")
+                    .await
+                    .map_err(|_| {
+                        failure("Share deleted remotely; local cache cleanup needs retry")
+                    })?;
                 sqlx::query(
                     "DELETE FROM shared_session_cache WHERE viewer_user_id = ? AND share_id = ?",
                 )
                 .bind(account(lease)?)
                 .bind(share)
-                .execute(services.db.pool())
+                .execute(&mut *tx)
                 .await
                 .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+                super::shared_view::clear_provisional_web_edit_base_tx(
+                    &mut tx,
+                    account(lease)?,
+                    share,
+                )
+                .await
+                .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+                tx.commit().await.map_err(|_| {
+                    failure("Share deleted remotely; local cache cleanup needs retry")
+                })?;
                 return Ok(());
             }
             Action::EnableShareLink | Action::RotateShareLink | Action::CopyShareLink => {
@@ -1269,6 +1287,16 @@ async fn persist_snapshot_tx(
             "A newer or edited shared cache exists. Its draft was retained; reconcile it before publishing again",
         ));
     }
+    super::shared_view::clear_provisional_web_edit_base_up_to_tx(
+        &mut *tx,
+        account,
+        share_id,
+        content_revision,
+    )
+    .await
+    .map_err(|_| {
+        failure("Share published but local receipt could not be saved. Retry to reconcile")
+    })?;
     if let Some(attachments) = parsed_attachments.as_deref() {
         super::shared_view::reconcile_attachment_cache_tx(
             &mut *tx,
@@ -1453,10 +1481,33 @@ impl CloudServices {
             tracing::warn!(%error, "a deleted note's share could not be revoked by its note");
             return Ok(());
         }
+        let viewer = account(&lease)?;
+        let mut tx = services
+            .db
+            .pool()
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+        let deleted_shares: Vec<String> = sqlx::query_scalar(
+            "SELECT share_id FROM shared_session_cache WHERE viewer_user_id = ? AND session_id = ?",
+        )
+        .bind(viewer)
+        .bind(session.0.as_ref())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
         sqlx::query("DELETE FROM shared_session_cache WHERE viewer_user_id = ? AND session_id = ?")
-            .bind(account(&lease)?)
+            .bind(viewer)
             .bind(session.0.as_ref())
-            .execute(services.db.pool())
+            .execute(&mut *tx)
+            .await
+            .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+        for share_id in &deleted_shares {
+            super::shared_view::clear_provisional_web_edit_base_tx(&mut tx, viewer, share_id)
+                .await
+                .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
+        }
+        tx.commit()
             .await
             .map_err(|_| failure("Share deleted remotely; local cache cleanup needs retry"))?;
         Ok(())
@@ -1894,6 +1945,7 @@ async fn update_cached_share_snapshot(
     services: &Services,
     account: &str,
     snapshot: &PublishedShareSnapshot,
+    _share_guard: &ShareReconciliationGuard,
 ) -> Result<()> {
     let body_json = serde_json::to_string(&snapshot.body)
         .map_err(|_| failure("Cannot serialize shared note body"))?;
@@ -1901,6 +1953,13 @@ async fn update_cached_share_snapshot(
         .map_err(|_| failure("Cannot serialize shared note attachments"))?;
     let content_revision = snapshot.content_revision as i64;
     let access_version = snapshot.access_version as i64;
+    let unwritable = |_| failure("Cannot update local shared note cache");
+    let mut tx = services
+        .db
+        .pool()
+        .begin_with("BEGIN IMMEDIATE")
+        .await
+        .map_err(unwritable)?;
     let updated = sqlx::query(
         "UPDATE shared_session_cache
          SET content_revision = ?,
@@ -1910,6 +1969,9 @@ async fn update_cached_share_snapshot(
              web_editable = ?,
              access_version = ?,
              published_at = ?,
+             web_edit_base_content_revision = NULL,
+             web_edit_base_title = NULL,
+             web_edit_base_body_json = NULL,
              cached_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
          WHERE viewer_user_id = ? AND share_id = ? AND content_revision < ?",
     )
@@ -1923,10 +1985,21 @@ async fn update_cached_share_snapshot(
     .bind(account)
     .bind(&snapshot.share_id)
     .bind(content_revision)
-    .execute(services.db.pool())
+    .execute(&mut *tx)
     .await
-    .map_err(|_| failure("Cannot update local shared note cache"))?;
-    if updated.rows_affected() == 0 {
+    .map_err(unwritable)?;
+    if updated.rows_affected() > 0 {
+        // Save/conflict receipts omit `web_edit_base_*`; mark this revision provisional so the
+        // next authoritative refresh repairs the pending-edit base for owner reconciliation.
+        super::shared_view::mark_provisional_web_edit_base_tx(
+            &mut tx,
+            account,
+            &snapshot.share_id,
+            content_revision,
+        )
+        .await
+        .map_err(unwritable)?;
+    } else {
         sqlx::query(
             "UPDATE shared_session_cache
              SET web_editable = ?,
@@ -1941,10 +2014,11 @@ async fn update_cached_share_snapshot(
         .bind(&snapshot.share_id)
         .bind(content_revision)
         .bind(access_version)
-        .execute(services.db.pool())
+        .execute(&mut *tx)
         .await
-        .map_err(|_| failure("Cannot update local shared note cache"))?;
+        .map_err(unwritable)?;
     }
+    tx.commit().await.map_err(unwritable)?;
     Ok(())
 }
 
@@ -2707,6 +2781,12 @@ impl CloudServices {
                         )
                         .await?;
                     let was_pending = first(&response)?["was_pending"].as_bool().unwrap_or(false);
+                    let mut tx = services
+                        .db
+                        .pool()
+                        .begin_with("BEGIN IMMEDIATE")
+                        .await
+                        .map_err(|_| failure("Cannot clear local web-edit base"))?;
                     sqlx::query(
                         "UPDATE shared_session_cache
                          SET web_edit_base_content_revision = NULL,
@@ -2717,9 +2797,20 @@ impl CloudServices {
                     .bind(&viewer)
                     .bind(&share_id)
                     .bind(content_revision as i64)
-                    .execute(services.db.pool())
+                    .execute(&mut *tx)
                     .await
                     .map_err(|_| failure("Cannot clear local web-edit base"))?;
+                    super::shared_view::clear_provisional_web_edit_base_up_to_tx(
+                        &mut tx,
+                        &viewer,
+                        &share_id,
+                        content_revision as i64,
+                    )
+                    .await
+                    .map_err(|_| failure("Cannot clear local web-edit base"))?;
+                    tx.commit()
+                        .await
+                        .map_err(|_| failure("Cannot clear local web-edit base"))?;
                     Ok(was_pending)
                 })?
                 .receive()
@@ -2957,6 +3048,7 @@ impl Core {
         };
         let lease = self.lease(&scope).await?;
         let viewer = account(&lease)?.to_owned();
+        let share_guard = self.share_reconciliation.lock(&viewer, share_id).await;
         let url = self
             .auth
             .transport
@@ -2988,12 +3080,12 @@ impl Core {
                 return Err(failure("Web edit conflict response is malformed"));
             }
             let snapshot = parse_published_snapshot(&response.body["snapshot"], share_id)?;
-            update_cached_share_snapshot(services, &viewer, &snapshot).await?;
+            update_cached_share_snapshot(services, &viewer, &snapshot, &share_guard).await?;
             return Ok(WebEditOutcome::Conflict(snapshot));
         }
         let body = Transport::checked(response)?;
         let snapshot = parse_published_snapshot(&body, share_id)?;
-        update_cached_share_snapshot(services, &viewer, &snapshot).await?;
+        update_cached_share_snapshot(services, &viewer, &snapshot, &share_guard).await?;
         Ok(WebEditOutcome::Saved(snapshot))
     }
 
@@ -3843,8 +3935,9 @@ impl Core {
                 )
                 .await
                 .is_ok()
+            && let Ok(mut tx) = services.db.pool().begin_with("BEGIN IMMEDIATE").await
         {
-            let _ = sqlx::query(
+            let updated = sqlx::query(
                 "UPDATE shared_session_cache
                  SET web_edit_base_content_revision = NULL,
                      web_edit_base_title = NULL,
@@ -3854,8 +3947,20 @@ impl Core {
             .bind(viewer)
             .bind(share_id)
             .bind(content_revision as i64)
-            .execute(services.db.pool())
+            .execute(&mut *tx)
             .await;
+            if updated.is_ok()
+                && super::shared_view::clear_provisional_web_edit_base_up_to_tx(
+                    &mut tx,
+                    viewer,
+                    share_id,
+                    content_revision as i64,
+                )
+                .await
+                .is_ok()
+            {
+                let _ = tx.commit().await;
+            }
         }
     }
 

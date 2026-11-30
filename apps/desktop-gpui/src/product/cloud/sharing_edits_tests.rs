@@ -5980,3 +5980,390 @@ async fn same_revision_cache_refresh_preserves_cleared_web_edit_base_and_seriali
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn web_edit_receipt_repairs_web_edit_base_on_refresh_without_resurrecting_after_ack() {
+    use std::time::Duration;
+
+    use desktop_runtime::CancellationToken;
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("receipt_refresh_repair.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+
+    let base_doc = doc("Owner rev 1");
+    let rev2_doc = doc("Desktop shared-view edit rev 2");
+    let rev3_doc = doc("Desktop shared-view edit rev 3");
+    let session_id = seed_owner_summary(&runtime, "Shared Title", &base_doc, "sum-receipt").await;
+    let sid = session_id.0.to_string();
+    let base_str = base_doc.to_string();
+    let base_hash = hash_share_projection("Shared Title", &base_doc);
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   published_at)
+                 VALUES (?, ?, ?, ?, 1, 1, 'Shared Title', ?, '[]', 'editor', 1, 1, 1, '2026-07-21T10:00:00Z')",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(&base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO session_share_sync_state
+                  (viewer_user_id, share_id, session_id, acknowledged_content_revision, baseline_source_hash, status)
+                 VALUES (?, ?, ?, 1, ?, 'clean')",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .bind(&sid)
+            .bind(&base_hash)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // 1. Desktop shared-note save advances cache to rev 2 using a receipt without `web_edit_base_*`.
+    //    `refresh_shared` launched concurrently while `edit_shared_note_cas` is in flight MUST wait
+    //    on the per-share `ShareReconciliationCoordinator` lock until the save commits rev 2, and
+    //    then repair `web_edit_base_*` at the same revision from the authoritative rev 2 snapshot.
+    let save_started = Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
+    let refresh_started = Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
+
+    struct TimedResponder {
+        stamp: Arc<std::sync::Mutex<Option<std::time::Instant>>>,
+        delay: Duration,
+        body: Value,
+    }
+    impl wiremock::Respond for TimedResponder {
+        fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+            *self.stamp.lock().unwrap() = Some(std::time::Instant::now());
+            let mut template = ResponseTemplate::new(200).set_body_json(self.body.clone());
+            if !self.delay.is_zero() {
+                template = template.set_delay(self.delay);
+            }
+            template
+        }
+    }
+
+    let save_delay = Duration::from_millis(80);
+    let save_rev2 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+        .and(body_json(json!({
+            "baseRevision": 1,
+            "mutationId": MUTATION_1,
+            "title": "Edited Rev 2",
+            "body": rev2_doc,
+            "attachmentIds": []
+        })))
+        .respond_with(TimedResponder {
+            stamp: save_started.clone(),
+            delay: save_delay,
+            body: published_snapshot_json(2, "Edited Rev 2", rev2_doc.clone(), json!([])),
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let authoritative_rev2 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
+        .and(body_json(json!({"p_share_id": SHARE})))
+        .respond_with(TimedResponder {
+            stamp: refresh_started.clone(),
+            delay: Duration::ZERO,
+            body: json!([{
+                "share_id": SHARE,
+                "workspace_id": ACCOUNT,
+                "session_id": session_id.0.as_ref(),
+                "schema_version": 1,
+                "content_revision": 2,
+                "title": "Edited Rev 2",
+                "body_json": rev2_doc,
+                "attachments_json": [],
+                "capability": "editor",
+                "manage_access": true,
+                "access_version": 1,
+                "web_editable": true,
+                "web_edit_base_content_revision": 1,
+                "web_edit_base_title": "Shared Title",
+                "web_edit_base_body_json": base_doc,
+                "published_at": "2026-07-21T12:00:00Z"
+            }]),
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let (save_res, refresh_res) = tokio::join!(
+        cloud.edit_shared_note_cas(
+            SHARE.into(),
+            1,
+            MUTATION_1.into(),
+            "Edited Rev 2".into(),
+            rev2_doc.clone(),
+            vec![],
+        ),
+        async {
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            cloud
+                .refresh_shared(SHARE.into(), CancellationToken::new())
+                .await
+        }
+    );
+    assert!(matches!(save_res.unwrap(), WebEditOutcome::Saved(_)));
+    refresh_res.unwrap();
+    drop(save_rev2);
+    drop(authoritative_rev2);
+    let save_at = save_started.lock().unwrap().expect("save ran");
+    let refresh_at = refresh_started.lock().unwrap().expect("refresh ran");
+    assert!(
+        refresh_at.saturating_duration_since(save_at) >= save_delay,
+        "refresh_shared must wait behind edit_shared_note_cas on the per-share lock"
+    );
+
+    let repaired_base: Option<i64> = runtime
+        .service(|services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT web_edit_base_content_revision FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        repaired_base,
+        Some(1),
+        "authoritative refresh must populate web_edit_base omitted by the save receipt"
+    );
+
+    // 2. Owner reconciliation imports rev 2 into the owned note and acknowledges rev 2.
+    let ack_rev2 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 2
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 2,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .publish_managed_share_if_changed(session_id.clone())
+            .await
+            .unwrap(),
+        AutoPublishOutcome::Unchanged
+    );
+    drop(ack_rev2);
+
+    let sid = session_id.0.to_string();
+    let (local_title, local_body, cleared_base): (String, String, Option<i64>) = runtime
+        .service(move |services| async move {
+            let title: String = sqlx::query_scalar("SELECT title FROM sessions WHERE id = ?")
+                .bind(&sid)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+            let body: String =
+                sqlx::query_scalar("SELECT body FROM session_documents WHERE id = 'sum-receipt'")
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+            let base: Option<i64> = sqlx::query_scalar(
+                "SELECT web_edit_base_content_revision FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            Ok((title, body, base))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(local_title, "Edited Rev 2");
+    assert!(local_body.contains("Desktop shared-view edit rev 2"));
+    assert_eq!(cleared_base, None);
+
+    // 3. A stale refresh at rev 2 after acknowledgement must NOT resurrect `web_edit_base_*`.
+    let stale_rev2 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
+        .and(body_json(json!({"p_share_id": SHARE})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "workspace_id": ACCOUNT,
+            "session_id": session_id.0.as_ref(),
+            "schema_version": 1,
+            "content_revision": 2,
+            "title": "Edited Rev 2",
+            "body_json": rev2_doc,
+            "attachments_json": [],
+            "capability": "editor",
+            "manage_access": true,
+            "access_version": 1,
+            "web_editable": true,
+            "web_edit_base_content_revision": 1,
+            "web_edit_base_title": "Shared Title",
+            "web_edit_base_body_json": base_doc,
+            "published_at": "2026-07-21T12:00:00Z"
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .refresh_shared(SHARE.into(), CancellationToken::new())
+        .await
+        .unwrap();
+    drop(stale_rev2);
+
+    let after_stale_rev2: Option<i64> = runtime
+        .service(|services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT web_edit_base_content_revision FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        after_stale_rev2, None,
+        "stale same-revision refresh after acknowledgement must not resurrect web_edit_base"
+    );
+
+    // 4. Direct `acknowledge_web_edits` after a provisional receipt also prevents resurrection even
+    //    when `session_share_sync_state` has not advanced to rev 3 yet.
+    let save_rev3 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/web-edit")))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(published_snapshot_json(
+                3,
+                "Edited Rev 3",
+                rev3_doc.clone(),
+                json!([]),
+            )),
+        )
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(matches!(
+        cloud
+            .edit_shared_note_cas(
+                SHARE.into(),
+                2,
+                MUTATION_2.into(),
+                "Edited Rev 3".into(),
+                rev3_doc.clone(),
+                vec![],
+            )
+            .await
+            .unwrap(),
+        WebEditOutcome::Saved(_)
+    ));
+    drop(save_rev3);
+
+    let ack_rev3 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .and(body_json(json!({
+            "p_share_id": SHARE,
+            "p_expected_content_revision": 3
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "acknowledged_content_revision": 3,
+            "was_pending": true
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(cloud.acknowledge_web_edits(SHARE.into(), 3).await.unwrap());
+    drop(ack_rev3);
+
+    let stale_rev3 = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
+        .and(body_json(json!({"p_share_id": SHARE})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "share_id": SHARE,
+            "workspace_id": ACCOUNT,
+            "session_id": session_id.0.as_ref(),
+            "schema_version": 1,
+            "content_revision": 3,
+            "title": "Edited Rev 3",
+            "body_json": rev3_doc,
+            "attachments_json": [],
+            "capability": "editor",
+            "manage_access": true,
+            "access_version": 1,
+            "web_editable": true,
+            "web_edit_base_content_revision": 2,
+            "web_edit_base_title": "Edited Rev 2",
+            "web_edit_base_body_json": rev2_doc,
+            "published_at": "2026-07-21T12:05:00Z"
+        }])))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .refresh_shared(SHARE.into(), CancellationToken::new())
+        .await
+        .unwrap();
+    drop(stale_rev3);
+
+    let after_stale_rev3: Option<i64> = runtime
+        .service(|services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT web_edit_base_content_revision FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        after_stale_rev3, None,
+        "direct acknowledgement after a provisional save receipt must prevent stale base resurrection"
+    );
+
+    runtime.shutdown().await.unwrap();
+}

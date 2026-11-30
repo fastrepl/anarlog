@@ -285,6 +285,9 @@ pub(crate) async fn purge_foreign_viewer_caches(
                 .await
                 .map_err(unwritable)?;
         }
+        super::shared_view::clear_provisional_web_edit_bases_for_viewer_tx(&mut tx, &viewer)
+            .await
+            .map_err(unwritable)?;
         tx.commit().await.map_err(unwritable)?;
     }
     Ok(())

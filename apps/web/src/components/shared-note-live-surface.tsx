@@ -61,13 +61,14 @@ export function SharedNoteLiveSurface({
   });
   const { mutateAsync: saveAsync, data: saveResult } = saveMutation;
 
+  const mountedRef = useRef(true);
   const sessionRef = useRef<LiveSession | null>(null);
   const createSession = useCallback((): LiveSession => {
-    let initialRevision = snapshot.contentRevision;
+    let observedRevision = snapshot.contentRevision;
     let flusher: SharedNoteFlushController | null = null;
 
     const observeRevision = (contentRevision: number) => {
-      initialRevision = Math.max(initialRevision, contentRevision);
+      observedRevision = Math.max(observedRevision, contentRevision);
       flusher?.observeRemoteRevision(contentRevision);
     };
 
@@ -97,7 +98,9 @@ export function SharedNoteLiveSurface({
         ),
       onReset: () => {
         flusher?.handleReset();
-        setGeneration((value) => value + 1);
+        if (mountedRef.current) {
+          setGeneration((value) => value + 1);
+        }
       },
       onRemoteRevision: observeRevision,
     });
@@ -107,16 +110,20 @@ export function SharedNoteLiveSurface({
       shareId,
       fallbackTitle: snapshot.title,
       attachmentIds: snapshot.attachments.map((attachment) => attachment.id),
-      initialRevision,
+      initialRevision: snapshot.contentRevision,
       readBody: (fragment) => yXmlFragmentToProsemirrorJSON(fragment),
-      save: (input) => saveAsync(input),
-      readCurrentRevision: async () => {
+      save: (input) =>
+        mountedRef.current
+          ? saveAsync(input)
+          : saveSharedNoteWebEdit({ data: input }),
+      readCurrentSnapshot: async () => {
         const current = await readAuthenticatedSharedNote({ data: shareId });
-        return current.status === "ready"
-          ? current.note.snapshot.contentRevision
-          : null;
+        return current.status === "ready" ? current.note.snapshot : null;
       },
     });
+    if (observedRevision > snapshot.contentRevision) {
+      flusher.observeRemoteRevision(observedRevision);
+    }
 
     return { client, flusher };
   }, [saveAsync, shareId, snapshot]);
@@ -124,9 +131,10 @@ export function SharedNoteLiveSurface({
   // The session lives for exactly one effect lifetime, so a StrictMode
   // mount/unmount/mount cycle gets a fresh connection instead of a destroyed one.
   if (sessionRef.current === null) sessionRef.current = createSession();
-  const { client } = sessionRef.current;
+  const { client, flusher } = sessionRef.current;
 
   useMountEffect(() => {
+    mountedRef.current = true;
     if (sessionRef.current === null) {
       sessionRef.current = createSession();
       setGeneration((value) => value + 1);
@@ -135,9 +143,9 @@ export function SharedNoteLiveSurface({
     const handlePageHide = () => active.flusher.flushNow();
     window.addEventListener("pagehide", handlePageHide);
     return () => {
+      mountedRef.current = false;
       window.removeEventListener("pagehide", handlePageHide);
-      active.flusher.flushNow();
-      active.flusher.destroy();
+      void active.flusher.flushAndDestroy();
       active.client.destroy();
       sessionRef.current = null;
     };
@@ -147,6 +155,10 @@ export function SharedNoteLiveSurface({
     (listener: () => void) => client.subscribe(listener),
     [client],
   );
+  const subscribeFlusher = useCallback(
+    (listener: () => void) => flusher.subscribe(listener),
+    [flusher],
+  );
   const status = useSyncExternalStore(
     subscribe,
     () => client.getStatus(),
@@ -155,6 +167,11 @@ export function SharedNoteLiveSurface({
   const synced = useSyncExternalStore(
     subscribe,
     () => client.isSynced(),
+    () => false,
+  );
+  const hasConflict = useSyncExternalStore(
+    subscribeFlusher,
+    () => flusher.hasConflict(),
     () => false,
   );
 
@@ -189,6 +206,12 @@ export function SharedNoteLiveSurface({
         <p className="text-color-muted mt-4 text-xs" role="status">
           Your edits are live for collaborators but could not be saved to the
           shared note.
+        </p>
+      )}
+      {hasConflict && (
+        <p className="text-color-muted mt-4 text-xs" role="status">
+          A newer version of this shared note was published elsewhere. Reload to
+          see the latest copy before saving changes.
         </p>
       )}
     </>
