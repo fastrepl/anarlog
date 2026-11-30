@@ -7,6 +7,7 @@ export const PROCUREMENT_EMAIL = "team@fastrepl.com";
 export const ENTERPRISE_EVENTS = {
   pageViewed: "enterprise_page_viewed",
   securityPageViewed: "security_page_viewed",
+  euPageViewed: "eu_page_viewed",
   ctaClicked: "enterprise_cta_clicked",
 } as const;
 
@@ -14,6 +15,7 @@ export type EnterpriseCta =
   | "book_call"
   | "security"
   | "enterprise"
+  | "eu"
   | "privacy"
   | "terms"
   | "pricing"
@@ -29,4 +31,4 @@ export type EnterpriseCtaLocation =
   | "footer"
   | "packet";
 
-export type EnterpriseSurface = "enterprise" | "security";
+export type EnterpriseSurface = "enterprise" | "security" | "eu";

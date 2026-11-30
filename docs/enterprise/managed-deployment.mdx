@@ -41,19 +41,24 @@ For default Stable desktop installations, place `managed_settings.json` in the a
 | `crash_reporting_consent` | `false` | Locks sanitized Sentry error and crash reporting off on desktop (mobile crash reporting uses the app's device privacy store rather than this key) |
 | `cloud_sync_enabled` | `false` | Locks Cloud Sync off so notes remain local-only |
 | `automatic_updates` | `false` | Locks automatic app updates off for IT-managed rollouts |
-| `intelligence_disabled` | `true` | Disables Intelligence features (summaries, chat, title generation) |
-| `current_llm_provider` | `""` | Locks Intelligence provider selection cleared |
-| `current_llm_model` | `""` | Locks Intelligence model selection cleared |
+| `intelligence_disabled` | `true` or `false` | Disables (`true`) or explicitly re-enables (`false`) Intelligence features (summaries, chat, title generation). Set `"intelligence_disabled": false` when migrating devices off an offline policy, since removing the key only unlocks the stored `true` value |
+| `current_llm_provider` | `""`, `"custom"`, `"ollama"`, `"lmstudio"`, `"unsloth"`, `"apple_foundation"`, `"mistral"`, `"azure_openai"`, or `"azure_ai"` | Locks Intelligence cleared (`""`) or pinned to an on-device, EU, Azure, or internal OpenAI-compatible gateway provider |
+| `current_llm_model` | String (up to 200 characters, including `""`) | Locks Intelligence model ID (or cleared with `""`) |
 | `auto_start_scheduled_meetings` | `true` or `false` | Locks automatic capture start for scheduled meetings |
 | `save_recordings` | `true` or `false` | Locks whether meeting audio recordings are saved |
-| `audio_retention` | `"forever"` | Locks audio recording retention to forever |
-| `current_stt_provider` | `"custom"` | Locks Transcription provider to a custom endpoint |
-| `current_stt_model` | Non-empty string (1–200 characters) | Locks the Transcription model ID sent to the custom endpoint |
-| `stt:custom` | `{ "type": "stt", "base_url": "https://...", "api_key": "" }` | Locks a custom HTTPS Transcription server URL (`<= 2048` characters; no embedded username, password, query string, or `#fragment`). `api_key` must be `""`; plaintext API keys are rejected in managed policy files |
+| `audio_retention` | `"none"`, `"oneDay"`, `"threeDays"`, `"oneWeek"`, `"oneMonth"`, or `"forever"` | Locks desktop audio file retention. `"none"` deletes audio right after transcription and requires a live-streaming STT provider/model (rejected with batch-only `azure_speech`, `speechmatics`, `local_file`, or `soniqo-parakeet-batch`). Shortening retention also sweeps existing recordings on disk |
+| `current_stt_provider` | `"custom"`, `"soniqo"`, `"apple_speech"`, `"local_file"`, `"mistral"`, `"gladia"`, `"speechmatics"`, `"azure_speech"`, or `"nvidia"` | Locks Transcription to an on-device, EU, Azure, NIM, or custom Deepgram-compatible endpoint |
+| `current_stt_model` | Non-empty string (1–200 characters) | Locks the Transcription model ID |
+| `ai_provider:stt:<id>` | `{ "type": "stt", "base_url": "...", "api_key": "" }` | Locks base URL for `custom`, `mistral`, `gladia`, `speechmatics`, `azure_speech` (`https://` only), or `nvidia` (`https://` or loopback `http://`). `api_key` must be `""`; plaintext API keys are rejected (legacy `stt:custom` is accepted for backward compatibility only and is not read by GPUI desktop) |
+| `ai_provider:llm:<id>` | `{ "type": "llm", "base_url": "...", "api_key": "" }` | Locks base URL for `custom`, `mistral`, `azure_openai`, `azure_ai` (`https://` only), or `ollama`, `lmstudio`, `unsloth` (`https://` or loopback `http://`). `api_key` must be `""` |
 
-## Example policy
+<Warning>
+  Policies using EU/local provider keys or non-`"forever"` `audio_retention` values require Anarlog Desktop `2.0.4` or later. Older clients fail closed on unknown keys or values under `schema_version: 1`, so roll back `managed_settings.json` before downgrading the app.
+</Warning>
 
-Lock down a workstation to disable telemetry, crash reporting, Cloud Sync, automatic updates, and LLM Intelligence while routing transcription to an internal HTTPS gateway:
+## Example policies
+
+### 1. Strict offline / internal HTTPS STT gateway (Intelligence disabled)
 
 ```json
 {
@@ -66,11 +71,45 @@ Lock down a workstation to disable telemetry, crash reporting, Cloud Sync, autom
     "intelligence_disabled": true,
     "current_llm_provider": "",
     "current_llm_model": "",
+    "audio_retention": "none",
+    "save_recordings": false,
     "current_stt_provider": "custom",
     "current_stt_model": "nova-3",
-    "stt:custom": {
+    "ai_provider:stt:custom": {
       "type": "stt",
       "base_url": "https://stt.internal.company.com/v1",
+      "api_key": ""
+    }
+  }
+}
+```
+
+### 2. EU Zero-Cloud (Mistral EU BYOK or internal gateway + ephemeral audio)
+
+Lock telemetry, crash reporting, and Cloud Sync off, delete audio right after transcription (`"audio_retention": "none"`), and pin transcription and summaries to Mistral (include `"intelligence_disabled": false` when replacing a policy that previously set `"intelligence_disabled": true`):
+
+```json
+{
+  "schema_version": 1,
+  "settings": {
+    "telemetry_consent": false,
+    "crash_reporting_consent": false,
+    "cloud_sync_enabled": false,
+    "intelligence_disabled": false,
+    "audio_retention": "none",
+    "save_recordings": false,
+    "current_stt_provider": "mistral",
+    "current_stt_model": "voxtral-mini-2602",
+    "ai_provider:stt:mistral": {
+      "type": "stt",
+      "base_url": "https://api.mistral.ai/v1",
+      "api_key": ""
+    },
+    "current_llm_provider": "mistral",
+    "current_llm_model": "mistral-large-latest",
+    "ai_provider:llm:mistral": {
+      "type": "llm",
+      "base_url": "https://api.mistral.ai/v1",
       "api_key": ""
     }
   }
@@ -80,4 +119,4 @@ Lock down a workstation to disable telemetry, crash reporting, Cloud Sync, autom
 ## Forthcoming MDM capabilities
 
 - Native macOS configuration profile (`.plist` / `NSUserDefaults`) and Windows Registry GPO ingestion are forthcoming.
-- Additional managed policy keys (such as locking specific local Intelligence providers and model IDs) are planned.
+- Additional managed policy keys (such as centrally enforced recording disclosure defaults) are planned.

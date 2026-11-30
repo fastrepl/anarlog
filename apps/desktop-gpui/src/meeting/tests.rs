@@ -3992,6 +3992,38 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         .await;
     assert!(resolver(fixture.session.clone()).await.is_ok());
 
+    // 8b. Keyless self-hosted NVIDIA Speech NIM resolves without an API key and selects Nvidia live
+    fixture
+        .setting("current_stt_provider", json!("nvidia"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("nemotron-asr-streaming"))
+        .await;
+    fixture
+        .setting(
+            "ai_provider:stt:nvidia",
+            json!({"type": "stt", "base_url": "http://localhost:9000", "api_key": ""}),
+        )
+        .await;
+    let nim = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(nim.provider, "nvidia");
+    assert_eq!(
+        owhisper_client::AdapterKind::from_url_and_languages(&nim.params.base_url, &[], None),
+        owhisper_client::AdapterKind::Nvidia
+    );
+    assert_eq!(
+        nim.params.transcription_mode,
+        anlg_listener_core::TranscriptionMode::Live
+    );
+    fixture
+        .setting("spoken_languages", json!(["en", "de"]))
+        .await;
+    assert!(matches!(
+        services.capture(fixture.session.clone()).await,
+        Err(ServiceError::Unsupported(_))
+    ));
+    fixture.setting("spoken_languages", json!(["en"])).await;
+
     // 9. Real ModelService local resolver validates availability/install without opening a sidecar slot
     let models_dir = tempfile::tempdir().unwrap();
     let engines_dir = tempfile::tempdir().unwrap();

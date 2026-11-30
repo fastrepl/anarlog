@@ -600,6 +600,19 @@ end tell
     subprocess.run(["osascript", "-e", script], check=True)
 
 
+def staged_dmg_size_mb(stage: Path) -> int:
+    total_bytes = 0
+    for root, _dirs, files in os.walk(stage):
+        for name in files:
+            entry = Path(root) / name
+            if not entry.is_symlink():
+                total_bytes += entry.lstat().st_size
+    stage_mb = (total_bytes + (1024 * 1024) - 1) // (1024 * 1024)
+    # Pad the writable image so hdiutil and Finder (.DS_Store) never hit ENOSPC on
+    # large bundles; the final UDZO conversion compresses unused blocks away.
+    return max(stage_mb + 64, int(stage_mb * 1.25) + 16)
+
+
 def create_macos_dmg(
     app: Path,
     config: dict,
@@ -637,6 +650,7 @@ def create_macos_dmg(
             shutil.copy2(bg_src, bg_dir / bg_name)
 
         rw_dmg = tmp_path / "rw.dmg"
+        size_mb = staged_dmg_size_mb(stage)
         subprocess.run(
             [
                 "hdiutil",
@@ -645,6 +659,10 @@ def create_macos_dmg(
                 product,
                 "-srcfolder",
                 str(stage),
+                "-fs",
+                "HFS+",
+                "-size",
+                f"{size_mb}m",
                 "-ov",
                 "-format",
                 "UDRW",
@@ -680,7 +698,17 @@ def create_macos_dmg(
                     subprocess.run(["sync"], check=False)
             finally:
                 if device:
-                    subprocess.run(["hdiutil", "detach", device], check=False)
+                    for _ in range(5):
+                        detached = subprocess.run(
+                            ["hdiutil", "detach", device], check=False
+                        )
+                        if detached.returncode == 0:
+                            break
+                        time.sleep(1)
+                    else:
+                        subprocess.run(
+                            ["hdiutil", "detach", "-force", device], check=False
+                        )
 
         subprocess.run(
             [

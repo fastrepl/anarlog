@@ -11,16 +11,16 @@ export const securityReviewAnswers = [
   {
     question: "Where does data live, and which jurisdiction applies?",
     summary:
-      "Canonical meeting data stays on employee devices. Fastrepl-operated cloud services run in the United States. A customer-hosted data plane is the path for a different region.",
+      "Canonical meeting data stays on employee devices. Fastrepl-operated cloud services run in the United States, while Local-Only, EU BYOK, and customer-hosted deployments keep data out of US cloud servers.",
     detail:
-      "Local notes never leave the device unless a user enables a cloud feature. Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States. Customer-hosted capture and a customer-controlled data plane are the way to keep meeting infrastructure in a region you choose. We do not offer a certified-cloud EU SKU today.",
+      "Local notes, transcripts, and recordings live on the employee's computer in local SQLite (for example, ~/Library/Application Support/anarlog/app.db on macOS or %APPDATA%\\anarlog\\app.db on Windows). Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States, and we do not offer a certified-cloud EU SKU today. For EU, EEA, Swiss, and UK organizations that cannot send meeting data to US servers, lock cloud_sync_enabled and telemetry_consent to false via managed_settings.json and use on-device transcription (25 European languages via Soniqo on Apple Silicon) plus local models (Ollama/LM Studio), EU-hosted BYOK endpoints (Mistral, Gladia, Speechmatics EU, Azure EU), an internal gateway (such as Bifrost or LiteLLM), or the customer-hosted enterprise capture data plane.",
   },
   {
     question: "How long do you keep data?",
     summary:
-      "Local data stays until the user deletes it. Cloud data we control is deleted within 30 days of account deletion. Audio uploaded for cloud transcription is deleted when the job finishes.",
+      "Local data stays until the user or IT retention policy removes it. Cloud data we control is deleted within 30 days of account deletion, and audio uploaded for cloud transcription is deleted when the job finishes.",
     detail:
-      "Local notes, transcripts, and recordings stay on the device until the user removes them. Audio retention on the desktop is a user setting (don't save, 1 day, 3 days, 1 week, 1 month, or forever). Cloud Sync records, transcription results, shared notes, and Cloud API copies are deleted within 30 days of account deletion unless the law requires a longer hold. Audio uploaded for cloud transcription is deleted from our storage once the job completes. Cloud API copies are deleted when the feature is turned off. Shared notes remain available until sharing stops or the account is deleted.",
+      "Local notes, transcripts, and recordings stay on the device until the user removes them. Desktop audio retention is configurable — and lockable via managed_settings.json — to none (Don't save), 1 day, 3 days, 1 week, 1 month, or forever. Cloud Sync records, transcription results, shared notes, and Cloud API copies are deleted within 30 days of account deletion unless the law requires a longer hold. Audio uploaded for cloud transcription is deleted from our storage once the job completes. Cloud API copies are deleted when the feature is turned off. Shared notes remain available until sharing stops, workspace retention expires, or the account is deleted.",
   },
   {
     question: "Do you train models on our meetings?",
@@ -147,7 +147,7 @@ export const retentionRows = [
 export const certificationStatus = {
   claimed: [] as string[],
   planned:
-    "SOC 2, ISO 27001, AIUC-1, and HIPAA/BAA programs are planned after we have operational evidence. This page does not claim any of them.",
+    "ISO/IEC 27001:2022 and SOC 2 Type II programs (followed by AIUC-1 and HIPAA/BAA where applicable) are planned for Fastrepl-operated cloud and control-plane infrastructure once operational evidence is complete. This page does not claim any of them.",
   hostedTrustCenter:
     "A hosted trust center — the Vanta or Oneleet surface buyers expect — comes after those programs start. It will be a separate site, not this page.",
 };
@@ -166,7 +166,7 @@ export const contractualDocs = [
   {
     label: "Data Processing Addendum",
     href: "mailto:team@fastrepl.com?subject=Anarlog%20DPA",
-    note: "Available on request for enterprise evaluations",
+    note: "Standard DPA with EU SCCs available on request for enterprise evaluations",
   },
 ];
 
@@ -174,15 +174,97 @@ export const shipsToday = [
   "Desktop app on macOS, Windows, and Linux",
   "Bot-free local capture from microphone and system audio",
   "Local SQLite as the source of truth, plus Markdown and other exports",
-  "On-device transcription and local models, or bring-your-own API keys",
+  "On-device transcription (25 European languages via Soniqo on Apple Silicon) and local models, or bring-your-own API keys",
   "Optional end-to-end encrypted Cloud Sync",
   "Optional sharing and Cloud API & Connectors, each with a distinct data path",
+  "SAML 2.0 SSO with server-enforced mandatory SSO, SCIM 2.0 provisioning, and fail-closed managed_settings.json endpoint lockdown",
 ];
 
 export const shipsWithPartners = [
-  "Team workspaces, domain SSO, and SCIM provisioning",
+  "Customer-hosted capture data plane (Compose & Kubernetes Helm)",
   "Org-wide sharing, retention, and consent policies",
-  "Customer-hosted capture and a customer-controlled data plane",
+  "Self-hosted Cloud Sync & authentication backend (forthcoming)",
+];
+
+export const euDeploymentModes = [
+  {
+    mode: "Local-Only (Zero Cloud)",
+    whereDataGoes:
+      "Stays on employee devices in local SQLite. Soniqo Parakeet transcribes 25 European languages on-device (Apple Silicon); Ollama, LM Studio, Unsloth, or Apple Intelligence summarize locally.",
+    fastreplSubprocessors:
+      "Zero Fastrepl subprocessors receive meeting content while signed out with telemetry, crash reporting, and Cloud Sync locked off via managed_settings.json (note sharing and Cloud API & Connectors are outside managed policy and can create server-side copies while signed in).",
+    bestFor:
+      "Strict GDPR Art. 25 minimization, defense/government contractors, legal, and works-council reviews.",
+  },
+  {
+    mode: "EU BYOK / Internal Gateway",
+    whereDataGoes:
+      "Notes and audio stay local; transcription or LLM requests go directly from the desktop app to endpoints you contract with (Mistral, Gladia, Speechmatics EU, Azure EU, or internal gateways like Bifrost/LiteLLM).",
+    fastreplSubprocessors:
+      "Zero Fastrepl cloud AI/sync subprocessors when Cloud Sync is disabled; governed directly by your agreement with your chosen EU/internal provider.",
+    bestFor:
+      "Consultancies and scaleups wanting frontier models or existing EU enterprise agreements without routing through Fastrepl.",
+  },
+  {
+    mode: "Customer-Hosted Capture",
+    whereDataGoes:
+      "Commercially licensed control plane, Postgres, object storage, and Meet/Zoom RTMS capture workers run inside your own EU VPC (Docker Compose or Kubernetes Helm) with offline HMAC-SHA256 license validation.",
+    fastreplSubprocessors:
+      "Zero telemetry exported from your capture cluster; self-hosted E2EE sync & auth backend is forthcoming.",
+    bestFor:
+      "Organizations requiring server-side capture inside their own European cloud or private cluster.",
+  },
+  {
+    mode: "Anarlog Cloud (Optional)",
+    whereDataGoes:
+      "Fastrepl-operated cloud services (auth, optional E2EE Cloud Sync ciphertext, shared notes, and managed AI gateways) currently run in the United States. We do not offer a certified EU cloud SKU today.",
+    fastreplSubprocessors:
+      "Listed in the subprocessor table on our Security page. Cloud Sync remains end-to-end encrypted; recovery keys never reach Fastrepl.",
+    bestFor:
+      "Teams comfortable with US-hosted Fastrepl infrastructure under SCCs and a signed DPA.",
+  },
+];
+
+export const euGovernancePoints = [
+  {
+    title: "Data minimization by architecture (GDPR Art. 25)",
+    body: 'Lock cloud_sync_enabled: false, telemetry_consent: false, crash_reporting_consent: false, and audio_retention: "none" alongside an on-device STT provider (soniqo or apple_speech) and either a local LLM (ollama, lmstudio, unsloth, or apple_foundation) or intelligence_disabled: true via managed_settings.json so audio is deleted right after transcription; staying signed out of optional Anarlog Cloud features (sharing and Cloud API) keeps all data on the device.',
+  },
+  {
+    title: "Works council (Betriebsrat) friendly governance",
+    body: "Admin usage counters are strictly metadata-only (active members, seats, enrolled devices, and 30-day share count). Admins cannot inspect private notes, transcripts, or employee recordings.",
+  },
+  {
+    title: "Open-source auditability and zero lock-in",
+    body: "The MIT-licensed desktop client is publicly auditable on GitHub, and every meeting lives in local SQLite with Markdown, CLI, and MCP export.",
+  },
+  {
+    title: "Explicit European recording-consent posture",
+    body: "Bot-free local capture still records participant voices and requires notice/consent under laws such as Germany's § 201 StGB. Anarlog keeps disclosure separate from legal consent and offers recording indicators, macOS Anarlog Camera badge support, and Slack Huddle chat disclosure (Zoom/Meet/Teams chat disclosure forthcoming).",
+  },
+];
+
+export const euProcurementLinks = [
+  {
+    label: "EU DPIA & Works Council Packet",
+    href: "https://docs.anarlog.so/enterprise/eu-gdpr-packet",
+    note: "Art. 35 DPIA reference, Betriebsrat summary, and zero-cloud MDM recipes",
+  },
+  {
+    label: "Security Questionnaire (SIG Lite / CAIQ)",
+    href: "https://docs.anarlog.so/enterprise/security-questionnaire",
+    note: "Pre-answered diligence responses covering residency, E2EE sync, and SSO/SCIM",
+  },
+  {
+    label: "Managed Deployment & MDM",
+    href: "https://docs.anarlog.so/enterprise/managed-deployment",
+    note: "Fail-closed managed_settings.json lock reference",
+  },
+  {
+    label: "Self-Hosting Architecture",
+    href: "https://docs.anarlog.so/enterprise/self-hosting",
+    note: "Customer-hosted capture data plane and local/VPC AI boundaries",
+  },
 ];
 
 export const pilotSteps = [
