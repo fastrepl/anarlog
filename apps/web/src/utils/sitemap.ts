@@ -54,6 +54,10 @@ export function getSitemap(): Sitemap<TRoutes | "/security/" | "/about/"> {
         priority: 0.8,
         changeFrequency: "monthly",
       },
+      "/eu/": {
+        priority: 0.8,
+        changeFrequency: "monthly",
+      },
       "/security/": {
         priority: 0.8,
         changeFrequency: "monthly",

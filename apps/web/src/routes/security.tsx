@@ -137,7 +137,21 @@ function SecurityPage() {
                 privacy policy
               </EnterpriseCtaLink>
               . A processor receives data only when the matching feature is
-              enabled.
+              enabled. In{" "}
+              <EnterpriseCtaLink
+                to="/eu/"
+                cta="eu"
+                location="packet"
+                page="security"
+                className="text-fg-secondary text-base"
+              >
+                Local-Only or BYOK mode
+              </EnterpriseCtaLink>{" "}
+              while signed out — with Cloud Sync, telemetry, and crash reporting
+              locked off via MDM — zero Fastrepl subprocessors receive meeting
+              audio, transcripts, or notes (note sharing and Cloud API &amp;
+              Connectors are outside managed policy and can create server-side
+              copies while signed in).
             </p>
             <div className="mt-6 overflow-x-auto">
               <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
@@ -203,6 +217,44 @@ function SecurityPage() {
               {certificationStatus.planned}{" "}
               {certificationStatus.hostedTrustCenter}
             </p>
+            <div className="border-border-subtle bg-surface-subtle text-fg-secondary mt-6 border px-5 py-4 text-sm leading-6">
+              <p className="text-fg font-medium">
+                European DPO &amp; Works Council (Betriebsrat) packet
+              </p>
+              <p className="mt-1">
+                Review our{" "}
+                <EnterpriseCtaLink
+                  to="/eu/"
+                  cta="eu"
+                  location="packet"
+                  page="security"
+                  className="text-fg text-sm"
+                >
+                  EU &amp; GDPR overview
+                </EnterpriseCtaLink>
+                ,{" "}
+                <EnterpriseCtaLink
+                  href="https://docs.anarlog.so/enterprise/eu-gdpr-packet"
+                  cta="docs"
+                  location="packet"
+                  page="security"
+                  className="text-fg text-sm"
+                >
+                  DPIA &amp; Works Council guide
+                </EnterpriseCtaLink>
+                , and{" "}
+                <EnterpriseCtaLink
+                  href="https://docs.anarlog.so/enterprise/security-questionnaire"
+                  cta="docs"
+                  location="packet"
+                  page="security"
+                  className="text-fg text-sm"
+                >
+                  SIG Lite / CAIQ questionnaire answers
+                </EnterpriseCtaLink>
+                .
+              </p>
+            </div>
             <ul className="mt-6 divide-y divide-[#eadfce] text-sm">
               {contractualDocs.map((doc) => (
                 <li

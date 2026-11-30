@@ -58,7 +58,9 @@
           "enterprise/scim",
           "enterprise/policies-and-admin",
           "enterprise/managed-deployment",
-          "enterprise/self-hosting"
+          "enterprise/self-hosting",
+          "enterprise/eu-gdpr-packet",
+          "enterprise/security-questionnaire"
         ]
       },
       {

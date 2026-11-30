@@ -1,0 +1,162 @@
+---
+title: "EU GDPR, DPIA, and Works Council packet"
+description: "Reference packet for European Data Protection Officers, InfoSec reviewers, and works councils (Betriebsrat)."
+---
+
+This packet gives European Data Protection Officers (DPOs), InfoSec teams, and works councils (*Betriebsrat*) the concrete technical facts required to evaluate Anarlog under GDPR, UK GDPR, and Swiss FADP.
+
+<Note>
+  Anarlog does not currently claim ISO 27001, SOC 2, or HIPAA certification. Rather than asking you to trust a vendor cloud, Anarlog lets your organization remove Fastrepl from the meeting data path entirely.
+</Note>
+
+## Deployment boundaries and data flows
+
+Choose the architecture that matches your residency and processor constraints:
+
+| Deployment mode | Where audio, transcripts, and notes live | Fastrepl subprocessors in meeting path | Best fit |
+| --- | --- | --- | --- |
+| **Local-Only (Zero Cloud)** | Employee workstation only (`app.db` + optional local audio). Soniqo Parakeet transcribes 25 European languages on-device (Apple Silicon); Ollama, LM Studio, Unsloth, or Apple Intelligence summarize locally. | **None** while signed out (when `cloud_sync_enabled`, `telemetry_consent`, and `crash_reporting_consent` are locked to `false`; sharing and Cloud API & Connectors are outside managed policy while signed in) | Defense, public-sector contractors, legal, M&A, and strict GDPR Art. 25 reviews |
+| **EU BYOK / Internal Gateway** | Notes stay local; audio/text goes directly from the desktop client to an endpoint you contract with: **Mistral** (`api.mistral.ai`), **Gladia**, **Speechmatics (EU default)**, **Azure OpenAI / Azure AI / Azure Speech (EU region)**, or your own internal gateway (such as Bifrost or LiteLLM). | **None** for AI or sync when Cloud Sync is disabled; governed directly by your DPA with the chosen provider | Consultancies and scaleups wanting frontier models or existing EU enterprise agreements |
+| **Customer-Hosted Capture** | Commercially licensed control plane, PostgreSQL, object storage, and Meet/Zoom RTMS capture workers deployed inside your own EU VPC (Docker Compose or Kubernetes Helm) with offline HMAC-SHA256 license validation. | **Zero telemetry** exported from the capture cluster; self-hosted E2EE sync/auth backend is forthcoming | Organizations needing server-side meeting capture inside their own European VPC |
+| **Anarlog Cloud (Optional)** | Fastrepl-operated cloud services (accounts, optional E2EE Cloud Sync ciphertext, shared notes, and managed AI gateways) currently run in the **United States**. There is no certified EU cloud SKU today. | Listed on the [Security page](https://anarlog.so/security). Cloud Sync records are end-to-end encrypted before upload; recovery keys stay on user devices. | Teams accepting US-hosted infrastructure under EU SCCs and a signed DPA |
+
+## Local storage paths
+
+By default, canonical meeting notes, transcripts, and settings live in a local SQLite database on each employee's machine:
+
+| Platform | Default Stable database directory |
+| --- | --- |
+| **macOS** | `~/Library/Application Support/anarlog/` (upgraded installs may use `~/Library/Application Support/hyprnote/` or `~/Library/Application Support/com.hyprnote.stable/`) |
+| **Windows** | `%APPDATA%\anarlog\` |
+| **Linux** | `~/.local/share/anarlog/` (or `$XDG_DATA_HOME/anarlog/`) |
+
+<Warning>
+  Do not edit or query `app.db` directly while Anarlog runs. Use Anarlog's export tools or the `anarlog` CLI for portable copies, and deploy `managed_settings.json` into the directory containing `app.db` for endpoint policy lockdown.
+</Warning>
+
+## GDPR Art. 35 DPIA reference table
+
+Use these verified technical facts in your internal Data Protection Impact Assessment (DPIA):
+
+| DPIA dimension | Anarlog technical control |
+| --- | --- |
+| **Data minimization (Art. 25)** | Desktop records live locally by default. IT can lock `"audio_retention": "none"` and `"save_recordings": false` via [Managed deployment and MDM](/enterprise/managed-deployment) so audio is deleted right after transcription completes. |
+| **Storage limitation** | Six configurable retention windows (`none`, `oneDay`, `threeDays`, `oneWeek`, `oneMonth`, `forever`) enforced by an automated 60-second background sweep. Workspace shared-note retention (`Retention (days)`) expires server-side shares automatically. |
+| **Confidentiality & encryption** | Local data relies on OS disk encryption (FileVault / BitLocker). Data in transit uses HTTPS/TLS. Optional Cloud Sync encrypts notes on-device before upload using a key derived from a recovery key held in the OS keychain — Fastrepl cannot decrypt Cloud Sync content. |
+| **Subprocessor control** | In Local-Only or EU BYOK mode while signed out with MDM lockdown, zero Fastrepl cloud AI, STT, analytics, or sync subprocessors receive meeting content (note sharing and Cloud API & Connectors are outside managed policy and can create server-side copies while signed in). |
+| **International transfers** | In Local-Only and EU BYOK / Internal Gateway modes while signed out with MDM lockdown, zero meeting content is transferred to the United States (note sharing and Cloud API & Connectors are outside managed policy and can transfer shared or synced API copies to US-hosted Anarlog Cloud while signed in). Where Anarlog Cloud is used, Fastrepl provides a Standard DPA incorporating EU Standard Contractual Clauses (SCCs) on request at [team@fastrepl.com](mailto:team@fastrepl.com?subject=Anarlog%20DPA). |
+| **Deletion & portability** | Users export Markdown and JSON anytime (`anarlog meetings export`). Turning off Cloud API deletes server-readable copies immediately. Account deletion removes Fastrepl-controlled cloud records within 30 days. |
+
+## Works council (Betriebsrat) and employee privacy
+
+European works councils frequently block productivity tools when administrators can inspect employee activity or meeting content:
+
+- **Metadata-only workspace analytics:** Under **Settings → Teams → Admin → Usage**, Enterprise Owners and Admins see only four aggregate counters: active workspace members, seats used vs. limit, enrolled devices, and 30-day shared notes count.
+- **No content surveillance:** Workspace admins cannot read private employee notes, local transcripts, or unshared recordings.
+- **Fail-closed telemetry opt-out:** Setting `"telemetry_consent": false` and `"crash_reporting_consent": false` in `managed_settings.json` locks PostHog analytics, desktop session replays, and Sentry crash reporting off at startup via SQLite triggers.
+
+## European recording-consent posture
+
+In Germany (such as § 201 StGB) and across much of the EEA, recording non-public spoken words without participant notice or consent carries legal risk. Anarlog captures system audio locally without adding a bot, so **the user and organization remain responsible for participant notice and consent**.
+
+Anarlog distinguishes transport disclosure from legal consent:
+
+- **Active visual indicator:** Anarlog displays its recording state locally to the user.
+- **Anarlog Camera (macOS virtual camera badge):** Under **Settings → Meetings → Camera**, users on supported macOS builds can enable **Anarlog Camera**, which overlays a visible badge on their video feed stating that Anarlog is taking notes when selected in Zoom or other video apps.
+- **Chat disclosure setting:** **Settings → Meetings → Post recording disclosure in meeting chat** (`consent_auto_send_chat`, off by default) currently supports native Slack Huddle chat on macOS via Accessibility. Automatic chat mutation in Zoom, Google Meet, Microsoft Teams, and Webex remains disabled until each surface passes controlled live validation.
+- **Central policy & forthcoming controls:** Centrally enforced workspace disclosure policies and broader surface support are forthcoming.
+
+## Copy-paste EU zero-cloud `managed_settings.json` recipes
+
+Deploy one of these fail-closed files beside `app.db` (see [Managed deployment and MDM](/enterprise/managed-deployment) for full schema validation rules). If the file is malformed, Anarlog refuses to start rather than falling back to unlocked defaults.
+
+<Note>
+  `"audio_retention": "none"` requires a live-streaming transcription provider and model (batch-only providers such as Azure Speech, Speechmatics, and `local_file` require a retention window like `"oneDay"`). Shortening `audio_retention` also applies to eligible existing recordings on disk on the next 60-second retention sweep (trashed sessions and in-progress transcriptions are skipped, and `"none"` removes audio only once a transcript with words exists), so roll out tighter retention to a pilot group first.
+</Note>
+
+### 1. Fully local (Soniqo on-device STT + Ollama + zero audio kept)
+
+```json
+{
+  "schema_version": 1,
+  "settings": {
+    "telemetry_consent": false,
+    "crash_reporting_consent": false,
+    "cloud_sync_enabled": false,
+    "automatic_updates": false,
+    "audio_retention": "none",
+    "save_recordings": false,
+    "current_stt_provider": "soniqo",
+    "current_stt_model": "soniqo-parakeet-streaming",
+    "current_llm_provider": "ollama",
+    "current_llm_model": "llama3.2",
+    "ai_provider:llm:ollama": {
+      "type": "llm",
+      "base_url": "http://127.0.0.1:11434/v1",
+      "api_key": ""
+    }
+  }
+}
+```
+
+### 2. Mistral EU BYOK (Mistral STT + Mistral LLM + zero audio kept)
+
+Employees paste their own Mistral API key (or provisioned key stored in the OS keychain), while endpoints and zero-cloud flags stay locked:
+
+```json
+{
+  "schema_version": 1,
+  "settings": {
+    "telemetry_consent": false,
+    "crash_reporting_consent": false,
+    "cloud_sync_enabled": false,
+    "audio_retention": "none",
+    "save_recordings": false,
+    "current_stt_provider": "mistral",
+    "current_stt_model": "voxtral-mini-2602",
+    "ai_provider:stt:mistral": {
+      "type": "stt",
+      "base_url": "https://api.mistral.ai/v1",
+      "api_key": ""
+    },
+    "current_llm_provider": "mistral",
+    "current_llm_model": "mistral-large-latest",
+    "ai_provider:llm:mistral": {
+      "type": "llm",
+      "base_url": "https://api.mistral.ai/v1",
+      "api_key": ""
+    }
+  }
+}
+```
+
+### 3. Internal HTTPS LLM gateway (e.g., Bifrost or LiteLLM in your EU VPC) + on-device STT
+
+Pair an internal OpenAI-compatible LLM gateway with on-device Soniqo streaming transcription (or, if routing transcription through a separate **Deepgram-compatible** STT gateway, pin `current_stt_provider: "custom"` + `ai_provider:stt:custom` and provision its STT API key in secure settings):
+
+```json
+{
+  "schema_version": 1,
+  "settings": {
+    "telemetry_consent": false,
+    "crash_reporting_consent": false,
+    "cloud_sync_enabled": false,
+    "audio_retention": "none",
+    "save_recordings": false,
+    "current_stt_provider": "soniqo",
+    "current_stt_model": "soniqo-parakeet-streaming",
+    "current_llm_provider": "custom",
+    "current_llm_model": "claude-sonnet-4-5",
+    "ai_provider:llm:custom": {
+      "type": "llm",
+      "base_url": "https://ai-gateway.internal.company.eu/v1",
+      "api_key": ""
+    }
+  }
+}
+```
+
+## Procurement next steps
+
+- Review pre-answered diligence questions in [Enterprise security questionnaire](/enterprise/security-questionnaire).
+- Email [team@fastrepl.com](mailto:team@fastrepl.com?subject=Anarlog%20EU%20Evaluation) to request a signed DPA (with EU SCCs), coordinate SAML 2.0 / Entra ID onboarding, or start a scoped European pilot.
