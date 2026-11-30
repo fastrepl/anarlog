@@ -39,39 +39,90 @@ test("durable receipts survive repeated events, retry the same payload, and stop
     }
   };
   try {
-    await deliverSubscriptionNotice(pool, "ack:sub", payload, send);
+    expect(
+      await deliverSubscriptionNotice(pool, "ack:sub", payload, send),
+    ).toEqual({ state: "sent", key: "ack:sub", alreadySent: false });
     await db.exec(
       "UPDATE private.subscription_email_deliveries SET attempted_at = now() - interval '90 days'",
     );
-    await deliverSubscriptionNotice(pool, "ack:sub", payload, send);
+    expect(
+      await deliverSubscriptionNotice(pool, "ack:sub", payload, send),
+    ).toEqual({ state: "sent", key: "ack:sub", alreadySent: true });
     expect(deliveries).toHaveLength(1);
-    await expect(
-      deliverSubscriptionNotice(
-        pool,
-        "renewal:sub:1",
-        payload,
-        async (body, key) => {
-          await send(body, key);
-          throw new Error("response lost");
-        },
-      ),
-    ).rejects.toThrow("response lost");
-    await deliverSubscriptionNotice(
+
+    // Uncertain send after provider already accepted the key: retry deduplicates
+    // on the same idempotency key and records sent_at.
+    const uncertainFailure = await deliverSubscriptionNotice(
       pool,
       "renewal:sub:1",
-      { ...payload, email: "changed@example.com" },
-      send,
+      payload,
+      async (body, key) => {
+        await send(body, key);
+        throw new Error("response lost");
+      },
     );
+    expect(uncertainFailure.state).toBe("retryable_failed");
+    expect(
+      await deliverSubscriptionNotice(
+        pool,
+        "renewal:sub:1",
+        { ...payload, email: "changed@example.com" },
+        send,
+      ),
+    ).toEqual({ state: "sent", key: "renewal:sub:1", alreadySent: false });
     expect(deliveries).toHaveLength(2);
     expect(deliveries[1]).toEqual(payload);
-    await deliverSubscriptionNotice(pool, "renewal:sub:2", payload, send);
+
+    // Unsent draft whose first attempt failed before reaching the provider:
+    // newer event data supersedes the stale payload while keeping attempted_at.
+    const failedBeforeProvider = await deliverSubscriptionNotice(
+      pool,
+      "renewal:sub:fresh",
+      payload,
+      async () => {
+        throw new Error("provider unavailable");
+      },
+    );
+    expect(failedBeforeProvider.state).toBe("retryable_failed");
+    const {
+      rows: [beforeRetry],
+    } = await db.query<{ attempted_at: Date }>(
+      "SELECT attempted_at FROM private.subscription_email_deliveries WHERE delivery_key = 'renewal:sub:fresh'",
+    );
+    const updatedPayload = { ...payload, email: "updated@example.com" };
+    expect(
+      await deliverSubscriptionNotice(
+        pool,
+        "renewal:sub:fresh",
+        updatedPayload,
+        send,
+      ),
+    ).toEqual({ state: "sent", key: "renewal:sub:fresh", alreadySent: false });
+    const {
+      rows: [afterRetry],
+    } = await db.query<{ attempted_at: Date }>(
+      "SELECT attempted_at FROM private.subscription_email_deliveries WHERE delivery_key = 'renewal:sub:fresh'",
+    );
+    expect(afterRetry.attempted_at.getTime()).toBe(
+      beforeRetry.attempted_at.getTime(),
+    );
     expect(deliveries).toHaveLength(3);
+    expect(deliveries[2]).toEqual(updatedPayload);
+
+    // Past the 23h window without confirmation: escalate cleanly to needs_review
+    // without resending or throwing.
     await db.exec(
       "INSERT INTO private.subscription_email_deliveries VALUES ('uncertain', '{}', now() - interval '24 hours', null)",
     );
-    await expect(
-      deliverSubscriptionNotice(pool, "uncertain", payload, send),
-    ).rejects.toThrow("requires review");
+    const escalated = await deliverSubscriptionNotice(
+      pool,
+      "uncertain",
+      payload,
+      send,
+    );
+    expect(escalated.state).toBe("needs_review");
+    expect(deliveries).toHaveLength(3);
+
     await db.exec("SET ROLE anon");
     await expect(
       db.query("SELECT * FROM private.subscription_email_deliveries"),

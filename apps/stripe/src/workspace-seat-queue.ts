@@ -1,18 +1,24 @@
 import type pg from "pg";
 
-import type { WorkspaceSeatEvent } from "./workspace-seat-reconciliation";
+import {
+  WorkspaceSeatQuarantineError,
+  type WorkspaceSeatEvent,
+  type WorkspaceSeatReconciliationOutcome,
+} from "./workspace-seat-reconciliation";
 
 export async function processWorkspaceSeatEvent(
   pool: Pick<pg.Pool, "connect">,
   reconcile: (
     event: WorkspaceSeatEvent,
-  ) => Promise<void | "waiting_for_subscription">,
+  ) => Promise<WorkspaceSeatReconciliationOutcome>,
   reportError: (error: unknown, event: WorkspaceSeatEvent) => void,
 ) {
   const client = await pool.connect();
   let event: WorkspaceSeatEvent | undefined;
+  let inTx = false;
   try {
     await client.query("BEGIN");
+    inTx = true;
     // Only the oldest unfinished change per workspace is eligible, even when
     // another machine holds its row lock or it is waiting for a retry.
     const result = await client.query<WorkspaceSeatEvent>(`
@@ -29,19 +35,36 @@ export async function processWorkspaceSeatEvent(
     event = result.rows[0];
     if (event) {
       try {
-        const result = await reconcile(event);
-        if (result === "waiting_for_subscription") {
-          // Customer creation can enqueue seats before Checkout completes.
-          // Keep ordering intact without reporting an expected wait as a failure.
-          await client.query(
-            "UPDATE private.workspace_seat_billing_events SET next_attempt_at = clock_timestamp() + interval '1 minute' WHERE id = $1",
-            [event.id],
-          );
-        } else {
-          await client.query(
-            "UPDATE private.workspace_seat_billing_events SET processed_at = now() WHERE id = $1",
-            [event.id],
-          );
+        const outcome = await reconcile(event);
+        switch (outcome.state) {
+          case "applied":
+          case "superseded_noop":
+            await client.query(
+              "UPDATE private.workspace_seat_billing_events SET processed_at = now() WHERE id = $1",
+              [event.id],
+            );
+            break;
+          case "deferred":
+            // Expected waits keep per-workspace ordering intact without
+            // counting as failures or spamming error reporting.
+            await client.query(
+              "UPDATE private.workspace_seat_billing_events SET next_attempt_at = clock_timestamp() + make_interval(secs => $2) WHERE id = $1",
+              [event.id, outcome.retryDelaySeconds],
+            );
+            break;
+          case "quarantined_failed":
+            // Resolve terminal mismatches so later seat changes for the
+            // workspace are not head-of-line blocked forever.
+            await client.query(
+              "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, processed_at = now() WHERE id = $1",
+              [event.id],
+            );
+            reportError(new WorkspaceSeatQuarantineError(outcome), event);
+            break;
+          default: {
+            const exhaustive: never = outcome;
+            throw new Error(`Unhandled workspace seat outcome: ${exhaustive}`);
+          }
         }
       } catch (error) {
         await client.query(
@@ -55,11 +78,90 @@ export async function processWorkspaceSeatEvent(
       }
     }
     await client.query("COMMIT");
+    inTx = false;
     return Boolean(event);
   } catch (error) {
-    await client.query("ROLLBACK");
+    if (inTx) {
+      try {
+        await client.query("ROLLBACK");
+        inTx = false;
+      } catch (rollbackError) {
+        client.release(
+          rollbackError instanceof Error
+            ? rollbackError
+            : new Error("workspace_seat_rollback_failed"),
+        );
+        throw error;
+      }
+    }
     throw error;
   } finally {
-    client.release();
+    if (!inTx) {
+      client.release();
+    }
   }
+}
+
+export function createWorkspaceSeatWorker({
+  pool,
+  processEvent,
+  onWorkerError,
+  intervalMs = 15_000,
+  maxBatchSize = 100,
+}: {
+  pool: Pick<pg.Pool, "end">;
+  processEvent: () => Promise<boolean>;
+  onWorkerError: (error: unknown) => void;
+  intervalMs?: number;
+  maxBatchSize?: number;
+}) {
+  let state: "running" | "stopping" | "stopped" = "running";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let inFlight: Promise<void> = Promise.resolve();
+  let stopPromise: Promise<void> | undefined;
+
+  const scheduleNext = () => {
+    if (state !== "running") return;
+    timer = setTimeout(() => {
+      timer = undefined;
+      if (state !== "running") return;
+      inFlight = run();
+    }, intervalMs);
+  };
+
+  const run = async () => {
+    try {
+      for (
+        let count = 0;
+        count < maxBatchSize && state === "running";
+        count++
+      ) {
+        if (!(await processEvent())) break;
+      }
+    } catch (error) {
+      onWorkerError(error);
+    } finally {
+      scheduleNext();
+    }
+  };
+
+  inFlight = run();
+
+  return () => {
+    if (stopPromise) return stopPromise;
+    state = "stopping";
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+    stopPromise = (async () => {
+      try {
+        await inFlight;
+      } finally {
+        state = "stopped";
+        await pool.end();
+      }
+    })();
+    return stopPromise;
+  };
 }

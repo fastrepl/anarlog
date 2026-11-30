@@ -56,6 +56,7 @@ function fixture() {
     now: () => now,
     deliver: async (key, kind, email, variables) => {
       sent.push({ key, kind, email, variables });
+      return { state: "sent", key, alreadySent: false };
     },
   };
   return { subscription, customer, deps, sent };

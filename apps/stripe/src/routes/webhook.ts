@@ -113,7 +113,26 @@ webhook.post("/stripe", async (c) => {
   }
 
   try {
-    await sendSubscriptionAcknowledgment(stripeEvent);
+    const acknowledgment = await sendSubscriptionAcknowledgment(stripeEvent);
+    if (acknowledgment?.state === "needs_review") {
+      captureOperationalError(
+        new Error(
+          `Subscription email delivery requires review: ${acknowledgment.key}`,
+        ),
+        {
+          operation: "subscription_acknowledgment_needs_review",
+          tags: { event_type: stripeEvent.type },
+          context: { delivery_key: acknowledgment.key },
+        },
+      );
+    } else if (acknowledgment?.state === "retryable_failed") {
+      captureOperationalError(acknowledgment.error, {
+        operation: "subscription_acknowledgment_send",
+        tags: { event_type: stripeEvent.type },
+        context: { delivery_key: acknowledgment.key },
+      });
+      return c.json({ error: "subscription_acknowledgment_failed" }, 500);
+    }
   } catch (error) {
     captureOperationalError(error, {
       operation: "subscription_acknowledgment_send",

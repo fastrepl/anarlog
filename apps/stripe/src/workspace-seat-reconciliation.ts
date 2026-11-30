@@ -2,6 +2,9 @@ import type Stripe from "stripe";
 
 import { getCustomerOwner } from "./customer-metadata";
 
+const PAST_DUE_PERIOD_GRACE_SECONDS = 300;
+const DEFERRED_RETRY_DELAY_SECONDS = 60;
+
 export type WorkspaceSeatEvent = {
   id: string;
   workspace_id: string;
@@ -10,16 +13,98 @@ export type WorkspaceSeatEvent = {
   occurred_at: Date;
 };
 
+export type WorkspaceSeatQuarantineReason =
+  | "customer_deleted"
+  | "customer_ownership_mismatch"
+  | "no_active_subscription"
+  | "multiple_active_subscriptions"
+  | "unsupported_subscription_configuration"
+  | "historical_period_mismatch";
+
+export type WorkspaceSeatReconciliationOutcome =
+  | {
+      state: "applied";
+      subscriptionId: string;
+      quantity: number;
+      prorationDate: number;
+    }
+  | {
+      state: "deferred";
+      reason: "waiting_for_subscription" | "waiting_for_invoice_payment";
+      retryDelaySeconds: number;
+      subscriptionId?: string;
+    }
+  | {
+      state: "superseded_noop";
+      reason:
+        | "already_applied"
+        | "quantity_unchanged"
+        | "deleted_workspace_without_active_subscription";
+      subscriptionId?: string;
+    }
+  | {
+      state: "quarantined_failed";
+      reason: WorkspaceSeatQuarantineReason;
+      message: string;
+      subscriptionId?: string;
+    };
+
+export class WorkspaceSeatQuarantineError extends Error {
+  readonly reason: WorkspaceSeatQuarantineReason;
+  readonly subscriptionId?: string;
+
+  constructor(
+    outcome: Extract<
+      WorkspaceSeatReconciliationOutcome,
+      { state: "quarantined_failed" }
+    >,
+  ) {
+    super(outcome.message);
+    this.name = "WorkspaceSeatQuarantineError";
+    this.reason = outcome.reason;
+    this.subscriptionId = outcome.subscriptionId;
+  }
+}
+
+function isStripeResourceMissingError(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as { code?: unknown; statusCode?: unknown };
+  return candidate.code === "resource_missing" || candidate.statusCode === 404;
+}
+
 export async function reconcileWorkspaceSeatEvent(
   event: WorkspaceSeatEvent,
   stripe: Pick<Stripe, "customers" | "subscriptions">,
-) {
-  const customer = await stripe.customers.retrieve(event.customer_id);
-  if (customer.deleted)
-    throw new Error("Workspace billing customer was deleted");
+  now: () => number = () => Math.floor(Date.now() / 1000),
+): Promise<WorkspaceSeatReconciliationOutcome> {
+  let customer: Stripe.Customer | Stripe.DeletedCustomer;
+  try {
+    customer = await stripe.customers.retrieve(event.customer_id);
+  } catch (error) {
+    if (isStripeResourceMissingError(error)) {
+      return {
+        state: "quarantined_failed",
+        reason: "customer_deleted",
+        message: "Workspace billing customer was deleted",
+      };
+    }
+    throw error;
+  }
+
+  if (customer.deleted) {
+    return {
+      state: "quarantined_failed",
+      reason: "customer_deleted",
+      message: "Workspace billing customer was deleted",
+    };
+  }
   const owner = getCustomerOwner(customer.metadata);
   if (owner?.kind !== "workspace" || owner.id !== event.workspace_id) {
-    throw new Error("Workspace billing customer ownership mismatch");
+    return {
+      state: "quarantined_failed",
+      reason: "customer_ownership_mismatch",
+      message: "Workspace billing customer ownership mismatch",
+    };
   }
 
   const active: Stripe.Subscription[] = [];
@@ -50,11 +135,48 @@ export async function reconcileWorkspaceSeatEvent(
       throw new Error("Invalid subscription pagination");
     startingAfter = last;
   }
-  if (!hasSubscriptions || (active.length === 0 && hasIncompleteSubscription))
-    return "waiting_for_subscription" as const;
-  if (active.length !== 1) {
-    throw new Error("Expected exactly one current workspace subscription");
+
+  if (!hasSubscriptions) {
+    if (event.quantity === 0) {
+      return {
+        state: "superseded_noop",
+        reason: "deleted_workspace_without_active_subscription",
+      };
+    }
+    return {
+      state: "deferred",
+      reason: "waiting_for_subscription",
+      retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+    };
   }
+  if (active.length === 0 && hasIncompleteSubscription) {
+    return {
+      state: "deferred",
+      reason: "waiting_for_subscription",
+      retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+    };
+  }
+  if (active.length === 0) {
+    if (event.quantity === 0) {
+      return {
+        state: "superseded_noop",
+        reason: "deleted_workspace_without_active_subscription",
+      };
+    }
+    return {
+      state: "quarantined_failed",
+      reason: "no_active_subscription",
+      message: "Expected exactly one current workspace subscription",
+    };
+  }
+  if (active.length > 1) {
+    return {
+      state: "quarantined_failed",
+      reason: "multiple_active_subscriptions",
+      message: "Expected exactly one current workspace subscription",
+    };
+  }
+
   const subscription = active[0];
   const item = subscription.items.data[0];
   if (
@@ -65,16 +187,33 @@ export async function reconcileWorkspaceSeatEvent(
     !["month", "year"].includes(item.price.recurring.interval) ||
     subscription.schedule
   ) {
-    throw new Error("Unsupported workspace seat subscription configuration");
+    return {
+      state: "quarantined_failed",
+      reason: "unsupported_subscription_configuration",
+      message: "Unsupported workspace seat subscription configuration",
+      subscriptionId: subscription.id,
+    };
   }
 
   // A retry after Stripe succeeded but the database commit failed is a no-op.
   if (
-    item.quantity === event.quantity ||
     subscription.metadata.anarlog_seat_event_id ===
-      `${event.workspace_id}:${event.id}`
-  )
-    return;
+    `${event.workspace_id}:${event.id}`
+  ) {
+    return {
+      state: "superseded_noop",
+      reason: "already_applied",
+      subscriptionId: subscription.id,
+    };
+  }
+  if (item.quantity === event.quantity) {
+    return {
+      state: "superseded_noop",
+      reason: "quantity_unchanged",
+      subscriptionId: subscription.id,
+    };
+  }
+
   const occurredAt = Math.floor(event.occurred_at.getTime() / 1000);
   // Never silently reprice a historical change in a later billing period.
   // A pre-checkout event may be applied at the subscription's first period start.
@@ -83,15 +222,31 @@ export async function reconcileWorkspaceSeatEvent(
     prorationDate < item.current_period_start ||
     prorationDate >= item.current_period_end
   ) {
-    throw new Error(
-      "Workspace seat event needs historical invoice reconciliation",
-    );
+    return {
+      state: "quarantined_failed",
+      reason: "historical_period_mismatch",
+      message: "Workspace seat event needs historical invoice reconciliation",
+      subscriptionId: subscription.id,
+    };
   }
 
   // Preserve the invoiced quantity baseline until payment settles. The durable
   // queue then replays every change at its original time, with valid credits.
-  if (["past_due", "unpaid"].includes(subscription.status)) {
-    throw new Error("Workspace seat billing is waiting for invoice payment");
+  if (subscription.status === "past_due" || subscription.status === "unpaid") {
+    if (now() >= item.current_period_end + PAST_DUE_PERIOD_GRACE_SECONDS) {
+      return {
+        state: "quarantined_failed",
+        reason: "historical_period_mismatch",
+        message: "Workspace seat event needs historical invoice reconciliation",
+        subscriptionId: subscription.id,
+      };
+    }
+    return {
+      state: "deferred",
+      reason: "waiting_for_invoice_payment",
+      retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+      subscriptionId: subscription.id,
+    };
   }
 
   await stripe.subscriptions.update(
@@ -104,4 +259,11 @@ export async function reconcileWorkspaceSeatEvent(
     },
     { idempotencyKey: `workspace-seat-${event.workspace_id}-${event.id}` },
   );
+
+  return {
+    state: "applied",
+    subscriptionId: subscription.id,
+    quantity: event.quantity,
+    prorationDate,
+  };
 }

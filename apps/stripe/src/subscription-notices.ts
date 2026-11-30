@@ -1,8 +1,13 @@
 import type Stripe from "stripe";
 
 import { getCustomerOwner, isAutumnManagedCustomer } from "./customer-metadata";
+import type { SubscriptionNoticeDeliveryOutcome } from "./subscription-notice-delivery";
 
 const DAY = 86_400;
+
+export type SubscriptionNoticeOutcome =
+  | { state: "skipped" }
+  | SubscriptionNoticeDeliveryOutcome;
 
 export type SubscriptionNoticeDependencies = {
   getSubscription: (id: string) => Promise<Stripe.Subscription>;
@@ -17,14 +22,14 @@ export type SubscriptionNoticeDependencies = {
     kind: "acknowledgment" | "renewal",
     email: string,
     variables: Record<string, string | number>,
-  ) => Promise<void>;
+  ) => Promise<SubscriptionNoticeDeliveryOutcome>;
   now: () => number;
 };
 
 export async function sendSubscriptionAcknowledgment(
   event: Stripe.Event,
   dependencies?: SubscriptionNoticeDependencies,
-) {
+): Promise<SubscriptionNoticeOutcome> {
   let id: string | undefined;
   if (
     event.type === "customer.subscription.created" ||
@@ -38,17 +43,17 @@ export async function sendSubscriptionAcknowledgment(
       (invoice as Stripe.Invoice & { subscription?: string }).subscription;
     id = typeof subscription === "string" ? subscription : subscription?.id;
   }
-  if (!id) return;
+  if (!id) return { state: "skipped" };
   const deps = dependencies ?? (await defaultDependencies());
-  if (!deps) return;
-  await sendSubscriptionNotice(id, "acknowledgment", deps);
+  if (!deps) return { state: "skipped" };
+  return sendSubscriptionNotice(id, "acknowledgment", deps);
 }
 
 export async function sendSubscriptionNotice(
   id: string,
   kind: "acknowledgment" | "renewal",
   deps: SubscriptionNoticeDependencies,
-) {
+): Promise<SubscriptionNoticeOutcome> {
   // Re-fetch so delayed/out-of-order webhook payloads cannot resurrect old terms.
   const subscription = await deps.getSubscription(id);
   const customerId =
@@ -56,21 +61,22 @@ export async function sendSubscriptionNotice(
       ? subscription.customer
       : subscription.customer.id;
   const customer = await deps.getCustomer(customerId);
-  if (!customer?.email || isAutumnManagedCustomer(customer.metadata)) return;
+  if (!customer?.email || isAutumnManagedCustomer(customer.metadata))
+    return { state: "skipped" };
   const owner = getCustomerOwner(customer.metadata);
-  if (!owner) return;
+  if (!owner) return { state: "skipped" };
   const willRenew =
     subscription.status === "active" &&
     !subscription.cancel_at_period_end &&
     !subscription.cancel_at &&
     !subscription.pause_collection;
-  if (kind === "renewal" && !willRenew) return;
+  if (kind === "renewal" && !willRenew) return { state: "skipped" };
   if (
     kind === "acknowledgment" &&
     subscription.status !== "active" &&
     subscription.status !== "canceled"
   )
-    return;
+    return { state: "skipped" };
   const items = subscription.items.data;
   const item = items[0];
   if (
@@ -94,8 +100,8 @@ export async function sendSubscriptionNotice(
     kind === "renewal" &&
     (interval !== "year" || remaining > 30 * DAY || remaining < 15 * DAY)
   )
-    return;
-  if (remaining <= 0) return;
+    return { state: "skipped" };
+  if (remaining <= 0) return { state: "skipped" };
   const invoice = subscription.latest_invoice;
   let paymentSummary = "";
   if (kind === "acknowledgment") {
@@ -105,19 +111,20 @@ export async function sendSubscriptionNotice(
       invoice.status !== "paid" ||
       (invoice.total <= 0 && invoice.amount_paid <= 0)
     )
-      return;
+      return { state: "skipped" };
     // A fully discounted invoice is free; a positive total settled by credits is still paid.
     for await (const earlier of deps.listPaidInvoices(id, invoice.created)) {
       if (
         earlier.id !== invoice.id &&
         (earlier.total > 0 || earlier.amount_paid > 0)
       )
-        return;
+        return { state: "skipped" };
     }
     paymentSummary = `Your paid invoice total is ${formatAmount(invoice.total, invoice.currency)}; the amount paid is ${formatAmount(invoice.amount_paid, invoice.currency)}. Discounts, tax, prorations, and account credits can make this differ from your next renewal.`;
   }
   const preview = willRenew ? await deps.previewInvoice(id) : null;
-  if (kind === "renewal" && preview && preview.subtotal <= 0) return;
+  if (kind === "renewal" && preview && preview.subtotal <= 0)
+    return { state: "skipped" };
   const price = preview
     ? `${formatAmount(preview.total, preview.currency)} (estimated next invoice total, including applicable discounts and tax; account credits may reduce the charge)`
     : "";
@@ -133,7 +140,7 @@ export async function sendSubscriptionNotice(
     : subscription.pause_collection
       ? "Payment collection is currently paused. Check the billing portal for your current subscription status."
       : "Your subscription is canceled or scheduled to cancel and will not automatically renew.";
-  await deps.deliver(
+  return deps.deliver(
     kind === "acknowledgment"
       ? `subscription-ack:${id}`
       : `subscription-renewal:${id}:${renewal}`,

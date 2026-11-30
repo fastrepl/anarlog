@@ -40,7 +40,7 @@ export const subscriptionNoticeDependencies: SubscriptionNoticeDependencies = {
         : env.LOOPS_YEARLY_RENEWAL_ID;
     if (!transactionalId || !env.LOOPS_API_KEY)
       throw new Error("Subscription notice configuration missing");
-    await deliverSubscriptionNotice(
+    return deliverSubscriptionNotice(
       pool,
       key,
       { transactionalId, email, dataVariables },
@@ -63,7 +63,20 @@ export async function sendYearlyRenewalReminders(
 ) {
   for await (const subscription of subscriptions) {
     try {
-      await sendSubscriptionNotice(subscription.id, "renewal", deps);
+      const outcome = await sendSubscriptionNotice(
+        subscription.id,
+        "renewal",
+        deps,
+      );
+      if (outcome.state === "retryable_failed") {
+        report(outcome.error);
+      } else if (outcome.state === "needs_review") {
+        report(
+          new Error(
+            `Subscription email delivery requires review: ${outcome.key}`,
+          ),
+        );
+      }
     } catch (error) {
       report(error);
     }

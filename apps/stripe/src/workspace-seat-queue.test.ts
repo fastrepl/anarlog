@@ -1,7 +1,12 @@
+import { PGlite } from "@electric-sql/pglite";
 import { afterAll, describe, expect, test } from "bun:test";
 import pg from "pg";
 
-import { processWorkspaceSeatEvent } from "./workspace-seat-queue";
+import {
+  createWorkspaceSeatWorker,
+  processWorkspaceSeatEvent,
+} from "./workspace-seat-queue";
+import { WorkspaceSeatQuarantineError } from "./workspace-seat-reconciliation";
 
 const url = process.env.SEAT_BILLING_TEST_DATABASE_URL;
 if (
@@ -13,6 +18,149 @@ if (
 const pool = url ? new pg.Pool({ connectionString: url, max: 4 }) : undefined;
 afterAll(async () => {
   await pool?.end();
+});
+
+async function createPgliteSeatQueuePool() {
+  const db = new PGlite();
+  await db.exec(`
+    CREATE SCHEMA private;
+    CREATE TABLE private.workspace_seat_billing_events (
+      id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+      workspace_id uuid NOT NULL,
+      customer_id text NOT NULL,
+      quantity integer NOT NULL CHECK (quantity >= 0),
+      occurred_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+      processed_at timestamptz,
+      attempts integer NOT NULL DEFAULT 0,
+      next_attempt_at timestamptz NOT NULL DEFAULT now()
+    );
+  `);
+  const pglitePool = {
+    connect: async () => ({
+      query: (sql: string, params?: unknown[]) => db.query(sql, params),
+      release() {},
+    }),
+  } as unknown as Pick<pg.Pool, "connect">;
+  return { db, pool: pglitePool };
+}
+
+describe("workspace seat queue state transitions and worker shutdown", () => {
+  test("quarantined historical mismatch and superseded no-op resolve without head-of-line blocking later workspace events", async () => {
+    const { db, pool: localPool } = await createPgliteSeatQueuePool();
+    const workspace = crypto.randomUUID();
+    const errors: unknown[] = [];
+    const seen: number[] = [];
+    try {
+      await db.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity)
+         VALUES ($1, 'cus_team', 3), ($1, 'cus_team', 0), ($1, 'cus_team', 4)`,
+        [workspace],
+      );
+
+      await processWorkspaceSeatEvent(
+        localPool,
+        async (event) => {
+          seen.push(event.quantity);
+          return {
+            state: "quarantined_failed",
+            reason: "historical_period_mismatch",
+            message:
+              "Workspace seat event needs historical invoice reconciliation",
+            subscriptionId: "sub_team",
+          };
+        },
+        (error) => errors.push(error),
+      );
+      await processWorkspaceSeatEvent(
+        localPool,
+        async (event) => {
+          seen.push(event.quantity);
+          return {
+            state: "superseded_noop",
+            reason: "deleted_workspace_without_active_subscription",
+          };
+        },
+        (error) => errors.push(error),
+      );
+      await processWorkspaceSeatEvent(
+        localPool,
+        async (event) => {
+          seen.push(event.quantity);
+          return {
+            state: "applied",
+            subscriptionId: "sub_team",
+            quantity: event.quantity,
+            prorationDate: 1_750_003_500,
+          };
+        },
+        (error) => errors.push(error),
+      );
+
+      expect(seen).toEqual([3, 0, 4]);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toBeInstanceOf(WorkspaceSeatQuarantineError);
+      const rows = (
+        await db.query<{
+          quantity: number;
+          attempts: number;
+          processed_at: Date | null;
+        }>(
+          "SELECT quantity, attempts, processed_at FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          [workspace],
+        )
+      ).rows;
+      expect(rows.map((r) => Boolean(r.processed_at))).toEqual([
+        true,
+        true,
+        true,
+      ]);
+      expect(rows.map((r) => r.attempts)).toEqual([1, 0, 0]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  test("workspace seat worker stop awaits an in-flight run before ending the pool", async () => {
+    const started = Promise.withResolvers<void>();
+    const finishRun = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const stop = createWorkspaceSeatWorker({
+      pool: {
+        end: async () => {
+          events.push("pool_ended");
+        },
+      },
+      processEvent: async () => {
+        events.push("process_started");
+        started.resolve();
+        await finishRun.promise;
+        events.push("process_finished");
+        return true;
+      },
+      onWorkerError: (error) => {
+        throw error;
+      },
+      intervalMs: 10,
+    });
+
+    await started.promise;
+    let stopResolved = false;
+    const stopping = stop().then(() => {
+      stopResolved = true;
+    });
+    await Promise.resolve();
+    expect(stopResolved).toBe(false);
+    expect(events).toEqual(["process_started"]);
+
+    finishRun.resolve();
+    await stopping;
+    expect(stopResolved).toBe(true);
+    expect(events).toEqual([
+      "process_started",
+      "process_finished",
+      "pool_ended",
+    ]);
+  });
 });
 
 describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
@@ -36,7 +184,11 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
             );
             finishedAt = result.rows[0].finished_at;
             if (outcome === "failure") throw new Error("Stripe request failed");
-            return "waiting_for_subscription";
+            return {
+              state: "deferred",
+              reason: "waiting_for_subscription",
+              retryDelaySeconds: 60,
+            };
           },
           (error) => errors.push(error),
         );
@@ -66,7 +218,11 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
       );
       await processWorkspaceSeatEvent(
         pool!,
-        async () => "waiting_for_subscription",
+        async () => ({
+          state: "deferred",
+          reason: "waiting_for_subscription",
+          retryDelaySeconds: 60,
+        }),
         (error) => errors.push(error),
       );
       const state = await pool!.query(
@@ -98,6 +254,12 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
           pool!,
           async (event) => {
             quantities.push(event.quantity);
+            return {
+              state: "applied",
+              subscriptionId: "sub_team",
+              quantity: event.quantity,
+              prorationDate: 1_750_000_500,
+            };
           },
           (error) => errors.push(error),
         );
@@ -151,6 +313,12 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
           pool!,
           async (event) => {
             expect(event.workspace_id).toBe(another);
+            return {
+              state: "applied",
+              subscriptionId: "sub_other",
+              quantity: event.quantity,
+              prorationDate: 1_750_000_500,
+            };
           },
           (error) => errors.push(error),
         );
@@ -187,6 +355,12 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
           pool!,
           async (event) => {
             seen.push(event.quantity);
+            return {
+              state: "applied",
+              subscriptionId: "sub_test",
+              quantity: event.quantity,
+              prorationDate: 1_750_000_500,
+            };
           },
           (error) => errors.push(error),
         );
