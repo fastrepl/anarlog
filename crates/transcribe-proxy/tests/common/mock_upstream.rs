@@ -2,7 +2,6 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anlg_http::ANARLOG_USER_AGENT;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::Message;
@@ -12,6 +11,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::{WebSocketStream, accept_hdr_async};
 
 use super::recording::{MessageKind, WsMessage, WsRecording};
+
+const EXPECTED_ANARLOG_USER_AGENT: &str = "Anarlog";
 
 #[derive(Debug, Clone)]
 pub struct MockUpstreamConfig {
@@ -101,7 +102,7 @@ fn reject_missing_user_agent(req: &Request) -> Result<(), ErrorResponse> {
     if req
         .headers()
         .get("user-agent")
-        .is_some_and(|value| value == ANARLOG_USER_AGENT)
+        .is_some_and(|value| value == EXPECTED_ANARLOG_USER_AGENT)
     {
         return Ok(());
     }

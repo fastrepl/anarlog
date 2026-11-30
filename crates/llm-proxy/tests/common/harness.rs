@@ -2,7 +2,6 @@
 
 use std::sync::Arc;
 
-use anlg_http::ANARLOG_USER_AGENT;
 use axum::body::Body;
 use axum::http::Request;
 use llm_proxy::provider::OpenRouterProvider;
@@ -11,6 +10,8 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::analytics::MockAnalytics;
+
+const EXPECTED_ANARLOG_USER_AGENT: &str = "Anarlog";
 
 impl MockAnalytics {
     pub async fn get_single_event(&self) -> GenerationEvent {
@@ -69,7 +70,7 @@ impl TestHarness {
             .and(path("/"))
             .and(header("Authorization", "Bearer test-api-key"))
             .and(header("Content-Type", "application/json"))
-            .and(header("User-Agent", ANARLOG_USER_AGENT))
+            .and(header("User-Agent", EXPECTED_ANARLOG_USER_AGENT))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_json(&response)
@@ -89,7 +90,7 @@ impl TestHarness {
         Mock::given(method("POST"))
             .and(path("/"))
             .and(header("Authorization", "Bearer test-api-key"))
-            .and(header("User-Agent", ANARLOG_USER_AGENT))
+            .and(header("User-Agent", EXPECTED_ANARLOG_USER_AGENT))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_body_string(&stream_response)
@@ -104,7 +105,7 @@ impl TestHarness {
         Mock::given(method("POST"))
             .and(path("/"))
             .and(header("Authorization", "Bearer test-api-key"))
-            .and(header("User-Agent", ANARLOG_USER_AGENT))
+            .and(header("User-Agent", EXPECTED_ANARLOG_USER_AGENT))
             .respond_with(
                 ResponseTemplate::new(status)
                     .set_body_json(&response)
