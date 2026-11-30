@@ -53,6 +53,7 @@ export type ReferralRewardTransition =
   | {
       outcome: "deferred";
       reason:
+        | "customer_ownership_unverifiable"
         | "subscription_requires_review"
         | "subscription_changed_before_reward"
         | "extension_not_confirmed"
@@ -267,7 +268,14 @@ export async function evaluateReferralRewardTransition(
     };
   }
   const owner = getCustomerOwner(customer.metadata);
-  if (owner?.kind !== "user" || owner.id !== reward.referrer_user_id) {
+  if (owner === null) {
+    return {
+      outcome: "deferred",
+      reason: "customer_ownership_unverifiable",
+      error: new Error("customer_ownership_unverifiable"),
+    };
+  }
+  if (owner.kind !== "user" || owner.id !== reward.referrer_user_id) {
     return {
       outcome: "terminal",
       reason: "customer_ownership_mismatch",

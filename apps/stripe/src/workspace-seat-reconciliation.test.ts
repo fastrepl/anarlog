@@ -262,6 +262,43 @@ describe("membership-driven Team billing", () => {
       retryDelaySeconds: 60,
       subscriptionId: "sub_team",
     });
+    // Longer invoice waits apply bounded increasing retry delays.
+    expect(
+      await reconcileWorkspaceSeatEvent(
+        { ...event, id: "43", occurred_at: new Date(1_750_003_000_000) },
+        f.api,
+        () => 1_750_004_200,
+      ),
+    ).toEqual({
+      state: "deferred",
+      reason: "waiting_for_invoice_payment",
+      retryDelaySeconds: 300,
+      subscriptionId: "sub_team",
+    });
+    expect(
+      await reconcileWorkspaceSeatEvent(
+        { ...event, id: "43", occurred_at: new Date(1_750_003_000_000) },
+        f.api,
+        () => 1_750_010_200,
+      ),
+    ).toEqual({
+      state: "deferred",
+      reason: "waiting_for_invoice_payment",
+      retryDelaySeconds: 900,
+      subscriptionId: "sub_team",
+    });
+    expect(
+      await reconcileWorkspaceSeatEvent(
+        { ...event, id: "43", occurred_at: new Date(1_750_003_000_000) },
+        f.api,
+        () => 1_750_030_000,
+      ),
+    ).toEqual({
+      state: "deferred",
+      reason: "waiting_for_invoice_payment",
+      retryDelaySeconds: 3600,
+      subscriptionId: "sub_team",
+    });
     // Period rolls over while past_due; event occurred in the previous period.
     f.subscription.items.data[0].current_period_start = 1_750_003_000;
     f.subscription.items.data[0].current_period_end = 1_750_006_000;

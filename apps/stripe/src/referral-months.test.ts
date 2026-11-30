@@ -515,4 +515,237 @@ describe("referral reward state machine", () => {
       await db.close();
     }
   });
+
+  test("missing or conflicting customer metadata defers without clearing prepared targets and recovers once restored, while a verified different owner terminates", async () => {
+    const db = await createReferralDb();
+    try {
+      const refA = "00000000-0000-0000-0000-000000000031";
+      const refB = "00000000-0000-0000-0000-000000000032";
+      const otherUser = "00000000-0000-0000-0000-000000000033";
+      const friendA = "00000000-0000-0000-0000-000000000034";
+      const friendB = "00000000-0000-0000-0000-000000000035";
+      const rewardA = "00000000-0000-0000-0000-000000000036";
+      const rewardB = "00000000-0000-0000-0000-000000000037";
+      await db.query(
+        "INSERT INTO auth.users(id) VALUES ($1),($2),($3),($4),($5)",
+        [refA, refB, otherUser, friendA, friendB],
+      );
+      await db.query(
+        "INSERT INTO public.profiles(id,stripe_customer_id) VALUES ($1,'cus_a'),($2,'cus_b')",
+        [refA, refB],
+      );
+      await db.query(
+        `INSERT INTO private.referral_invites(id,referrer_user_id,slot,code,referred_user_id,claimed_at,reward_policy)
+         VALUES ($1,$2,1,'dddddddddddddddddddddddd',$3,now(),'trial_month'),
+                ($4,$5,1,'eeeeeeeeeeeeeeeeeeeeeeee',$6,now(),'trial_month')`,
+        [rewardA, refA, friendA, rewardB, refB, friendB],
+      );
+      await db.query(
+        `INSERT INTO private.referral_month_rewards(referral_id, created_at, next_attempt_at)
+         VALUES ($1, now() - interval '2 minutes', now() - interval '2 minutes'),
+                ($2, now() - interval '1 minute', now() - interval '1 minute')`,
+        [rewardA, rewardB],
+      );
+
+      const metadataByCustomer = new Map<string, Record<string, string>>([
+        ["cus_a", { userId: refA }],
+        ["cus_b", { userId: refB }],
+      ]);
+      const subscriptions = new Map<string, Stripe.Subscription>([
+        [
+          "sub_a",
+          {
+            ...subscription(),
+            id: "sub_a",
+            customer: "cus_a",
+          } as Stripe.Subscription,
+        ],
+        [
+          "sub_b",
+          {
+            ...subscription(),
+            id: "sub_b",
+            customer: "cus_b",
+          } as Stripe.Subscription,
+        ],
+      ]);
+      const stripe = {
+        customers: {
+          retrieve: async (id: string) => ({
+            id,
+            metadata: metadataByCustomer.get(id) ?? {},
+          }),
+        },
+        subscriptions: {
+          list: async ({ customer }: { customer: string }) => ({
+            data: [...subscriptions.values()].filter(
+              (sub) => sub.customer === customer,
+            ),
+            has_more: false,
+          }),
+          retrieve: async (id: string) => subscriptions.get(id)!,
+          update: async (
+            id: string,
+            params: Stripe.SubscriptionUpdateParams,
+          ) => {
+            const current = subscriptions.get(id)!;
+            const updated = {
+              ...current,
+              status: "trialing",
+              trial_end: params.trial_end as number,
+              metadata: params.metadata as Record<string, string>,
+            } as Stripe.Subscription;
+            subscriptions.set(id, updated);
+            return updated;
+          },
+        },
+      } as unknown as Pick<Stripe, "customers" | "subscriptions">;
+      const pool = {
+        connect: async () => ({
+          query: (sql: string, params?: unknown[]) => db.query(sql, params),
+          release() {},
+        }),
+      } as unknown as Pick<pg.Pool, "connect">;
+      const runOnce = () =>
+        processReferralMonthReward({
+          pool,
+          stripe,
+          captureError: () => {},
+          now: () => now,
+        });
+
+      // Phase 1: prepare rewardA (keep rewardB due after rewardA).
+      expect(await runOnce()).toBe(true);
+      const preparedA = (
+        await db.query<{
+          subscription_id: string | null;
+          previous_end: string | null;
+          target_end: string | null;
+        }>(
+          "SELECT subscription_id, previous_end, target_end FROM private.referral_month_rewards WHERE referral_id = $1",
+          [rewardA],
+        )
+      ).rows[0];
+      expect(preparedA.subscription_id).toBe("sub_a");
+      expect(preparedA.previous_end).not.toBeNull();
+      expect(preparedA.target_end).not.toBeNull();
+
+      // Missing owner metadata defers without clearing the prepared target.
+      metadataByCustomer.set("cus_a", {});
+      expect(await runOnce()).toBe(false);
+      const afterMissing = (
+        await db.query<{
+          subscription_id: string | null;
+          previous_end: string | null;
+          target_end: string | null;
+          applied_at: Date | null;
+          attempts: number;
+          last_error: string | null;
+          retryable: boolean;
+        }>(
+          `SELECT subscription_id, previous_end, target_end, applied_at, attempts, last_error,
+                  next_attempt_at < 'infinity'::timestamptz AS retryable
+           FROM private.referral_month_rewards WHERE referral_id = $1`,
+          [rewardA],
+        )
+      ).rows[0];
+      expect(afterMissing).toEqual({
+        subscription_id: "sub_a",
+        previous_end: preparedA.previous_end,
+        target_end: preparedA.target_end,
+        applied_at: null,
+        attempts: 1,
+        last_error: "customer_ownership_unverifiable",
+        retryable: true,
+      });
+
+      // Conflicting owner metadata also defers without clearing the prepared target.
+      await db.query(
+        "UPDATE private.referral_month_rewards SET next_attempt_at = now() - interval '2 minutes' WHERE referral_id = $1",
+        [rewardA],
+      );
+      metadataByCustomer.set("cus_a", { userId: refA, user_id: otherUser });
+      expect(await runOnce()).toBe(false);
+      const afterConflicting = (
+        await db.query<{
+          subscription_id: string | null;
+          previous_end: string | null;
+          target_end: string | null;
+          applied_at: Date | null;
+          attempts: number;
+          last_error: string | null;
+          retryable: boolean;
+        }>(
+          `SELECT subscription_id, previous_end, target_end, applied_at, attempts, last_error,
+                  next_attempt_at < 'infinity'::timestamptz AS retryable
+           FROM private.referral_month_rewards WHERE referral_id = $1`,
+          [rewardA],
+        )
+      ).rows[0];
+      expect(afterConflicting).toEqual({
+        subscription_id: "sub_a",
+        previous_end: preparedA.previous_end,
+        target_end: preparedA.target_end,
+        applied_at: null,
+        attempts: 2,
+        last_error: "customer_ownership_unverifiable",
+        retryable: true,
+      });
+
+      // Once metadata is restored, Phase 2 applies directly from the preserved target.
+      await db.query(
+        "UPDATE private.referral_month_rewards SET next_attempt_at = now() - interval '2 minutes' WHERE referral_id = $1",
+        [rewardA],
+      );
+      metadataByCustomer.set("cus_a", { userId: refA });
+      expect(await runOnce()).toBe(true);
+      const appliedA = (
+        await db.query<{
+          subscription_id: string | null;
+          applied_at: Date | null;
+          last_error: string | null;
+        }>(
+          "SELECT subscription_id, applied_at, last_error FROM private.referral_month_rewards WHERE referral_id = $1",
+          [rewardA],
+        )
+      ).rows[0];
+      expect(appliedA.subscription_id).toBe("sub_a");
+      expect(appliedA.applied_at).not.toBeNull();
+      expect(appliedA.last_error).toBeNull();
+      expect(subscriptions.get("sub_a")?.trial_end).toBe(
+        Number(preparedA.target_end),
+      );
+
+      // Prepare rewardB, then change cus_b to a verified different user: must terminate and clear prepared target.
+      expect(await runOnce()).toBe(true);
+      metadataByCustomer.set("cus_b", { userId: otherUser });
+      expect(await runOnce()).toBe(true);
+      const terminalB = (
+        await db.query<{
+          subscription_id: string | null;
+          previous_end: string | null;
+          target_end: string | null;
+          applied_at: Date | null;
+          last_error: string | null;
+          terminal: boolean;
+        }>(
+          `SELECT subscription_id, previous_end, target_end, applied_at, last_error,
+                  next_attempt_at = 'infinity'::timestamptz AS terminal
+           FROM private.referral_month_rewards WHERE referral_id = $1`,
+          [rewardB],
+        )
+      ).rows[0];
+      expect(terminalB).toEqual({
+        subscription_id: null,
+        previous_end: null,
+        target_end: null,
+        applied_at: null,
+        last_error: "terminal:customer_ownership_mismatch",
+        terminal: true,
+      });
+      expect(await runOnce()).toBe(false);
+    } finally {
+      await db.close();
+    }
+  });
 });

@@ -22,15 +22,23 @@ export async function processWorkspaceSeatEvent(
     // Only the oldest unfinished change per workspace is eligible, even when
     // another machine holds its row lock or it is waiting for a retry.
     const result = await client.query<WorkspaceSeatEvent>(`
-      SELECT event.id, event.workspace_id, event.customer_id, event.quantity, event.occurred_at
+      SELECT
+        event.id,
+        event.workspace_id,
+        event.customer_id,
+        event.quantity,
+        event.occurred_at,
+        workspace.deleted_at IS NOT NULL AS workspace_deleted
       FROM private.workspace_seat_billing_events AS event
+      LEFT JOIN public.workspaces AS workspace
+        ON workspace.id = event.workspace_id
       WHERE event.processed_at IS NULL AND event.next_attempt_at <= now()
         AND NOT EXISTS (
           SELECT 1 FROM private.workspace_seat_billing_events AS earlier
           WHERE earlier.workspace_id = event.workspace_id
             AND earlier.id < event.id AND earlier.processed_at IS NULL
         )
-      ORDER BY event.id LIMIT 1 FOR UPDATE OF event SKIP LOCKED
+      ORDER BY event.next_attempt_at, event.id LIMIT 1 FOR UPDATE OF event SKIP LOCKED
     `);
     event = result.rows[0];
     if (event) {

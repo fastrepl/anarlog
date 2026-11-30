@@ -4,6 +4,12 @@ import { getCustomerOwner } from "./customer-metadata";
 
 const PAST_DUE_PERIOD_GRACE_SECONDS = 300;
 const DEFERRED_RETRY_DELAY_SECONDS = 60;
+const INVOICE_WAIT_BACKOFF_SECONDS = [
+  { maxElapsedSeconds: 15 * 60, delaySeconds: DEFERRED_RETRY_DELAY_SECONDS },
+  { maxElapsedSeconds: 60 * 60, delaySeconds: 5 * 60 },
+  { maxElapsedSeconds: 6 * 60 * 60, delaySeconds: 15 * 60 },
+] as const;
+const MAX_INVOICE_WAIT_RETRY_DELAY_SECONDS = 60 * 60;
 
 export type WorkspaceSeatEvent = {
   id: string;
@@ -11,6 +17,7 @@ export type WorkspaceSeatEvent = {
   customer_id: string;
   quantity: number;
   occurred_at: Date;
+  workspace_deleted?: boolean;
 };
 
 export type WorkspaceSeatQuarantineReason =
@@ -78,6 +85,15 @@ function isStripeResourceMissingError(error: unknown) {
   return candidate.code === "resource_missing" || candidate.statusCode === 404;
 }
 
+function invoiceWaitRetryDelaySeconds(elapsedSeconds: number) {
+  for (const step of INVOICE_WAIT_BACKOFF_SECONDS) {
+    if (elapsedSeconds < step.maxElapsedSeconds) {
+      return step.delaySeconds;
+    }
+  }
+  return MAX_INVOICE_WAIT_RETRY_DELAY_SECONDS;
+}
+
 export async function reconcileWorkspaceSeatEvent(
   event: WorkspaceSeatEvent,
   stripe: Pick<Stripe, "customers" | "subscriptions">,
@@ -143,7 +159,7 @@ export async function reconcileWorkspaceSeatEvent(
   }
 
   if (!hasSubscriptions) {
-    if (event.quantity === 0) {
+    if (event.quantity === 0 || event.workspace_deleted) {
       return {
         state: "superseded_noop",
         reason: "deleted_workspace_without_active_subscription",
@@ -224,13 +240,14 @@ export async function reconcileWorkspaceSeatEvent(
   // Never silently reprice a historical change in a later billing period.
   // A pre-checkout event may be applied at the subscription's first period start.
   const prorationDate = Math.max(occurredAt, subscription.start_date);
+  const currentTime = now();
   const isPastDueOrUnpaid =
     subscription.status === "past_due" || subscription.status === "unpaid";
 
   if (prorationDate < item.current_period_start) {
     const followUpTimestamp =
       isPastDueOrUnpaid &&
-      now() >= item.current_period_end + PAST_DUE_PERIOD_GRACE_SECONDS
+      currentTime >= item.current_period_end + PAST_DUE_PERIOD_GRACE_SECONDS
         ? item.current_period_end
         : item.current_period_start;
     return {
@@ -250,7 +267,9 @@ export async function reconcileWorkspaceSeatEvent(
       return {
         state: "deferred",
         reason: "waiting_for_invoice_payment",
-        retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+        retryDelaySeconds: invoiceWaitRetryDelaySeconds(
+          Math.max(0, currentTime - prorationDate),
+        ),
         subscriptionId: subscription.id,
       };
     }
@@ -265,7 +284,10 @@ export async function reconcileWorkspaceSeatEvent(
   // Preserve the invoiced quantity baseline until payment settles. The durable
   // queue then replays every change at its original time, with valid credits.
   if (isPastDueOrUnpaid) {
-    if (now() >= item.current_period_end + PAST_DUE_PERIOD_GRACE_SECONDS) {
+    if (
+      currentTime >=
+      item.current_period_end + PAST_DUE_PERIOD_GRACE_SECONDS
+    ) {
       return {
         state: "quarantined_failed",
         reason: "historical_period_mismatch",
@@ -280,7 +302,9 @@ export async function reconcileWorkspaceSeatEvent(
     return {
       state: "deferred",
       reason: "waiting_for_invoice_payment",
-      retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+      retryDelaySeconds: invoiceWaitRetryDelaySeconds(
+        Math.max(0, currentTime - prorationDate),
+      ),
       subscriptionId: subscription.id,
     };
   }

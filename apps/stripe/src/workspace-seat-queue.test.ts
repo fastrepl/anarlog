@@ -302,6 +302,179 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
     }
   });
 
+  test("repeated invoice waits do not starve newer paid workspaces and preserve per-workspace ordering", async () => {
+    const { db, pool: localPool } = await createPgliteSeatQueuePool();
+    const waitingA = crypto.randomUUID();
+    const waitingB = crypto.randomUUID();
+    const paid = crypto.randomUUID();
+    const errors: unknown[] = [];
+    const seen: Array<{ workspaceId: string; quantity: number }> = [];
+    let waitingPaid = false;
+
+    const runOnce = () =>
+      processWorkspaceSeatEvent(
+        localPool,
+        async (event) => {
+          seen.push({
+            workspaceId: event.workspace_id,
+            quantity: event.quantity,
+          });
+          if (event.workspace_id === paid) {
+            return {
+              state: "applied",
+              subscriptionId: "sub_paid",
+              quantity: event.quantity,
+              prorationDate: 1_750_000_500,
+            };
+          }
+          if (!waitingPaid) {
+            // Reconciling takes longer than the retry delay so waitingA becomes
+            // due again before waitingB finishes.
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            return {
+              state: "deferred",
+              reason: "waiting_for_invoice_payment",
+              retryDelaySeconds: 0.02,
+              subscriptionId: `sub_${event.workspace_id}`,
+            };
+          }
+          return {
+            state: "applied",
+            subscriptionId: `sub_${event.workspace_id}`,
+            quantity: event.quantity,
+            prorationDate: 1_750_000_500,
+          };
+        },
+        (error) => errors.push(error),
+      );
+
+    try {
+      await db.query(
+        `INSERT INTO public.workspaces (id, kind, stripe_customer_id, seat_limit)
+         VALUES ($1, 'shared', 'cus_wait_a', 2),
+                ($2, 'shared', 'cus_wait_b', 2),
+                ($3, 'shared', 'cus_paid', 2)`,
+        [waitingA, waitingB, paid],
+      );
+      await db.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, next_attempt_at)
+         VALUES ($1, 'cus_wait_a', 2, now() - interval '10 seconds'),
+                ($1, 'cus_wait_a', 3, now() - interval '9 seconds'),
+                ($2, 'cus_wait_b', 2, now() - interval '8 seconds'),
+                ($3, 'cus_paid', 4, now() - interval '1 second')`,
+        [waitingA, waitingB, paid],
+      );
+
+      // waitingA and waitingB defer; by the time waitingB finishes, waitingA's
+      // head is due again, yet the newer paid workspace must run before waitingA retries.
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(true);
+      expect(seen).toEqual([
+        { workspaceId: waitingA, quantity: 2 },
+        { workspaceId: waitingB, quantity: 2 },
+        { workspaceId: paid, quantity: 4 },
+      ]);
+
+      const midState = (
+        await db.query<{
+          workspace_id: string;
+          quantity: number;
+          processed: boolean;
+        }>(
+          "SELECT workspace_id, quantity, processed_at IS NOT NULL AS processed FROM private.workspace_seat_billing_events ORDER BY id",
+        )
+      ).rows;
+      expect(midState).toEqual([
+        { workspace_id: waitingA, quantity: 2, processed: false },
+        { workspace_id: waitingA, quantity: 3, processed: false },
+        { workspace_id: waitingB, quantity: 2, processed: false },
+        { workspace_id: paid, quantity: 4, processed: true },
+      ]);
+
+      // Once unpaid invoices clear, waitingA's queued events still apply in strict order.
+      waitingPaid = true;
+      await db.query(
+        "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE processed_at IS NULL",
+      );
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(false);
+
+      expect(
+        seen
+          .filter((item) => item.workspaceId === waitingA)
+          .map((i) => i.quantity),
+      ).toEqual([2, 2, 3]);
+      expect(errors).toHaveLength(0);
+    } finally {
+      await db.close();
+    }
+  });
+
+  test("abandoned checkout events on a soft-deleted workspace resolve as superseded_noop without blocking deletion", async () => {
+    const { db, pool: localPool } = await createPgliteSeatQueuePool();
+    const workspace = crypto.randomUUID();
+    const errors: unknown[] = [];
+    const stripeApi = {
+      customers: {
+        retrieve: async () =>
+          ({
+            id: "cus_abandoned",
+            metadata: { workspace_id: workspace },
+          }) as unknown as Stripe.Customer,
+      },
+      subscriptions: {
+        list: async () => ({ data: [], has_more: false }),
+        update: async () => {
+          throw new Error("must not update Stripe without a subscription");
+        },
+      },
+    } as unknown as Pick<Stripe, "customers" | "subscriptions">;
+
+    const runOnce = () =>
+      processWorkspaceSeatEvent(
+        localPool,
+        (event) => reconcileWorkspaceSeatEvent(event, stripeApi),
+        (error) => errors.push(error),
+      );
+
+    try {
+      await db.query(
+        "INSERT INTO public.workspaces (id, kind, stripe_customer_id, deleted_at) VALUES ($1, 'shared', 'cus_abandoned', now())",
+        [workspace],
+      );
+      await db.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity)
+         VALUES ($1, 'cus_abandoned', 2), ($1, 'cus_abandoned', 0)`,
+        [workspace],
+      );
+
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(false);
+      expect(errors).toHaveLength(0);
+
+      const rows = (
+        await db.query<{
+          quantity: number;
+          attempts: number;
+          processed: boolean;
+        }>(
+          "SELECT quantity, attempts, processed_at IS NOT NULL AS processed FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          [workspace],
+        )
+      ).rows;
+      expect(rows).toEqual([
+        { quantity: 2, attempts: 0, processed: true },
+        { quantity: 0, attempts: 0, processed: true },
+      ]);
+    } finally {
+      await db.close();
+    }
+  });
+
   test("workspace seat worker stop awaits an in-flight run before ending the pool", async () => {
     const started = Promise.withResolvers<void>();
     const finishRun = Promise.withResolvers<void>();
