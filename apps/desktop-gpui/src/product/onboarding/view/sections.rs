@@ -18,8 +18,8 @@ use crate::{
     product::{
         controls::{dropdown, icon, menu_panel},
         onboarding::{
-            Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, WORK_EMAIL_TRIAL_DAYS,
-            login_completed_title, section,
+            Access, PRO_TRIAL_DAYS, Permission, Section, Step, TrialPhase, login_completed_title,
+            section,
         },
     },
     ui::theme::{Theme, system_font, theme},
@@ -502,13 +502,6 @@ impl OnboardingView {
                 .flex_col()
                 .items_start()
                 .gap_4()
-                .child(offer_card(
-                    WORK_EMAIL_TRIAL_DAYS,
-                    None,
-                    i18n::t("Free Pro with a work email", cx),
-                    None,
-                    colors,
-                ))
                 .child(
                     primary_button("onboarding-sign-in", colors)
                         .a11y_button(get_started.text)
