@@ -4306,11 +4306,24 @@ async fn startup_recovery_routes_inherited_chunks_and_does_not_block_newer_captu
 
     let inherited_started: i64 = 1_764_149_100_000;
     let primary_started: i64 = 1_764_149_200_000;
-    let deleted_inherited: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let other_session = fixture
+        .runtime
+        .create_note("Other note".into())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .summary
+        .id;
+    let foreign_inherited: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     fixture
         .sql(
-            "INSERT INTO transcripts (id, session_id, started_at_ms, deleted_at) VALUES (?, ?, ?, '2026-11-26T01:00:00.000Z')",
-            vec![json!(deleted_inherited), json!(fixture.session), json!(inherited_started)],
+            "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?, ?, ?)",
+            vec![
+                json!(foreign_inherited),
+                json!(other_session),
+                json!(inherited_started),
+            ],
         )
         .await;
     fixture
@@ -4336,7 +4349,7 @@ async fn startup_recovery_routes_inherited_chunks_and_does_not_block_newer_captu
                 "startedAt": primary_started as f64,
                 "inheritedCaptures": [
                     {
-                        "transcriptId": deleted_inherited,
+                        "transcriptId": foreign_inherited,
                         "startedAt": inherited_started as f64,
                     }
                 ],
@@ -4440,6 +4453,252 @@ async fn startup_recovery_routes_inherited_chunks_and_does_not_block_newer_captu
             .await
             .is_empty()
     );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn startup_recovery_preserves_uploaded_audio_when_cleaning_orphaned_dont_save_marker() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let started_ms: i64 = 1_764_149_234_123;
+    silent_chunk(&chunks.join(format!("{started_ms}-0-1000-0.mp3")));
+    std::fs::write(directory.join(".delete-audio-on-stop"), b"").unwrap();
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": fixture.transcript,
+                "retainAudio": false,
+                "startedAt": started_ms,
+            }),
+        )
+        .await;
+
+    // User switches retention on and uploads a replacement audio file to the same note.
+    fixture.setting("audio_retention", json!("forever")).await;
+    let upload_source = fixture.directory.join("interview-upload.wav");
+    silent_chunk(&upload_source);
+    let imported_path = super::upload::import_audio(
+        &fixture.runtime,
+        directory.clone(),
+        fixture.session.clone(),
+        upload_source,
+        Arc::new(|_| {}),
+    )
+    .await
+    .unwrap();
+    assert!(
+        !directory.join(".delete-audio-on-stop").exists(),
+        "importing replacement audio must clear a stale zero-retention live-capture marker"
+    );
+    super::upload::transcribe(
+        &fixture.runtime,
+        fixture.session.clone(),
+        imported_path.clone(),
+        super::upload::provider_transcriber(fixture.providers(&server.url)),
+        Arc::new(|_| {}),
+        Arc::new(|_| {}),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let uploaded_bytes = std::fs::read(&imported_path).unwrap();
+
+    // Also verify orphan cleanup clears a leftover `.delete-audio-on-stop` file (for example from
+    // an older build prior to upgrade) without touching the replacement upload on restart.
+    std::fs::write(directory.join(".delete-audio-on-stop"), b"").unwrap();
+
+    for launch in 1..=2 {
+        let reports = super::recovery::recover_startup(
+            &fixture.runtime,
+            fixture.directory.clone(),
+            Activities::default(),
+            fixture.providers(&server.url).recovery_resolver(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            reports.is_empty(),
+            "launch {launch}: orphaned marker should clean up silently"
+        );
+        assert!(
+            imported_path.exists(),
+            "launch {launch}: uploaded audio must survive orphaned no-retention marker cleanup"
+        );
+        assert_eq!(std::fs::read(&imported_path).unwrap(), uploaded_bytes);
+        assert!(!chunks.exists());
+        assert!(!directory.join(".delete-audio-on-stop").exists());
+    }
+
+    assert!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id = ?",
+                vec![json!(&key)]
+            )
+            .await
+            .is_empty()
+    );
+    let attachment = fixture
+        .sql(
+            "SELECT a.deleted_at, json_extract(a.metadata_json, '$.transcript_status') AS status,
+                    l.availability, l.pending_unlink
+             FROM session_attachments a
+             JOIN attachment_local_state l ON l.attachment_id = a.id
+             WHERE a.session_id = ? AND a.source_type = 'session_audio' AND a.source_id = 'primary'",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    assert_eq!(attachment.len(), 1);
+    assert!(attachment[0]["deleted_at"].is_null());
+    assert_eq!(attachment[0]["status"], json!("complete"));
+    assert_eq!(attachment[0]["availability"], json!("present"));
+    assert_eq!(attachment[0]["pending_unlink"], json!(0));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn startup_recovery_drops_deleted_primary_chunks_and_recovers_live_inherited_transcript() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+
+    let inherited_started: i64 = 1_764_149_100_000;
+    let primary_started: i64 = 1_764_149_200_000;
+    let live_inherited: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    fixture
+        .sql(
+            "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?, ?, ?)",
+            vec![
+                json!(live_inherited),
+                json!(fixture.session),
+                json!(inherited_started),
+            ],
+        )
+        .await;
+    fixture
+        .sql(
+            "UPDATE transcripts SET started_at_ms = ?, deleted_at = '2026-11-26T01:00:00.000Z' WHERE id = ?",
+            vec![json!(primary_started), json!(fixture.transcript)],
+        )
+        .await;
+
+    let inherited_chunk = chunks.join(format!("{inherited_started}-0-1000-0.mp3"));
+    let primary_chunk = chunks.join(format!("{primary_started}-0-1000-0.mp3"));
+    let primary_partial = chunks.join(format!("{primary_started}-1000-1000.part"));
+    silent_chunk(&inherited_chunk);
+    silent_chunk(&primary_chunk);
+    std::fs::write(&primary_partial, b"corrupt-deleted-primary-partial").unwrap();
+
+    // Preserve any existing primary audio (for example a replacement upload) during mixed recovery.
+    let replacement_audio = directory.join("audio.mp3");
+    std::fs::write(&replacement_audio, b"replacement-recording").unwrap();
+    std::fs::write(directory.join(".delete-audio-on-stop"), b"").unwrap();
+
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": fixture.transcript,
+                "retainAudio": false,
+                "startedAt": primary_started,
+                "inheritedCaptures": [
+                    {
+                        "transcriptId": live_inherited,
+                        "startedAt": inherited_started,
+                    }
+                ],
+            }),
+        )
+        .await;
+
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        fixture.providers(&server.url).recovery_resolver(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reports.len(), 1);
+    reports[0].result.as_ref().unwrap();
+
+    assert!(!inherited_chunk.exists());
+    assert!(!primary_chunk.exists());
+    assert!(!primary_partial.exists());
+    assert!(!directory.join(".delete-audio-on-stop").exists());
+    assert_eq!(
+        std::fs::read(&replacement_audio).unwrap(),
+        b"replacement-recording"
+    );
+    assert!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id = ?",
+                vec![json!(&key)]
+            )
+            .await
+            .is_empty(),
+        "mixed recovery must clear the pending marker after dropping deleted-primary chunks"
+    );
+    let inherited_snapshot = fixture
+        .store
+        .snapshot(live_inherited.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(
+        inherited_snapshot
+            .words
+            .iter()
+            .any(|word| word.text.trim() == "résumé")
+    );
+    let inherited_row = fixture
+        .sql(
+            "SELECT ended_at_ms FROM transcripts WHERE id = ?",
+            vec![json!(live_inherited)],
+        )
+        .await;
+    assert!(!inherited_row[0]["ended_at_ms"].is_null());
+    let primary_row = fixture
+        .sql(
+            "SELECT deleted_at FROM transcripts WHERE id = ?",
+            vec![json!(fixture.transcript)],
+        )
+        .await;
+    assert!(!primary_row[0]["deleted_at"].is_null());
     fixture.close().await;
 }
 

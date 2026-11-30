@@ -234,13 +234,21 @@ pub async fn import_audio(
     let id = session.0.to_string();
     let target = directory.clone();
     let path = tokio::task::spawn_blocking(move || {
-        anlg_fs_sync_core::audio::import_to_session(
+        let imported = anlg_fs_sync_core::audio::import_to_session(
             &ImportProgress(progress),
             &id,
             &target,
             &source,
         )
-        .map_err(failure)
+        .map_err(failure)?;
+        // A newly imported recording is governed by current retention, not a leftover
+        // zero-retention live-capture marker from an earlier interrupted recording.
+        match std::fs::remove_file(target.join(".delete-audio-on-stop")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(failure(error)),
+        }
+        Ok(imported)
     })
     .await
     .map_err(failure)??;

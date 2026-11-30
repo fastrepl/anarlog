@@ -172,6 +172,7 @@ fn finalize(
 pub(super) struct Pending {
     key: Arc<str>,
     notes: Vec<(SessionId, Arc<str>)>,
+    recovery_holds: Vec<(SessionId, crate::meeting::recovery::PendingDeletionHold)>,
     title: Arc<str>,
     batch: bool,
     added: Instant,
@@ -323,6 +324,15 @@ impl WorkspaceView {
         let tombstone: Arc<str> = chrono::Utc::now()
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
             .into();
+        let recovery_holds = ids
+            .iter()
+            .map(|id| {
+                (
+                    id.clone(),
+                    crate::meeting::recovery::PendingDeletionHold::acquire(id),
+                )
+            })
+            .collect();
         let replies = ids
             .iter()
             .map(|id| soft_delete(&self.runtime, id.clone(), tombstone.clone()))
@@ -337,7 +347,7 @@ impl WorkspaceView {
             ids[0].0.clone()
         };
         self.forget_sessions(&ids.clone().into(), cx);
-        self.add_deletion(key.clone(), notes, title, batch, cx);
+        self.add_deletion(key.clone(), notes, recovery_holds, title, batch, cx);
         cx.spawn(async move |this, cx| {
             let mut failed = Vec::new();
             let mut skipped = Vec::new();
@@ -417,6 +427,7 @@ impl WorkspaceView {
         &mut self,
         key: Arc<str>,
         notes: Vec<(SessionId, Arc<str>)>,
+        recovery_holds: Vec<(SessionId, crate::meeting::recovery::PendingDeletionHold)>,
         title: Arc<str>,
         batch: bool,
         cx: &mut Context<Self>,
@@ -431,6 +442,7 @@ impl WorkspaceView {
         let pending = Pending {
             key: key.clone(),
             notes,
+            recovery_holds,
             title,
             batch,
             added: Instant::now(),
@@ -474,6 +486,7 @@ impl WorkspaceView {
             .find(|pending| pending.key.as_ref() == key)
         {
             pending.notes.retain(|(id, _)| !ids.contains(&id));
+            pending.recovery_holds.retain(|(id, _)| !ids.contains(&id));
             if pending.notes.is_empty() {
                 self.take_deletion(key, cx);
             }
@@ -492,25 +505,37 @@ impl WorkspaceView {
             .collect::<Vec<_>>();
         cx.spawn(async move |this, cx| {
             let mut remaining = pending.notes.clone();
+            let mut restored = Vec::new();
+            let mut recovery_holds = pending.recovery_holds;
             for reply in restores {
                 if async { reply?.receive().await }.await.is_err() {
                     break;
                 }
-                remaining.remove(0);
+                let (id, _) = remaining.remove(0);
+                restored.push(id);
             }
             let _ = this.update(cx, |this, cx| {
-                if remaining.len() < pending.notes.len() {
+                if !restored.is_empty() {
                     this.open_session(pending.notes[0].0.clone(), cx);
                 }
                 if !remaining.is_empty() {
+                    let remaining_ids: Vec<_> =
+                        remaining.iter().map(|(id, _)| id.clone()).collect();
+                    recovery_holds.retain(|(id, _)| remaining_ids.contains(id));
                     toasts::error(crate::i18n::t("Could not restore deleted note", cx), cx);
                     this.add_deletion(
                         pending.key.clone(),
                         remaining,
+                        recovery_holds,
                         pending.title.clone(),
                         pending.batch,
                         cx,
                     );
+                } else {
+                    drop(recovery_holds);
+                }
+                for id in restored {
+                    crate::application::lock::resume_deferred_recovery(id, cx);
                 }
                 this.reload(cx);
             });
@@ -528,7 +553,7 @@ impl WorkspaceView {
             .map(|(id, _)| id)
             .collect::<Vec<_>>();
         for id in &ids {
-            toasts::dismiss(&format!("capture-recovery-{}", id.0), cx);
+            toasts::dismiss(&crate::application::recovery_toast_id(id), cx);
         }
         let finalized = ids
             .iter()
@@ -1348,6 +1373,143 @@ mod tests {
         .unwrap();
         assert!(restored.note.unwrap().body.contains("Send the price sheet"));
         drop((target_memo, standalone_memo, standalone));
+        shut_down(&runtime, cx);
+    }
+
+    #[gpui::test]
+    fn undo_preserves_recovery_marker_and_confirming_deletion_removes_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let open = block_on(
+            runtime
+                .create_note("Interrupted recording".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        let marker_key = format!("capture_lifecycle_pending:{}", session.0);
+        let marker_value = json!({
+            "version": 1,
+            "sessionId": session,
+            "transcriptId": "transcript-pending",
+            "retainAudio": true,
+            "startedAt": 1000,
+        })
+        .to_string();
+        let vault = block_on(
+            runtime
+                .submit({
+                    let marker_key = marker_key.clone();
+                    move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "INSERT INTO app_settings (id, value_json) VALUES (?, ?)".into(),
+                                vec![json!(marker_key), json!(marker_value)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                        Ok(services.vault.clone())
+                    }
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session_dir = super::super::folders::filesystem(&vault)
+            .resolve_session_dir(&session.0)
+            .unwrap();
+        std::fs::create_dir_all(session_dir.join("audio-recovery")).unwrap();
+        std::fs::write(
+            session_dir.join("audio-recovery").join("1000-0-1000-0.mp3"),
+            b"pending-chunk",
+        )
+        .unwrap();
+
+        let has_marker = |runtime: &RuntimeHandle| {
+            let marker_key = marker_key.clone();
+            let reply = runtime
+                .submit(move |services| async move {
+                    let rows = services
+                        .executor
+                        .execute(
+                            "SELECT id FROM app_settings WHERE id = ?".into(),
+                            vec![json!(marker_key)],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    Ok(!rows.is_empty())
+                })
+                .unwrap();
+            block_on(reply.receive()).unwrap()
+        };
+
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+        });
+        settle(cx, |_| deleted(&runtime, &session));
+
+        // Concurrent startup recovery must defer cleanup while the Undo window is open.
+        let deferred_reports = block_on(
+            runtime
+                .service({
+                    let runtime = runtime.clone();
+                    let vault = vault.clone();
+                    move |_| async move {
+                        let resolver: crate::meeting::recovery::RecoveryResolver =
+                            Arc::new(|_, _| Box::pin(async { Err(failure("unused")) }));
+                        crate::meeting::recovery::recover_startup(
+                            &runtime,
+                            vault.to_path_buf(),
+                            crate::meeting::retention::Activities::default(),
+                            resolver,
+                        )
+                        .await
+                    }
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(
+            deferred_reports.is_empty(),
+            "startup recovery must defer quietly during the Undo window"
+        );
+        assert!(
+            has_marker(&runtime),
+            "pending recovery marker must remain while deletion can still be undone"
+        );
+        assert!(
+            session_dir
+                .join("audio-recovery")
+                .join("1000-0-1000-0.mp3")
+                .exists(),
+            "startup recovery must not delete recovery chunks while deletion can still be undone"
+        );
+
+        workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
+        settle(cx, |_| !deleted(&runtime, &session));
+        assert!(
+            has_marker(&runtime),
+            "undoing note deletion must preserve its pending recovery marker"
+        );
+        assert!(
+            session_dir.exists(),
+            "undoing note deletion must preserve the session directory"
+        );
+
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx);
+        });
+        settle(cx, |_| deleted(&runtime, &session));
+        cx.executor().advance_clock(UNDO_TIMEOUT);
+        settle(cx, |_| !has_marker(&runtime));
+        assert!(
+            !session_dir.exists(),
+            "finalizing deletion must remove the session directory alongside the marker"
+        );
         shut_down(&runtime, cx);
     }
 }

@@ -585,6 +585,7 @@ impl ApplicationView {
                     for capture in interrupted {
                         this.offer_discard(capture, vault.clone(), cx);
                     }
+                    lock::resume_revealed_recoveries(cx);
                 }
                 Err(error) => {
                     this.pending_product = None;
@@ -1444,50 +1445,12 @@ impl ApplicationView {
         vault: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let runtime = self.runtime.clone();
         let activities = self
             .services
             .as_ref()
             .map(|services| services.capture.activities.clone())
             .unwrap_or_default();
-        let (session, transcript, retained) = (
-            capture.session.clone(),
-            capture.transcript.clone(),
-            capture.retained,
-        );
-        toasts::show(
-            interrupted_recovery_toast(
-                &capture,
-                move |_, cx| {
-                    let work = runtime.clone();
-                    let (vault, session, transcript, activities) = (
-                        vault.clone(),
-                        session.clone(),
-                        transcript.clone(),
-                        activities.clone(),
-                    );
-                    let reply = runtime.service(move |_| async move {
-                        recovery::discard(&work, &vault, session, transcript, retained, activities)
-                            .await
-                    });
-                    cx.spawn(async move |cx| {
-                        if let Err(error) = async { reply?.receive().await }.await {
-                            cx.update(|cx| {
-                                toasts::error(
-                                    format!(
-                                        "The interrupted recording could not be discarded: {error}"
-                                    ),
-                                    cx,
-                                )
-                            });
-                        }
-                    })
-                    .detach();
-                },
-                cx,
-            ),
-            cx,
-        );
+        offer_discard(self.runtime.clone(), vault, activities, capture, cx);
     }
 
     /// App errors appear as shipping's error toasts.
@@ -2426,6 +2389,54 @@ impl Render for ApplicationView {
     }
 }
 
+pub(crate) fn recovery_toast_id(session: &SessionId) -> String {
+    format!("capture-recovery-{}", session.0)
+}
+
+pub(crate) fn offer_discard(
+    runtime: RuntimeHandle,
+    vault: PathBuf,
+    activities: retention::Activities,
+    capture: recovery::InterruptedCapture,
+    cx: &mut gpui::App,
+) {
+    let (session, transcript, retained) = (
+        capture.session.clone(),
+        capture.transcript.clone(),
+        capture.retained,
+    );
+    toasts::show(
+        interrupted_recovery_toast(
+            &capture,
+            move |_, cx| {
+                let work = runtime.clone();
+                let activities = activities.clone();
+                let (vault, session, transcript) =
+                    (vault.clone(), session.clone(), transcript.clone());
+                let reply = runtime.service(move |_| async move {
+                    recovery::discard(&work, &vault, session, transcript, retained, activities)
+                        .await
+                });
+                cx.spawn(async move |cx| {
+                    if let Err(error) = async { reply?.receive().await }.await {
+                        cx.update(|cx| {
+                            toasts::error(
+                                format!(
+                                    "The interrupted recording could not be discarded: {error}"
+                                ),
+                                cx,
+                            )
+                        });
+                    }
+                })
+                .detach();
+            },
+            cx,
+        ),
+        cx,
+    );
+}
+
 fn interrupted_recovery_toast(
     capture: &recovery::InterruptedCapture,
     on_discard: impl Fn(&mut Window, &mut gpui::App) + 'static,
@@ -2456,7 +2467,7 @@ fn interrupted_recovery_toast(
     toasts::Toast::warning(format!(
         "The interrupted recording in “{title}” could not be recovered"
     ))
-    .id(format!("capture-recovery-{}", capture.session.0))
+    .id(recovery_toast_id(&capture.session))
     .description(description)
     .sticky()
     .dismissible(false)

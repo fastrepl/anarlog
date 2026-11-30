@@ -276,13 +276,17 @@ pub fn unlock_app(cx: &mut App) -> Task<bool> {
 
 pub fn lock_app(cx: &mut App) {
     let capturing = capturing(cx);
-    update(cx, |lock| {
+    let revealed: Vec<_> = update(cx, |lock| {
         lock.epoch += 1;
         lock.unlocked = false;
-        for id in lock.revealed.drain() {
-            close_access(&id, capturing.as_ref());
-        }
+        lock.revealed.drain().collect()
     });
+    for id in revealed {
+        close_access(&id, capturing.as_ref());
+        if capturing.as_ref() != Some(&id) {
+            super::toasts::dismiss(&super::recovery_toast_id(&id), cx);
+        }
+    }
 }
 
 /// Shipping's capture keeps writing when its note locks, so that note stays open to meeting
@@ -315,17 +319,26 @@ pub fn capture_ended(id: &SessionId, cx: &App) {
     }
 }
 
-/// `revealLockedNote`: shows a locked note until the app locks again.
+/// `revealLockedNote`: shows a locked note until the app locks again, and resumes any
+/// interrupted-capture recovery that startup deferred while the note was locked.
 pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
     if read(cx, |lock| lock.revealed.contains(&id)) {
         return Task::ready(true);
     }
     let epoch = read(cx, |lock| lock.epoch);
-    authenticate_then(OPEN_APP, cx, move |lock, authenticated| {
+    let session = id.clone();
+    let auth = authenticate_then(OPEN_APP, cx, move |lock, authenticated| {
         let revealed = authenticated && lock.epoch == epoch;
         if revealed {
             access::open(&id.0);
             lock.revealed.insert(id);
+        }
+        revealed
+    });
+    cx.spawn(async move |cx| {
+        let revealed = auth.await;
+        if revealed {
+            cx.update(|cx| resume_deferred_recovery(session, cx));
         }
         revealed
     })
@@ -334,6 +347,7 @@ pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
 /// Records a lock change before the watch reports it, so the note reacts at once.
 pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
     let capturing = capturing(cx);
+    let session = id.clone();
     update(cx, |lock| {
         let notes = lock.locked_notes.get_or_insert_default();
         if locked {
@@ -346,6 +360,86 @@ pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
             lock.revealed.insert(id);
         }
     });
+    if locked {
+        if capturing.as_ref() != Some(&session) {
+            super::toasts::dismiss(&super::recovery_toast_id(&session), cx);
+        }
+    } else {
+        resume_deferred_recovery(session, cx);
+    }
+}
+
+/// Resumes deferred recovery for any locked notes revealed before meeting services installed.
+pub(crate) fn resume_revealed_recoveries(cx: &mut App) {
+    let revealed: Vec<_> = read(cx, |lock| lock.revealed.iter().cloned().collect());
+    for session in revealed {
+        resume_deferred_recovery(session, cx);
+    }
+}
+
+pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
+    if note_access(&session, cx) != NoteAccess::Open || app_locked(cx) {
+        return;
+    }
+    let Some(runtime) = runtime(cx) else {
+        return;
+    };
+    let Some(services) = cx.try_global::<crate::meeting::MeetingServices>().cloned() else {
+        return;
+    };
+    let Some(providers) = cx
+        .try_global::<crate::meeting::config::ProviderServices>()
+        .cloned()
+    else {
+        return;
+    };
+    let vault = services.vault.clone();
+    let activities = services.capture.activities.clone();
+    let resolver = providers.recovery_resolver();
+    let work_runtime = runtime.clone();
+    let work_vault = vault.clone();
+    let work_activities = activities.clone();
+    let work_session = session.clone();
+    let reply = runtime.service(move |_| async move {
+        crate::meeting::recovery::recover_session(
+            &work_runtime,
+            work_vault,
+            work_activities,
+            resolver,
+            work_session,
+        )
+        .await
+    });
+    cx.spawn(async move |cx| {
+        let result = match reply {
+            Ok(reply) => reply.receive().await,
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(Some(capture)) if capture.result.is_err() => {
+                cx.update(|cx| {
+                    if note_access(&capture.session, cx) == NoteAccess::Open && !app_locked(cx) {
+                        super::offer_discard(runtime, vault, activities, capture, cx);
+                    }
+                });
+            }
+            Ok(Some(capture)) => {
+                cx.update(|cx| {
+                    super::toasts::dismiss(&super::recovery_toast_id(&capture.session), cx);
+                    cx.refresh_windows();
+                });
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(
+                    session_id = %session.0,
+                    %error,
+                    "deferred interrupted capture recovery failed"
+                );
+            }
+        }
+    })
+    .detach();
 }
 
 /// `None` once the runtime closed: a setting that was never read leaves the app open, as
