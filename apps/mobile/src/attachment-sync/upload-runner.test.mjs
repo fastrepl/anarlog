@@ -51,13 +51,34 @@ for (const name of [
 
 const root = new URL("../", import.meta.url);
 let idSeq = 0;
+globalThis.attachmentUploadTestRuntime = null;
 const mocks = {
   "@/db": `export const execute = async (sql, params) => globalThis.attachmentUploadTestDb.execute(sql, params);
     export const executeTransaction = async (statements) => globalThis.attachmentUploadTestDb.executeTransaction(statements);`,
-  "@/db/client": `export async function describeAttachmentUpload() { throw new Error("unexpected default describe"); }
-    export async function prepareAttachmentUpload() { throw new Error("unexpected default prepare"); }
-    export async function readAttachmentUploadRange() { throw new Error("unexpected default read"); }
-    export async function cleanupAttachmentUploadCache() { return true; }`,
+  "@/db/client": `export async function describeAttachmentUpload(...args) {
+      if (globalThis.attachmentUploadTestRuntime?.bridge) {
+        return await globalThis.attachmentUploadTestRuntime.bridge.describeUpload(...args);
+      }
+      throw new Error("unexpected default describe");
+    }
+    export async function prepareAttachmentUpload(...args) {
+      if (globalThis.attachmentUploadTestRuntime?.bridge) {
+        return await globalThis.attachmentUploadTestRuntime.bridge.prepareUpload(...args);
+      }
+      throw new Error("unexpected default prepare");
+    }
+    export async function readAttachmentUploadRange(...args) {
+      if (globalThis.attachmentUploadTestRuntime?.bridge) {
+        return await globalThis.attachmentUploadTestRuntime.bridge.readUploadRange(...args);
+      }
+      throw new Error("unexpected default read");
+    }
+    export async function cleanupAttachmentUploadCache(...args) {
+      if (globalThis.attachmentUploadTestRuntime?.bridge) {
+        return await globalThis.attachmentUploadTestRuntime.bridge.cleanupCache(...args);
+      }
+      return true;
+    }`,
   "@/audio/audio-file-readers": `export function retainSessionAudioReader() { return () => {}; }`,
   "@/data/session-audio-retirement": `export async function retireAllSupersededSessionAudio() { return 0; }
     export async function retireSupersededSessionAudio() { return 0; }`,
@@ -66,7 +87,12 @@ const mocks = {
   "@/lib/ids": `let seq = 0;
     export const id = () => \`00000000-0000-4000-8000-\${String(++seq).padStart(12, "0")}\`;
     export const nowIso = () => new Date().toISOString();`,
-  "@anlg/supabase/storage": `export function uploadPrivateAttachment() { return { promise: Promise.resolve(), abort: async () => {} }; }`,
+  "@anlg/supabase/storage": `export function uploadPrivateAttachment(...args) {
+      if (globalThis.attachmentUploadTestRuntime?.uploader) {
+        return globalThis.attachmentUploadTestRuntime.uploader(...args);
+      }
+      return { promise: Promise.resolve(), abort: async () => {} };
+    }`,
   "@anlg/supabase/attachment-backups": `export class AttachmentBackupGatewayError extends Error {
       constructor(status, code) {
         super(\`Attachment backup request failed (\${status}: \${code})\`);
@@ -74,7 +100,12 @@ const mocks = {
         this.code = code;
       }
     }
-    export function createAttachmentBackupClient() { throw new Error("unexpected default client"); }
+    export function createAttachmentBackupClient(...args) {
+      if (globalThis.attachmentUploadTestRuntime?.createClient) {
+        return globalThis.attachmentUploadTestRuntime.createClient(...args);
+      }
+      throw new Error("unexpected default client");
+    }
     export function isAttachmentBackupDependencyAppeared(error) {
       return error instanceof AttachmentBackupGatewayError && error.status === 409 && error.code === "attachment_backup_dependency_appeared";
     }
@@ -109,17 +140,32 @@ const hooks = registerHooks({
 const { AttachmentBackupGatewayError } =
   await import("@anlg/supabase/attachment-backups");
 const {
+  MOBILE_ATTACHMENT_UPLOAD_PAUSED,
   completeMobileAttachmentUpload,
   mobileAttachmentDeleteRefsKey,
   mobileAttachmentUploadStore,
 } = await import("./upload-store.ts");
-const { runMobileAttachmentUploadPass } = await import("./upload-runner.ts");
+const {
+  activateMobileAttachmentUploads,
+  requestMobileAttachmentUploads,
+  runMobileAttachmentDeletePass,
+  runMobileAttachmentUploadPass,
+} = await import("./upload-runner.ts");
 
 test.after(() => {
   hooks.deregister();
   db.close();
   delete globalThis.attachmentUploadTestDb;
+  delete globalThis.attachmentUploadTestRuntime;
 });
+
+async function waitFor(predicate) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (predicate()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail("condition was not reached");
+}
 
 const OWNER_ID = "550e8400-e29b-41d4-a716-446655440000";
 const SHA256_A = "a".repeat(64);
@@ -428,4 +474,234 @@ test("completeMobileAttachmentUpload distinguishes committed from orphaned_by_op
       .get(attachmentId).cloud_object_key,
     objectKey,
   );
+});
+
+test("tombstoning during a ready reservation avoids current-only deletion retries and handles 404 attachment_backup_not_found terminally", async () => {
+  resetDatabase();
+  const { sessionId, attachmentId } = seedAttachment({
+    sessionId: "session-ready-tombstone",
+  });
+  const objectId = "44444444-4444-4444-8444-444444444444";
+  const objectKey = `${OWNER_ID}/${objectId}.anb1`;
+  const serverObjectStates = new Map([[objectKey, "ready"]]);
+  let promoteCalls = 0;
+  const deletedRequests = [];
+  const { dependencies } = createFakePipeline({
+    objectId,
+    onPromote(key) {
+      promoteCalls += 1;
+      serverObjectStates.set(key, "current");
+    },
+    onScheduleDelete(request) {
+      deletedRequests.push(request);
+      // Matches schedule_attachment_backup_deletion + map_deletion_error:
+      // only `current` backups can be scheduled for deletion.
+      if (serverObjectStates.get(request.objectKey) !== "current") {
+        throw new AttachmentBackupGatewayError(
+          404,
+          "attachment_backup_not_found",
+        );
+      }
+      return {
+        ...request,
+        deleteFenceId: "fence-3",
+        deleteGeneration: 1,
+        deleteNotBefore: "2026-12-01T00:05:00.000Z",
+      };
+    },
+  });
+  dependencies.client.reserve = async () => {
+    // Simulate deleteSession tombstoning the note while reserve() is in flight
+    // for a previously finalized, unpromoted `ready` backup.
+    db.prepare(
+      "UPDATE session_attachments SET deleted_at = '2026-12-01T00:00:01.000Z' WHERE id = ?",
+    ).run(attachmentId);
+    return {
+      objectId,
+      objectKey,
+      objectState: "ready",
+      ciphertextSizeBytes: 4160,
+      formatVersion: 1,
+      ciphertextSha256: CIPHERTEXT_SHA256,
+    };
+  };
+
+  await runMobileAttachmentUploadPass(dependencies);
+
+  assert.equal(promoteCalls, 0);
+  assert.equal(deletedRequests.length, 0);
+  assert.equal(
+    db
+      .prepare("SELECT cloud_object_key FROM session_attachments WHERE id = ?")
+      .get(attachmentId).cloud_object_key,
+    "",
+  );
+  const jobs = db
+    .prepare(
+      "SELECT direction, phase, object_key FROM attachment_transfer_jobs WHERE attachment_id = ? ORDER BY direction",
+    )
+    .all(attachmentId)
+    .map((row) => ({ ...row }));
+  assert.deepEqual(jobs, [
+    { direction: "upload", phase: "completed", object_key: objectKey },
+  ]);
+
+  // If a pre-existing delete job still targets an unpromoted `ready` or already
+  // reaped backup, the scheduler's 404 attachment_backup_not_found rejection
+  // must terminate the delete job instead of retrying indefinitely.
+  const now = "2026-12-01T00:00:02.000Z";
+  db.prepare(
+    `INSERT INTO attachment_transfer_jobs (
+      id, attachment_id, session_id, workspace_id, direction,
+      expected_sha256, expected_size_bytes, object_key, phase, next_attempt_at
+    ) VALUES (?, ?, ?, 'ws-1', 'delete', ?, 4096, ?, 'queued', '2026-01-01T00:00:00.000Z')`,
+  ).run("delete-ready-orphan", attachmentId, sessionId, SHA256_A, objectKey);
+  db.prepare(
+    "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, ?)",
+  ).run(
+    mobileAttachmentDeleteRefsKey(objectKey),
+    JSON.stringify({
+      attachmentRef: ATTACHMENT_REF,
+      versionRef: VERSION_REF,
+    }),
+    now,
+  );
+
+  await runMobileAttachmentDeletePass(dependencies);
+
+  assert.equal(deletedRequests.length, 1);
+  const deleteRow = db
+    .prepare(
+      "SELECT phase, last_error FROM attachment_transfer_jobs WHERE id = ?",
+    )
+    .get("delete-ready-orphan");
+  assert.equal(deleteRow.phase, "completed");
+  assert.equal(deleteRow.last_error, "");
+  assert.equal(
+    db
+      .prepare("SELECT value_json FROM app_settings WHERE id = ?")
+      .get(mobileAttachmentDeleteRefsKey(objectKey)),
+    undefined,
+  );
+
+  await runMobileAttachmentDeletePass(dependencies);
+  assert.equal(deletedRequests.length, 1);
+});
+
+test("deactivating the upload runner cancels an in-flight upload without finalizing or promoting it", async () => {
+  resetDatabase();
+  const { attachmentId } = seedAttachment({ sessionId: "session-switch-off" });
+  const objectId = "66666666-6666-4666-8666-666666666666";
+  let reserveCalls = 0;
+  let finalizeCalls = 0;
+  let promoteCalls = 0;
+  let cleanupCacheCalls = 0;
+  let uploadStarted = false;
+  let uploadAborted = false;
+
+  const { dependencies } = createFakePipeline({
+    objectId,
+    onPromote() {
+      promoteCalls += 1;
+    },
+  });
+  const baseReserve = dependencies.client.reserve;
+  dependencies.client.reserve = async (...args) => {
+    reserveCalls += 1;
+    return await baseReserve(...args);
+  };
+  const baseFinalize = dependencies.client.finalize;
+  dependencies.client.finalize = async (...args) => {
+    finalizeCalls += 1;
+    return await baseFinalize(...args);
+  };
+  dependencies.bridge.cleanupCache = async () => {
+    cleanupCacheCalls += 1;
+    return true;
+  };
+
+  globalThis.attachmentUploadTestRuntime = {
+    createClient: () => dependencies.client,
+    bridge: dependencies.bridge,
+    uploader() {
+      uploadStarted = true;
+      let rejectUpload;
+      const promise = new Promise((_resolve, reject) => {
+        rejectUpload = reject;
+      });
+      return {
+        promise,
+        async abort() {
+          uploadAborted = true;
+          const error = new Error("private attachment upload aborted");
+          error.name = "AbortError";
+          rejectUpload(error);
+        },
+      };
+    },
+  };
+
+  const runner = activateMobileAttachmentUploads({
+    getAccessToken: () => "access-token",
+  });
+  try {
+    runner.resume();
+    await waitFor(() => uploadStarted);
+
+    const activeJob = db
+      .prepare(
+        "SELECT phase FROM attachment_transfer_jobs WHERE attachment_id = ? AND direction = 'upload'",
+      )
+      .get(attachmentId);
+    assert.equal(activeJob.phase, "transferring");
+
+    // Simulate MobileSyncLifecycle unmounting when setCloudSyncOptIn(false)
+    // remounts the sync boundary with syncEnabled={false}.
+    runner.stop();
+
+    await waitFor(() => {
+      const row = db
+        .prepare(
+          "SELECT phase FROM attachment_transfer_jobs WHERE attachment_id = ? AND direction = 'upload'",
+        )
+        .get(attachmentId);
+      return row?.phase === "retry_wait";
+    });
+
+    assert.equal(uploadAborted, true);
+    assert.equal(finalizeCalls, 0);
+    assert.equal(promoteCalls, 0);
+    assert.equal(cleanupCacheCalls, 1);
+
+    const pausedJob = db
+      .prepare(
+        "SELECT phase, last_error FROM attachment_transfer_jobs WHERE attachment_id = ? AND direction = 'upload'",
+      )
+      .get(attachmentId);
+    assert.equal(pausedJob.phase, "retry_wait");
+    assert.equal(pausedJob.last_error, MOBILE_ATTACHMENT_UPLOAD_PAUSED);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS count FROM attachment_transfer_jobs WHERE direction = 'delete'",
+        )
+        .get().count,
+      0,
+    );
+    const attachment = db
+      .prepare(
+        "SELECT storage_kind, cloud_object_key FROM session_attachments WHERE id = ?",
+      )
+      .get(attachmentId);
+    assert.equal(attachment.storage_kind, "local_file");
+    assert.equal(attachment.cloud_object_key, "");
+
+    requestMobileAttachmentUploads();
+    runner.resume();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(reserveCalls, 1);
+  } finally {
+    runner.stop();
+    globalThis.attachmentUploadTestRuntime = null;
+  }
 });

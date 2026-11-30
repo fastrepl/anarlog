@@ -224,6 +224,7 @@ export async function runMobileAttachmentUploadPass(
   signal?: AbortSignal,
   onJobClaimed?: () => void,
 ): Promise<number> {
+  if (signal?.aborted) return 0;
   await dependencies.store.reconcile();
   let processedUploads = 0;
   while (processedUploads < MAX_JOBS_PER_PASS && !signal?.aborted) {
@@ -307,7 +308,8 @@ async function runMobileAttachmentDelete(
   } catch (error) {
     if (
       !isAttachmentBackupDependencyAppeared(error) &&
-      !isAttachmentBackupDeleteCancelled(error)
+      !isAttachmentBackupDeleteCancelled(error) &&
+      !isAttachmentBackupNotFound(error)
     ) {
       throw error;
     }
@@ -355,15 +357,24 @@ async function runMobileAttachmentUpload(
   ) {
     const eligibility = await dependencies.store.inspectEligibility(job);
     if (eligibility !== "eligible") {
-      // The remote object is already finalized/current on the server. Record
-      // completion via complete() so an orphan delete job is atomically
-      // enqueued instead of silently abandoning the remote object.
-      const completion = await dependencies.store.complete(
-        job,
-        reservation.objectKey,
-        deleteRefs,
-      );
-      handleUploadCompletion(completion);
+      if (reservation.objectState === "current") {
+        // The remote object is already promoted as current on the server.
+        // Record completion via complete() so an orphan delete job is
+        // atomically enqueued instead of silently abandoning it.
+        const completion = await dependencies.store.complete(
+          job,
+          reservation.objectKey,
+          deleteRefs,
+        );
+        handleUploadCompletion(completion);
+      } else {
+        // Unpromoted `ready` reservations are rejected by the current-only
+        // deletion scheduler and are reaped automatically by server cleanup.
+        await dependencies.store.completeWithoutTransfer(job);
+        if (eligibility === "version_changed") {
+          requestMobileAttachmentUploads();
+        }
+      }
       if (job.cacheId) await cleanupCache(bridge, job, job.cacheId);
       return;
     }
@@ -415,6 +426,7 @@ async function runMobileAttachmentUpload(
 
     if (grant.uploadToken) {
       await dependencies.store.markPhase(job, "transferring");
+      throwIfAborted(signal);
       const upload = dependencies.uploader({
         objectKey: grant.objectKey,
         signedUploadToken: grant.uploadToken,
@@ -442,6 +454,7 @@ async function runMobileAttachmentUpload(
       }
     }
 
+    throwIfAborted(signal);
     const eligibility = await dependencies.store.inspectEligibility(job);
     if (eligibility === "opted_out_or_deleted") {
       // Do not finalize or promote an unfinalized reservation after opt-out or
@@ -598,7 +611,10 @@ async function persistDeleteFailure(
     await store.retryDelete(job, MOBILE_ATTACHMENT_UPLOAD_PAUSED, new Date());
     return;
   }
-  if (error instanceof AttachmentBackupGatewayError && error.status === 400) {
+  if (
+    error instanceof AttachmentBackupGatewayError &&
+    (error.status === 400 || error.status === 404)
+  ) {
     await store.failDelete(job, message);
     return;
   }
@@ -610,6 +626,14 @@ async function persistDeleteFailure(
     new Date(
       Date.now() + attachmentUploadRetryDelayMs(job.attemptCount, status),
     ),
+  );
+}
+
+function isAttachmentBackupNotFound(error: unknown): boolean {
+  return (
+    error instanceof AttachmentBackupGatewayError &&
+    error.status === 404 &&
+    error.code === "attachment_backup_not_found"
   );
 }
 

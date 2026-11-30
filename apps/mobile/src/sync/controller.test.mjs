@@ -725,3 +725,72 @@ test("updating the access token in place rotates native credentials without re-r
   assert.deepEqual(bootstrappedTokens, ["access-token", "rotated-token"]);
   controller.suspend();
 });
+
+test("original deactivation stops native sync after reauth recovery without affecting a newer mount", async () => {
+  let stopCount = 0;
+  const bootstrappedTokens = [];
+  const controller = new MobileSyncController(
+    dependencies({
+      bootstrap: async (activeSession) => {
+        bootstrappedTokens.push(activeSession.accessToken);
+        if (activeSession.accessToken === "expired-token") {
+          throw Object.assign(new Error("Unauthorized"), {
+            code: "reauth_required",
+          });
+        }
+        return "configured";
+      },
+      stop: async () => {
+        stopCount += 1;
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+
+  const deactivateFirst = controller.activate({
+    ...session,
+    accessToken: "expired-token",
+  });
+  await waitFor(() => controller.getSnapshot().phase === "reauth_required");
+
+  controller.updateAccessToken({ ...session, accessToken: "fresh-token" });
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+  assert.deepEqual(bootstrappedTokens, ["expired-token", "fresh-token"]);
+
+  const stopsBeforeFirstDeactivate = stopCount;
+  deactivateFirst();
+  await waitFor(() => stopCount === stopsBeforeFirstDeactivate + 1);
+  assert.equal(controller.getSnapshot().phase, "inactive");
+  assert.equal(controller.getSnapshot().running, false);
+
+  const deactivateSecond = controller.activate({
+    ...session,
+    accessToken: "fresh-token",
+  });
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+
+  const deactivateThird = controller.activate({
+    ...session,
+    accessToken: "newer-token",
+  });
+  await waitFor(
+    () =>
+      controller.getSnapshot().phase === "ready" &&
+      bootstrappedTokens.at(-1) === "newer-token",
+  );
+
+  const stopsBeforeStaleCleanups = stopCount;
+  deactivateFirst();
+  deactivateSecond();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.getSnapshot().phase, "ready");
+  assert.equal(controller.getSnapshot().running, true);
+  assert.equal(stopCount, stopsBeforeStaleCleanups);
+
+  deactivateThird();
+  await waitFor(() => stopCount === stopsBeforeStaleCleanups + 1);
+  assert.equal(controller.getSnapshot().phase, "inactive");
+});

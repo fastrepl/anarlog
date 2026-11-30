@@ -116,6 +116,7 @@ type ControllerLifecycle =
   | { readonly state: "inactive"; readonly generation: number }
   | {
       readonly state: "starting";
+      readonly activationOwner: number;
       readonly generation: number;
       session: MobileSyncSession;
       stage: StartingStage;
@@ -123,16 +124,19 @@ type ControllerLifecycle =
     }
   | {
       readonly state: "approval_pending";
+      readonly activationOwner: number;
       readonly generation: number;
       session: MobileSyncSession;
     }
   | {
       readonly state: "ready";
+      readonly activationOwner: number;
       readonly generation: number;
       session: MobileSyncSession;
     }
   | {
       readonly state: "failed";
+      readonly activationOwner: number;
       readonly generation: number;
       session: MobileSyncSession;
       readonly phase: FailedSyncPhase;
@@ -177,6 +181,7 @@ export class MobileSyncController {
   private snapshot = initialSnapshot;
   private activity: MobileSyncActivity[] = [];
   private readonly listeners = new Set<() => void>();
+  private nextActivationOwner = 0;
   private generation = 0;
   private lifecycle: ControllerLifecycle = { state: "inactive", generation: 0 };
   private enrollmentController: AbortController | null = null;
@@ -219,6 +224,23 @@ export class MobileSyncController {
   getActivity = (): readonly MobileSyncActivity[] => this.activity;
 
   activate(session: MobileSyncSession): () => void {
+    this.nextActivationOwner += 1;
+    const activationOwner = this.nextActivationOwner;
+    this.startAttempt(activationOwner, session);
+    return () => {
+      if (
+        this.lifecycle.state !== "inactive" &&
+        this.lifecycle.activationOwner === activationOwner
+      ) {
+        this.suspend();
+      }
+    };
+  }
+
+  private startAttempt(
+    activationOwner: number,
+    session: MobileSyncSession,
+  ): void {
     this.generation += 1;
     const generation = this.generation;
     const hasRecoveryKey =
@@ -226,6 +248,7 @@ export class MobileSyncController {
       this.snapshot.hasRecoveryKey;
     this.lifecycle = {
       state: "starting",
+      activationOwner,
       generation,
       session,
       stage: "stopping_previous",
@@ -239,12 +262,7 @@ export class MobileSyncController {
       accountUserId: session.accountUserId,
       hasRecoveryKey,
     });
-    this.enqueue(async () => this.start(generation, session));
-    return () => {
-      if (this.generation === generation) {
-        this.suspend();
-      }
-    };
+    this.enqueue(async () => this.start(activationOwner, generation, session));
   }
 
   updateAccessToken(session: MobileSyncSession): void {
@@ -265,17 +283,19 @@ export class MobileSyncController {
       return;
     }
     if (this.lifecycle.state === "ready") {
-      const generation = this.generation;
+      const { activationOwner, generation } = this.lifecycle;
       this.enrollmentController?.abort();
       this.enrollmentController = null;
-      this.enqueue(async () => this.rebootstrapWithCurrentToken(generation));
+      this.enqueue(async () =>
+        this.rebootstrapWithCurrentToken(activationOwner, generation),
+      );
       return;
     }
     if (
       this.lifecycle.state === "failed" &&
       this.lifecycle.phase === "reauth_required"
     ) {
-      this.activate(session);
+      this.startAttempt(this.lifecycle.activationOwner, session);
     }
   }
 
@@ -296,7 +316,7 @@ export class MobileSyncController {
 
   retry(): void {
     if (this.lifecycle.state !== "inactive") {
-      this.activate(this.lifecycle.session);
+      this.startAttempt(this.lifecycle.activationOwner, this.lifecycle.session);
     }
   }
 
@@ -353,6 +373,7 @@ export class MobileSyncController {
   }
 
   private async start(
+    activationOwner: number,
     generation: number,
     initialSession: MobileSyncSession,
   ): Promise<void> {
@@ -384,6 +405,7 @@ export class MobileSyncController {
           if (generation !== this.generation) return;
           this.lifecycle = {
             state: "approval_pending",
+            activationOwner,
             generation,
             session: this.activeSessionFor(accountUserId) ?? lastUsedSession,
           };
@@ -392,7 +414,7 @@ export class MobileSyncController {
             phase: "approval_pending",
             accountUserId,
           });
-          this.scheduleRetry(generation);
+          this.scheduleRetry(activationOwner, generation);
           return;
         }
         if (enrollment.status === "first_device") {
@@ -488,6 +510,7 @@ export class MobileSyncController {
       if (result === "account_mismatch") {
         this.lifecycle = {
           state: "failed",
+          activationOwner,
           generation,
           session: this.activeSessionFor(accountUserId) ?? lastUsedSession,
           phase: "account_mismatch",
@@ -503,6 +526,7 @@ export class MobileSyncController {
 
       this.lifecycle = {
         state: "ready",
+        activationOwner,
         generation,
         session: this.activeSessionFor(accountUserId) ?? lastUsedSession,
       };
@@ -526,12 +550,13 @@ export class MobileSyncController {
         latestSession &&
         latestSession.accessToken !== lastUsedSession.accessToken
       ) {
-        this.activate(latestSession);
+        this.startAttempt(activationOwner, latestSession);
         return;
       }
       if (generatedIdentity && phase === "identity_mismatch") {
         this.lifecycle = {
           state: "approval_pending",
+          activationOwner,
           generation,
           session: latestSession ?? lastUsedSession,
         };
@@ -540,12 +565,13 @@ export class MobileSyncController {
           phase: "approval_pending",
           accountUserId,
         });
-        this.scheduleRetry(generation);
+        this.scheduleRetry(activationOwner, generation);
         return;
       }
       this.dependencies.reportError(error, "mobile_sync_start");
       this.lifecycle = {
         state: "failed",
+        activationOwner,
         generation,
         session: latestSession ?? lastUsedSession,
         phase,
@@ -558,12 +584,15 @@ export class MobileSyncController {
         errorMessage: errorMessage(error),
       });
       if (phase === "error") {
-        this.scheduleRetry(generation);
+        this.scheduleRetry(activationOwner, generation);
       }
     }
   }
 
-  private async rebootstrapWithCurrentToken(generation: number): Promise<void> {
+  private async rebootstrapWithCurrentToken(
+    activationOwner: number,
+    generation: number,
+  ): Promise<void> {
     if (generation !== this.generation || this.lifecycle.state !== "ready") {
       return;
     }
@@ -576,7 +605,7 @@ export class MobileSyncController {
         return;
       }
       if (!recoveryKey) {
-        this.activate(this.lifecycle.session);
+        this.startAttempt(activationOwner, this.lifecycle.session);
         return;
       }
       const device = await this.dependencies.getDevice();
@@ -596,6 +625,7 @@ export class MobileSyncController {
         this.clearTimers();
         this.lifecycle = {
           state: "failed",
+          activationOwner,
           generation,
           session: latestSession,
           phase: "account_mismatch",
@@ -620,6 +650,7 @@ export class MobileSyncController {
       this.clearTimers();
       this.lifecycle = {
         state: "failed",
+        activationOwner,
         generation,
         session: this.lifecycle.session,
         phase,
@@ -632,7 +663,7 @@ export class MobileSyncController {
         errorMessage: errorMessage(error),
       });
       if (phase === "error") {
-        this.scheduleRetry(generation);
+        this.scheduleRetry(activationOwner, generation);
       }
     }
   }
@@ -718,14 +749,15 @@ export class MobileSyncController {
     }
   }
 
-  private scheduleRetry(generation: number): void {
+  private scheduleRetry(activationOwner: number, generation: number): void {
     if (this.retryDelayMs <= 0) return;
     this.retryTimer = this.timers.setTimeout(() => {
       if (
         generation === this.generation &&
-        this.lifecycle.state !== "inactive"
+        this.lifecycle.state !== "inactive" &&
+        this.lifecycle.activationOwner === activationOwner
       ) {
-        this.activate(this.lifecycle.session);
+        this.startAttempt(activationOwner, this.lifecycle.session);
       }
     }, this.retryDelayMs);
   }
