@@ -50,7 +50,6 @@ export class AuthSessionMachine {
   };
   private nextEpoch = 0;
   private signOutEpoch = 0;
-  private pendingSignOutEvents = 0;
   private startupRestoreEpoch: number | null = null;
   private inFlightDeepLinkEpochs: number[] = [];
   private startupRestoreSuppressedBySignIn = false;
@@ -98,7 +97,6 @@ export class AuthSessionMachine {
     }
 
     if (outcome.session) {
-      this.pendingSignOutEvents = 0;
       this.state = {
         status: "signed_in",
         session: outcome.session,
@@ -177,7 +175,6 @@ export class AuthSessionMachine {
       };
     }
 
-    this.pendingSignOutEvents = 0;
     if (
       this.state.status === "signed_in" &&
       this.state.session.user.id === result.session.user.id &&
@@ -207,7 +204,6 @@ export class AuthSessionMachine {
   beginSignOut(): { epoch: number; state: AuthSessionState } {
     const epoch = ++this.nextEpoch;
     this.signOutEpoch += 1;
-    this.pendingSignOutEvents += 1;
     this.startupRestoreEpoch = null;
     this.startupRestoreSuppressedBySignIn = false;
     this.state = {
@@ -234,7 +230,6 @@ export class AuthSessionMachine {
           }
           const epoch = ++this.nextEpoch;
           this.startupRestoreEpoch = null;
-          this.pendingSignOutEvents = 0;
           this.state = {
             status: "signed_in",
             session: nextSession,
@@ -275,7 +270,6 @@ export class AuthSessionMachine {
         const epoch = ++this.nextEpoch;
         this.startupRestoreEpoch = null;
         this.startupRestoreSuppressedBySignIn = false;
-        this.pendingSignOutEvents = 0;
         this.state = {
           status: "signed_in",
           session: nextSession,
@@ -286,19 +280,17 @@ export class AuthSessionMachine {
       }
 
       case "SIGNED_OUT": {
-        // beginSignOut already advanced signOutEpoch and transitioned to
-        // signed_out; consume its matching SDK callback without invalidating a
-        // handoff that started after beginSignOut.
-        if (
-          this.state.status === "signed_out" &&
-          this.pendingSignOutEvents > 0
-        ) {
-          this.pendingSignOutEvents -= 1;
+        // Once already signed out, duplicate or late SDK SIGNED_OUT callbacks
+        // belong to the already-active logout (or empty state) and must not
+        // advance signOutEpoch, which would discard a browser sign-in waiting
+        // on a draining logout or in flight before session installation.
+        // Explicit sign-out requests always advance signOutEpoch in
+        // beginSignOut().
+        if (this.state.status === "signed_out") {
           return { applied: false, state: this.state };
         }
         const epoch = ++this.nextEpoch;
         this.signOutEpoch += 1;
-        this.pendingSignOutEvents = 0;
         this.startupRestoreEpoch = null;
         this.startupRestoreSuppressedBySignIn = false;
         this.state = {
@@ -324,7 +316,6 @@ export class AuthSessionMachine {
           const epoch = ++this.nextEpoch;
           this.startupRestoreEpoch = null;
           this.startupRestoreSuppressedBySignIn = false;
-          this.pendingSignOutEvents = 0;
           this.state = {
             status: "signed_in",
             session: nextSession,
@@ -341,7 +332,6 @@ export class AuthSessionMachine {
         }
         const epoch = ++this.nextEpoch;
         this.startupRestoreEpoch = null;
-        this.pendingSignOutEvents = 0;
         this.state = {
           status: "signed_in",
           session: nextSession,
@@ -365,7 +355,6 @@ export class AuthSessionMachine {
         }
         const epoch = ++this.nextEpoch;
         this.startupRestoreEpoch = null;
-        this.pendingSignOutEvents = 0;
         this.state = {
           status: "signed_in",
           session: nextSession,
