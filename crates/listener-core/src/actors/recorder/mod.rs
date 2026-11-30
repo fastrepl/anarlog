@@ -2,9 +2,10 @@ mod chunks;
 mod disk;
 pub(crate) use chunks::recover_interrupted_captures_except;
 pub use chunks::{
-    RecoveryAudioChunk, acknowledge_recovery_chunk, delete_capture_audio,
+    DELETE_ON_STOP, RecoveryAudioChunk, acknowledge_recovery_chunk, delete_capture_audio,
     delete_transcribed_capture_audio, delete_transcribed_capture_audio_with, list_recovery_chunks,
-    recover_interrupted_captures,
+    list_recovery_chunks_after, recover_interrupted_captures,
+    recover_interrupted_captures_protected,
 };
 
 use std::collections::HashSet;
@@ -31,6 +32,7 @@ pub struct RecArgs {
     pub runtime: Arc<dyn crate::ListenerRuntime>,
     pub app_dir: PathBuf,
     pub retain_audio: bool,
+    pub preserve_existing_archive: bool,
     pub capture_started_at: u64,
     pub offset_ms: u64,
     pub session_id: String,
@@ -134,6 +136,7 @@ impl Actor for RecorderActor {
                 args.capture_started_at,
                 args.offset_ms,
                 args.retain_audio,
+                args.preserve_existing_archive,
                 persist_config,
             )?;
             Ok::<_, ActorProcessingErr>((sink, writer_permit, writer_path))

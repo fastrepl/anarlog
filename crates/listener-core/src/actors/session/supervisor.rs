@@ -300,7 +300,9 @@ impl Actor for SessionActor {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         children::shutdown_children(state, "session_stop").await;
-        if state.ctx.params.retain_audio == Some(false) {
+        if state.ctx.params.retain_audio == Some(false)
+            && !state.ctx.params.preserve_existing_archive
+        {
             let dir = crate::actors::recorder::find_session_dir(
                 &state.ctx.app_dir,
                 &state.ctx.params.session_id,
@@ -806,6 +808,8 @@ mod tests {
                 participant_human_ids: vec![],
                 self_human_id: None,
                 speaker_assignments: vec![],
+                capture_started_at_ms: None,
+                preserve_existing_archive: false,
             },
             app_dir: std::env::temp_dir(),
             started_at_instant: Instant::now(),

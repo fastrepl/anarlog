@@ -196,9 +196,11 @@ async fn cleanup_interrupted_audio(
                 .vault_base()
                 .map_err(std::io::Error::other)?
                 .join("sessions");
+            let protected = cleanup_runtime.protected_audio_sessions()?;
             crate::actors::recorder::recover_interrupted_captures_except(
                 &sessions_dir,
                 &active,
+                &protected,
                 &mut |session_id, deleting, result| {
                     let previous = failures.get(session_id).copied();
                     match result {
@@ -786,5 +788,67 @@ mod tests {
         assert!(matches!(state, ractor::rpc::CallResult::Success(_)));
         root.stop(None);
         task.await.unwrap();
+    }
+
+    struct ProtectedRuntime {
+        dir: PathBuf,
+        protected: std::sync::Mutex<std::io::Result<HashSet<String>>>,
+    }
+    impl anlg_storage::StorageRuntime for ProtectedRuntime {
+        fn global_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            Ok(self.dir.clone())
+        }
+        fn vault_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            Ok(self.dir.clone())
+        }
+    }
+    impl ListenerRuntime for ProtectedRuntime {
+        fn protected_audio_sessions(&self) -> std::io::Result<HashSet<String>> {
+            match &*self.protected.lock().unwrap() {
+                Ok(set) => Ok(set.clone()),
+                Err(error) => Err(std::io::Error::new(error.kind(), error.to_string())),
+            }
+        }
+        fn emit_lifecycle(&self, _: SessionLifecycleEvent) {}
+        fn emit_progress(&self, _: crate::SessionProgressEvent) {}
+        fn emit_error(&self, _: crate::SessionErrorEvent) {}
+        fn emit_data(&self, _: crate::SessionDataEvent) {}
+    }
+
+    #[tokio::test]
+    async fn startup_cleanup_preserves_protected_sessions_and_retries_on_lookup_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let protected_id = uuid::Uuid::new_v4().to_string();
+        let disposable_id = uuid::Uuid::new_v4().to_string();
+        let protected_dir = dir.path().join("sessions").join(&protected_id);
+        let disposable_dir = dir.path().join("sessions").join(&disposable_id);
+        std::fs::create_dir_all(&protected_dir).unwrap();
+        std::fs::create_dir_all(&disposable_dir).unwrap();
+        std::fs::write(protected_dir.join(".delete-audio-on-stop"), b"").unwrap();
+        std::fs::write(protected_dir.join("audio.mp3"), b"retained").unwrap();
+        std::fs::write(disposable_dir.join(".delete-audio-on-stop"), b"").unwrap();
+        std::fs::write(disposable_dir.join("audio.mp3"), b"disposable").unwrap();
+
+        let runtime = Arc::new(ProtectedRuntime {
+            dir: dir.path().to_path_buf(),
+            protected: std::sync::Mutex::new(Err(std::io::Error::other("sqlite unavailable"))),
+        });
+        let (retry, _) =
+            cleanup_interrupted_audio(runtime.clone(), HashSet::new(), HashMap::new()).await;
+        assert!(retry);
+        assert!(protected_dir.join("audio.mp3").exists());
+        assert!(disposable_dir.join("audio.mp3").exists());
+
+        *runtime.protected.lock().unwrap() = Ok(HashSet::from([protected_id]));
+        let (retry, failures) =
+            cleanup_interrupted_audio(runtime, HashSet::new(), HashMap::new()).await;
+        assert!(!retry);
+        assert!(failures.is_empty());
+        assert_eq!(
+            std::fs::read(protected_dir.join("audio.mp3")).unwrap(),
+            b"retained"
+        );
+        assert!(!protected_dir.join(".delete-audio-on-stop").exists());
+        assert!(!disposable_dir.join("audio.mp3").exists());
     }
 }

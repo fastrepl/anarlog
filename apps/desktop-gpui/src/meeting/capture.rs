@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -10,20 +10,23 @@ use anlg_audio::{
 use anlg_listener_core::{
     DegradedError, ListenerRuntime, LiveTranscriptSegment, SessionDataEvent, SessionErrorEvent,
     SessionLifecycleEvent, SessionProgressEvent, TranscriptionMode,
-    actors::{RootActor, RootArgs, RootMsg, SessionParams},
+    actors::{RootActor, RootArgs, RootMsg, SessionParams, recorder::DELETE_ON_STOP},
 };
 use anlg_storage::StorageRuntime;
 use anlg_transcription_core::meeting::{MeetingAudioRouter, MeetingError, MeetingRuntime};
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
 use ractor::{Actor, ActorRef};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
 use super::model::{Retention, failure};
 use super::persistence::{Persistence, PersistenceGroup};
 use super::recovery::{
-    Recovery, RecoveryResolver, chunk_interval, delete_transcribed, page, release,
+    CaptureTarget, Recovery, RecoveryResolver, chunk_interval, delete_transcribed,
+    ensure_transcript_ready, has_inherited_recovery_audio, parse_chunk_name,
+    parse_inherited_target, protected_archive_sessions, release, remove_delete_on_stop,
+    resolve_chunk_target, target_marker,
 };
 use super::retention::{Activities, Activity, session_directory};
 use super::store::{TranscriptStore, statement, string};
@@ -80,10 +83,19 @@ pub struct CaptureUpdate {
 #[derive(Clone)]
 struct RepairContext {
     recovery: Recovery,
+    /// Independent, cancellable repair handle for inherited targets so slow inherited batch
+    /// requests never hold `recovery`, `job`, or the capture worker at Stop.
+    inherited_recovery: Recovery,
     /// Without one, an incomplete transcript can't be repaired, but chunks are still released.
     resolver: Option<RecoveryResolver>,
     directory: PathBuf,
     started: u64,
+    /// Older chunks below this belong to finished captures, not to a pending target.
+    earliest: u64,
+    /// Earlier pending captures in this note; their chunks route to their own transcripts.
+    inherited: Vec<CaptureTarget>,
+    /// Whether an earlier retained archive owns this session directory.
+    preserve_existing_archive: bool,
     job: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -99,6 +111,7 @@ pub(crate) static CAPTURE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex
 struct PendingPreparedCleanup {
     session: SessionId,
     transcript: Arc<str>,
+    previous_marker: Option<String>,
 }
 
 struct State {
@@ -182,6 +195,7 @@ impl Default for State {
 }
 
 struct Adapter {
+    runtime: Option<RuntimeHandle>,
     storage: Arc<dyn StorageRuntime>,
     state: Arc<Mutex<State>>,
     meeting_runtime: Arc<MeetingRuntime>,
@@ -204,6 +218,15 @@ impl ListenerRuntime for Adapter {
         self.meeting_runtime
             .active()
             .is_some_and(|active| active.identity.capture_id == capture_id)
+    }
+
+    fn protected_audio_sessions(&self) -> std::io::Result<HashSet<String>> {
+        let Some(runtime) = self.runtime.clone() else {
+            return Ok(HashSet::new());
+        };
+        tokio::runtime::Handle::current()
+            .block_on(protected_archive_sessions(&runtime))
+            .map_err(|error| std::io::Error::other(error.to_string()))
     }
 
     fn emit_lifecycle(&self, event: SessionLifecycleEvent) {
@@ -488,6 +511,7 @@ mod callback_tests {
         let state = Arc::new(Mutex::new(State::default()));
         let (meeting_runtime, meeting_router) = test_meeting();
         let adapter = Adapter {
+            runtime: None,
             storage: Arc::new(Storage),
             state: state.clone(),
             meeting_runtime,
@@ -515,6 +539,7 @@ mod callback_tests {
             .begin_recording(LOCAL_ACCOUNT, "fixture", None)
             .unwrap();
         let adapter = Adapter {
+            runtime: None,
             storage: Arc::new(Storage),
             state,
             meeting_runtime: meeting_runtime.clone(),
@@ -638,6 +663,7 @@ mod callback_tests {
         }));
         let (meeting_runtime, meeting_router) = test_meeting();
         let adapter = Adapter {
+            runtime: None,
             storage: Arc::new(Storage),
             state: state.clone(),
             meeting_runtime,
@@ -846,6 +872,8 @@ mod callback_tests {
                         participant_human_ids: Vec::new(),
                         self_human_id: None,
                         speaker_assignments: Vec::new(),
+                        capture_started_at_ms: None,
+                        preserve_existing_archive: false,
                     },
                     provider: "fixture".into(),
                     retention: Retention::Forever,
@@ -956,6 +984,107 @@ mod callback_tests {
 
         // Stop and shut down cleanly.
         let _ = capture.stop().unwrap().await;
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn aborted_retry_start_restores_previous_pending_marker() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let session_id = format!("s-restore-marker-{}", uuid::Uuid::new_v4());
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("restore-marker.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let insert_id = session_id.clone();
+        let prior_transcript = "prior-pending-transcript".to_string();
+        let prior_marker = json!({
+            "version": 1,
+            "sessionId": session_id,
+            "transcriptId": prior_transcript,
+            "retainAudio": true,
+            "startedAt": 1_000_i64,
+            "createdAt": "2026-11-26T00:00:00Z",
+            "ownerUserId": "",
+            "memo": "",
+            "provider": "deepgram",
+            "model": "nova-3",
+        })
+        .to_string();
+        let insert_marker = prior_marker.clone();
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute_transaction(vec![
+                        statement(
+                            "INSERT INTO sessions (id, title) VALUES (?, 'Restore Marker')",
+                            vec![json!(insert_id)],
+                            Some(1),
+                        ),
+                        statement(
+                            "INSERT INTO app_settings (id, value_json) VALUES (?, ?)",
+                            vec![
+                                json!(format!("capture_lifecycle_pending:{insert_id}")),
+                                json!(insert_marker),
+                            ],
+                            Some(1),
+                        ),
+                    ])
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            batch_fixture_resolver(),
+        )
+        .unwrap();
+        let session = SessionId(session_id.as_str().into());
+        capture.set_account(Some("acct-1".into()));
+
+        // Abort the retry right after `prepare` overwrites the pending marker.
+        let switch_capture = capture.clone();
+        capture.state.lock().unwrap().post_prepare_hook = Some(Box::new(move || {
+            switch_capture.set_account(Some("acct-2".into()));
+        }));
+        let err = capture
+            .start(session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert!(err.to_string().contains("another account"));
+
+        let marker_key = format!("capture_lifecycle_pending:{session_id}");
+        let stored: String = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+                    .bind(&marker_key)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(stored, prior_marker);
+        let (_, transcripts) = count_prepared_rows(&runtime, &session_id).await;
+        assert_eq!(
+            transcripts, 0,
+            "aborted retry must delete only its own unused transcript"
+        );
+
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
@@ -1342,6 +1471,7 @@ mod callback_tests {
             .push(PendingPreparedCleanup {
                 session: session2.clone(),
                 transcript: stale_t2.clone(),
+                previous_marker: None,
             });
 
         capture
@@ -1429,6 +1559,7 @@ mod callback_tests {
             .push(PendingPreparedCleanup {
                 session: session3.clone(),
                 transcript: "different-rejected-t3".into(),
+                previous_marker: None,
             });
 
         assert!(
@@ -1880,6 +2011,7 @@ impl CaptureService {
             let executor = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build();
             let (events, mut lifecycle) = mpsc::channel(16);
             let adapter = Arc::new(Adapter {
+                runtime: Some(runtime.clone()),
                 storage,
                 state: shared.clone(),
                 meeting_runtime: thread_runtime.clone(),
@@ -2463,26 +2595,49 @@ async fn start(
         }
     };
     let audio_directory = directory.clone();
-    let audio_offset = match tokio::task::spawn_blocking(move || {
-        for extension in ["mp3", "wav", "ogg"] {
-            let path = audio_directory.join(format!("audio.{extension}"));
-            if path.try_exists().map_err(failure)? {
-                return super::playback::decode_waveform(&path)
-                    .map(|(_, duration)| duration.as_millis() as u64);
+    let (audio_offset, existing_retained_archive, occupied_stamps) =
+        match tokio::task::spawn_blocking(move || {
+            let mut occupied_stamps = HashSet::new();
+            match std::fs::read_dir(audio_directory.join("audio-recovery")) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(failure(error)),
+                Ok(entries) => {
+                    for entry in entries {
+                        let entry = entry.map_err(failure)?;
+                        if let Some(name) = entry.file_name().to_str()
+                            && let Some((stamp, _)) = parse_chunk_name(name)
+                            && let Ok(stamp) = i64::try_from(stamp)
+                        {
+                            occupied_stamps.insert(stamp);
+                        }
+                    }
+                }
             }
-        }
-        Ok(0)
-    })
-    .await
-    .map_err(failure)
-    .and_then(|result| result)
-    {
-        Ok(offset) => offset,
-        Err(error) => {
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
-            return Err(error);
-        }
-    };
+            let delete_on_stop = audio_directory
+                .join(DELETE_ON_STOP)
+                .try_exists()
+                .map_err(failure)?;
+            for extension in ["mp3", "wav", "ogg"] {
+                let path = audio_directory.join(format!("audio.{extension}"));
+                if path.try_exists().map_err(failure)? {
+                    let offset = super::playback::decode_waveform(&path)
+                        .map(|(_, duration)| duration.as_millis() as u64)?;
+                    return Ok((offset, !delete_on_stop, occupied_stamps));
+                }
+            }
+            Ok((0, false, occupied_stamps))
+        })
+        .await
+        .map_err(failure)
+        .and_then(|result| result)
+        {
+            Ok(result) => result,
+            Err(error) => {
+                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                return Err(error);
+            }
+        };
+    config.params.preserve_existing_archive |= existing_retained_archive;
     if let Err(error) = drain_pending_prepared_cleanups(runtime, shared, &session).await {
         report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
         return Err(error);
@@ -2500,15 +2655,40 @@ async fn start(
             return Err(error);
         }
     };
-    let (started, has_calendar_event) =
-        match prepare(runtime, &session, transcript.clone(), &config, audio_offset).await {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
-                return Err(error);
-            }
-        };
+    let prepared = match prepare_with_occupied(
+        runtime,
+        &session,
+        transcript.clone(),
+        &config,
+        audio_offset,
+        occupied_stamps,
+    )
+    .await
+    {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
+            report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+            return Err(error);
+        }
+    };
+    let started = prepared.started;
+    let has_calendar_event = prepared.has_calendar_event;
+    let previous_marker = prepared.previous_marker;
+    let preserve_existing_archive = prepared.preserve_existing_archive;
+    // The recorder stamps recovery chunks with the marker's start time so recovery can match a
+    // chunk to its attempt even when the wall clock moves between attempts.
+    config.params.capture_started_at_ms = Some(started);
+    // Tell listener-core when an earlier retained recording owns the shared archive so a
+    // "Don't save" retry never writes `.delete-audio-on-stop` or unlinks the archive at stop.
+    config.params.preserve_existing_archive = preserve_existing_archive;
+    let earliest = prepared
+        .inherited
+        .iter()
+        .map(|target| target.earliest_chunk_ms().max(0) as u64)
+        .min()
+        .unwrap_or(started)
+        .min(started);
     let _ = meeting_runtime.set_transcript_start(&capture_identity, started as i64);
     let hook_directory = directory.clone();
     if let Ok(vault_base) = storage.vault_base() {
@@ -2525,7 +2705,7 @@ async fn start(
     }
     if !meeting_runtime.is_current(&capture_identity) {
         meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-        cleanup_prepared_start(runtime, shared, &session, &transcript).await;
+        cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
         let error = failure(MeetingError::AccountMismatch);
         report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
         return Err(error);
@@ -2538,7 +2718,7 @@ async fn start(
         Ok(group) => group,
         Err(error) => {
             meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-            cleanup_prepared_start(runtime, shared, &session, &transcript).await;
+            cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
@@ -2547,7 +2727,7 @@ async fn start(
         Ok(persistence) => persistence,
         Err(error) => {
             meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-            cleanup_prepared_start(runtime, shared, &session, &transcript).await;
+            cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
@@ -2555,11 +2735,22 @@ async fn start(
     if !meeting_runtime.is_current(&capture_identity) {
         let _ = persistence.retire().await;
         meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
-        cleanup_prepared_start(runtime, shared, &session, &transcript).await;
+        cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
         let error = failure(MeetingError::AccountMismatch);
         report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
         return Err(error);
     }
+    let repair_context = RepairContext {
+        recovery: Recovery::default(),
+        inherited_recovery: Recovery::default(),
+        resolver: config.recovery,
+        directory,
+        started,
+        earliest,
+        inherited: prepared.inherited,
+        preserve_existing_archive,
+        job: Arc::new(tokio::sync::Mutex::new(())),
+    };
     {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         state.capture = Some(capture_identity.clone());
@@ -2569,49 +2760,12 @@ async fn start(
         state.provider = config.provider.as_str().into();
         state.capture_start = Instant::now();
         state.activity = Some(activity);
-        state.repair = Some(RepairContext {
-            recovery: Recovery::default(),
-            resolver: config.recovery,
-            directory,
-            started,
-            job: Arc::new(tokio::sync::Mutex::new(())),
-        });
+        state.repair = Some(repair_context.clone());
         state.changes.clear();
         state.history.clear();
         state.last_activity = Instant::now();
         state.last_final = Instant::now();
     }
-    let background_state = shared.clone();
-    let background_runtime = runtime.clone();
-    let capture = transcript.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::time::sleep(Duration::from_secs(5)).await;
-            {
-                let state = background_state
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                if state.transcript.as_ref() != Some(&capture)
-                    || matches!(state.phase, Phase::Idle | Phase::Failed)
-                {
-                    break;
-                }
-            }
-            let result = match repair_once(&background_runtime, &background_state).await {
-                Ok(()) => release_chunks(&background_state, false).await,
-                error => error,
-            };
-            if let Err(error) = result
-                && !matches!(error, ServiceError::Cancelled)
-            {
-                let mut state = background_state
-                    .lock()
-                    .unwrap_or_else(|poison| poison.into_inner());
-                state.error = Some(error);
-                state.revision += 1;
-            }
-        }
-    });
     let abort_start = |shared: &Arc<Mutex<State>>| {
         meeting_router.finish_capture(&capture_identity, CaptureEndReason::CaptureFailed);
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -2655,6 +2809,97 @@ async fn start(
     };
     match result {
         Ok(()) => {
+            let background_state = shared.clone();
+            let background_runtime = runtime.clone();
+            let capture = transcript.clone();
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    {
+                        let state = background_state
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner());
+                        if state.transcript.as_ref() != Some(&capture)
+                            || matches!(state.phase, Phase::Idle | Phase::Failed)
+                        {
+                            break;
+                        }
+                    }
+                    let result =
+                        match repair_current_once(&background_runtime, &background_state).await {
+                            Ok(()) => release_chunks(&background_state, false).await,
+                            error => error,
+                        };
+                    if let Err(error) = result
+                        && !matches!(error, ServiceError::Cancelled)
+                    {
+                        let mut state = background_state
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner());
+                        state.error = Some(error);
+                        state.revision += 1;
+                    }
+                }
+            });
+            // Process inherited chunks on an independent, cancellable task that never holds the
+            // current attempt's repair lock or the capture worker. Stop cancels it immediately and
+            // leaves any remaining inherited chunks in the marker for startup recovery.
+            if !repair_context.inherited.is_empty() && repair_context.resolver.is_some() {
+                let inherited_runtime = runtime.clone();
+                let inherited_state = shared.clone();
+                let inherited_session = session.clone();
+                let inherited_capture = transcript.clone();
+                let inherited_primary = CaptureTarget {
+                    transcript: transcript.clone(),
+                    started: started as i64,
+                    provider: String::new(),
+                    model: String::new(),
+                    memo: String::new(),
+                    created_at: None,
+                    owner_user_id: String::new(),
+                    retained: config.retention != Retention::Never,
+                    exact_chunk_stamp: true,
+                    allow_legacy_pre_start: false,
+                };
+                tokio::spawn(async move {
+                    loop {
+                        {
+                            let state = inherited_state
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner());
+                            if state.transcript.as_ref() != Some(&inherited_capture)
+                                || matches!(
+                                    state.phase,
+                                    Phase::Idle | Phase::Failed | Phase::Finalizing
+                                )
+                            {
+                                break;
+                            }
+                        }
+                        if repair_context
+                            .inherited_recovery
+                            .cancellation
+                            .is_cancelled()
+                        {
+                            break;
+                        }
+                        if !repair_inherited_once(
+                            &inherited_runtime,
+                            &inherited_session,
+                            &repair_context,
+                            &inherited_primary,
+                        )
+                        .await
+                        {
+                            break;
+                        }
+                        tokio::select! {
+                            _ = repair_context.inherited_recovery.cancellation.cancelled() => break,
+                            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+                        }
+                    }
+                });
+            }
             crate::telemetry::track(
                 "session_started",
                 &[
@@ -2676,7 +2921,7 @@ async fn start(
             if let Some(persistence) = persistence {
                 let _ = persistence.retire().await;
             }
-            cleanup_prepared_start(runtime, shared, &session, &transcript).await;
+            cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             let current_account = meeting_runtime
                 .account()
                 .filter(|id| !id.is_empty())
@@ -2700,40 +2945,169 @@ async fn start(
     }
 }
 
-async fn prepare(
+pub(super) struct PreparedCapture {
+    pub(super) started: u64,
+    pub(super) has_calendar_event: bool,
+    pub(super) inherited: Vec<CaptureTarget>,
+    pub(super) previous_marker: Option<String>,
+    pub(super) preserve_existing_archive: bool,
+}
+
+#[cfg(test)]
+pub(super) async fn prepare(
     runtime: &RuntimeHandle,
     session: &SessionId,
     transcript: Arc<str>,
     config: &CaptureConfig,
     audio_offset: u64,
-) -> Result<(u64, bool)> {
+) -> Result<PreparedCapture> {
+    prepare_with_occupied(
+        runtime,
+        session,
+        transcript,
+        config,
+        audio_offset,
+        HashSet::new(),
+    )
+    .await
+}
+
+async fn prepare_with_occupied(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: Arc<str>,
+    config: &CaptureConfig,
+    audio_offset: u64,
+    occupied_stamps: HashSet<i64>,
+) -> Result<PreparedCapture> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(failure)?
         .as_millis() as i64;
+    prepare_at(
+        runtime,
+        session,
+        transcript,
+        config,
+        audio_offset,
+        now,
+        occupied_stamps,
+    )
+    .await
+}
+
+pub(super) async fn prepare_at(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: Arc<str>,
+    config: &CaptureConfig,
+    audio_offset: u64,
+    now: i64,
+    mut occupied_stamps: HashSet<i64>,
+) -> Result<PreparedCapture> {
     let session = session.clone();
     let provider = config.provider.clone();
     let model = config.params.model.clone();
     let memo = config.memo.clone();
     let retained = config.retention != Retention::Never;
+    let existing_archive = config.params.preserve_existing_archive;
     runtime.submit(move |services| async move {
         let rows = services.executor.execute("SELECT owner_user_id, created_at, (COALESCE(event_id, '') <> '') AS has_event_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))".into(), vec![json!(session), super::access::param()]).await.map_err(failure)?;
         let row = rows.first().ok_or(ServiceError::Conflict)?;
+        let owner = string(row, "owner_user_id")?;
         let has_event_id = row["has_event_id"].as_i64().unwrap_or(0) != 0;
-        let marker = json!({
+        let pending = services
+            .executor
+            .execute(
+                "SELECT value_json FROM app_settings WHERE id = ?".into(),
+                vec![json!(format!("capture_lifecycle_pending:{}", session.0))],
+            )
+            .await
+            .map_err(failure)?;
+        let mut previous_marker = None;
+        let mut previous_preserve = false;
+        let mut inherited_entries = Vec::new();
+        if let Some(pending) = pending.first() {
+            let raw = string(pending, "value_json")?;
+            previous_marker = Some(raw.to_owned());
+            let previous: Value = serde_json::from_str(raw).map_err(|_| {
+                failure("An earlier recording's recovery marker is unreadable; recover or discard it before recording again.")
+            })?;
+            previous_preserve = previous["preserveExistingArchive"]
+                .as_bool()
+                .unwrap_or(false);
+            if previous
+                .get("inheritedCaptures")
+                .is_some_and(|value| !value.is_null() && !value.is_array())
+            {
+                return Err(failure(
+                    "An earlier recording's recovery marker is unreadable; recover or discard it before recording again.",
+                ));
+            }
+            let mut candidates = vec![previous.clone()];
+            if let Some(inherited) = previous["inheritedCaptures"].as_array() {
+                candidates.extend(inherited.iter().cloned());
+            }
+            let mut seen = HashSet::new();
+            for candidate in candidates {
+                let mut target = parse_inherited_target(&candidate).ok_or_else(|| {
+                    failure("An earlier recording's recovery marker is unreadable; recover or discard it before recording again.")
+                })?;
+                if target.transcript == transcript {
+                    continue;
+                }
+                if !seen.insert(target.transcript.clone()) {
+                    continue;
+                }
+                if target.owner_user_id.is_empty() {
+                    target.owner_user_id = owner.to_owned();
+                }
+                occupied_stamps.insert(target.started);
+                inherited_entries.push((target_marker(&target), target));
+            }
+            inherited_entries.sort_by_key(|(_, target)| target.started);
+        }
+        let mut started = now;
+        // Guarantee a distinct chunk stamp even if the wall clock steps back to the exact same
+        // millisecond as a still-pending attempt or an existing recovery chunk on disk, while
+        // keeping the 4-part numeric chunk filename format downgrade-compatible with stable builds.
+        while occupied_stamps.contains(&started) {
+            started = started
+                .checked_add(1)
+                .ok_or_else(|| failure("Capture start timestamp overflowed."))?;
+        }
+        let (inherited_markers, inherited): (Vec<_>, Vec<_>) =
+            inherited_entries.into_iter().unzip();
+        let existing_archive_preserved = existing_archive || previous_preserve;
+        let preserve_existing_archive =
+            existing_archive_preserved || inherited.iter().any(|target| target.retained);
+        let mut marker = json!({
             "version": 1, "chunkedAudio": true, "retainAudio": retained, "phase": "capturing",
-            "sessionId": session, "transcriptId": transcript, "startedAt": now,
+            "sessionId": session, "transcriptId": transcript, "startedAt": started,
+            "exactChunkStamp": true,
             "createdAt": string(row, "created_at")?, "audioOffsetMs": audio_offset,
-            "preserveExistingTranscript": true, "ownerUserId": string(row, "owner_user_id")?,
+            "preserveExistingTranscript": true, "ownerUserId": owner,
             "memo": memo, "provider": provider, "model": model,
         });
+        if existing_archive_preserved {
+            marker["preserveExistingArchive"] = json!(true);
+        }
+        if !inherited_markers.is_empty() {
+            marker["inheritedCaptures"] = json!(inherited_markers);
+        }
         services.executor.execute_transaction(vec![
             statement("INSERT INTO transcripts (id, session_id, owner_user_id, workspace_id, source, provider, model, started_at_ms, memo) SELECT ?, id, owner_user_id, workspace_id, 'live_capture', ?, ?, ?, ? FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))",
-                vec![json!(transcript), json!(provider), json!(model), json!(now), json!(memo), json!(session), super::access::param()], Some(1)),
-            statement("INSERT INTO app_settings (id, value_json) VALUES (?, ?)",
+                vec![json!(transcript), json!(provider), json!(model), json!(started), json!(memo), json!(session), super::access::param()], Some(1)),
+            statement("INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
                 vec![json!(format!("capture_lifecycle_pending:{}", session.0)), json!(marker.to_string())], Some(1)),
         ]).await.map_err(failure)?;
-        Ok((now as u64, has_event_id))
+        Ok(PreparedCapture {
+            started: started as u64,
+            has_calendar_event: has_event_id,
+            inherited,
+            previous_marker,
+            preserve_existing_archive,
+        })
     })?.receive().await
 }
 
@@ -2741,22 +3115,30 @@ async fn try_cleanup_prepared_start_once(
     runtime: &RuntimeHandle,
     session: &SessionId,
     transcript: &Arc<str>,
+    previous_marker: Option<&str>,
 ) -> Result<()> {
     let session_id = session.clone();
     let transcript_id = transcript.clone();
+    let previous_marker = previous_marker.map(str::to_owned);
     runtime
         .submit(move |services| async move {
+            let marker_key = format!("capture_lifecycle_pending:{}", session_id.0);
+            let marker_statement = match previous_marker {
+                Some(previous_json) => statement(
+                    "UPDATE app_settings SET value_json = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
+                    vec![json!(previous_json), json!(marker_key), json!(transcript_id)],
+                    None,
+                ),
+                None => statement(
+                    "DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
+                    vec![json!(marker_key), json!(transcript_id)],
+                    None,
+                ),
+            };
             services
                 .executor
                 .execute_transaction(vec![
-                    statement(
-                        "DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
-                        vec![
-                            json!(format!("capture_lifecycle_pending:{}", session_id.0)),
-                            json!(transcript_id),
-                        ],
-                        None,
-                    ),
+                    marker_statement,
                     statement(
                         "DELETE FROM transcripts WHERE id = ? AND session_id = ?",
                         vec![json!(transcript_id), json!(session_id)],
@@ -2800,10 +3182,12 @@ fn enqueue_pending_prepared_cleanup(
     shared: &Arc<Mutex<State>>,
     session: &SessionId,
     transcript: &Arc<str>,
+    previous_marker: Option<String>,
 ) {
     let entry = PendingPreparedCleanup {
         session: session.clone(),
         transcript: transcript.clone(),
+        previous_marker,
     };
     let should_spawn = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -2840,8 +3224,13 @@ fn enqueue_pending_prepared_cleanup(
             };
             let mut any_busy = false;
             for entry in pending {
-                match try_cleanup_prepared_start_once(&runtime, &entry.session, &entry.transcript)
-                    .await
+                match try_cleanup_prepared_start_once(
+                    &runtime,
+                    &entry.session,
+                    &entry.transcript,
+                    entry.previous_marker.as_deref(),
+                )
+                .await
                 {
                     Ok(()) => {
                         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
@@ -2890,7 +3279,14 @@ async fn drain_pending_prepared_cleanups(
             .collect()
     };
     for entry in pending {
-        match try_cleanup_prepared_start_once(runtime, &entry.session, &entry.transcript).await {
+        match try_cleanup_prepared_start_once(
+            runtime,
+            &entry.session,
+            &entry.transcript,
+            entry.previous_marker.as_deref(),
+        )
+        .await
+        {
             Ok(()) => {
                 let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
                 state
@@ -2903,6 +3299,7 @@ async fn drain_pending_prepared_cleanups(
                     shared,
                     &entry.session,
                     &entry.transcript,
+                    entry.previous_marker,
                 );
                 return Err(ServiceError::Busy);
             }
@@ -2912,19 +3309,28 @@ async fn drain_pending_prepared_cleanups(
     Ok(())
 }
 
-/// Transactionally removes the pending marker and unused transcript created by `prepare` when a
-/// start is rejected before spawning a recorder. If the database queue is saturated (`Busy`),
-/// keeps this exact `(session, transcript)` cleanup pending in the background until the database
-/// accepts it (or the runtime closes) and drains it before any new `prepare` on the same session.
+/// Transactionally removes the pending marker (or restores any prior pending marker) and unused
+/// transcript created by `prepare` when a start is rejected before spawning a recorder. If the
+/// database queue is saturated (`Busy`), keeps this exact `(session, transcript)` cleanup pending
+/// in the background until the database accepts it (or the runtime closes) and drains it before any
+/// new `prepare` on the same session.
 async fn cleanup_prepared_start(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
     session: &SessionId,
     transcript: &Arc<str>,
+    previous_marker: Option<String>,
 ) {
     const MAX_ATTEMPTS: usize = 20;
     for attempt in 0..MAX_ATTEMPTS {
-        match try_cleanup_prepared_start_once(runtime, session, transcript).await {
+        match try_cleanup_prepared_start_once(
+            runtime,
+            session,
+            transcript,
+            previous_marker.as_deref(),
+        )
+        .await
+        {
             Ok(()) => return,
             Err(ServiceError::Busy) if attempt + 1 < MAX_ATTEMPTS => {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -2935,7 +3341,13 @@ async fn cleanup_prepared_start(
                     transcript_id = %transcript,
                     "prepared_capture_cleanup_deferred_busy"
                 );
-                enqueue_pending_prepared_cleanup(runtime, shared, session, transcript);
+                enqueue_pending_prepared_cleanup(
+                    runtime,
+                    shared,
+                    session,
+                    transcript,
+                    previous_marker,
+                );
                 return;
             }
             Err(error) => {
@@ -3013,6 +3425,7 @@ async fn handle_lifecycle(
                     state.repair.clone()
                 };
                 if let Some(repair) = repair {
+                    repair.inherited_recovery.stop().await;
                     repair.recovery.stop().await;
                 }
             }
@@ -3094,6 +3507,7 @@ async fn finish(
         batch,
         live_active,
         requested_live,
+        initial_repair,
     ) = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         if !matches_session(&state, &session_id) {
@@ -3113,8 +3527,14 @@ async fn finish(
             state.batch,
             state.live_active == Some(true),
             state.requested_live == Some(true),
+            state.repair.clone(),
         )
     };
+    // Cancel any in-flight background inherited repair immediately so Stop never waits on slow
+    // inherited batch requests; unfinished inherited chunks stay in the marker for later recovery.
+    if let Some(repair) = &initial_repair {
+        repair.inherited_recovery.cancellation.cancel();
+    }
     let session = SessionId(session_id.as_str().into());
     let transcription_requested = live_active || requested_live || batch;
     if let Some(persistence) = persistence {
@@ -3168,7 +3588,7 @@ async fn finish(
         );
         return Err(failure(error));
     }
-    if let Err(error) = repair_once(runtime, shared).await {
+    if let Err(error) = repair_current_once(runtime, shared).await {
         if !matches!(error, ServiceError::Cancelled) {
             let stage = if batch { "provider" } else { "batch_repair" };
             emit_capture_finish_events(
@@ -3187,6 +3607,7 @@ async fn finish(
         (state.incomplete, state.repair.clone())
     };
     if let Some(repair) = &recovery {
+        repair.inherited_recovery.stop().await;
         repair.recovery.stop().await;
     }
     if incomplete {
@@ -3203,9 +3624,37 @@ async fn finish(
         return Err(failure(error));
     }
     release_chunks(shared, true).await?;
-    // "Don't save" counts as saved only once its audio is gone.
+    let unresolved = match (recovery.as_ref(), transcript.as_ref()) {
+        (Some(repair), Some(transcript)) => inherited_chunks_remain(repair, transcript).await?,
+        _ => false,
+    };
+    let inherited: Vec<Arc<str>> = recovery
+        .as_ref()
+        .map(|repair| {
+            repair
+                .inherited
+                .iter()
+                .map(|target| target.transcript.clone())
+                .collect()
+        })
+        .unwrap_or_default();
+    // An earlier retained attempt owns the shared archive; a "Don't save" retry must not delete
+    // it. Only the retry's own recovery chunks go (released above).
+    let settles_retained_inherited = recovery
+        .as_ref()
+        .is_some_and(|repair| repair.inherited.iter().any(|target| target.retained));
+    let preserve_archive = recovery
+        .as_ref()
+        .is_some_and(|repair| repair.preserve_existing_archive)
+        || settles_retained_inherited;
+    // "Don't save" counts as saved only once its audio is gone. Earlier pending audio keeps the
+    // shared archive until startup recovery finishes it.
     // Invalidate in-flight restores before unlinking local audio.
-    if !retained && let Some(repair) = recovery {
+    if !retained
+        && !unresolved
+        && !preserve_archive
+        && let Some(repair) = recovery.as_ref()
+    {
         let audio_locks = shared
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
@@ -3230,7 +3679,7 @@ async fn finish(
             )
             .await?;
         }
-        if !delete_transcribed(repair.directory, eviction_sha.clone()).await? {
+        if !delete_transcribed(repair.directory.clone(), eviction_sha.clone()).await? {
             let error =
                 "Don’t save audio is still waiting for transcription; it is kept for recovery.";
             emit_capture_finish_events(
@@ -3248,17 +3697,40 @@ async fn finish(
                 .await?;
         }
     }
-    if validated_audio.is_some() {
+    // Defense-in-depth: clear any legacy deletion marker left alongside a retained archive.
+    if preserve_archive && let Some(repair) = recovery.as_ref() {
+        let _ = remove_delete_on_stop(repair.directory.clone()).await?;
+    }
+    // Only mark the primary session audio catalog row complete when this finish finalized the
+    // current retained archive or settled a pending retained attempt that owned it — never merely
+    // because an older (for example, discarded) archive on disk was preserved.
+    if (validated_audio.is_some() || settles_retained_inherited) && !unresolved {
         super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
     if let Some(transcript) = transcript {
         let session = session_id.clone();
         runtime.submit(move |services| async move {
-            services.executor.execute_transaction(vec![
-                statement("UPDATE transcripts SET ended_at_ms = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?", vec![json!(transcript)], Some(1)),
-                statement("DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
-                    vec![json!(format!("capture_lifecycle_pending:{session}")), json!(transcript)], Some(1)),
-            ]).await.map_err(failure)?;
+            let delete_target = transcript.clone();
+            let mut statements = vec![statement(
+                "UPDATE transcripts SET ended_at_ms = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?",
+                vec![json!(transcript)],
+                Some(1),
+            )];
+            if !unresolved {
+                statements.push(statement(
+                    "DELETE FROM app_settings WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
+                    vec![json!(format!("capture_lifecycle_pending:{session}")), json!(delete_target)],
+                    Some(1),
+                ));
+                for inherited in inherited {
+                    statements.push(statement(
+                        "UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
+                        vec![json!(inherited), json!(&session)],
+                        None,
+                    ));
+                }
+            }
+            services.executor.execute_transaction(statements).await.map_err(failure)?;
             Ok(())
         })?.receive().await?;
     }
@@ -3267,8 +3739,13 @@ async fn finish(
     state.phase = Phase::Idle;
     state.capture = None;
     state.activity = None;
-    state.status = "Recording saved".into();
+    state.status = if unresolved {
+        "Recording saved; earlier audio is still waiting for recovery".into()
+    } else {
+        "Recording saved".into()
+    };
     state.persistence = None;
+    state.repair = None;
     state.revision += 1;
     drop(state);
     if let Ok(vault_base) = storage.vault_base()
@@ -3288,7 +3765,34 @@ async fn finish(
     Ok(())
 }
 
-async fn repair_once(runtime: &RuntimeHandle, shared: &Arc<Mutex<State>>) -> Result<()> {
+async fn inherited_chunks_remain(repair: &RepairContext, transcript: &Arc<str>) -> Result<bool> {
+    if repair.inherited.is_empty() {
+        return Ok(false);
+    }
+    let primary = CaptureTarget {
+        transcript: transcript.clone(),
+        started: repair.started as i64,
+        provider: String::new(),
+        model: String::new(),
+        memo: String::new(),
+        created_at: None,
+        owner_user_id: String::new(),
+        retained: true,
+        exact_chunk_stamp: true,
+        allow_legacy_pre_start: false,
+    };
+    has_inherited_recovery_audio(
+        &repair.directory,
+        repair.earliest,
+        &primary,
+        &repair.inherited,
+    )
+    .await
+}
+
+/// Repairs only the active capture's chunks. Inherited targets run on a separate, cancellable
+/// background task so slow or failing inherited batch requests never delay current repair or Stop.
+async fn repair_current_once(runtime: &RuntimeHandle, shared: &Arc<Mutex<State>>) -> Result<()> {
     let (repair, resolver, session, transcript, persistence, through) = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         let stalled = state.phase == Phase::Listening
@@ -3330,30 +3834,57 @@ async fn repair_once(runtime: &RuntimeHandle, shared: &Arc<Mutex<State>>) -> Res
         )
     };
     let _job = repair.job.lock().await;
-    {
+    let (incomplete, batch) = {
         let state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        if !state.incomplete && !state.batch {
-            return Ok(());
-        }
+        (state.incomplete, state.batch)
+    };
+    if !incomplete && !batch {
+        return Ok(());
     }
     let generation = repair.recovery.generation();
     let store = TranscriptStore(runtime.clone());
+    let primary = CaptureTarget {
+        transcript: transcript.clone(),
+        started: repair.started as i64,
+        provider: String::new(),
+        model: String::new(),
+        memo: String::new(),
+        created_at: None,
+        owner_user_id: String::new(),
+        retained: true,
+        exact_chunk_stamp: true,
+        allow_legacy_pre_start: false,
+    };
     let mut recovered_through = 0;
+    let mut cursor: Option<(u64, u64)> = None;
     loop {
-        let chunks = page(&repair.directory, repair.started).await?;
+        // Advance a cursor past every examined chunk so a full page of inherited chunks cannot
+        // hide the current capture's later chunks.
+        let chunks = Recovery::chunks_after(repair.directory.clone(), cursor).await?;
         if chunks.is_empty() {
             break;
         }
         for chunk in chunks {
-            let gap = chunk_interval(&chunk, repair.started as i64);
-            let end = gap.end.max(0) as u64;
+            cursor = Some((chunk.capture_started_at, chunk.start_ms));
+            if chunk.capture_started_at < repair.earliest {
+                release(&repair.directory, chunk.id).await?;
+                continue;
+            }
+            let Some(target) = resolve_chunk_target(&chunk, &primary, &repair.inherited) else {
+                continue;
+            };
+            if target.transcript != transcript {
+                continue;
+            }
             persistence.flush().await?;
+            let gap = chunk_interval(&chunk, target.started);
+            let end = gap.end.max(0) as u64;
             repair
                 .recovery
                 .repair(
                     &store,
                     session.clone(),
-                    transcript.clone(),
+                    target.transcript.clone(),
                     chunk,
                     vec![gap],
                     &resolver,
@@ -3371,33 +3902,175 @@ async fn repair_once(runtime: &RuntimeHandle, shared: &Arc<Mutex<State>>) -> Res
     Ok(())
 }
 
+/// Best-effort, cancellable background repair for inherited targets while a retry is recording.
+/// Returns `true` when unresolved inherited chunks failed and should be retried later; returns
+/// `false` once cancelled or once no inherited chunks remain.
+async fn repair_inherited_once(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    repair: &RepairContext,
+    primary: &CaptureTarget,
+) -> bool {
+    let Some(resolver) = repair.resolver.clone() else {
+        return false;
+    };
+    let cancellation = repair.inherited_recovery.cancellation.clone();
+    let store = TranscriptStore(runtime.clone());
+    let mut prepared = HashSet::new();
+    let mut failed_targets = HashSet::new();
+    let mut cursor: Option<(u64, u64)> = None;
+    let mut any_failed = false;
+    loop {
+        if cancellation.is_cancelled() {
+            return false;
+        }
+        let chunks = tokio::select! {
+            _ = cancellation.cancelled() => return false,
+            result = Recovery::chunks_after(repair.directory.clone(), cursor) => match result {
+                Ok(chunks) => chunks,
+                Err(_) => return true,
+            },
+        };
+        if chunks.is_empty() {
+            break;
+        }
+        for chunk in chunks {
+            if cancellation.is_cancelled() {
+                return false;
+            }
+            cursor = Some((chunk.capture_started_at, chunk.start_ms));
+            if chunk.capture_started_at < repair.earliest {
+                continue;
+            }
+            let Some(target) = resolve_chunk_target(&chunk, primary, &repair.inherited) else {
+                continue;
+            };
+            if target.transcript == primary.transcript {
+                continue;
+            }
+            if failed_targets.contains(&target.transcript) {
+                any_failed = true;
+                continue;
+            }
+            if !prepared.contains(&target.transcript) {
+                let ready = tokio::select! {
+                    _ = cancellation.cancelled() => return false,
+                    result = ensure_transcript_ready(runtime, &store, session, target) => result,
+                };
+                if ready.is_err() {
+                    failed_targets.insert(target.transcript.clone());
+                    any_failed = true;
+                    continue;
+                }
+                prepared.insert(target.transcript.clone());
+            }
+            let gap = chunk_interval(&chunk, target.started);
+            match repair
+                .inherited_recovery
+                .repair(
+                    &store,
+                    session.clone(),
+                    target.transcript.clone(),
+                    chunk,
+                    vec![gap],
+                    &resolver,
+                )
+                .await
+            {
+                Ok(()) => {}
+                Err(ServiceError::Cancelled) => return false,
+                Err(_) => {
+                    failed_targets.insert(target.transcript.clone());
+                    any_failed = true;
+                }
+            }
+        }
+    }
+    any_failed
+}
+
 /// Shipping's `createCaptureAudioRecovery`: a complete capture releases each recovery chunk once
 /// its speech is persisted, and the rest after its final flush (`settled`). Incomplete captures
-/// keep theirs for `repair_once`.
+/// keep theirs for `repair_current_once`.
 async fn release_chunks(shared: &Arc<Mutex<State>>, settled: bool) -> Result<()> {
-    let (repair, persistence) = {
+    let (repair, persistence, transcript) = {
         let state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         if state.incomplete || state.batch {
             return Ok(());
         }
-        let (Some(repair), Some(persistence)) = (state.repair.clone(), state.persistence.clone())
-        else {
+        let (Some(repair), Some(persistence), Some(transcript)) = (
+            state.repair.clone(),
+            state.persistence.clone(),
+            state.transcript.clone(),
+        ) else {
             return Ok(());
         };
-        (repair, persistence)
+        (repair, persistence, transcript)
     };
     let _job = repair.job.lock().await;
-    let through = persistence.persisted_through();
+    let primary = CaptureTarget {
+        transcript,
+        started: repair.started as i64,
+        provider: String::new(),
+        model: String::new(),
+        memo: String::new(),
+        created_at: None,
+        owner_user_id: String::new(),
+        retained: true,
+        exact_chunk_stamp: true,
+        allow_legacy_pre_start: false,
+    };
+    release_attempt_chunks(
+        &repair.directory,
+        &primary,
+        &repair.inherited,
+        persistence.persisted_through(),
+        settled,
+    )
+    .await
+}
+
+pub(super) async fn release_attempt_chunks(
+    directory: &std::path::Path,
+    primary: &CaptureTarget,
+    inherited: &[CaptureTarget],
+    through: i64,
+    settled: bool,
+) -> Result<()> {
+    let earliest = inherited
+        .iter()
+        .chain(std::iter::once(primary))
+        .map(|target| target.earliest_chunk_ms().max(0) as u64)
+        .min()
+        .unwrap_or(primary.started.max(0) as u64);
+    let mut cursor: Option<(u64, u64)> = None;
     loop {
-        let chunks = page(&repair.directory, repair.started).await?;
+        // Page with a cursor so a full page of inherited-owned chunks cannot hide the current
+        // capture's chunks on later pages. Examined chunks are never re-read.
+        let chunks = Recovery::chunks_after(directory.to_path_buf(), cursor).await?;
         if chunks.is_empty() {
             return Ok(());
         }
         for chunk in chunks {
-            if !settled && chunk_interval(&chunk, repair.started as i64).end > through {
-                return Ok(());
+            cursor = Some((chunk.capture_started_at, chunk.start_ms));
+            // Classify by the owning target, not by start time alone: a backward clock
+            // adjustment can make an inherited chunk's start land after the current one.
+            match resolve_chunk_target(&chunk, primary, inherited) {
+                Some(target) if target.transcript == primary.transcript => {
+                    if !settled && chunk_interval(&chunk, primary.started).end > through {
+                        continue;
+                    }
+                    release(directory, chunk.id).await?;
+                }
+                Some(_) => {
+                    // An inherited target still owns this chunk; keep it for its own transcript.
+                }
+                None if chunk.capture_started_at < earliest => {
+                    // Older than every known pending capture: a leftover from a finished one.
+                    release(directory, chunk.id).await?;
+                }
+                None => {}
             }
-            release(&repair.directory, chunk.id).await?;
         }
     }
 }

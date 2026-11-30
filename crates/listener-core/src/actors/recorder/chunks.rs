@@ -584,20 +584,28 @@ impl ChunkedSink {
         capture_started_at: u64,
         offset_ms: u64,
         retain_audio: bool,
+        preserve_existing_archive: bool,
         config: PersistConfig,
     ) -> Result<Self, ActorProcessingErr> {
         std::fs::create_dir_all(session_dir)?;
         recover_partial_chunks(session_dir)?;
-        if retain_audio && session_dir.join(DELETE_ON_STOP).exists() {
-            // Earlier zero-retention audio stays until its transcript is recovered.
-            if has_pending_recovery_audio(session_dir)? {
-                std::fs::remove_file(session_dir.join(DELETE_ON_STOP))?;
-            } else {
-                delete_capture_audio(session_dir)?;
+        let stop_marker = session_dir.join(DELETE_ON_STOP);
+        if stop_marker.exists() {
+            if preserve_existing_archive {
+                // An earlier retained recording owns the shared archive; clear any stale stop
+                // marker without unlinking the archive so startup cleanup cannot delete it.
+                std::fs::remove_file(&stop_marker)?;
+            } else if retain_audio {
+                // Earlier zero-retention audio stays until its transcript is recovered.
+                if has_pending_recovery_audio(session_dir)? {
+                    std::fs::remove_file(&stop_marker)?;
+                } else {
+                    delete_capture_audio(session_dir)?;
+                }
             }
         }
-        if !retain_audio {
-            File::create(session_dir.join(DELETE_ON_STOP))?.sync_all()?;
+        if !retain_audio && !preserve_existing_archive {
+            File::create(&stop_marker)?.sync_all()?;
         }
         let mut recovered_audio = false;
         // Keep the existing interrupted-WAV recovery path for older recordings.
@@ -825,6 +833,16 @@ fn storage_budget(available: Option<u64>, used: u64) -> std::io::Result<DiskSpac
 }
 
 pub fn list_recovery_chunks(session_dir: &Path) -> std::io::Result<Vec<RecoveryAudioChunk>> {
+    list_recovery_chunks_after(session_dir, None)
+}
+
+/// The oldest page of recovery chunks strictly after `after` (a `(capture_started_at, start_ms)`
+/// cursor), or the oldest page overall when `after` is `None`. Callers advance the cursor past
+/// entries they have examined so a full page of unreadable chunks cannot block later ones.
+pub fn list_recovery_chunks_after(
+    session_dir: &Path,
+    after: Option<(u64, u64)>,
+) -> std::io::Result<Vec<RecoveryAudioChunk>> {
     let dir = session_dir.join(RECOVERY_DIR);
     if !dir.exists() {
         return Ok(Vec::new());
@@ -848,6 +866,11 @@ pub fn list_recovery_chunks(session_dir: &Path) -> std::io::Result<Vec<RecoveryA
         ) else {
             continue;
         };
+        if let Some((cursor_started, cursor_start)) = after
+            && (capture_started_at, start_ms) <= (cursor_started, cursor_start)
+        {
+            continue;
+        }
         chunks.push(RecoveryAudioChunk {
             id,
             path: entry.path().to_string_lossy().into_owned(),
@@ -856,10 +879,15 @@ pub fn list_recovery_chunks(session_dir: &Path) -> std::io::Result<Vec<RecoveryA
             end_ms,
             audio_start_ms,
         });
-        // A caller fetches only a bounded page of metadata, never the audio.
-        chunks.sort_unstable_by_key(|chunk| (chunk.capture_started_at, chunk.start_ms));
-        chunks.truncate(128);
+        // Keep metadata memory bounded while scanning large recovery directories.
+        if chunks.len() >= 256 {
+            chunks.sort_unstable_by_key(|chunk| (chunk.capture_started_at, chunk.start_ms));
+            chunks.truncate(128);
+        }
     }
+    // A caller fetches only a bounded page of metadata, never the audio.
+    chunks.sort_unstable_by_key(|chunk| (chunk.capture_started_at, chunk.start_ms));
+    chunks.truncate(128);
     Ok(chunks)
 }
 
@@ -1012,13 +1040,29 @@ fn recover_partial_chunks(session_dir: &Path) -> std::io::Result<()> {
 }
 
 pub fn recover_interrupted_captures(sessions_dir: &Path) -> std::io::Result<()> {
-    recover_interrupted_captures_except(sessions_dir, &HashSet::new(), &mut |_, _, _| {})
-        .map(|_| ())
+    recover_interrupted_captures_protected(sessions_dir, &HashSet::new())
+}
+
+/// Like [`recover_interrupted_captures`], but never unlinks playback audio for session directories
+/// listed in `protected_sessions`: clears any stale `.delete-audio-on-stop` marker and recovers
+/// partial chunks instead.
+pub fn recover_interrupted_captures_protected(
+    sessions_dir: &Path,
+    protected_sessions: &HashSet<String>,
+) -> std::io::Result<()> {
+    recover_interrupted_captures_except(
+        sessions_dir,
+        &HashSet::new(),
+        protected_sessions,
+        &mut |_, _, _| {},
+    )
+    .map(|_| ())
 }
 
 pub(crate) fn recover_interrupted_captures_except(
     sessions_dir: &Path,
     active_sessions: &HashSet<String>,
+    protected_sessions: &HashSet<String>,
     on_cleanup: &mut impl FnMut(&str, bool, &std::io::Result<()>),
 ) -> std::io::Result<bool> {
     if !sessions_dir.try_exists()? {
@@ -1038,6 +1082,22 @@ pub(crate) fn recover_interrupted_captures_except(
                 deferred |= dir.join(DELETE_ON_STOP).try_exists()?;
                 return Ok(());
             }
+            if protected_sessions.contains(&name) {
+                let stop_marker = dir.join(DELETE_ON_STOP);
+                let result = if stop_marker.try_exists()? {
+                    match std::fs::remove_file(&stop_marker) {
+                        Ok(()) => recover_partial_chunks(&dir),
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            recover_partial_chunks(&dir)
+                        }
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    recover_partial_chunks(&dir)
+                };
+                on_cleanup(&name, false, &result);
+                return result;
+            }
             if dir.join(DELETE_ON_STOP).try_exists()? {
                 let result = delete_transcribed_capture_audio(&dir);
                 let deleting = !matches!(result, Ok(false));
@@ -1049,7 +1109,12 @@ pub(crate) fn recover_interrupted_captures_except(
                 on_cleanup(&name, false, &result);
                 result
             } else {
-                deferred |= recover_interrupted_captures_except(&dir, active_sessions, on_cleanup)?;
+                deferred |= recover_interrupted_captures_except(
+                    &dir,
+                    active_sessions,
+                    protected_sessions,
+                    on_cleanup,
+                )?;
                 Ok(())
             }
         })();
@@ -1142,6 +1207,7 @@ mod tests {
             capture_started_at,
             offset_ms,
             retain_audio,
+            false,
             test_config(),
         )
     }
@@ -1152,7 +1218,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
         config.sync = counted_retained_sync;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, false, config).unwrap();
         write_one_chunk(&mut sink);
         sink.barrier().unwrap();
 
@@ -1167,7 +1233,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
         config.sync = counted_barrier_sync;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, false, config).unwrap();
         for _ in 0..61 {
             sink.write(
                 &vec![0.1; SAMPLE_RATE as usize],
@@ -1202,7 +1268,7 @@ mod tests {
         let mut config = test_config();
         config.sync = slow_sync;
         config.finish_deadline = Duration::from_secs(2);
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let started = Instant::now();
         write_one_chunk(&mut sink);
         assert!(started.elapsed() < Duration::from_millis(500));
@@ -1225,7 +1291,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
         config.sync = fail_first_three_syncs;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         write_one_chunk(&mut sink);
         let samples = vec![0.1; SAMPLE_RATE as usize];
         for _ in 0..3 {
@@ -1255,7 +1321,7 @@ mod tests {
                 StorageHealth::DiskOk => "DiskOk",
             });
         });
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let samples = vec![0.1; SAMPLE_RATE as usize];
         for _ in 0..61 {
             sink.write(&samples, &samples).unwrap();
@@ -1272,7 +1338,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
         config.sync = storage_full_sync;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let buffered = Arc::clone(&sink.buffered);
         let samples = vec![0.1; SAMPLE_RATE as usize];
         let mut write_error = None;
@@ -1313,7 +1379,7 @@ mod tests {
                 StorageHealth::DiskOk => "DiskOk",
             });
         });
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, true, false, config).unwrap();
         let samples = vec![0.1; SAMPLE_RATE as usize];
         sink.write(&samples, &samples).unwrap();
         for _ in 0..100 {
@@ -1356,7 +1422,7 @@ mod tests {
         let mut config = test_config();
         config.check = check_overflow_outage;
         config.buffer_limit_bytes = 256 * 1024;
-        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, config).unwrap();
+        let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let samples = vec![0.1; SAMPLE_RATE as usize];
         let mut write_error = None;
         for _ in 0..600 {
@@ -1473,6 +1539,34 @@ mod tests {
     }
 
     #[test]
+    fn list_recovery_chunks_after_advances_past_a_full_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let recovery = dir.path().join(RECOVERY_DIR);
+        std::fs::create_dir_all(&recovery).unwrap();
+        // 130 chunks sharing one capture start, ordered by start_ms.
+        for index in 0..130 {
+            let start = index * 1_000;
+            std::fs::write(
+                recovery.join(format!("500-{start}-{}-{start}.mp3", start + 1_000)),
+                b"",
+            )
+            .unwrap();
+        }
+        let first = list_recovery_chunks(dir.path()).unwrap();
+        assert_eq!(first.len(), 128);
+        let cursor = (
+            first.last().unwrap().capture_started_at,
+            first.last().unwrap().start_ms,
+        );
+        let rest = list_recovery_chunks_after(dir.path(), Some(cursor)).unwrap();
+        assert_eq!(rest.len(), 2);
+        assert!(
+            rest.iter()
+                .all(|chunk| (chunk.capture_started_at, chunk.start_ms) > cursor)
+        );
+    }
+
+    #[test]
     fn startup_recovers_a_playable_partial_chunk_with_its_overlap_offset() {
         let root = tempfile::tempdir().unwrap();
         let dir = root.path().join(uuid::Uuid::new_v4().to_string());
@@ -1513,6 +1607,7 @@ mod tests {
         assert!(
             recover_interrupted_captures_except(
                 root.path(),
+                &HashSet::new(),
                 &HashSet::new(),
                 &mut |id, deleting, result| {
                     assert!(!deleting);
