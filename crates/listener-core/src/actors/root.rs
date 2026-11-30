@@ -42,13 +42,126 @@ pub struct RootArgs {
     pub audio: Arc<dyn AudioProvider>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrackedSessionPhase {
+    Active,
+    Finalizing,
+}
+
+#[derive(Clone)]
+struct TrackedSupervisor {
+    session_id: String,
+    capture_id: Option<String>,
+    supervisor: ActorCell,
+}
+
+#[derive(Default)]
+struct RootSessions {
+    active: Option<TrackedSupervisor>,
+    finalizing: HashMap<String, TrackedSupervisor>,
+}
+
+impl RootSessions {
+    fn active(&self) -> Option<&TrackedSupervisor> {
+        self.active.as_ref()
+    }
+
+    fn has_active(&self) -> bool {
+        self.active.is_some()
+    }
+
+    fn is_finalizing(&self, session_id: &str) -> bool {
+        self.finalizing.contains_key(session_id)
+    }
+
+    fn all_session_ids(&self) -> HashSet<String> {
+        let mut ids: HashSet<String> = self.finalizing.keys().cloned().collect();
+        if let Some(active) = &self.active {
+            ids.insert(active.session_id.clone());
+        }
+        ids
+    }
+
+    fn finalizing_session_ids(&self) -> Vec<String> {
+        self.finalizing.keys().cloned().collect()
+    }
+
+    fn start_active(
+        &mut self,
+        session_id: String,
+        capture_id: Option<String>,
+        supervisor: ActorCell,
+    ) {
+        self.active = Some(TrackedSupervisor {
+            session_id,
+            capture_id,
+            supervisor,
+        });
+    }
+
+    fn begin_finalizing(&mut self) -> Option<TrackedSupervisor> {
+        let active = self.active.take()?;
+        self.finalizing
+            .insert(active.session_id.clone(), active.clone());
+        Some(active)
+    }
+
+    fn complete_by_cell(
+        &mut self,
+        cell: &ActorCell,
+    ) -> Option<(TrackedSessionPhase, TrackedSupervisor)> {
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|tracked| tracked.supervisor.get_id() == cell.get_id())
+        {
+            return self
+                .active
+                .take()
+                .map(|tracked| (TrackedSessionPhase::Active, tracked));
+        }
+
+        let session_id = self
+            .finalizing
+            .iter()
+            .find(|(_, tracked)| tracked.supervisor.get_id() == cell.get_id())
+            .map(|(session_id, _)| session_id.clone())?;
+
+        self.finalizing
+            .remove(&session_id)
+            .map(|tracked| (TrackedSessionPhase::Finalizing, tracked))
+    }
+
+    fn take_stopped(&mut self) -> Vec<(TrackedSessionPhase, TrackedSupervisor)> {
+        let mut stopped = Vec::new();
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|tracked| tracked.supervisor.get_status() == ActorStatus::Stopped)
+            && let Some(tracked) = self.active.take()
+        {
+            stopped.push((TrackedSessionPhase::Active, tracked));
+        }
+
+        let stopped_finalizing: Vec<String> = self
+            .finalizing
+            .iter()
+            .filter(|(_, tracked)| tracked.supervisor.get_status() == ActorStatus::Stopped)
+            .map(|(session_id, _)| session_id.clone())
+            .collect();
+        for session_id in stopped_finalizing {
+            if let Some(tracked) = self.finalizing.remove(&session_id) {
+                stopped.push((TrackedSessionPhase::Finalizing, tracked));
+            }
+        }
+        stopped
+    }
+}
+
 pub struct RootState {
     runtime: Arc<dyn ListenerRuntime>,
     audio: Arc<dyn AudioProvider>,
-    active_session_id: Option<String>,
-    active_capture_id: Option<String>,
-    active_supervisor: Option<ActorCell>,
-    finalizing_sessions: HashMap<String, (ActorCell, Option<String>)>,
+    sessions: RootSessions,
     cleanup_failed_sessions: HashMap<String, bool>,
     cleanup_retry_scheduled: bool,
 }
@@ -80,10 +193,7 @@ impl Actor for RootActor {
         Ok(RootState {
             runtime: args.runtime,
             audio: args.audio,
-            active_session_id: None,
-            active_capture_id: None,
-            active_supervisor: None,
-            finalizing_sessions: HashMap::new(),
+            sessions: RootSessions::default(),
             cleanup_failed_sessions,
             cleanup_retry_scheduled: retry,
         })
@@ -97,12 +207,7 @@ impl Actor for RootActor {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             RootMsg::RetryCleanup => {
-                let mut active = state
-                    .finalizing_sessions
-                    .keys()
-                    .cloned()
-                    .collect::<HashSet<_>>();
-                active.extend(state.active_session_id.iter().cloned());
+                let active = state.sessions.all_session_ids();
                 let (retry, failed) = cleanup_interrupted_audio(
                     state.runtime.clone(),
                     active,
@@ -116,12 +221,11 @@ impl Actor for RootActor {
                 }
             }
             RootMsg::StartSession(params, reply) => {
-                let result = start_session_impl(myself.get_cell(), params, None, state).await;
+                let result = start_session_impl(&myself, params, None, state).await;
                 let _ = reply.send(result);
             }
             RootMsg::StartCapture(params, capture_id, reply) => {
-                let result =
-                    start_session_impl(myself.get_cell(), params, Some(capture_id), state).await;
+                let result = start_session_impl(&myself, params, Some(capture_id), state).await;
                 let _ = reply.send(result);
             }
             RootMsg::UpdateSessionConfig(update, reply) => {
@@ -133,15 +237,19 @@ impl Actor for RootActor {
                 let _ = reply.send(());
             }
             RootMsg::StopSessionIfActive(session_id, reply) => {
-                let active = state.active_session_id.as_deref() == Some(session_id.as_str());
+                let active = state
+                    .sessions
+                    .active()
+                    .is_some_and(|tracked| tracked.session_id == session_id);
                 if active {
                     stop_session_impl(state).await;
                 }
                 let _ = reply.send(active);
             }
             RootMsg::StopCaptureIfActive(capture_id, reply) => {
-                let active = state.active_supervisor.is_some()
-                    && state.active_capture_id.as_deref() == Some(capture_id.as_str());
+                let active = state.sessions.active().is_some_and(|tracked| {
+                    tracked.capture_id.as_deref() == Some(capture_id.as_str())
+                });
                 if active {
                     stop_session_impl(state).await;
                 }
@@ -284,14 +392,10 @@ fn emit_audio_cleanup(
 
 fn root_snapshot(state: &RootState) -> Snapshot {
     let active_session_id = state
-        .active_supervisor
-        .as_ref()
-        .and(state.active_session_id.clone());
-    let finalizing_session_ids = state
-        .finalizing_sessions
-        .keys()
-        .cloned()
-        .collect::<Vec<_>>();
+        .sessions
+        .active()
+        .map(|tracked| tracked.session_id.clone());
+    let finalizing_session_ids = state.sessions.finalizing_session_ids();
     let state = if active_session_id.is_some() {
         State::Active
     } else if !finalizing_session_ids.is_empty() {
@@ -308,7 +412,7 @@ fn root_snapshot(state: &RootState) -> Snapshot {
 }
 
 async fn start_session_impl(
-    root_cell: ActorCell,
+    myself: &ActorRef<RootMsg>,
     mut params: SessionParams,
     capture_id: Option<String>,
     state: &mut RootState,
@@ -319,7 +423,7 @@ async fn start_session_impl(
     let span = session_span(&session_id);
 
     async {
-        clear_stopped_supervisors(state);
+        reap_stopped_supervisors(myself, state);
 
         // A stop that came before this start reached the root ended the capture first; one that
         // comes after queues behind this start and finds it recording.
@@ -331,12 +435,12 @@ async fn start_session_impl(
             return Err(StartSessionError::CaptureEnded);
         }
 
-        if state.active_supervisor.is_some() {
+        if state.sessions.has_active() {
             tracing::warn!("session_already_running");
             return Err(StartSessionError::SessionAlreadyRunning);
         }
 
-        if state.finalizing_sessions.contains_key(&params.session_id) {
+        if state.sessions.is_finalizing(&params.session_id) {
             tracing::warn!("session_is_still_finalizing");
             return Err(StartSessionError::SessionAlreadyRunning);
         }
@@ -355,6 +459,7 @@ async fn start_session_impl(
         let ctx = SessionContext {
             runtime: state.runtime.clone(),
             audio: state.audio.clone(),
+            capture_id: capture_id.clone(),
             requested_transcription_mode,
             params: params.clone(),
             app_dir,
@@ -365,16 +470,18 @@ async fn start_session_impl(
 
         match spawn_session_supervisor(ctx).await {
             Ok((supervisor_cell, _handle)) => {
-                supervisor_cell.link(root_cell);
+                supervisor_cell.link(myself.get_cell());
 
                 if supervisor_cell.get_status() == ActorStatus::Stopped {
                     clear_sentry_session_context();
                     return Err(StartSessionError::FailedToStartSession);
                 }
 
-                state.active_session_id = Some(params.session_id.clone());
-                state.active_capture_id = capture_id;
-                state.active_supervisor = Some(supervisor_cell);
+                state.sessions.start_active(
+                    params.session_id.clone(),
+                    capture_id.clone(),
+                    supervisor_cell,
+                );
 
                 let evt = SessionLifecycleEvent::Active {
                     session_id: params.session_id,
@@ -385,7 +492,7 @@ async fn start_session_impl(
 
                 state
                     .runtime
-                    .emit_capture_lifecycle(evt, state.active_capture_id.as_deref());
+                    .emit_capture_lifecycle(evt, capture_id.as_deref());
 
                 tracing::info!("session_started");
                 Ok(())
@@ -402,73 +509,63 @@ async fn start_session_impl(
 }
 
 async fn update_session_config_impl(update: SessionConfigUpdate, state: &mut RootState) {
-    let Some(active_session_id) = &state.active_session_id else {
+    let Some(active) = state.sessions.active() else {
         return;
     };
 
-    if active_session_id != &update.session_id {
+    if active.session_id != update.session_id {
         return;
     }
 
-    let Some(supervisor) = &state.active_supervisor else {
-        return;
-    };
-
-    let session_ref: ActorRef<SessionMsg> = supervisor.clone().into();
+    let session_ref: ActorRef<SessionMsg> = active.supervisor.clone().into();
     if let Err(error) = session_ref.cast(SessionMsg::UpdateConfig(update)) {
         tracing::warn!(?error, "failed_to_cast_session_config_update");
     }
 }
 
-fn clear_stopped_supervisors(state: &mut RootState) {
-    if state
-        .active_supervisor
-        .as_ref()
-        .is_some_and(|supervisor| supervisor.get_status() == ActorStatus::Stopped)
-    {
-        let session_id = state.active_session_id.take().unwrap_or_default();
-        tracing::warn!(%session_id, "clearing_stale_active_session_supervisor");
-        state.active_capture_id = None;
-        state.active_supervisor = None;
+fn reap_stopped_supervisors(myself: &ActorRef<RootMsg>, state: &mut RootState) {
+    let stopped = state.sessions.take_stopped();
+    if stopped.is_empty() {
+        return;
     }
 
-    state
-        .finalizing_sessions
-        .retain(|session_id, (supervisor, _)| {
-            let should_keep = supervisor.get_status() != ActorStatus::Stopped;
-            if !should_keep {
-                tracing::warn!(%session_id, "clearing_stale_finalizing_session_supervisor");
-            }
-            should_keep
-        });
+    for (phase, tracked) in stopped {
+        tracing::warn!(
+            session_id = %tracked.session_id,
+            ?phase,
+            "reaping_stopped_session_supervisor"
+        );
+        emit_tracked_session_ended(state, phase, tracked, None, false);
+    }
+
+    if !state.cleanup_retry_scheduled {
+        state.cleanup_retry_scheduled = true;
+        myself.send_after(std::time::Duration::from_secs(30), || RootMsg::RetryCleanup);
+    }
 }
 
 async fn stop_session_impl(state: &mut RootState) {
-    if let Some(supervisor) = state.active_supervisor.take() {
-        let session_id = state.active_session_id.take().unwrap_or_default();
-        let capture_id = state.active_capture_id.take();
-        state
-            .finalizing_sessions
-            .insert(session_id.clone(), (supervisor.clone(), capture_id.clone()));
-
-        let span = session_span(&session_id);
+    if let Some(tracked) = state.sessions.begin_finalizing() {
+        let span = session_span(&tracked.session_id);
         let _guard = span.enter();
         tracing::info!("session_finalizing");
 
         state.runtime.emit_capture_lifecycle(
             SessionLifecycleEvent::Finalizing {
-                session_id: session_id.clone(),
+                session_id: tracked.session_id.clone(),
             },
-            capture_id.as_deref(),
+            tracked.capture_id.as_deref(),
         );
 
-        let session_ref: ActorRef<SessionMsg> = supervisor.clone().into();
+        let session_ref: ActorRef<SessionMsg> = tracked.supervisor.clone().into();
         if let Err(error) = session_ref.cast(SessionMsg::Shutdown) {
             tracing::warn!(
                 ?error,
                 "failed_to_cast_session_shutdown_falling_back_to_stop"
             );
-            supervisor.stop(Some("session_stop_cast_failed".to_string()));
+            tracked
+                .supervisor
+                .stop(Some("session_stop_cast_failed".to_string()));
         }
     }
 }
@@ -479,72 +576,49 @@ fn handle_supervisor_completion(
     reason: Option<String>,
     failed: bool,
 ) {
-    if let Some(supervisor) = &state.active_supervisor
-        && cell.get_id() == supervisor.get_id()
-    {
-        let session_id = state.active_session_id.take().unwrap_or_default();
-        let capture_id = state.active_capture_id.take();
-        let span = session_span(&session_id);
-        let _guard = span.enter();
+    if let Some((phase, tracked)) = state.sessions.complete_by_cell(&cell) {
+        emit_tracked_session_ended(state, phase, tracked, reason, failed);
+    }
+}
 
-        if failed {
+fn emit_tracked_session_ended(
+    state: &RootState,
+    phase: TrackedSessionPhase,
+    tracked: TrackedSupervisor,
+    reason: Option<String>,
+    failed: bool,
+) {
+    let span = session_span(&tracked.session_id);
+    let _guard = span.enter();
+
+    match (phase, failed) {
+        (TrackedSessionPhase::Active, true) => {
             tracing::warn!(?reason, "active_session_supervisor_failed");
-        } else {
+        }
+        (TrackedSessionPhase::Active, false) => {
             tracing::info!(?reason, "active_session_supervisor_terminated");
         }
-
-        state.active_supervisor = None;
-
-        let sessions_base = state
-            .runtime
-            .vault_base()
-            .map(|base| base.join("sessions"))
-            .unwrap_or_else(|_| std::env::temp_dir());
-        emit_session_ended(
-            &*state.runtime,
-            &sessions_base,
-            &session_id,
-            capture_id.as_deref(),
-            reason,
-            state.active_session_id.is_none(),
-        );
-        return;
-    }
-
-    if let Some(session_id) = state
-        .finalizing_sessions
-        .iter()
-        .find(|(_, (tracked, _))| tracked.get_id() == cell.get_id())
-        .map(|(session_id, _)| session_id.clone())
-    {
-        let span = session_span(&session_id);
-        let _guard = span.enter();
-
-        if failed {
+        (TrackedSessionPhase::Finalizing, true) => {
             tracing::warn!(?reason, "finalizing_session_supervisor_failed");
-        } else {
+        }
+        (TrackedSessionPhase::Finalizing, false) => {
             tracing::info!(?reason, "finalizing_session_supervisor_terminated");
         }
-
-        let capture_id = state
-            .finalizing_sessions
-            .remove(&session_id)
-            .and_then(|(_, capture_id)| capture_id);
-
-        let sessions_base = state
-            .runtime
-            .vault_base()
-            .map(|base| base.join("sessions"))
-            .unwrap_or_else(|_| std::env::temp_dir());
-        emit_session_ended(
-            &*state.runtime,
-            &sessions_base,
-            &session_id,
-            capture_id.as_deref(),
-            reason,
-            state.active_session_id.is_none(),
-        );
     }
+
+    let sessions_base = state
+        .runtime
+        .vault_base()
+        .map(|base| base.join("sessions"))
+        .unwrap_or_else(|_| std::env::temp_dir());
+    emit_session_ended(
+        &*state.runtime,
+        &sessions_base,
+        &tracked.session_id,
+        tracked.capture_id.as_deref(),
+        reason,
+        !state.sessions.has_active(),
+    );
 }
 
 #[cfg(test)]
@@ -850,5 +924,168 @@ mod tests {
         );
         assert!(!protected_dir.join(".delete-audio-on-stop").exists());
         assert!(!disposable_dir.join("audio.mp3").exists());
+    }
+
+    struct LifecycleRecordingRuntime {
+        dir: PathBuf,
+        events: std::sync::Mutex<Vec<(SessionLifecycleEvent, Option<String>)>>,
+    }
+
+    impl anlg_storage::StorageRuntime for LifecycleRecordingRuntime {
+        fn global_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            Ok(self.dir.clone())
+        }
+        fn vault_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            Ok(self.dir.clone())
+        }
+    }
+
+    impl ListenerRuntime for LifecycleRecordingRuntime {
+        fn emit_lifecycle(&self, event: SessionLifecycleEvent) {
+            self.emit_capture_lifecycle(event, None);
+        }
+        fn emit_capture_lifecycle(&self, event: SessionLifecycleEvent, capture_id: Option<&str>) {
+            self.events
+                .lock()
+                .unwrap()
+                .push((event, capture_id.map(str::to_string)));
+        }
+        fn emit_progress(&self, _: crate::SessionProgressEvent) {}
+        fn emit_error(&self, _: crate::SessionErrorEvent) {}
+        fn emit_data(&self, _: crate::SessionDataEvent) {}
+    }
+
+    impl AudioProvider for LifecycleRecordingRuntime {
+        fn open_capture(&self, _: CaptureConfig) -> Result<CaptureStream, anlg_audio::Error> {
+            unreachable!()
+        }
+        fn open_speaker_capture(
+            &self,
+            _: u32,
+            _: usize,
+        ) -> Result<CaptureStream, anlg_audio::Error> {
+            unreachable!()
+        }
+        fn open_mic_capture(
+            &self,
+            _: Option<String>,
+            _: u32,
+            _: usize,
+        ) -> Result<CaptureStream, anlg_audio::Error> {
+            unreachable!()
+        }
+        fn default_device_name(&self) -> String {
+            "test".into()
+        }
+        fn list_mic_devices(&self) -> Vec<String> {
+            vec![]
+        }
+        fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+            unreachable!()
+        }
+        fn play_bytes(&self, _: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+            unreachable!()
+        }
+        fn probe_mic(&self, _: Option<String>) -> Result<(), anlg_audio::Error> {
+            Ok(())
+        }
+        fn probe_speaker(&self) -> Result<(), anlg_audio::Error> {
+            Ok(())
+        }
+    }
+
+    struct StoppedSupervisorProbe;
+
+    #[ractor::async_trait]
+    impl Actor for StoppedSupervisorProbe {
+        type Msg = ();
+        type State = ();
+        type Arguments = ();
+
+        async fn pre_start(
+            &self,
+            _myself: ActorRef<Self::Msg>,
+            _args: Self::Arguments,
+        ) -> Result<Self::State, ActorProcessingErr> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn reaping_stopped_supervisors_emits_inactive_exactly_once_across_late_termination() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = Arc::new(LifecycleRecordingRuntime {
+            dir: dir.path().to_path_buf(),
+            events: std::sync::Mutex::new(Vec::new()),
+        });
+        let args = || RootArgs {
+            runtime: runtime.clone(),
+            audio: runtime.clone(),
+        };
+        let (root, root_task) = Actor::spawn(None, RootActor, args()).await.unwrap();
+        let mut state = RootActor.pre_start(root.clone(), args()).await.unwrap();
+
+        let (finalizing_probe, finalizing_task) = Actor::spawn(None, StoppedSupervisorProbe, ())
+            .await
+            .unwrap();
+        let (active_probe, active_task) = Actor::spawn(None, StoppedSupervisorProbe, ())
+            .await
+            .unwrap();
+
+        state.sessions.start_active(
+            "session-finalizing".into(),
+            Some("cap-finalizing".into()),
+            finalizing_probe.get_cell(),
+        );
+        assert!(state.sessions.begin_finalizing().is_some());
+        state.sessions.start_active(
+            "session-active".into(),
+            Some("cap-active".into()),
+            active_probe.get_cell(),
+        );
+
+        finalizing_probe.stop(None);
+        active_probe.stop(None);
+        finalizing_task.await.unwrap();
+        active_task.await.unwrap();
+        assert_eq!(finalizing_probe.get_status(), ActorStatus::Stopped);
+        assert_eq!(active_probe.get_status(), ActorStatus::Stopped);
+
+        // Simulate a start arriving before supervision delivers ActorTerminated.
+        reap_stopped_supervisors(&root, &mut state);
+        assert_eq!(root_snapshot(&state).state, State::Inactive);
+
+        // Late ActorTerminated events for the already-reaped supervisors must not double-emit.
+        for cell in [active_probe.get_cell(), finalizing_probe.get_cell()] {
+            RootActor
+                .handle_supervisor_evt(
+                    root.clone(),
+                    SupervisionEvent::ActorTerminated(cell, None, None),
+                    &mut state,
+                )
+                .await
+                .unwrap();
+        }
+
+        let inactive_events: Vec<(String, Option<String>)> = runtime
+            .events
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|(event, capture_id)| match event {
+                SessionLifecycleEvent::Inactive { session_id, .. } => {
+                    Some((session_id.clone(), capture_id.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(inactive_events.len(), 2);
+        assert!(inactive_events.contains(&("session-active".into(), Some("cap-active".into()))));
+        assert!(
+            inactive_events.contains(&("session-finalizing".into(), Some("cap-finalizing".into())))
+        );
+
+        root.stop(None);
+        root_task.await.unwrap();
     }
 }

@@ -3,48 +3,59 @@ use ractor::ActorCell;
 use crate::actors::source::ListenerRouting;
 use crate::{DegradedError, SessionLifecycleEvent, TranscriptionMode};
 
-#[derive(Debug, Clone, Copy)]
-pub(super) struct SessionModeState {
-    requested_transcription_mode: TranscriptionMode,
-    current_transcription_mode: TranscriptionMode,
-    listener_buffering_enabled: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SessionModeState {
+    /// Live streaming transcription is active (or starting up and buffering audio until the
+    /// listener attaches).
+    Live,
+    /// Live streaming transcription degraded to batch fallback after a listener failure and may
+    /// reconnect via scheduled retry or refreshed credentials.
+    BatchFallback,
+    /// Session intentionally runs in batch-only mode (either explicitly requested as batch, or
+    /// resolved from a requested live mode because the provider/model/languages do not support
+    /// live streaming). Preserves `requested` for lifecycle reporting without permitting live
+    /// streaming retries.
+    BatchOnly { requested: TranscriptionMode },
 }
 
 impl SessionModeState {
     pub(super) fn new(
         requested_transcription_mode: TranscriptionMode,
-        current_transcription_mode: TranscriptionMode,
+        effective_transcription_mode: TranscriptionMode,
     ) -> Self {
-        Self {
-            requested_transcription_mode,
-            current_transcription_mode,
-            listener_buffering_enabled: current_transcription_mode == TranscriptionMode::Live,
+        match (requested_transcription_mode, effective_transcription_mode) {
+            (TranscriptionMode::Live, TranscriptionMode::Live) => Self::Live,
+            (requested, TranscriptionMode::Batch) => Self::BatchOnly { requested },
+            (TranscriptionMode::Batch, TranscriptionMode::Live) => Self::BatchOnly {
+                requested: TranscriptionMode::Batch,
+            },
         }
     }
 
     pub(super) fn should_spawn_listener(&self) -> bool {
-        self.current_transcription_mode == TranscriptionMode::Live
+        matches!(self, Self::Live)
     }
 
     pub(super) fn on_listener_attached(&mut self) {
-        self.current_transcription_mode = TranscriptionMode::Live;
-        self.listener_buffering_enabled = true;
+        if matches!(self, Self::Live | Self::BatchFallback) {
+            *self = Self::Live;
+        }
     }
 
     pub(super) fn enter_batch_fallback(&mut self) {
-        self.current_transcription_mode = TranscriptionMode::Batch;
-        self.listener_buffering_enabled = false;
+        if matches!(self, Self::Live | Self::BatchFallback) {
+            *self = Self::BatchFallback;
+        }
     }
 
     pub(super) fn should_retry_listener(&self) -> bool {
-        self.requested_transcription_mode == TranscriptionMode::Live
-            && self.current_transcription_mode == TranscriptionMode::Batch
+        matches!(self, Self::BatchFallback)
     }
 
     pub(super) fn listener_routing(&self, listener_cell: Option<&ActorCell>) -> ListenerRouting {
         if let Some(cell) = listener_cell {
             ListenerRouting::Attached(cell.clone().into())
-        } else if self.listener_buffering_enabled {
+        } else if matches!(self, Self::Live) {
             ListenerRouting::Buffering
         } else {
             ListenerRouting::Dropped
@@ -56,10 +67,15 @@ impl SessionModeState {
         session_id: String,
         error: Option<DegradedError>,
     ) -> SessionLifecycleEvent {
+        let (requested_transcription_mode, current_transcription_mode) = match *self {
+            Self::Live => (TranscriptionMode::Live, TranscriptionMode::Live),
+            Self::BatchFallback => (TranscriptionMode::Live, TranscriptionMode::Batch),
+            Self::BatchOnly { requested } => (requested, TranscriptionMode::Batch),
+        };
         SessionLifecycleEvent::Active {
             session_id,
-            requested_transcription_mode: self.requested_transcription_mode,
-            current_transcription_mode: self.current_transcription_mode,
+            requested_transcription_mode,
+            current_transcription_mode,
             error,
         }
     }
@@ -115,7 +131,7 @@ mod tests {
         let mut state = SessionModeState::new(TranscriptionMode::Live, TranscriptionMode::Live);
         state.enter_batch_fallback();
 
-        assert_eq!(state.current_transcription_mode, TranscriptionMode::Batch);
+        assert_eq!(state, SessionModeState::BatchFallback);
         assert!(matches!(
             state.listener_routing(None),
             ListenerRouting::Dropped
@@ -143,6 +159,7 @@ mod tests {
         let event = state.active_event("session".to_string(), None);
 
         assert!(!state.should_spawn_listener());
+        assert!(!state.should_retry_listener());
         let SessionLifecycleEvent::Active {
             requested_transcription_mode,
             current_transcription_mode,

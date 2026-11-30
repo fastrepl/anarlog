@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -178,9 +178,17 @@ impl Persistence {
 
     pub async fn retire(&self) -> Result<()> {
         let _admission = self.admission.lock().await;
-        self.flush().await?;
+        let result = self.flush().await;
         self.retired.store(true, Ordering::Release);
-        Ok(())
+        result
+    }
+
+    pub(crate) fn close_immediately(&self) {
+        self.retired.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn is_retired(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
     }
 
     pub async fn flush(&self) -> Result<()> {
@@ -197,9 +205,96 @@ impl Persistence {
     }
 }
 
+const MAX_PERSISTENCE_MEMBERS: usize = 16;
+
+#[derive(Clone)]
+struct GroupMember {
+    id: u64,
+    persistence: Persistence,
+}
+
+/// Owned membership lease in a [`PersistenceGroup`]. Dropping the lease retires its persistence
+/// handle and removes its group slot immediately so failed or aborted starts never leak capacity.
+pub struct PersistenceLease {
+    persistence: Persistence,
+    group: PersistenceGroup,
+    id: u64,
+}
+
+impl PersistenceLease {
+    pub fn handle(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
+    pub fn retirer(&self) -> PersistenceRetirer {
+        PersistenceRetirer {
+            persistence: self.persistence.clone(),
+            group: self.group.clone(),
+            id: self.id,
+        }
+    }
+
+    pub async fn retire(&self) -> Result<()> {
+        let result = self.persistence.retire().await;
+        self.group.remove(self.id);
+        result
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_detached() -> Self {
+        let (sender, _receiver) = mpsc::channel(1);
+        let (_error_tx, error) = watch::channel(None);
+        Self {
+            persistence: Persistence {
+                sender,
+                words: Arc::new(Semaphore::new(MAX_WORDS)),
+                replacements: Arc::new(Semaphore::new(MAX_WORDS)),
+                text: Arc::new(Semaphore::new(MAX_TEXT)),
+                error,
+                retired: Arc::new(AtomicBool::new(false)),
+                admission: Arc::new(tokio::sync::Mutex::new(())),
+                final_ends: FinalEnds::default(),
+            },
+            group: PersistenceGroup::default(),
+            id: 0,
+        }
+    }
+}
+
+impl std::ops::Deref for PersistenceLease {
+    type Target = Persistence;
+
+    fn deref(&self) -> &Self::Target {
+        &self.persistence
+    }
+}
+
+impl Drop for PersistenceLease {
+    fn drop(&mut self) {
+        self.persistence.close_immediately();
+        self.group.remove(self.id);
+    }
+}
+
+#[derive(Clone)]
+pub struct PersistenceRetirer {
+    persistence: Persistence,
+    group: PersistenceGroup,
+    id: u64,
+}
+
+impl PersistenceRetirer {
+    pub async fn retire(&self) -> Result<()> {
+        let result = self.persistence.retire().await;
+        self.group.remove(self.id);
+        result
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct PersistenceGroup {
-    members: Arc<Mutex<Vec<Persistence>>>,
+    members: Arc<Mutex<Vec<GroupMember>>>,
+    next_id: Arc<AtomicU64>,
 }
 
 impl PersistenceGroup {
@@ -209,7 +304,14 @@ impl PersistenceGroup {
         runtime
             .register_flush(Box::new(move || {
                 Box::pin(async move {
-                    let members = flush.members.lock().map_err(failure)?.clone();
+                    let members: Vec<Persistence> = flush
+                        .members
+                        .lock()
+                        .map_err(failure)?
+                        .iter()
+                        .filter(|member| !member.persistence.is_retired())
+                        .map(|member| member.persistence.clone())
+                        .collect();
                     let mut result = Ok(());
                     for member in members {
                         if let Err(error) = member.flush().await {
@@ -228,15 +330,39 @@ impl PersistenceGroup {
         &self,
         runtime: &RuntimeHandle,
         transcript: Arc<str>,
-    ) -> Result<Persistence> {
+    ) -> Result<PersistenceLease> {
+        {
+            let mut members = self.members.lock().map_err(failure)?;
+            members.retain(|member| !member.persistence.is_retired());
+            if members.len() >= MAX_PERSISTENCE_MEMBERS {
+                return Err(ServiceError::Busy);
+            }
+        }
         let handle = Persistence::spawn(runtime, transcript).await?;
         let mut members = self.members.lock().map_err(failure)?;
-        members.retain(|member| !member.retired.load(Ordering::Acquire));
-        if members.len() >= 16 {
+        members.retain(|member| !member.persistence.is_retired());
+        if members.len() >= MAX_PERSISTENCE_MEMBERS {
+            handle.close_immediately();
             return Err(ServiceError::Busy);
         }
-        members.push(handle.clone());
-        Ok(handle)
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        members.push(GroupMember {
+            id,
+            persistence: handle.clone(),
+        });
+        Ok(PersistenceLease {
+            persistence: handle,
+            group: self.clone(),
+            id,
+        })
+    }
+
+    fn remove(&self, id: u64) {
+        let mut members = self
+            .members
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        members.retain(|member| member.id != id && !member.persistence.is_retired());
     }
 }
 
