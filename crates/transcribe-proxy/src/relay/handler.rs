@@ -343,16 +343,16 @@ impl WebSocketProxy {
                 anarlog.ws.is_control_message = %is_control,
                 "pending_queue_enqueue_failed"
             );
+            let _ = shutdown_tx.send(ShutdownSignal::Close {
+                code: DEFAULT_CLOSE_CODE,
+                reason: reason.to_string(),
+            });
             send_upstream_close_best_effort(
                 upstream_sender,
                 DEFAULT_CLOSE_CODE,
                 reason.to_string(),
             )
             .await;
-            let _ = shutdown_tx.send(ShutdownSignal::Close {
-                code: DEFAULT_CLOSE_CODE,
-                reason: reason.to_string(),
-            });
             return true;
         }
 
@@ -583,16 +583,16 @@ impl WebSocketProxy {
                         anarlog.timeout_ms = UPSTREAM_READY_TIMEOUT.as_millis() as u64,
                         "upstream_ready_timeout"
                     );
+                    let _ = shutdown_tx.send(ShutdownSignal::Close {
+                        code: DEFAULT_CLOSE_CODE,
+                        reason: "upstream_ready_timeout".to_string(),
+                    });
                     send_upstream_close_best_effort(
                         &mut upstream_sender,
                         DEFAULT_CLOSE_CODE,
                         "upstream_ready_timeout".to_string(),
                     )
                     .await;
-                    let _ = shutdown_tx.send(ShutdownSignal::Close {
-                        code: DEFAULT_CLOSE_CODE,
-                        reason: "upstream_ready_timeout".to_string(),
-                    });
                     break;
                 }
 
@@ -601,16 +601,16 @@ impl WebSocketProxy {
                         if startup_failover.disarm().is_failed_over() {
                             break;
                         }
+                        let _ = shutdown_tx.send(ShutdownSignal::Close {
+                            code: DEFAULT_CLOSE_CODE,
+                            reason: "client_disconnected".to_string(),
+                        });
                         send_upstream_close_best_effort(
                             &mut upstream_sender,
                             DEFAULT_CLOSE_CODE,
                             "client_disconnected".to_string(),
                         )
                         .await;
-                        let _ = shutdown_tx.send(ShutdownSignal::Close {
-                            code: DEFAULT_CLOSE_CODE,
-                            reason: "client_disconnected".to_string(),
-                        });
                         break;
                     };
 
@@ -624,16 +624,16 @@ impl WebSocketProxy {
                                 error.type = "ws_client_receive_error",
                                 "client_receive_error"
                             );
+                            let _ = shutdown_tx.send(ShutdownSignal::Close {
+                                code: DEFAULT_CLOSE_CODE,
+                                reason: "client_error".to_string(),
+                            });
                             send_upstream_close_best_effort(
                                 &mut upstream_sender,
                                 DEFAULT_CLOSE_CODE,
                                 "client_error".to_string(),
                             )
                             .await;
-                            let _ = shutdown_tx.send(ShutdownSignal::Close {
-                                code: DEFAULT_CLOSE_CODE,
-                                reason: "client_error".to_string(),
-                            });
                             break;
                         }
                     };
@@ -705,13 +705,12 @@ impl WebSocketProxy {
                                 anarlog.ws.close.reason = %reason,
                                 "ws_client_close_received"
                             );
-                            send_upstream_close_best_effort(
-                                &mut upstream_sender,
+                            let _ = shutdown_tx.send(ShutdownSignal::Close {
                                 code,
-                                reason.clone(),
-                            )
-                            .await;
-                            let _ = shutdown_tx.send(ShutdownSignal::Close { code, reason });
+                                reason: reason.clone(),
+                            });
+                            send_upstream_close_best_effort(&mut upstream_sender, code, reason)
+                                .await;
                             break;
                         }
                     }

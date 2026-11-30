@@ -59,6 +59,22 @@ impl GatedUpstream {
         }
     }
 
+    async fn send_ready_item(
+        &mut self,
+        item: PendingItem,
+        shutdown_rx: &mut tokio::sync::broadcast::Receiver<ShutdownSignal>,
+    ) -> UpstreamWriteOutcome {
+        let msg = item.into_tungstenite_message();
+        tokio::select! {
+            biased;
+            signal = recv_shutdown(shutdown_rx) => UpstreamWriteOutcome::Shutdown(signal),
+            result = self.inner.send(msg) => match result {
+                Ok(()) => UpstreamWriteOutcome::Sent,
+                Err(_) => UpstreamWriteOutcome::Failed,
+            },
+        }
+    }
+
     async fn send_interruptible(
         &mut self,
         item: PendingItem,
@@ -66,25 +82,18 @@ impl GatedUpstream {
     ) -> UpstreamWriteOutcome {
         match &mut self.state {
             GatedUpstreamState::WaitingForReady { ready, pending } => {
-                if pending.enqueue(item).is_err() {
-                    return UpstreamWriteOutcome::Failed;
-                }
                 if *ready.borrow() {
-                    return self.mark_ready_and_flush(shutdown_rx).await;
-                }
-                UpstreamWriteOutcome::Sent
-            }
-            GatedUpstreamState::Ready => {
-                let msg = item.into_tungstenite_message();
-                tokio::select! {
-                    biased;
-                    signal = recv_shutdown(shutdown_rx) => UpstreamWriteOutcome::Shutdown(signal),
-                    result = self.inner.send(msg) => match result {
-                        Ok(()) => UpstreamWriteOutcome::Sent,
-                        Err(_) => UpstreamWriteOutcome::Failed,
-                    },
+                    match self.mark_ready_and_flush(shutdown_rx).await {
+                        UpstreamWriteOutcome::Sent => self.send_ready_item(item, shutdown_rx).await,
+                        outcome => outcome,
+                    }
+                } else if pending.enqueue(item).is_err() {
+                    UpstreamWriteOutcome::Failed
+                } else {
+                    UpstreamWriteOutcome::Sent
                 }
             }
+            GatedUpstreamState::Ready => self.send_ready_item(item, shutdown_rx).await,
         }
     }
 
@@ -514,15 +523,13 @@ pub(super) async fn relay_client_to_upstreams(
                             break;
                         }
                         let (code, reason) = convert::extract_axum_close(frame, "client_closed");
-                        close_split_upstreams_best_effort(
-                            &mut mic_tx,
-                            &mut spk_tx,
-                            code,
-                            reason.clone(),
-                        )
-                        .await;
                         let _ = event_tx
-                            .send(SplitEvent::ClientClosed { code, reason })
+                            .send(SplitEvent::ClientClosed {
+                                code,
+                                reason: reason.clone(),
+                            })
+                            .await;
+                        close_split_upstreams_best_effort(&mut mic_tx, &mut spk_tx, code, reason)
                             .await;
                         break;
                     }

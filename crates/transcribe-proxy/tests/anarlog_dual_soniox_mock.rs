@@ -297,41 +297,43 @@ async fn collect_until_terminal_finalize(
     timeout: Duration,
 ) -> Vec<serde_json::Value> {
     let mut messages = Vec::new();
-    loop {
-        let next = tokio::time::timeout(timeout, ws.next())
-            .await
-            .expect("timed out waiting for terminal finalize");
-        match next {
-            Some(Ok(Message::Text(text))) => {
-                let parsed: serde_json::Value =
-                    serde_json::from_str(&text).expect("proxy returned invalid JSON");
-                let is_terminal = parsed["type"] == "Results" && parsed["from_finalize"] == true;
-                messages.push(parsed);
-                if is_terminal {
-                    break;
+    tokio::time::timeout(timeout, async {
+        loop {
+            match ws.next().await {
+                Some(Ok(Message::Text(text))) => {
+                    let parsed: serde_json::Value =
+                        serde_json::from_str(&text).expect("proxy returned invalid JSON");
+                    let is_terminal =
+                        parsed["type"] == "Results" && parsed["from_finalize"] == true;
+                    messages.push(parsed);
+                    if is_terminal {
+                        break;
+                    }
+                }
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Close(frame))) => {
+                    panic!(
+                        "unexpected websocket close before terminal finalize: {frame:?} (collected {messages:?})"
+                    );
+                }
+                Some(Ok(other)) => {
+                    panic!("unexpected non-text websocket message: {other:?}");
+                }
+                Some(Err(error)) => {
+                    panic!(
+                        "websocket error before terminal finalize: {error:?} (collected {messages:?})"
+                    );
+                }
+                None => {
+                    panic!(
+                        "unexpected websocket EOF before terminal finalize (collected {messages:?})"
+                    );
                 }
             }
-            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-            Some(Ok(Message::Close(frame))) => {
-                panic!(
-                    "unexpected websocket close before terminal finalize: {frame:?} (collected {messages:?})"
-                );
-            }
-            Some(Ok(other)) => {
-                panic!("unexpected non-text websocket message: {other:?}");
-            }
-            Some(Err(error)) => {
-                panic!(
-                    "websocket error before terminal finalize: {error:?} (collected {messages:?})"
-                );
-            }
-            None => {
-                panic!(
-                    "unexpected websocket EOF before terminal finalize (collected {messages:?})"
-                );
-            }
         }
-    }
+    })
+    .await
+    .expect("timed out waiting for terminal finalize");
     let _ = ws.close(None).await;
     messages
 }

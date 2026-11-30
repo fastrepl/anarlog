@@ -1863,10 +1863,10 @@ async fn streaming_unmapped_non_retryable_upstream_error_closes_without_hanging(
 async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstream_close() {
     use std::sync::atomic::AtomicBool;
 
-    const MAX_CHUNKS: usize = 32_000;
+    const MAX_CHUNKS: usize = 8_000;
 
     let first_audio = split_test_audio_frame();
-    let chunk_audio = vec![0xAAu8; 256];
+    let chunk_audio = vec![0xAAu8; 4096];
 
     let socket = tokio::net::TcpSocket::new_v4().unwrap();
     let _ = socket.set_recv_buffer_size(4096);
@@ -1879,6 +1879,10 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
     let spk_close_tx = Arc::new(std::sync::Mutex::new(Some(spk_close_tx)));
     let error_triggered = Arc::new(AtomicBool::new(false));
     let error_triggered_for_server = error_triggered.clone();
+    let sent_chunks = Arc::new(AtomicUsize::new(0));
+    let sent_chunks_for_server = sent_chunks.clone();
+    let sender_exhausted = Arc::new(AtomicBool::new(false));
+    let sender_exhausted_for_server = sender_exhausted.clone();
     let stalled_during_write = Arc::new(AtomicBool::new(false));
     let stalled_during_write_for_server = stalled_during_write.clone();
 
@@ -1890,6 +1894,8 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
             let ready_tx = ready_tx.clone();
             let spk_close_tx = spk_close_tx.clone();
             let error_triggered = error_triggered_for_server.clone();
+            let sent_chunks = sent_chunks_for_server.clone();
+            let sender_exhausted = sender_exhausted_for_server.clone();
             let stalled_during_write = stalled_during_write_for_server.clone();
 
             tokio::spawn(async move {
@@ -1904,7 +1910,7 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
                 } else {
                     let mut count = 0usize;
                     let mut stalled = false;
-                    while count < MAX_CHUNKS + 2 {
+                    while count < MAX_CHUNKS + 1 {
                         let next = if count == 0 {
                             tokio::time::timeout(TIMEOUT, ws.next()).await
                         } else {
@@ -1916,7 +1922,9 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
                             }
                             Ok(Some(Ok(_))) => {}
                             Err(_) => {
-                                stalled = true;
+                                stalled = count > 0
+                                    && sent_chunks.load(Ordering::Acquire) > count
+                                    && !sender_exhausted.load(Ordering::Acquire);
                                 break;
                             }
                             Ok(None) | Ok(Some(Err(_))) => break,
@@ -1982,12 +1990,23 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
 
     let (mut client_tx, mut client_rx) = ws.split();
     let error_triggered_for_sender = error_triggered.clone();
+    let sent_chunks_for_sender = sent_chunks.clone();
+    let sender_exhausted_for_sender = sender_exhausted.clone();
 
     let send_task = tokio::spawn(async move {
-        let _ = client_tx.send(Message::Binary(first_audio.into())).await;
+        if client_tx
+            .send(Message::Binary(first_audio.into()))
+            .await
+            .is_err()
+        {
+            return;
+        }
+        sent_chunks_for_sender.fetch_add(1, Ordering::Release);
 
+        let mut exhausted = true;
         for i in 0..MAX_CHUNKS {
             if error_triggered_for_sender.load(Ordering::Acquire) {
+                exhausted = false;
                 break;
             }
             if client_tx
@@ -1995,11 +2014,16 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
                 .await
                 .is_err()
             {
+                exhausted = false;
                 break;
             }
-            if i % 256 == 255 {
-                tokio::time::sleep(Duration::from_millis(1)).await;
+            sent_chunks_for_sender.fetch_add(1, Ordering::Release);
+            if i % 64 == 63 {
+                tokio::task::yield_now().await;
             }
+        }
+        if exhausted {
+            sender_exhausted_for_sender.store(true, Ordering::Release);
         }
     });
 
@@ -2030,6 +2054,10 @@ async fn streaming_channel_split_structured_shutdown_bounds_backpressured_upstre
     assert!(
         stalled_during_write.load(Ordering::Acquire),
         "test should exercise an actually backpressured upstream write before shutdown"
+    );
+    assert!(
+        !sender_exhausted.load(Ordering::Acquire),
+        "sender should block on backpressure rather than exhausting all chunks"
     );
     assert_eq!(
         messages.len(),
