@@ -21,6 +21,11 @@ export type WorkspaceSeatQuarantineReason =
   | "unsupported_subscription_configuration"
   | "historical_period_mismatch";
 
+export type WorkspaceSeatFollowUpReconciliation = {
+  occurredAt: Date;
+  retryDelaySeconds: number;
+};
+
 export type WorkspaceSeatReconciliationOutcome =
   | {
       state: "applied";
@@ -47,6 +52,7 @@ export type WorkspaceSeatReconciliationOutcome =
       reason: WorkspaceSeatQuarantineReason;
       message: string;
       subscriptionId?: string;
+      followUpReconciliation?: WorkspaceSeatFollowUpReconciliation;
     };
 
 export class WorkspaceSeatQuarantineError extends Error {
@@ -218,10 +224,36 @@ export async function reconcileWorkspaceSeatEvent(
   // Never silently reprice a historical change in a later billing period.
   // A pre-checkout event may be applied at the subscription's first period start.
   const prorationDate = Math.max(occurredAt, subscription.start_date);
-  if (
-    prorationDate < item.current_period_start ||
-    prorationDate >= item.current_period_end
-  ) {
+  const isPastDueOrUnpaid =
+    subscription.status === "past_due" || subscription.status === "unpaid";
+
+  if (prorationDate < item.current_period_start) {
+    const followUpTimestamp =
+      isPastDueOrUnpaid &&
+      now() >= item.current_period_end + PAST_DUE_PERIOD_GRACE_SECONDS
+        ? item.current_period_end
+        : item.current_period_start;
+    return {
+      state: "quarantined_failed",
+      reason: "historical_period_mismatch",
+      message: "Workspace seat event needs historical invoice reconciliation",
+      subscriptionId: subscription.id,
+      followUpReconciliation: {
+        occurredAt: new Date(followUpTimestamp * 1000),
+        retryDelaySeconds: isPastDueOrUnpaid ? DEFERRED_RETRY_DELAY_SECONDS : 0,
+      },
+    };
+  }
+
+  if (prorationDate >= item.current_period_end) {
+    if (isPastDueOrUnpaid) {
+      return {
+        state: "deferred",
+        reason: "waiting_for_invoice_payment",
+        retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+        subscriptionId: subscription.id,
+      };
+    }
     return {
       state: "quarantined_failed",
       reason: "historical_period_mismatch",
@@ -232,13 +264,17 @@ export async function reconcileWorkspaceSeatEvent(
 
   // Preserve the invoiced quantity baseline until payment settles. The durable
   // queue then replays every change at its original time, with valid credits.
-  if (subscription.status === "past_due" || subscription.status === "unpaid") {
+  if (isPastDueOrUnpaid) {
     if (now() >= item.current_period_end + PAST_DUE_PERIOD_GRACE_SECONDS) {
       return {
         state: "quarantined_failed",
         reason: "historical_period_mismatch",
         message: "Workspace seat event needs historical invoice reconciliation",
         subscriptionId: subscription.id,
+        followUpReconciliation: {
+          occurredAt: new Date(item.current_period_end * 1000),
+          retryDelaySeconds: DEFERRED_RETRY_DELAY_SECONDS,
+        },
       };
     }
     return {

@@ -59,6 +59,51 @@ export async function processWorkspaceSeatEvent(
               "UPDATE private.workspace_seat_billing_events SET attempts = attempts + 1, processed_at = now() WHERE id = $1",
               [event.id],
             );
+            if (outcome.followUpReconciliation) {
+              // Lock the workspace row using the same lock as membership triggers
+              // so a concurrent membership update cannot commit a newer event
+              // with a lower id than this current-period reconciliation row.
+              await client.query(
+                "SELECT 1 FROM public.workspaces WHERE id = $1 FOR UPDATE",
+                [event.workspace_id],
+              );
+              await client.query(
+                `INSERT INTO private.workspace_seat_billing_events (
+                   workspace_id,
+                   customer_id,
+                   quantity,
+                   occurred_at,
+                   next_attempt_at
+                 )
+                 SELECT
+                   workspace.id,
+                   workspace.stripe_customer_id,
+                   usage.used_seats,
+                   $3::timestamptz,
+                   CASE
+                     WHEN $4::integer > 0
+                       THEN clock_timestamp() + make_interval(secs => $4::integer)
+                     ELSE now()
+                   END
+                 FROM public.workspaces AS workspace
+                 CROSS JOIN LATERAL private.workspace_seat_usage(workspace.id) AS usage
+                 WHERE workspace.id = $1
+                   AND workspace.kind = 'shared'
+                   AND workspace.stripe_customer_id = $2
+                   AND NOT EXISTS (
+                     SELECT 1
+                     FROM private.workspace_seat_billing_events AS pending
+                     WHERE pending.workspace_id = workspace.id
+                       AND pending.processed_at IS NULL
+                   )`,
+                [
+                  event.workspace_id,
+                  event.customer_id,
+                  outcome.followUpReconciliation.occurredAt.toISOString(),
+                  outcome.followUpReconciliation.retryDelaySeconds,
+                ],
+              );
+            }
             reportError(new WorkspaceSeatQuarantineError(outcome), event);
             break;
           default: {

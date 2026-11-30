@@ -6,17 +6,14 @@ export type SubscriptionNoticePayload = {
   dataVariables: Record<string, string | number>;
 };
 
-export type SubscriptionNoticeDeliveryState =
-  | "pending"
-  | "sending"
-  | "sent"
-  | "retryable_failed"
-  | "needs_review";
-
 export type SubscriptionNoticeDeliveryOutcome =
   | { state: "sent"; key: string; alreadySent: boolean }
   | { state: "retryable_failed"; key: string; error: unknown }
   | { state: "needs_review"; key: string; attemptedAt: Date };
+
+type PersistedDeliveryState =
+  | Extract<SubscriptionNoticeDeliveryOutcome["state"], "sent" | "needs_review">
+  | "sending";
 
 type DeliveryReceiptRow = {
   payload: SubscriptionNoticePayload;
@@ -27,7 +24,7 @@ type DeliveryReceiptRow = {
 
 function classifyPersistedReceipt(
   row: DeliveryReceiptRow,
-): "sent" | "needs_review" | "sending" {
+): PersistedDeliveryState {
   if (row.sent_at) return "sent";
   if (row.needs_review) return "needs_review";
   return "sending";
@@ -42,9 +39,9 @@ export async function deliverSubscriptionNotice(
   const client = await pool.connect();
   let inTx = false;
   try {
-    // Phase 1 (Pending | RetryableFailed -> Sending): durably record the
-    // earliest attempt timestamp and latest unsent payload inside a transaction
-    // before contacting Loops so crashes cannot lose the 23h dedup clock.
+    // Phase 1: durably freeze the first payload and attempt timestamp before
+    // contacting Loops so crashes or lost responses never lose the 23h dedup
+    // clock or overwrite a payload Loops may already have accepted for this key.
     await client.query("BEGIN");
     inTx = true;
     await client.query(
@@ -52,44 +49,12 @@ export async function deliverSubscriptionNotice(
        VALUES ($1, $2) ON CONFLICT (delivery_key) DO NOTHING`,
       [key, JSON.stringify(payload)],
     );
-    const {
-      rows: [prepared],
-    } = await client.query<DeliveryReceiptRow>(
-      `SELECT payload, attempted_at, sent_at,
-              attempted_at < clock_timestamp() - interval '23 hours' AS needs_review
-       FROM private.subscription_email_deliveries
-       WHERE delivery_key = $1
-       FOR UPDATE`,
-      [key],
-    );
-    const preparedState = classifyPersistedReceipt(prepared);
-    if (preparedState === "sent") {
-      await client.query("COMMIT");
-      inTx = false;
-      return { state: "sent", key, alreadySent: true };
-    }
-    if (preparedState === "needs_review") {
-      await client.query("COMMIT");
-      inTx = false;
-      return {
-        state: "needs_review",
-        key,
-        attemptedAt: prepared.attempted_at,
-      };
-    }
-    // Supersede any unsent draft with newer event data while keeping the
-    // original attempted_at so Loops' 24h idempotency window is never extended.
-    await client.query(
-      `UPDATE private.subscription_email_deliveries
-       SET payload = $2
-       WHERE delivery_key = $1 AND sent_at IS NULL`,
-      [key, JSON.stringify(payload)],
-    );
     await client.query("COMMIT");
     inTx = false;
 
-    // Phase 2 (Sending -> Sent | RetryableFailed): hold the row lock across
-    // the provider call so concurrent deliveries for the same key serialize.
+    // Phase 2 (Sending -> Sent | RetryableFailed | NeedsReview): hold the row
+    // lock across the provider call so concurrent deliveries for the same key
+    // serialize and retries always resend the frozen payload.
     await client.query("BEGIN");
     inTx = true;
     const {

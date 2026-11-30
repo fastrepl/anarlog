@@ -1,12 +1,16 @@
 import { PGlite } from "@electric-sql/pglite";
 import { afterAll, describe, expect, test } from "bun:test";
 import pg from "pg";
+import type Stripe from "stripe";
 
 import {
   createWorkspaceSeatWorker,
   processWorkspaceSeatEvent,
 } from "./workspace-seat-queue";
-import { WorkspaceSeatQuarantineError } from "./workspace-seat-reconciliation";
+import {
+  reconcileWorkspaceSeatEvent,
+  WorkspaceSeatQuarantineError,
+} from "./workspace-seat-reconciliation";
 
 const url = process.env.SEAT_BILLING_TEST_DATABASE_URL;
 if (
@@ -24,6 +28,31 @@ async function createPgliteSeatQueuePool() {
   const db = new PGlite();
   await db.exec(`
     CREATE SCHEMA private;
+    CREATE TABLE public.workspaces (
+      id uuid PRIMARY KEY,
+      kind text NOT NULL DEFAULT 'shared',
+      stripe_customer_id text,
+      seat_limit integer,
+      deleted_at timestamptz
+    );
+    CREATE TABLE public.workspace_memberships (
+      workspace_id uuid NOT NULL REFERENCES public.workspaces (id),
+      user_id uuid NOT NULL,
+      deleted_at timestamptz,
+      PRIMARY KEY (workspace_id, user_id)
+    );
+    CREATE FUNCTION private.workspace_seat_usage(p_workspace_id uuid)
+    RETURNS TABLE (seat_limit integer, used_seats integer)
+    LANGUAGE sql STABLE
+    AS $$
+      SELECT workspace.seat_limit, CASE WHEN workspace.deleted_at IS NULL
+        THEN count(membership.user_id)::integer ELSE 0 END
+      FROM public.workspaces AS workspace
+      LEFT JOIN public.workspace_memberships AS membership
+        ON membership.workspace_id = workspace.id AND membership.deleted_at IS NULL
+      WHERE workspace.id = p_workspace_id
+      GROUP BY workspace.id;
+    $$;
     CREATE TABLE private.workspace_seat_billing_events (
       id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
       workspace_id uuid NOT NULL,
@@ -52,6 +81,10 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
     const seen: number[] = [];
     try {
       await db.query(
+        "INSERT INTO public.workspaces (id, kind, stripe_customer_id, seat_limit) VALUES ($1, 'shared', 'cus_team', 4)",
+        [workspace],
+      );
+      await db.query(
         `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity)
          VALUES ($1, 'cus_team', 3), ($1, 'cus_team', 0), ($1, 'cus_team', 4)`,
         [workspace],
@@ -67,6 +100,10 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
             message:
               "Workspace seat event needs historical invoice reconciliation",
             subscriptionId: "sub_team",
+            followUpReconciliation: {
+              occurredAt: new Date(1_750_003_000_000),
+              retryDelaySeconds: 0,
+            },
           };
         },
         (error) => errors.push(error),
@@ -115,6 +152,151 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         true,
       ]);
       expect(rows.map((r) => r.attempts)).toEqual([1, 0, 0]);
+    } finally {
+      await db.close();
+    }
+  });
+
+  test("quarantined cross-period seat removal reconciles Stripe quantity after payment settles without another membership change", async () => {
+    const { db, pool: localPool } = await createPgliteSeatQueuePool();
+    const workspace = crypto.randomUUID();
+    const errors: unknown[] = [];
+    const updates: Array<{
+      id: string;
+      params: Stripe.SubscriptionUpdateParams;
+    }> = [];
+    const subscription = {
+      id: "sub_team",
+      status: "past_due",
+      start_date: 1_750_000_000,
+      schedule: null,
+      metadata: {},
+      items: {
+        data: [
+          {
+            id: "si_team",
+            quantity: 3,
+            current_period_start: 1_750_000_000,
+            current_period_end: 1_750_003_000,
+            price: {
+              recurring: {
+                interval: "month",
+                interval_count: 1,
+                usage_type: "licensed",
+              },
+            },
+          },
+        ],
+      },
+    } as unknown as Stripe.Subscription;
+    const stripeApi = {
+      customers: {
+        retrieve: async () =>
+          ({
+            id: "cus_team",
+            metadata: { workspace_id: workspace },
+          }) as unknown as Stripe.Customer,
+      },
+      subscriptions: {
+        list: async () => ({ data: [subscription], has_more: false }),
+        update: async (id: string, params: Stripe.SubscriptionUpdateParams) => {
+          updates.push({ id, params });
+          subscription.items.data[0].quantity = params.items![0].quantity!;
+          Object.assign(subscription.metadata, params.metadata);
+          return subscription;
+        },
+      },
+    } as unknown as Pick<Stripe, "customers" | "subscriptions">;
+
+    let currentTime = 1_750_001_000;
+    const runOnce = () =>
+      processWorkspaceSeatEvent(
+        localPool,
+        (event) =>
+          reconcileWorkspaceSeatEvent(event, stripeApi, () => currentTime),
+        (error) => errors.push(error),
+      );
+
+    try {
+      await db.query(
+        "INSERT INTO public.workspaces (id, kind, stripe_customer_id, seat_limit) VALUES ($1, 'shared', 'cus_team', 3)",
+        [workspace],
+      );
+      await db.query(
+        `INSERT INTO public.workspace_memberships (workspace_id, user_id, deleted_at)
+         VALUES ($1, $2, NULL), ($1, $3, NULL), ($1, $4, now())`,
+        [
+          workspace,
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+        ],
+      );
+      await db.query(
+        `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
+         VALUES ($1, 'cus_team', 2, to_timestamp($2))`,
+        [workspace, 1_750_000_500],
+      );
+
+      // Period 1 while past_due: removal defers without updating Stripe.
+      expect(await runOnce()).toBe(true);
+      expect(updates).toHaveLength(0);
+      expect(errors).toHaveLength(0);
+
+      // Billing period rolls over while still past_due at 3 seats.
+      subscription.items.data[0].current_period_start = 1_750_003_000;
+      subscription.items.data[0].current_period_end = 1_750_006_000;
+      currentTime = 1_750_003_500;
+      await db.query(
+        "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1",
+        [workspace],
+      );
+
+      // Historical event quarantines for audit/telemetry and enqueues current-period follow-up.
+      expect(await runOnce()).toBe(true);
+      expect(updates).toHaveLength(0);
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toBeInstanceOf(WorkspaceSeatQuarantineError);
+
+      // Follow-up waits while invoice remains unpaid.
+      await db.query(
+        "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1 AND processed_at IS NULL",
+        [workspace],
+      );
+      expect(await runOnce()).toBe(true);
+      expect(updates).toHaveLength(0);
+      expect(errors).toHaveLength(1);
+
+      // Payment clears with Stripe still reporting 3 seats and no new membership edits.
+      subscription.status = "active";
+      currentTime = 1_750_004_000;
+      await db.query(
+        "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1 AND processed_at IS NULL",
+        [workspace],
+      );
+
+      expect(await runOnce()).toBe(true);
+      expect(await runOnce()).toBe(false);
+      expect(subscription.items.data[0].quantity).toBe(2);
+      expect(updates).toHaveLength(1);
+      expect(updates[0].params.items).toEqual([{ id: "si_team", quantity: 2 }]);
+      expect(updates[0].params.proration_date).toBe(1_750_003_000);
+      expect(errors).toHaveLength(1);
+
+      const rows = (
+        await db.query<{
+          quantity: number;
+          attempts: number;
+          processed_at: Date | null;
+        }>(
+          "SELECT quantity, attempts, processed_at FROM private.workspace_seat_billing_events WHERE workspace_id = $1 ORDER BY id",
+          [workspace],
+        )
+      ).rows;
+      expect(rows).toHaveLength(2);
+      expect(rows.map((r) => r.quantity)).toEqual([2, 2]);
+      expect(rows.map((r) => r.attempts)).toEqual([1, 0]);
+      expect(rows.every((r) => r.processed_at !== null)).toBe(true);
     } finally {
       await db.close();
     }

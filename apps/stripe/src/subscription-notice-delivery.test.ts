@@ -31,8 +31,10 @@ test("durable receipts survive repeated events, retry the same payload, and stop
     dataVariables: { price: "USD 120" },
   };
   const deliveries: unknown[] = [];
+  const requests: Array<{ key: string; body: typeof payload }> = [];
   const providerKeys = new Set<string>();
   const send = async (body: typeof payload, key: string) => {
+    requests.push({ key, body });
     if (!providerKeys.has(key)) {
       deliveries.push(body);
       providerKeys.add(key);
@@ -50,8 +52,9 @@ test("durable receipts survive repeated events, retry the same payload, and stop
     ).toEqual({ state: "sent", key: "ack:sub", alreadySent: true });
     expect(deliveries).toHaveLength(1);
 
-    // Uncertain send after provider already accepted the key: retry deduplicates
-    // on the same idempotency key and records sent_at.
+    // Uncertain send after provider already accepted the key: retry resends the
+    // frozen payload and keeps the original receipt intact instead of recording
+    // a newer recipient email as sent.
     const uncertainFailure = await deliverSubscriptionNotice(
       pool,
       "renewal:sub:1",
@@ -62,6 +65,11 @@ test("durable receipts survive repeated events, retry the same payload, and stop
       },
     );
     expect(uncertainFailure.state).toBe("retryable_failed");
+    const {
+      rows: [beforeLostRetry],
+    } = await db.query<{ attempted_at: Date }>(
+      "SELECT attempted_at FROM private.subscription_email_deliveries WHERE delivery_key = 'renewal:sub:1'",
+    );
     expect(
       await deliverSubscriptionNotice(
         pool,
@@ -72,10 +80,25 @@ test("durable receipts survive repeated events, retry the same payload, and stop
     ).toEqual({ state: "sent", key: "renewal:sub:1", alreadySent: false });
     expect(deliveries).toHaveLength(2);
     expect(deliveries[1]).toEqual(payload);
+    expect(requests.at(-1)).toEqual({ key: "renewal:sub:1", body: payload });
+    const {
+      rows: [sentReceipt],
+    } = await db.query<{
+      payload: typeof payload;
+      attempted_at: Date;
+      sent_at: Date | null;
+    }>(
+      "SELECT payload, attempted_at, sent_at FROM private.subscription_email_deliveries WHERE delivery_key = 'renewal:sub:1'",
+    );
+    expect(sentReceipt.payload).toEqual(payload);
+    expect(sentReceipt.attempted_at.getTime()).toBe(
+      beforeLostRetry.attempted_at.getTime(),
+    );
+    expect(sentReceipt.sent_at).not.toBeNull();
 
-    // Unsent draft whose first attempt failed before reaching the provider:
-    // newer event data supersedes the stale payload while keeping attempted_at.
-    const failedBeforeProvider = await deliverSubscriptionNotice(
+    // Ambiguous provider failure after an attempt starts also keeps the frozen
+    // payload and original attempted_at on retry.
+    const failedAttempt = await deliverSubscriptionNotice(
       pool,
       "renewal:sub:fresh",
       payload,
@@ -83,31 +106,35 @@ test("durable receipts survive repeated events, retry the same payload, and stop
         throw new Error("provider unavailable");
       },
     );
-    expect(failedBeforeProvider.state).toBe("retryable_failed");
+    expect(failedAttempt.state).toBe("retryable_failed");
     const {
       rows: [beforeRetry],
     } = await db.query<{ attempted_at: Date }>(
       "SELECT attempted_at FROM private.subscription_email_deliveries WHERE delivery_key = 'renewal:sub:fresh'",
     );
-    const updatedPayload = { ...payload, email: "updated@example.com" };
     expect(
       await deliverSubscriptionNotice(
         pool,
         "renewal:sub:fresh",
-        updatedPayload,
+        { ...payload, email: "updated@example.com" },
         send,
       ),
     ).toEqual({ state: "sent", key: "renewal:sub:fresh", alreadySent: false });
     const {
       rows: [afterRetry],
-    } = await db.query<{ attempted_at: Date }>(
-      "SELECT attempted_at FROM private.subscription_email_deliveries WHERE delivery_key = 'renewal:sub:fresh'",
+    } = await db.query<{ payload: typeof payload; attempted_at: Date }>(
+      "SELECT payload, attempted_at FROM private.subscription_email_deliveries WHERE delivery_key = 'renewal:sub:fresh'",
     );
     expect(afterRetry.attempted_at.getTime()).toBe(
       beforeRetry.attempted_at.getTime(),
     );
+    expect(afterRetry.payload).toEqual(payload);
+    expect(requests.at(-1)).toEqual({
+      key: "renewal:sub:fresh",
+      body: payload,
+    });
     expect(deliveries).toHaveLength(3);
-    expect(deliveries[2]).toEqual(updatedPayload);
+    expect(deliveries[2]).toEqual(payload);
 
     // Past the 23h window without confirmation: escalate cleanly to needs_review
     // without resending or throwing.

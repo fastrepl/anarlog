@@ -225,11 +225,37 @@ describe("membership-driven Team billing", () => {
     },
   );
 
-  test("past_due deferral crossing a billing period boundary quarantines instead of wedging", async () => {
+  test("past_due deferral crossing a billing period boundary quarantines with current-period follow-up", async () => {
     const f = fixture();
     f.subscription.status = "past_due";
     expect(
       await reconcileWorkspaceSeatEvent(event, f.api, inPeriodNow),
+    ).toEqual({
+      state: "deferred",
+      reason: "waiting_for_invoice_payment",
+      retryDelaySeconds: 60,
+      subscriptionId: "sub_team",
+    });
+    // Past-due grace expires before Stripe advances current_period_end:
+    // quarantine the historical event and defer its next-period follow-up.
+    expect(
+      await reconcileWorkspaceSeatEvent(event, f.api, () => 1_750_003_400),
+    ).toEqual({
+      state: "quarantined_failed",
+      reason: "historical_period_mismatch",
+      message: "Workspace seat event needs historical invoice reconciliation",
+      subscriptionId: "sub_team",
+      followUpReconciliation: {
+        occurredAt: new Date(1_750_003_000_000),
+        retryDelaySeconds: 60,
+      },
+    });
+    expect(
+      await reconcileWorkspaceSeatEvent(
+        { ...event, id: "43", occurred_at: new Date(1_750_003_000_000) },
+        f.api,
+        () => 1_750_003_460,
+      ),
     ).toEqual({
       state: "deferred",
       reason: "waiting_for_invoice_payment",
@@ -246,6 +272,10 @@ describe("membership-driven Team billing", () => {
       reason: "historical_period_mismatch",
       message: "Workspace seat event needs historical invoice reconciliation",
       subscriptionId: "sub_team",
+      followUpReconciliation: {
+        occurredAt: new Date(1_750_003_000_000),
+        retryDelaySeconds: 60,
+      },
     });
     expect(f.updates).toHaveLength(0);
   });
@@ -355,6 +385,10 @@ describe("membership-driven Team billing", () => {
       reason: "historical_period_mismatch",
       message: "Workspace seat event needs historical invoice reconciliation",
       subscriptionId: "sub_team",
+      followUpReconciliation: {
+        occurredAt: new Date(1_750_003_000_000),
+        retryDelaySeconds: 0,
+      },
     });
     expect(f.updates).toHaveLength(0);
   });
