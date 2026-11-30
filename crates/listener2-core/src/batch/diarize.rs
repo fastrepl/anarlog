@@ -926,21 +926,85 @@ mod tests {
         assert!(!channel_needs_diarization(&channel(vec![])));
     }
 
-    #[test]
-    fn channel_split_responses_are_diarized_on_device() {
-        let response = |metadata| batch::Response {
-            metadata,
-            results: batch::Results { channels: vec![] },
+    #[tokio::test]
+    async fn channel_split_hosted_response_is_diarized_on_device() {
+        // Stereo recording: quiet distinct mic signal on channel 0, two remote
+        // speakers (`english_1`) on channel 1. Hosted Groq/Together channel-split
+        // uploads tag metadata with `channel_split: true` and leave words unlabeled.
+        let file = super::super::test_fixtures::remote_two_speaker_fixture();
+        let params = params(
+            BatchProvider::Groq,
+            "https://api.groq.com/openai/v1",
+            file.path().to_str().unwrap(),
+        );
+        let listen_params = owhisper_interface::ListenParams {
+            channels: 2,
+            ..Default::default()
         };
-        assert!(is_channel_split_response(&response(
-            serde_json::json!({ "provider": "groq", "channel_split": true })
-        )));
-        assert!(!is_channel_split_response(&response(
-            serde_json::json!({ "provider": "groq" })
-        )));
-        assert!(!is_channel_split_response(&response(
-            serde_json::Value::Null
-        )));
+        let remote_words = (0..200)
+            .map(|index| {
+                let start = index as f64 * 0.5;
+                batch::Word {
+                    start,
+                    end: start + 0.5,
+                    channel: 1,
+                    ..word(None)
+                }
+            })
+            .collect();
+        let mut output = BatchRunOutput {
+            session_id: "s".to_string(),
+            mode: super::super::BatchRunMode::Direct,
+            response: batch::Response {
+                metadata: serde_json::json!({ "provider": "groq", "channel_split": true }),
+                results: batch::Results {
+                    channels: vec![
+                        channel(vec![batch::Word {
+                            start: 0.0,
+                            end: 0.5,
+                            channel: 0,
+                            ..word(None)
+                        }]),
+                        channel(remote_words),
+                    ],
+                },
+            },
+        };
+
+        apply_local_diarization(
+            Arc::new(NeverCancelled),
+            &params,
+            &listen_params,
+            &mut output,
+        )
+        .await;
+
+        assert!(
+            output.response.results.channels[0].alternatives[0]
+                .words
+                .iter()
+                .all(|w| w.speaker.is_none()),
+            "direct mic channel stays unlabeled during a call"
+        );
+        let remote = &output.response.results.channels[1].alternatives[0].words;
+        assert!(remote.iter().all(|w| w.speaker.is_some()));
+        let speakers = remote
+            .iter()
+            .filter_map(|w| w.speaker)
+            .collect::<std::collections::HashSet<_>>();
+        assert!(
+            speakers.len() >= 2,
+            "expected remote channel to separate two speakers, got {speakers:?}"
+        );
+        assert_eq!(
+            output.response.metadata["diarization"]["provider"],
+            LOCAL_DIARIZATION_PROVIDER
+        );
+
+        assert!(!is_channel_split_response(&batch::Response {
+            metadata: serde_json::json!({ "provider": "groq" }),
+            results: batch::Results { channels: vec![] },
+        }));
     }
 
     use super::super::test_fixtures::{NeverCancelled, in_person_fixture, params, stereo_fixture};

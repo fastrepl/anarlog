@@ -399,6 +399,7 @@ pub fn source_metadata(source_path: &Path) -> std::io::Result<AudioSourceMetadat
     let duration_ms = anlg_audio_utils::source_from_path(source_path)
         .ok()
         .and_then(|source| source.total_duration())
+        .or_else(|| anlg_audio_norm::probe_duration(source_path))
         .and_then(|duration| u64::try_from(duration.as_millis()).ok());
 
     Ok(AudioSourceMetadata {
@@ -929,6 +930,23 @@ mod tests {
         test_import_aac: anlg_data::english_1::AUDIO_AAC_PATH,
         test_import_aiff: anlg_data::english_1::AUDIO_AIFF_PATH,
         test_import_caf: anlg_data::english_1::AUDIO_CAF_PATH,
+    }
+
+    #[test]
+    fn source_metadata_reads_opus_and_webm_durations() {
+        for (label, path) in [
+            ("opus", anlg_data::english_1::AUDIO_OPUS_PATH),
+            ("webm", anlg_data::english_1::AUDIO_WEBM_PATH),
+        ] {
+            let meta = source_metadata(Path::new(path)).unwrap();
+            let duration_ms = meta
+                .duration_ms
+                .unwrap_or_else(|| panic!("{label}: expected Opus duration_ms"));
+            assert!(
+                (170_000..=180_000).contains(&duration_ms),
+                "{label}: expected ~174s duration, got {duration_ms}ms"
+            );
+        }
     }
 
     #[test]

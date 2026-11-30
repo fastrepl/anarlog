@@ -1,4 +1,6 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use owhisper_client::{
@@ -10,7 +12,7 @@ use owhisper_client::{
     SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter, WisprFlowAdapter,
     XaiAdapter, ZaiAdapter,
 };
-use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
+use owhisper_interface::batch::{Alternatives, Channel, Response, Results, Word};
 use tracing::Instrument;
 
 use super::super::upload::{audio_duration, segment_plan, split_batch_upload};
@@ -18,6 +20,7 @@ use super::super::{
     BatchParams, BatchRunMode, BatchRunOutput, format_user_friendly_error, log_batch_failure,
     session_span,
 };
+use crate::BatchRuntime;
 
 pub(super) const DIRECT_BATCH_TIMEOUT_FLOOR: Duration = Duration::from_secs(15 * 60);
 pub(super) const DIRECT_BATCH_TIMEOUT_CEILING: Duration = Duration::from_secs(6 * 60 * 60);
@@ -62,7 +65,7 @@ pub(super) fn uploads_channels_separately(adapter_kind: AdapterKind, channels: u
 }
 
 macro_rules! dispatch_batch {
-    ($ak:expr, $params:expr, $lp:expr, $limit:expr,
+    ($runtime:expr, $ak:expr, $params:expr, $lp:expr, $limit:expr,
      { $($var:ident => $adapter:ty),+ $(,)? },
      unsupported: [$($unsup:ident),* $(,)?]
     ) => {
@@ -70,7 +73,8 @@ macro_rules! dispatch_batch {
             $(AdapterKind::$var => {
                 let provider = AdapterKind::$var.to_string();
                 if uploads_channels_separately(AdapterKind::$var, $lp.channels) {
-                    run_channel_split_batch::<$adapter>(&provider, $params, $lp, $limit).await
+                    run_channel_split_batch::<$adapter>($runtime, &provider, $params, $lp, $limit)
+                        .await
                 } else {
                     run_direct_batch::<$adapter>(&provider, $params, $lp, $limit).await
                 }
@@ -85,6 +89,7 @@ macro_rules! dispatch_batch {
 }
 
 pub(in crate::batch) async fn run_direct_batch_for_adapter_kind(
+    runtime: Arc<dyn BatchRuntime>,
     adapter_kind: AdapterKind,
     params: BatchParams,
     listen_params: owhisper_interface::ListenParams,
@@ -98,7 +103,7 @@ pub(in crate::batch) async fn run_direct_batch_for_adapter_kind(
 
     let limit = adapter_kind.batch_upload_limit(listen_params.model.as_deref());
 
-    dispatch_batch!(adapter_kind, params, listen_params, limit, {
+    dispatch_batch!(runtime, adapter_kind, params, listen_params, limit, {
         Argmax => ArgmaxAdapter,
         Cartesia => CartesiaAdapter,
         Deepgram => DeepgramAdapter,
@@ -253,23 +258,41 @@ pub(super) async fn run_direct_batch<A: BatchSttAdapter>(
     }
 }
 
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
 /// Splits a multichannel recording into one mono file per channel, transcribes
 /// each through the normal direct path (segmenting oversized channels as
 /// usual), and returns a response with one transcript channel per recorded
 /// channel.
 pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
+    runtime: Arc<dyn BatchRuntime>,
     provider: &str,
     params: BatchParams,
     mut listen_params: owhisper_interface::ListenParams,
     limit: Option<BatchUploadLimit>,
 ) -> crate::Result<BatchRunOutput> {
     let source_path = params.file_path.clone();
+    let drop_cancelled = Arc::new(AtomicBool::new(false));
+    let _cancel_on_drop = CancelOnDrop(drop_cancelled.clone());
+    let split_runtime = runtime.clone();
+    let split_drop_cancelled = drop_cancelled.clone();
     let split = tokio::task::spawn_blocking(move || {
+        let is_cancelled =
+            || split_runtime.is_cancelled() || split_drop_cancelled.load(Ordering::Acquire);
+        if is_cancelled() {
+            return Err(super::local::LOCAL_BATCH_CANCELLED.to_string());
+        }
         let source = anlg_audio_utils::source_from_path(&source_path).map_err(|e| e.to_string())?;
         super::resample_audio_to_channel_files_with(
             &source_path,
             source,
-            || false,
+            is_cancelled,
             super::ChannelCollapse::Identical,
         )
     })
@@ -300,6 +323,13 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
     listen_params.channels = 1;
     let mut responses = Vec::with_capacity(channel_files.len());
     for channel_file in &channel_files {
+        if runtime.is_cancelled() {
+            return Err(crate::BatchFailure::DirectRequestFailed {
+                provider: provider.to_string(),
+                message: super::local::LOCAL_BATCH_CANCELLED.to_string(),
+            }
+            .into());
+        }
         let mut channel_params = params.clone();
         channel_params.file_path = channel_file.file.path().to_string_lossy().into_owned();
         let output =
@@ -314,9 +344,17 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
     })
 }
 
+const BLEED_MAX_START_DELTA_SECS: f64 = 1.0;
+const BLEED_OVERLAP_TOLERANCE_SECS: f64 = 0.75;
+const BLEED_MAX_GAP_SECS: f64 = 1.0;
+const BLEED_MIN_MATCHED_WORDS: usize = 2;
+
 /// Combines per-channel responses into one multichannel response. Every word
 /// is moved onto its recorded channel; providers report channel 0 (or the
 /// mixed-capture channel for diarized words) because each upload was mono.
+/// When a stereo recording's remote channel bleeds into the room microphone,
+/// confirmed duplicate sequences on channel 0 are suppressed while distinct
+/// simultaneous speech is preserved.
 pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
     let mut metadata = serde_json::Value::Null;
     let mut channels = Vec::with_capacity(responses.len());
@@ -351,6 +389,10 @@ pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
         });
     }
 
+    if channels.len() == 2 {
+        suppress_cross_channel_bleed(&mut channels);
+    }
+
     if !metadata.is_object() {
         metadata = serde_json::json!({});
     }
@@ -360,6 +402,163 @@ pub(super) fn merge_channel_responses(responses: Vec<Response>) -> Response {
         metadata,
         results: Results { channels },
     }
+}
+
+fn normalize_bleed_token(word: &Word) -> String {
+    let text = if word.word.trim().is_empty() {
+        word.punctuated_word.as_deref().unwrap_or("")
+    } else {
+        word.word.as_str()
+    };
+    text.chars()
+        .filter(|ch| ch.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+fn words_time_aligned(mic: &Word, remote: &Word) -> bool {
+    let mic_end = mic.end.max(mic.start);
+    let remote_end = remote.end.max(remote.start);
+    (mic.start - remote.start).abs() <= BLEED_MAX_START_DELTA_SECS
+        && mic.start <= remote_end + BLEED_OVERLAP_TOLERANCE_SECS
+        && remote.start <= mic_end + BLEED_OVERLAP_TOLERANCE_SECS
+}
+
+/// Suppresses remote call audio that leaked through speakers into the direct
+/// microphone (channel 0) and was transcribed identically alongside channel 1.
+/// Requires a time-aligned monotonic run of at least two matching words so
+/// independent single-word backchannels and distinct overlapping speech stay
+/// intact.
+fn suppress_cross_channel_bleed(channels: &mut [Channel]) {
+    let [mic_channel, remote_channel] = channels else {
+        return;
+    };
+    let (Some(mic_alt), Some(remote_alt)) = (
+        mic_channel.alternatives.first_mut(),
+        remote_channel.alternatives.first(),
+    ) else {
+        return;
+    };
+    if mic_alt.words.is_empty() || remote_alt.words.is_empty() {
+        return;
+    }
+
+    let mic_words = &mic_alt.words;
+    let remote_words = &remote_alt.words;
+    let mic_norm: Vec<String> = mic_words.iter().map(normalize_bleed_token).collect();
+    let remote_norm: Vec<String> = remote_words.iter().map(normalize_bleed_token).collect();
+
+    // Find the longest monotonic 1-to-1 sequence of time-aligned identical
+    // tokens (patience-sorting LIS on remote index).
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut prev: Vec<Option<usize>> = Vec::new();
+    let mut tails: Vec<usize> = Vec::new();
+
+    let mut remote_lo = 0usize;
+    for (mi, mic_word) in mic_words.iter().enumerate() {
+        if mic_norm[mi].is_empty() {
+            continue;
+        }
+        let window_start = mic_word.start - BLEED_MAX_START_DELTA_SECS;
+        while remote_lo < remote_words.len() && remote_words[remote_lo].start < window_start {
+            remote_lo += 1;
+        }
+        let mut matching_ris = Vec::new();
+        for ri in remote_lo..remote_words.len() {
+            if remote_words[ri].start > mic_word.start + BLEED_MAX_START_DELTA_SECS {
+                break;
+            }
+            if !remote_norm[ri].is_empty()
+                && mic_norm[mi] == remote_norm[ri]
+                && words_time_aligned(mic_word, &remote_words[ri])
+            {
+                matching_ris.push(ri);
+            }
+        }
+        for ri in matching_ris.into_iter().rev() {
+            let pos = tails.partition_point(|&pair_idx| pairs[pair_idx].1 < ri);
+            let parent = pos.checked_sub(1).map(|idx| tails[idx]);
+            let pair_idx = pairs.len();
+            pairs.push((mi, ri));
+            prev.push(parent);
+            if pos == tails.len() {
+                tails.push(pair_idx);
+            } else {
+                tails[pos] = pair_idx;
+            }
+        }
+    }
+
+    if tails.len() < BLEED_MIN_MATCHED_WORDS {
+        return;
+    }
+
+    let mut matched = Vec::with_capacity(tails.len());
+    let mut cursor = tails.last().copied();
+    while let Some(pair_idx) = cursor {
+        matched.push(pairs[pair_idx]);
+        cursor = prev[pair_idx];
+    }
+    matched.reverse();
+
+    let mut suppress = vec![false; mic_words.len()];
+    let mut run_start = 0usize;
+    while run_start < matched.len() {
+        let mut run_end = run_start + 1;
+        while run_end < matched.len() {
+            let (prev_mi, prev_ri) = matched[run_end - 1];
+            let (next_mi, next_ri) = matched[run_end];
+            let prev_end = mic_words[prev_mi].end.max(mic_words[prev_mi].start);
+            let gap = mic_words[next_mi].start - prev_end;
+            if next_mi - prev_mi <= 2 && next_ri - prev_ri <= 2 && gap <= BLEED_MAX_GAP_SECS {
+                run_end += 1;
+            } else {
+                break;
+            }
+        }
+
+        let run = &matched[run_start..run_end];
+        if run.len() >= BLEED_MIN_MATCHED_WORDS {
+            for &(mi, _) in run {
+                suppress[mi] = true;
+            }
+            for pair in run.windows(2) {
+                let (prev_mi, prev_ri) = pair[0];
+                let (next_mi, next_ri) = pair[1];
+                if next_mi - prev_mi == 2 {
+                    let mid_mi = prev_mi + 1;
+                    let is_punctuation = mic_norm[mid_mi].is_empty();
+                    let is_single_substitution = next_ri - prev_ri == 2
+                        && words_time_aligned(&mic_words[mid_mi], &remote_words[prev_ri + 1]);
+                    if is_punctuation || is_single_substitution {
+                        suppress[mid_mi] = true;
+                    }
+                }
+            }
+        }
+
+        run_start = run_end;
+    }
+
+    if !suppress.iter().any(|&flag| flag) {
+        return;
+    }
+
+    let mut index = 0usize;
+    mic_alt.words.retain(|_| {
+        let keep = !suppress[index];
+        index += 1;
+        keep
+    });
+    // Rebuild transcript text from surviving words so downstream fallback
+    // tokenization never resurrects suppressed bleed when channel 0 empties.
+    mic_alt.transcript = mic_alt
+        .words
+        .iter()
+        .map(|word| word.punctuated_word.as_deref().unwrap_or(&word.word).trim())
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
 }
 
 async fn run_segmented_batch<A: BatchSttAdapter>(

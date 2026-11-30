@@ -14,6 +14,19 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 pub use encode::TARGET_SAMPLE_RATE_HZ;
 
+pub fn probe_duration(path: &Path) -> Option<Duration> {
+    use anlg_audio_utils::Source;
+
+    if let Ok(file) = File::open(path)
+        && let Ok(decoder) = rodio::Decoder::try_from(file)
+        && let Some(duration) = decoder.total_duration()
+    {
+        return Some(duration);
+    }
+
+    opus::probe_duration(path)
+}
+
 pub fn normalize_file(
     source_path: &Path,
     tmp_path: &Path,
@@ -74,7 +87,10 @@ where
         on_progress.as_mut().map(|p| p as &mut dyn FnMut(f64)),
     ) {
         Ok(val) => Ok(val),
-        Err(_first_err) => {
+        Err(first_err) => {
+            if matches!(first_err, Error::Opus(_)) {
+                return Err(first_err);
+            }
             #[cfg(target_os = "macos")]
             {
                 let wav_path = anlg_afconvert::to_wav(source_path)
@@ -88,7 +104,7 @@ where
             }
             #[cfg(not(target_os = "macos"))]
             {
-                Err(_first_err)
+                Err(first_err)
             }
         }
     }
@@ -104,8 +120,17 @@ fn decode_with_rodio<W: Write>(
     match rodio::Decoder::try_from(file) {
         Ok(decoder) => encode::encode_source_to_mp3(decoder, max_duration, output, on_progress),
         Err(error) => match opus::OpusSource::open(path) {
-            Some(source) => encode::encode_source_to_mp3(source, max_duration, output, on_progress),
-            None => Err(error.into()),
+            opus::OpusOpen::Opened(source) => {
+                let error_slot = source.error_slot();
+                let bytes =
+                    encode::encode_source_to_mp3(source, max_duration, output, on_progress)?;
+                if let Some(decode_error) = error_slot.lock().expect("opus error lock").take() {
+                    return Err(decode_error);
+                }
+                Ok(bytes)
+            }
+            opus::OpusOpen::Error(opus_error) => Err(opus_error),
+            opus::OpusOpen::NotOpus => Err(error.into()),
         },
     }
 }

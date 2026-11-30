@@ -276,6 +276,7 @@ mod tests {
             source.path().to_str().unwrap(),
         );
         let output = run_direct_batch_for_adapter_kind(
+            std::sync::Arc::new(test_fixtures::NeverCancelled),
             owhisper_client::AdapterKind::GoogleCloud,
             params,
             ListenParams::default(),
@@ -317,6 +318,7 @@ mod tests {
             source.path().to_str().unwrap(),
         );
         let result = run_direct_batch_for_adapter_kind(
+            std::sync::Arc::new(test_fixtures::NeverCancelled),
             owhisper_client::AdapterKind::GoogleCloud,
             params,
             ListenParams::default(),

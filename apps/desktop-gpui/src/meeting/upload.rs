@@ -524,12 +524,29 @@ pub(crate) async fn finish_session_audio_unlink(
         .await
 }
 
+async fn read_source_metadata(
+    source: PathBuf,
+) -> Option<anlg_fs_sync_core::audio::AudioSourceMetadata> {
+    tokio::task::spawn_blocking(move || anlg_fs_sync_core::audio::source_metadata(&source).ok())
+        .await
+        .ok()
+        .flatten()
+}
+
 /// Shipping's `applyEstimatedAudioNoteDate` (picked files: created or modified time less the
 /// duration) and `applyDroppedAudioNoteDate` (dropped files: modified time). Notes linked to a
 /// calendar event keep their date.
-async fn date_note(runtime: &RuntimeHandle, session: SessionId, source: PathBuf, dropped: bool) {
+async fn date_note(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    metadata: Option<anlg_fs_sync_core::audio::AudioSourceMetadata>,
+    normalized: Option<PathBuf>,
+    dropped: bool,
+) {
+    let Some(metadata) = metadata else {
+        return;
+    };
     let date = tokio::task::spawn_blocking(move || {
-        let metadata = anlg_fs_sync_core::audio::source_metadata(&source).ok()?;
         let anchor = if dropped {
             metadata.modified_at
         } else {
@@ -539,7 +556,15 @@ async fn date_note(runtime: &RuntimeHandle, session: SessionId, source: PathBuf,
         let duration = if dropped {
             0
         } else {
-            metadata.duration_ms.unwrap_or(0)
+            metadata
+                .duration_ms
+                .or_else(|| {
+                    normalized
+                        .as_deref()
+                        .and_then(|path| anlg_fs_sync_core::audio::source_metadata(path).ok())
+                        .and_then(|meta| meta.duration_ms)
+                })
+                .unwrap_or(0)
         };
         let date = anchor - chrono::Duration::milliseconds(i64::try_from(duration).ok()?);
         Some(
@@ -1287,7 +1312,7 @@ impl Uploads {
             move |host, session, updates, cancellation| {
                 Box::pin(async move {
                     let _lease = host.activities.acquire(session.clone())?;
-                    date_note(&host.runtime, session.clone(), source.clone(), dropped).await;
+                    let source_metadata = read_source_metadata(source.clone()).await;
                     let progress = updates.clone();
                     let audio = import_audio(
                         &host.runtime,
@@ -1299,6 +1324,14 @@ impl Uploads {
                         }),
                     )
                     .await?;
+                    date_note(
+                        &host.runtime,
+                        session.clone(),
+                        source_metadata,
+                        Some(audio.clone()),
+                        dropped,
+                    )
+                    .await;
                     let _ = updates.unbounded_send(Update::AudioChanged);
                     crate::telemetry::track("file_uploaded", &[("file_type", json!("audio"))]);
                     let _ = updates.unbounded_send(Update::Phase(Phase::Transcribing));
@@ -2175,6 +2208,105 @@ mod tests {
             (Some("Hello there."), Some(1000), Some(2500))
         );
         assert_eq!(words[1]["channel"], 2);
+    }
+
+    #[tokio::test]
+    async fn picked_opus_import_subtracts_duration_while_dropped_and_calendar_guards_hold() {
+        let fixture = Fixture::new().await;
+        let opus_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/audio-norm/tests/data/opus-120ms-packets.ogg");
+        let opus_path = fixture.directory.join("voice-note.opus");
+        std::fs::copy(&opus_fixture, &opus_path).unwrap();
+
+        let metadata = read_source_metadata(opus_path).await.unwrap();
+        let duration_ms = metadata
+            .duration_ms
+            .expect("Opus source_metadata should report duration");
+        assert!(
+            (2_900..=3_100).contains(&duration_ms),
+            "expected ~3000ms duration, got {duration_ms}ms"
+        );
+        let picked_anchor = chrono::DateTime::parse_from_rfc3339(
+            metadata
+                .created_at
+                .as_deref()
+                .or(metadata.modified_at.as_deref())
+                .unwrap(),
+        )
+        .unwrap();
+        let expected_picked = (picked_anchor
+            - chrono::Duration::milliseconds(i64::try_from(duration_ms).unwrap()))
+        .with_timezone(&chrono::Utc)
+        .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+
+        date_note(
+            &fixture.runtime,
+            fixture.session.clone(),
+            Some(metadata.clone()),
+            None,
+            false,
+        )
+        .await;
+        let rows = fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        assert_eq!(
+            rows[0]["created_at"].as_str(),
+            Some(expected_picked.as_str())
+        );
+
+        let dropped_anchor =
+            chrono::DateTime::parse_from_rfc3339(metadata.modified_at.as_deref().unwrap())
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+                .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        date_note(
+            &fixture.runtime,
+            fixture.session.clone(),
+            Some(metadata.clone()),
+            None,
+            true,
+        )
+        .await;
+        let rows = fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        assert_eq!(
+            rows[0]["created_at"].as_str(),
+            Some(dropped_anchor.as_str())
+        );
+
+        let calendar_date = "2026-01-01T00:00:00.000Z";
+        let session = fixture.session.clone();
+        fixture
+            .runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "UPDATE sessions SET created_at = ?, event_json = '{\"id\":\"ev-1\"}' WHERE id = ?".into(),
+                        vec![json!(calendar_date), json!(session)],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        date_note(
+            &fixture.runtime,
+            fixture.session.clone(),
+            Some(metadata),
+            None,
+            false,
+        )
+        .await;
+        let rows = fixture
+            .rows("SELECT created_at FROM sessions WHERE id = ?")
+            .await;
+        assert_eq!(rows[0]["created_at"].as_str(), Some(calendar_date));
     }
 
     #[test]
