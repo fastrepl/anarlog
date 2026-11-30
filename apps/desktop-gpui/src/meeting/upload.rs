@@ -36,7 +36,9 @@ use crate::application::toasts;
 use crate::platform::dialogs::{DialogAdapter, FileFilter, NativePicker, Picker};
 use crate::ui::theme::{MEDIUM, Theme};
 
-pub const AUDIO_EXTENSIONS: [&str; 8] = ["wav", "mp3", "ogg", "mp4", "m4a", "flac", "webm", "aac"];
+pub const AUDIO_EXTENSIONS: [&str; 9] = [
+    "wav", "mp3", "ogg", "opus", "mp4", "m4a", "flac", "webm", "aac",
+];
 const TRANSCRIPT_EXTENSIONS: [&str; 2] = ["vtt", "srt"];
 const EMPTY_TRANSCRIPT: &str = "No speech was detected in the audio.";
 const INCOMPLETE_TRANSCRIPT: &str = "The new transcription returned much less text. Your saved transcript and recording were kept. Try transcribing again.";
@@ -2205,7 +2207,11 @@ mod tests {
                 .unwrap()
                 .contains("synthetic_text")
         );
-        assert!(is_audio(Path::new("call.M4A")) && !is_audio(Path::new("notes.txt")));
+        assert!(
+            is_audio(Path::new("call.M4A"))
+                && is_audio(Path::new("voice-note.opus"))
+                && !is_audio(Path::new("notes.txt"))
+        );
     }
 
     #[gpui::test]
