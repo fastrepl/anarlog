@@ -318,7 +318,7 @@ impl AnalyticsCore {
                 "app_version": app_version,
                 "app_shell": "gpui",
                 "platform": std::env::consts::OS,
-                "os_version": anlg_host::long_os_version(),
+                "os_version": anlg_host::os_version(),
             })
         });
     }
@@ -444,7 +444,7 @@ impl AnalyticsCore {
                 .set("app_version", app_version)
                 .set("app_shell", "gpui")
                 .set("platform", std::env::consts::OS)
-                .set("os_version", anlg_host::long_os_version())
+                .set("os_version", anlg_host::os_version())
                 .set("plan", plan);
             let mut group_props = HashMap::from([("plan".to_owned(), json!(plan))]);
             if let Some(date) = created_at {
@@ -879,15 +879,41 @@ mod tests {
             Some(Value::Bool(true))
         );
 
-        let snapshot = crate::product::settings::decode(&[json!({
-            "id": "current_stt_provider",
-            "value_json": "\"anarlog\"",
-            "oversized": 0,
-            "source_rank": 0,
-        })])
+        let snapshot = crate::product::settings::decode(&[
+            json!({
+                "id": "current_stt_provider",
+                "value_json": "\"anarlog\"",
+                "oversized": 0,
+                "source_rank": 0,
+            }),
+            json!({
+                "id": "current_llm_model",
+                "value_json": "\"~anthropic/claude-sonnet-latest\"",
+                "oversized": 0,
+                "source_rank": 0,
+            }),
+        ])
         .unwrap();
         assert!(core.sync_settings_properties(&snapshot));
         assert!(!core.sync_settings_properties(&snapshot));
+        assert!(core.flush(Duration::from_secs(5)));
+
+        let apple_snapshot = crate::product::settings::decode(&[
+            json!({
+                "id": "current_stt_provider",
+                "value_json": "\"anarlog\"",
+                "oversized": 0,
+                "source_rank": 0,
+            }),
+            json!({
+                "id": "current_llm_model",
+                "value_json": format!("{:?}", crate::product::provider_catalog::APPLE_FOUNDATION_MODEL),
+                "oversized": 0,
+                "source_rank": 0,
+            }),
+        ])
+        .unwrap();
+        assert!(core.sync_settings_properties(&apple_snapshot));
         assert!(core.flush(Duration::from_secs(5)));
 
         let requests = rt.block_on(server.received_requests()).unwrap();
@@ -900,7 +926,7 @@ mod tests {
             .collect();
         assert_eq!(
             event_names,
-            ["$merge_dangerously", "app_first_opened", "$set"]
+            ["$merge_dangerously", "app_first_opened", "$set", "$set"]
         );
 
         let first_open_body: Value = serde_json::from_slice(&requests[1].body).unwrap();
@@ -909,12 +935,30 @@ mod tests {
             "local_install"
         );
         assert_eq!(first_open_body["properties"]["app_shell"], "gpui");
+        assert_eq!(
+            first_open_body["properties"]["bundle_id"],
+            crate::platform::package::AppIds::current().app_user_model_id
+        );
+        assert_eq!(
+            first_open_body["properties"]["$set"]["os_version"],
+            anlg_host::os_version()
+        );
         assert!(first_open_body["properties"]["$session_id"].is_string());
 
         let set_body: Value = serde_json::from_slice(&requests[2].body).unwrap();
         assert_eq!(
             set_body["properties"]["$set"]["current_stt_provider"],
             "anarlog"
+        );
+        assert_eq!(
+            set_body["properties"]["$set"]["current_llm_model"],
+            "~anthropic/claude-sonnet-latest"
+        );
+
+        let apple_set_body: Value = serde_json::from_slice(&requests[3].body).unwrap();
+        assert_eq!(
+            apple_set_body["properties"]["$set"]["current_llm_model"],
+            crate::product::provider_catalog::APPLE_FOUNDATION_MODEL
         );
     }
 

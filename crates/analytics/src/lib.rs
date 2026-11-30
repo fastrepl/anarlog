@@ -42,8 +42,14 @@ fn is_valid_session_id(value: &str) -> bool {
         && parts.next().is_none()
 }
 
-fn is_sensitive_property_key(key: &str) -> bool {
+fn is_sensitive_property(key: &str, value: &serde_json::Value) -> bool {
     let key = key.to_ascii_lowercase();
+    if key == "bundle_id" {
+        return false;
+    }
+    if matches!(key.as_str(), "has_email" | "has_event_id") && value.is_boolean() {
+        return false;
+    }
     matches!(
         key.as_str(),
         "email"
@@ -91,22 +97,49 @@ fn sanitized_properties(
 ) -> HashMap<String, serde_json::Value> {
     properties
         .iter()
-        .filter(|(key, _)| !is_sensitive_property_key(key))
         .filter_map(|(key, value)| {
-            let value = if key == "serving_revision" {
-                value
-                    .as_str()
-                    .filter(|revision| {
-                        revision.len() == 40
-                            && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-                    })
-                    .map(|revision| serde_json::Value::String(revision.to_string()))
-            } else {
-                sanitized_value(value)
-            };
-            value.map(|value| (key.clone(), value))
+            sanitized_entry(key, value, true).map(|value| (key.clone(), value))
         })
         .collect()
+}
+
+fn sanitized_entry(
+    key: &str,
+    value: &serde_json::Value,
+    allow_revision: bool,
+) -> Option<serde_json::Value> {
+    if is_sensitive_property(key, value) {
+        return None;
+    }
+    match key {
+        "serving_revision" if allow_revision => value
+            .as_str()
+            .filter(|revision| {
+                revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .map(|revision| serde_json::Value::String(revision.to_string())),
+        "git_hash" if allow_revision => value
+            .as_str()
+            .filter(|hash| is_safe_git_hash(hash))
+            .map(|hash| serde_json::Value::String(hash.to_string())),
+        "account_created_date" | "trial_end_date" | "created_at" => match value {
+            serde_json::Value::Null => Some(serde_json::Value::Null),
+            serde_json::Value::String(ts) if is_safe_rfc3339_timestamp(ts) => {
+                Some(serde_json::Value::String(ts.clone()))
+            }
+            _ => None,
+        },
+        "$ai_model" | "llm_model" | "stt_model" | "current_llm_model" | "current_stt_model" => {
+            match value {
+                serde_json::Value::Null => Some(serde_json::Value::Null),
+                serde_json::Value::String(model) if is_safe_model_id(model) => {
+                    Some(serde_json::Value::String(model.clone()))
+                }
+                _ => None,
+            }
+        }
+        _ => sanitized_value(value),
+    }
 }
 
 fn sanitized_value(value: &serde_json::Value) -> Option<serde_json::Value> {
@@ -125,11 +158,122 @@ fn sanitized_value(value: &serde_json::Value) -> Option<serde_json::Value> {
         serde_json::Value::Object(values) => Some(serde_json::Value::Object(
             values
                 .iter()
-                .filter(|(key, _)| !is_sensitive_property_key(key))
-                .filter_map(|(key, value)| sanitized_value(value).map(|value| (key.clone(), value)))
+                .filter_map(|(key, value)| {
+                    sanitized_entry(key, value, false).map(|value| (key.clone(), value))
+                })
                 .collect(),
         )),
     }
+}
+
+fn is_safe_git_hash(value: &str) -> bool {
+    ((7..=40).contains(&value.len()) && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        || is_safe_analytics_string(value)
+}
+
+fn is_safe_rfc3339_timestamp(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() < 20 || bytes.len() > 35 {
+        return false;
+    }
+    let digits = |range: std::ops::Range<usize>| {
+        bytes
+            .get(range)
+            .is_some_and(|slice| slice.iter().all(u8::is_ascii_digit))
+    };
+    if !(digits(0..4)
+        && bytes[4] == b'-'
+        && digits(5..7)
+        && bytes[7] == b'-'
+        && digits(8..10)
+        && matches!(bytes[10], b'T' | b't')
+        && digits(11..13)
+        && bytes[13] == b':'
+        && digits(14..16)
+        && bytes[16] == b':'
+        && digits(17..19))
+    {
+        return false;
+    }
+    let mut rest = &bytes[19..];
+    if let Some(after_dot) = rest.strip_prefix(b".") {
+        let frac_len = after_dot
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        if !(1..=9).contains(&frac_len) {
+            return false;
+        }
+        rest = &after_dot[frac_len..];
+    }
+    matches!(rest, [b'Z' | b'z'])
+        || (rest.len() == 6
+            && matches!(rest[0], b'+' | b'-')
+            && rest[1].is_ascii_digit()
+            && rest[2].is_ascii_digit()
+            && rest[3] == b':'
+            && rest[4].is_ascii_digit()
+            && rest[5].is_ascii_digit())
+}
+
+fn has_secret_prefix(lower: &str) -> bool {
+    [
+        "sk-",
+        "sk_",
+        "pk_",
+        "hf_",
+        "phc_",
+        "phx_",
+        "ghp_",
+        "gho_",
+        "ghu_",
+        "ghs_",
+        "ghr_",
+        "github_pat_",
+        "glpat-",
+        "gsk_",
+        "r8_",
+        "xox",
+        "aiza",
+        "akia",
+        "bearer",
+        "sb_",
+        "eyj",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+}
+
+fn is_safe_model_id(value: &str) -> bool {
+    if value == "System Language Model" {
+        return true;
+    }
+    let body = if let Some(alias) = value.strip_prefix('~') {
+        let Some((provider, model)) = alias.split_once('/') else {
+            return false;
+        };
+        if provider.is_empty() || model.is_empty() || model.contains('/') {
+            return false;
+        }
+        alias
+    } else {
+        value
+    };
+    let lower = body.to_ascii_lowercase();
+    !body.is_empty()
+        && value.len() <= 96
+        && body.bytes().all(|byte| {
+            byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':' | b'/')
+        })
+        && !body.starts_with('/')
+        && !body.contains("..")
+        && !body.contains(":/")
+        && !is_valid_session_id(body)
+        && !(body.len() >= 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && !has_secret_prefix(&lower)
+        && body
+            .split(['-', '_', '/', '.', ':'])
+            .all(|segment| segment.len() <= 20)
 }
 
 fn is_safe_analytics_string(value: &str) -> bool {
@@ -150,8 +294,30 @@ fn is_safe_analytics_string(value: &str) -> bool {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
 }
 
+fn is_safe_event_name(value: &str) -> bool {
+    let body = value.strip_prefix('$').unwrap_or(value);
+    !body.is_empty()
+        && value.len() <= 64
+        && body.bytes().all(|byte| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || matches!(byte, b'_' | b'-' | b'.' | b':')
+        })
+        && !body.contains("..")
+        && !is_valid_session_id(body)
+        && !(body.len() >= 32 && body.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        && !has_secret_prefix(body)
+        && (body.len() < 32
+            || (body.contains('_')
+                && body.split('_').all(|segment| {
+                    !segment.is_empty()
+                        && segment.len() <= 16
+                        && segment.bytes().all(|byte| byte.is_ascii_lowercase())
+                })))
+}
+
 fn safe_event_name(value: &str) -> &str {
-    if value.len() <= 64 && is_safe_analytics_string(value.strip_prefix('$').unwrap_or(value)) {
+    if is_safe_event_name(value) {
         value
     } else {
         "analytics_event"
@@ -665,6 +831,93 @@ mod tests {
                 "$set".to_string(),
                 serde_json::json!({ "platform": "desktop" })
             )])
+        );
+    }
+
+    #[tokio::test]
+    async fn client_preserves_boolean_flags_models_timestamps_and_long_event_names_without_tokens()
+    {
+        use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+
+        let full_sha = "7579c53809295074f346dd7c9669666435a84e65";
+        let client = AnalyticsClientBuilder::default()
+            .with_posthog_endpoint("test-key", server.uri())
+            .build();
+
+        client
+            .event(
+                "test-user",
+                AnalyticsPayload::builder("trial_offer_switch_to_work_email")
+                    .with("git_hash", full_sha)
+                    .with("has_email", true)
+                    .with("has_event_id", false)
+                    .with("llm_model", "claude-sonnet-4-5-20250929-thinking")
+                    .with("stt_model", "/Users/alice/private.gguf")
+                    .with("current_llm_model", "aB3dE6gH9jK2mN5pQ8rS1tU4vW7xY0zA")
+                    .build(),
+            )
+            .await
+            .unwrap();
+        client
+            .event(
+                "test-user",
+                AnalyticsPayload::builder("ghp_token")
+                    .with("has_email", "alice@example.com")
+                    .with("email", true)
+                    .with("llm_model", "hf_token_example")
+                    .with("stt_model", "~alice/.ssh/id_rsa")
+                    .build(),
+            )
+            .await
+            .unwrap();
+        client
+            .set_properties(
+                "test-user",
+                PropertiesPayload::builder()
+                    .set("account_created_date", "2026-01-01T00:00:00.123456+00:00")
+                    .set("current_llm_model", "System Language Model")
+                    .set("current_stt_model", serde_json::Value::Null)
+                    .build(),
+            )
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let events: Vec<serde_json::Value> = requests
+            .iter()
+            .map(|request| serde_json::from_slice(&request.body).unwrap())
+            .collect();
+
+        assert_eq!(events[0]["event"], "trial_offer_switch_to_work_email");
+        assert_eq!(events[0]["properties"]["git_hash"], full_sha);
+        assert_eq!(events[0]["properties"]["has_email"], true);
+        assert_eq!(events[0]["properties"]["has_event_id"], false);
+        assert_eq!(
+            events[0]["properties"]["llm_model"],
+            "claude-sonnet-4-5-20250929-thinking"
+        );
+        assert!(events[0]["properties"].get("stt_model").is_none());
+        assert!(events[0]["properties"].get("current_llm_model").is_none());
+
+        assert_eq!(events[1]["event"], "analytics_event");
+        assert!(events[1]["properties"].get("has_email").is_none());
+        assert!(events[1]["properties"].get("email").is_none());
+        assert!(events[1]["properties"].get("llm_model").is_none());
+        assert!(events[1]["properties"].get("stt_model").is_none());
+
+        assert_eq!(
+            events[2]["properties"]["$set"],
+            serde_json::json!({
+                "account_created_date": "2026-01-01T00:00:00.123456+00:00",
+                "current_llm_model": "System Language Model",
+                "current_stt_model": null
+            })
         );
     }
 }

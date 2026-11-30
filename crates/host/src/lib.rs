@@ -5,8 +5,36 @@ pub fn cpu_arch() -> String {
     System::cpu_arch()
 }
 
+pub fn os_version() -> String {
+    let distro = cfg!(target_os = "linux").then(System::distribution_id);
+    format_os_version(distro.as_deref(), System::os_version().as_deref())
+}
+
 pub fn long_os_version() -> String {
     System::long_os_version().unwrap_or("Unknown".to_string())
+}
+
+fn normalize_os_token(raw: Option<&str>) -> Option<String> {
+    let raw = raw.map(str::trim).filter(|value| !value.is_empty())?;
+    let normalized = raw
+        .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(".");
+    (!normalized.is_empty()).then_some(normalized)
+}
+
+fn format_os_version(distro: Option<&str>, version: Option<&str>) -> String {
+    let distro = normalize_os_token(distro)
+        .map(|value| value.to_ascii_lowercase())
+        .filter(|value| !matches!(value.as_str(), "linux" | "unknown"));
+    let version = normalize_os_token(version);
+    match (distro, version) {
+        (Some(distro), Some(version)) => format!("{distro}-{version}"),
+        (Some(distro), None) => distro,
+        (None, Some(version)) => version,
+        (None, None) => "unknown".to_string(),
+    }
 }
 
 pub fn fingerprint() -> String {
@@ -61,5 +89,18 @@ mod tests {
         let b = fingerprint();
         assert_eq!(a, b);
         assert!(!a.is_empty());
+    }
+
+    #[test]
+    fn os_version_normalizes_platform_strings_without_spaces() {
+        assert_eq!(format_os_version(None, Some("15.4.1")), "15.4.1");
+        assert_eq!(format_os_version(None, Some("11 (26100)")), "11.26100");
+        assert_eq!(
+            format_os_version(Some("ubuntu"), Some("24.04")),
+            "ubuntu-24.04"
+        );
+        assert_eq!(format_os_version(Some("arch"), None), "arch");
+        assert_eq!(format_os_version(None, None), "unknown");
+        assert!(!os_version().contains(char::is_whitespace));
     }
 }
