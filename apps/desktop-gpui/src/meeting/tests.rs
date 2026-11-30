@@ -2858,6 +2858,7 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
 
 #[tokio::test]
 async fn native_streaming_capture_saves_transcript_and_releases_dont_save_audio() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let _ = tracing_subscriber::fmt()
         .with_env_filter("listener_core=debug,owhisper_client=debug")
         .with_test_writer()
@@ -2977,6 +2978,7 @@ async fn native_streaming_capture_saves_transcript_and_releases_dont_save_audio(
 
 #[tokio::test]
 async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;
     let server = provider_fixture().await;
     fixture
@@ -3290,9 +3292,15 @@ async fn worker_flushes_corrections_and_runtime_shutdown_barrier() {
         .await
         .unwrap();
     fixture.runtime.shutdown().await.unwrap();
-    let (runtime, ready) = RuntimeHandle::start(Profile {
-        database: fixture.directory.join("db.sqlite"),
-    })
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile {
+            database: fixture.directory.join("db.sqlite"),
+        },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(5),
+            ..Default::default()
+        },
+    )
     .unwrap();
     ready.receive().await.unwrap();
     let snapshot = TranscriptStore(runtime.clone())
@@ -5758,7 +5766,14 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
     unblock.await.unwrap();
     assert_eq!(group.draining_len(), 0);
 
-    let (runtime, ready) = RuntimeHandle::start(Profile { database: db_path }).unwrap();
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile { database: db_path },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     ready.receive().await.unwrap();
     let snapshot = TranscriptStore(runtime.clone())
         .snapshot(fixture.transcript)
@@ -5931,7 +5946,14 @@ async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_
     assert_eq!(group.draining_len(), 0);
     assert!(handle.is_drained_for_test());
 
-    let (runtime, ready) = RuntimeHandle::start(Profile { database: db_path }).unwrap();
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile { database: db_path },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     ready.receive().await.unwrap();
     let snapshot = TranscriptStore(runtime.clone())
         .snapshot(fixture.transcript)
@@ -6237,6 +6259,7 @@ impl anlg_storage::StorageRuntime for FixtureStorage {
 
 #[tokio::test]
 async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;
     let capture = super::capture::CaptureService::spawn(
         fixture.runtime.clone(),

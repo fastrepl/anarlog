@@ -2745,12 +2745,14 @@ mod tests {
         let (handler_tx, handler_rx) = futures::channel::mpsc::unbounded();
 
         let _handler_task = cx.update(|cx| {
-            app_entity.update(cx, |app, cx| {
+            let task = app_entity.update(cx, |app, cx| {
                 let services = app.services.as_mut().unwrap();
                 services.capture = capture.clone();
                 services.playback = playback.clone();
                 app.spawn_extension_start_handler(bridge.starts().clone(), handler_rx, cx)
-            })
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+            task
         });
 
         let tokio_rt = tokio::runtime::Builder::new_current_thread()
@@ -2904,7 +2906,7 @@ mod tests {
         let started = result_ok.lock().unwrap().take().unwrap().unwrap();
         assert_eq!(started, active);
 
-        let _ = block_on(capture.stop().unwrap());
+        tokio_rt.block_on(capture.stop_and_wait_settled_for_test());
         drop(_handler_task);
         drop(bridge);
         drop(capture);

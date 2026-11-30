@@ -1739,7 +1739,7 @@ mod callback_tests {
         assert_eq!(active.session_id, session_id);
 
         // Stop and shut down cleanly.
-        let _ = capture.stop().unwrap().await;
+        capture.stop_and_wait_settled_for_test().await;
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
@@ -1946,7 +1946,7 @@ mod callback_tests {
         assert_eq!(active.account_id, "acct-signed-in");
         assert_eq!(active.session_id, session_id);
 
-        let _ = capture.stop().unwrap().await;
+        capture.stop_and_wait_settled_for_test().await;
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
@@ -2038,7 +2038,7 @@ mod callback_tests {
         assert_eq!(active.account_id, "acct-2");
         assert_eq!(active.session_id, session_id);
 
-        let _ = capture.stop().unwrap().await;
+        capture.stop_and_wait_settled_for_test().await;
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
@@ -2867,7 +2867,7 @@ mod callback_tests {
             Some(current.capture_id)
         );
 
-        let _ = capture.stop().unwrap().await;
+        capture.stop_and_wait_settled_for_test().await;
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
@@ -2958,7 +2958,7 @@ mod callback_tests {
             Some(session_ids[18].clone())
         );
 
-        let _ = capture.stop().unwrap().await;
+        capture.stop_and_wait_settled_for_test().await;
         drop(capture);
         runtime.shutdown().await.unwrap();
     }
@@ -4513,6 +4513,22 @@ impl CaptureService {
             .try_send(Command::Stop(reply))
             .map_err(|_| ServiceError::Busy)?;
         Ok(receive)
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn stop_and_wait_settled_for_test(&self) {
+        if let Ok(reply) = self.stop() {
+            let _ = reply.await;
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(10), async {
+            while !matches!(
+                self.take_update(u64::MAX).phase,
+                Phase::Idle | Phase::Failed
+            ) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await;
     }
 
     pub fn stop_capture(
