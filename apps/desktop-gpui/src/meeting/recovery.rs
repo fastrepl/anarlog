@@ -707,11 +707,40 @@ fn recovery_marker(
     marker
 }
 
+fn discard_processing_audio_statement(
+    session: &SessionId,
+) -> anlg_db_execute::TransactionStatement {
+    // Move a cataloged retained recording out of `processing` without implying complete
+    // transcription so age-based retention can expire it after recovery is discarded.
+    statement(
+        "UPDATE session_attachments \
+         SET metadata_json = json_set( \
+             CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, \
+             '$.transcript_status', \
+             'discarded' \
+         ), \
+         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
+         WHERE id = ? \
+           AND session_id = ? \
+           AND source_type = 'session_audio' \
+           AND source_id = 'primary' \
+           AND deleted_at IS NULL \
+           AND json_valid(metadata_json) \
+           AND json_extract(metadata_json, '$.transcript_status') = 'processing'",
+        vec![
+            json!(format!("session-audio:{}", session.0)),
+            json!(session),
+        ],
+        None,
+    )
+}
+
 async fn replace_marker(
     runtime: &RuntimeHandle,
     session: &SessionId,
     marker: serde_json::Value,
     discarded_transcript: Option<&Arc<str>>,
+    discard_processing_audio: bool,
 ) -> Result<()> {
     let session = session.clone();
     let value_json = marker.to_string();
@@ -731,6 +760,9 @@ async fn replace_marker(
                     vec![json!(transcript), json!(&session.0)],
                     None,
                 ));
+            }
+            if discard_processing_audio {
+                statements.push(discard_processing_audio_statement(&session));
             }
             services.executor.execute_transaction(statements).await.map_err(failure)?;
             Ok(())
@@ -1039,12 +1071,11 @@ pub async fn discard(
         // even if the stored marker was not sorted chronologically.
         remaining.sort_by_key(|target| target.started);
         let promoted = remaining.pop().expect("inherited is non-empty here");
+        let remaining_retained =
+            promoted.retained || remaining.iter().any(|target| target.retained);
         // The shared archive holds every pending attempt's audio, so keep it whenever any of them
         // — the discarded, promoted, or still-inherited attempts — was retained.
-        let keep_archive = retained
-            || marker.preserve_existing_archive
-            || promoted.retained
-            || remaining.iter().any(|target| target.retained);
+        let keep_archive = retained || marker.preserve_existing_archive || remaining_retained;
         discard_target_chunks(
             &directory,
             &marker.primary,
@@ -1053,18 +1084,21 @@ pub async fn discard(
             keep_archive,
         )
         .await?;
+        let preserve_archive =
+            marker.preserve_existing_archive || (keep_archive && !promoted.retained);
         let replacement = recovery_marker(
             &session,
             &promoted,
             &remaining,
-            keep_archive,
-            marker.preserve_existing_archive,
+            promoted.retained,
+            preserve_archive,
         );
         return replace_marker(
             runtime,
             &session,
             replacement,
             Some(&marker.primary.transcript),
+            keep_archive && !remaining_retained,
         )
         .await;
     }
@@ -1085,10 +1119,8 @@ pub async fn discard(
     }
     let mut remaining = marker.inherited.clone();
     remaining.remove(index);
-    let keep_archive = retained
-        || marker.retained
-        || marker.preserve_existing_archive
-        || remaining.iter().any(|target| target.retained);
+    let remaining_retained = marker.retained || remaining.iter().any(|target| target.retained);
+    let keep_archive = retained || marker.preserve_existing_archive || remaining_retained;
     discard_target_chunks(
         &directory,
         &marker.primary,
@@ -1122,7 +1154,14 @@ pub async fn discard(
         marker.retained,
         preserve_archive,
     );
-    replace_marker(runtime, &session, replacement, Some(&transcript)).await
+    replace_marker(
+        runtime,
+        &session,
+        replacement,
+        Some(&transcript),
+        keep_archive && !remaining_retained,
+    )
+    .await
 }
 
 /// The recorder's chunk directory, where it leaves a partial chunk it can't decode in place.
@@ -1227,26 +1266,7 @@ async fn finalize_marker(
             ));
         }
         if discard_processing_audio {
-            // Move a cataloged retained recording out of `processing` without implying complete
-            // transcription so age-based retention can expire it after recovery is discarded.
-            statements.push(statement(
-                "UPDATE session_attachments \
-                 SET metadata_json = json_set( \
-                     CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, \
-                     '$.transcript_status', \
-                     'discarded' \
-                 ), \
-                 updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-                 WHERE id = ? \
-                   AND session_id = ? \
-                   AND source_type = 'session_audio' \
-                   AND source_id = 'primary' \
-                   AND deleted_at IS NULL \
-                   AND json_valid(metadata_json) \
-                   AND json_extract(metadata_json, '$.transcript_status') = 'processing'",
-                vec![json!(format!("session-audio:{}", session.0)), json!(session)],
-                None,
-            ));
+            statements.push(discard_processing_audio_statement(&session));
         }
         services.executor.execute_transaction(statements).await.map_err(failure)?;
         Ok(())

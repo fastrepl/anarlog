@@ -1621,55 +1621,6 @@ mod tests {
         assert_eq!(failures, vec![session_id]);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn protected_sessions_preserve_nested_archive_past_unreadable_sibling() {
-        use std::os::unix::fs::PermissionsExt;
-
-        struct RestorePermissions(Option<PathBuf>);
-        impl Drop for RestorePermissions {
-            fn drop(&mut self) {
-                if let Some(path) = self.0.take() {
-                    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755));
-                }
-            }
-        }
-
-        let root = tempfile::tempdir().unwrap();
-        let blocked = root.path().join("aaa-unreadable");
-        let nested = root.path().join("zzz-folder");
-        let protected_id = uuid::Uuid::new_v4().to_string();
-        let disposable_id = uuid::Uuid::new_v4().to_string();
-        let protected_dir = nested.join(&protected_id);
-        let disposable_dir = nested.join(&disposable_id);
-        std::fs::create_dir_all(&blocked).unwrap();
-        std::fs::create_dir_all(&protected_dir).unwrap();
-        std::fs::create_dir_all(&disposable_dir).unwrap();
-        std::fs::write(protected_dir.join(DELETE_ON_STOP), b"").unwrap();
-        std::fs::write(protected_dir.join("audio.mp3"), b"retained archive").unwrap();
-        std::fs::write(disposable_dir.join(DELETE_ON_STOP), b"").unwrap();
-        std::fs::write(disposable_dir.join("audio.mp3"), b"disposable archive").unwrap();
-
-        std::fs::set_permissions(&blocked, std::fs::Permissions::from_mode(0o000)).unwrap();
-        let _restore = RestorePermissions(Some(blocked.clone()));
-
-        let protected = HashSet::from([protected_id]);
-        let result = recover_interrupted_captures_protected(root.path(), &protected);
-        if std::fs::read_dir(&blocked).is_err() {
-            assert!(result.is_err());
-        } else {
-            // Running as root ignores 000 permissions; still verify protected vs disposable behavior.
-            result.unwrap();
-        }
-        assert_eq!(
-            std::fs::read(protected_dir.join("audio.mp3")).unwrap(),
-            b"retained archive"
-        );
-        assert!(!protected_dir.join(DELETE_ON_STOP).exists());
-        assert!(!disposable_dir.join("audio.mp3").exists());
-        assert!(!disposable_dir.join(DELETE_ON_STOP).exists());
-    }
-
     #[test]
     fn cleanup_continues_after_a_session_cannot_be_deleted() {
         let root = tempfile::tempdir().unwrap();

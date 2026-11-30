@@ -850,8 +850,11 @@ async fn discarding_one_of_three_pending_attempts_keeps_the_others_past_a_full_p
     let inherited = marker["inheritedCaptures"].as_array().unwrap();
     assert_eq!(inherited.len(), 1);
     assert_eq!(inherited[0]["transcriptId"], json!(a));
-    // A is retained, so the replacement marker must keep the shared archive.
-    assert_eq!(marker["retainAudio"], json!(true));
+    // A is retained, so the replacement marker must preserve the shared archive while keeping
+    // B's own Don't save retainAudio flag intact.
+    assert_eq!(marker["retainAudio"], json!(false));
+    assert_eq!(marker["preserveExistingArchive"], json!(true));
+    assert_eq!(inherited[0]["retainAudio"], json!(true));
     // C's transcript is closed even though it was discarded.
     let c_row = fixture
         .sql(
@@ -873,6 +876,13 @@ async fn discarding_a_retained_retry_over_a_dont_save_attempt_keeps_the_archive(
     std::fs::create_dir_all(&chunks).unwrap();
     let audio = directory.join("audio.mp3");
     std::fs::write(&audio, b"retained recording").unwrap();
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        directory.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
     let (a, b) = (
         uuid::Uuid::new_v4().to_string(),
         uuid::Uuid::new_v4().to_string(),
@@ -911,7 +921,8 @@ async fn discarding_a_retained_retry_over_a_dont_save_attempt_keeps_the_archive(
     .unwrap();
     assert!(!b_chunk.exists());
     assert!(a_chunk.exists());
-    // The promoted "Don't save" attempt must not delete the retained retry's archive.
+    // The promoted "Don't save" attempt must keep the retained retry's archive on disk while
+    // leaving its own retainAudio flag false and moving the discarded archive out of `processing`.
     assert!(audio.exists());
     let marker: Value = serde_json::from_str(
         fixture
@@ -925,7 +936,18 @@ async fn discarding_a_retained_retry_over_a_dont_save_attempt_keeps_the_archive(
     )
     .unwrap();
     assert_eq!(marker["transcriptId"], json!(a));
-    assert_eq!(marker["retainAudio"], json!(true));
+    assert_eq!(marker["retainAudio"], json!(false));
+    assert_eq!(marker["preserveExistingArchive"], json!(true));
+    let status = fixture
+        .sql(
+            "SELECT json_extract(metadata_json, '$.transcript_status') AS status
+             FROM session_attachments
+             WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+            vec![json!(fixture.session)],
+        )
+        .await[0]["status"]
+        .clone();
+    assert_eq!(status, "discarded");
     fixture.close().await;
 }
 
@@ -1658,6 +1680,169 @@ async fn dont_save_retry_over_discarded_retained_archive_keeps_catalog_status_di
     reports[0].result.as_ref().unwrap();
     assert!(audio.exists());
     assert_eq!(status().await, "discarded");
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn selective_discard_of_last_retained_target_marks_processing_archive_discarded_for_expiration()
+ {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let audio = directory.join("audio.wav");
+    silent_chunk(&audio);
+    super::upload::catalog_session_audio(
+        &fixture.runtime,
+        directory.clone(),
+        fixture.session.clone(),
+    )
+    .await
+    .unwrap();
+
+    let retained_a: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let retained_b: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let retry_dont_save: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+    let (a_started, b_started, retry_started) = (10_000_i64, 20_000_i64, 30_000_i64);
+    let a_chunk = chunks.join(format!("{a_started}-0-1000-0.mp3"));
+    let b_partial = chunks.join(format!("{b_started}-0-0.part"));
+    let retry_chunk = chunks.join(format!("{retry_started}-0-1000-0.mp3"));
+    silent_chunk(&a_chunk);
+    std::fs::write(&b_partial, b"corrupt-partial").unwrap();
+    silent_chunk(&retry_chunk);
+
+    let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+    fixture
+        .setting(
+            &key,
+            json!({
+                "version": 1,
+                "sessionId": fixture.session,
+                "transcriptId": retry_dont_save,
+                "retainAudio": false,
+                "startedAt": retry_started,
+                "exactChunkStamp": true,
+                "inheritedCaptures": [
+                    {
+                        "transcriptId": retained_a,
+                        "startedAt": a_started,
+                        "createdAt": "2026-11-26T00:00:00Z",
+                        "ownerUserId": "",
+                        "memo": "",
+                        "retainAudio": true,
+                        "exactChunkStamp": true,
+                        "provider": "deepgram",
+                        "model": "nova-3",
+                    },
+                    {
+                        "transcriptId": retained_b,
+                        "startedAt": b_started,
+                        "createdAt": "2026-11-26T00:00:00Z",
+                        "ownerUserId": "",
+                        "memo": "",
+                        "retainAudio": true,
+                        "exactChunkStamp": true,
+                        "provider": "deepgram",
+                        "model": "nova-3",
+                    },
+                ],
+            }),
+        )
+        .await;
+
+    let status = || async {
+        fixture
+            .sql(
+                "SELECT json_extract(metadata_json, '$.transcript_status') AS status
+                 FROM session_attachments
+                 WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                vec![json!(fixture.session)],
+            )
+            .await[0]["status"]
+            .clone()
+    };
+    assert_eq!(status().await, "processing");
+
+    // 1. Discarding one retained attempt while another retained attempt still owns the archive
+    // must keep the catalog row in `processing`.
+    super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        retained_a,
+        true,
+        Activities::default(),
+    )
+    .await
+    .unwrap();
+    assert!(!a_chunk.exists());
+    assert!(b_partial.exists());
+    assert!(retry_chunk.exists());
+    assert!(audio.exists());
+    assert_eq!(status().await, "processing");
+
+    // 2. Discarding the last retained attempt while leaving only the "Don't save" retry pending
+    // must move the catalog row to `discarded` atomically with the marker replacement.
+    super::recovery::discard(
+        &fixture.runtime,
+        &fixture.directory,
+        fixture.session.clone(),
+        retained_b,
+        true,
+        Activities::default(),
+    )
+    .await
+    .unwrap();
+    assert!(!b_partial.exists());
+    assert!(retry_chunk.exists());
+    assert!(audio.exists());
+    assert_eq!(status().await, "discarded");
+
+    // 3. Settling the remaining "Don't save" retry on relaunch preserves the archive on disk,
+    // clears the pending marker, keeps the catalog row `discarded`, and leaves it eligible for
+    // age-based retention expiration.
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        fixture.providers(&server.url).recovery_resolver(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reports.len(), 1);
+    reports[0].result.as_ref().unwrap();
+    assert!(!retry_chunk.exists());
+    assert!(audio.exists());
+    assert_eq!(status().await, "discarded");
+    assert!(
+        fixture
+            .sql("SELECT id FROM app_settings WHERE id = ?", vec![json!(key)])
+            .await
+            .is_empty()
+    );
+
+    let expired = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(7),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert_eq!(expired, vec![fixture.session.clone()]);
+    assert!(!audio.exists());
     fixture.close().await;
 }
 
