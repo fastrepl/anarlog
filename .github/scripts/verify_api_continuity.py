@@ -62,6 +62,7 @@ class Traffic:
         self.errors = []
         self.closing = False
         self.draining_direct = False
+        self.draining_confirmed = False
         self.health = 0
         self.llms = 0
         self.llm_replays = 0
@@ -149,6 +150,7 @@ class Traffic:
 
             async def llm():
                 while not self.closing:
+                    started_while_draining = self.draining_confirmed
                     try:
                         async with client.stream(
                             "POST",
@@ -172,6 +174,10 @@ class Traffic:
                                 == "elsewhere=true"
                             ):
                                 self.llm_replays += 1
+                            elif started_while_draining:
+                                self.errors.append(
+                                    f"LLM accepted during drain HTTP {response.status_code}"
+                                )
                             else:
                                 if response.status_code != 200:
                                     self.errors.append(
@@ -331,6 +337,24 @@ async def verify_isolated_drain(args, token, audio, *, stop_timeout=90):
                     raise RuntimeError(
                         "Isolated drain must hold only the active QA streams"
                     )
+                async with client.stream(
+                    "POST",
+                    base + "/llm/chat/completions",
+                    headers={"Authorization": "Bearer " + token},
+                    json={
+                        "messages": [{"role": "user", "content": "Reply with ok."}],
+                        "stream": True,
+                        "max_tokens": 16,
+                    },
+                ) as replay_response:
+                    if (
+                        replay_response.status_code != 503
+                        or replay_response.headers.get("fly-replay") != "elsewhere=true"
+                    ):
+                        raise RuntimeError(
+                            "Isolated drain must replay new streaming LLM requests"
+                        )
+                traffic.draining_confirmed = True
                 await traffic.hold(15, "isolated_drain")
                 await traffic.close()
                 await monitor
@@ -357,6 +381,7 @@ async def verify_isolated_drain(args, token, audio, *, stop_timeout=90):
                 "image": args.image,
                 "exit_code": 0,
                 "llms": traffic.llms,
+                "llm_replays": 1 + traffic.llm_replays,
                 "health": traffic.health,
                 "errors": traffic.errors,
             }

@@ -885,6 +885,105 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
 }
 
 #[tokio::test]
+async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_duplication() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    store
+        .0
+        .lock()
+        .unwrap()
+        .updates
+        .push((1, Update::EMPTY_V1.to_vec()));
+    store.mount(&server).await;
+    mock_access(&server, "alice", "editor").await;
+    mock_access(&server, "bob", "editor").await;
+
+    let state = live_test_state(&server);
+    let base = serve(authed_router(state.clone(), "alice")).await;
+    let ticket_alice = issue_ticket(authed_router(state.clone(), "alice")).await;
+    let ticket_bob = issue_ticket(authed_router(state, "bob")).await;
+
+    // Both editors join the same relay before either seeds the legacy 0000 log.
+    let doc_alice = Doc::new();
+    let mut socket_alice = connect(&base, ticket_alice["ticket"].as_str().unwrap()).await;
+    let ready_alice = handshake(&mut socket_alice, &doc_alice).await;
+    assert_eq!(ready_alice["seedRequired"], true);
+
+    let doc_bob = Doc::new();
+    let mut socket_bob = connect(&base, ticket_bob["ticket"].as_str().unwrap()).await;
+    let ready_bob = handshake(&mut socket_bob, &doc_bob).await;
+    assert_eq!(ready_bob["seedRequired"], true);
+
+    // Alice's seed lands and marks the relay's document Seeded before Bob's seed arrives.
+    socket_alice
+        .send(update_frame(text_update(&doc_alice, "Meeting notes")))
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while store.seq() < 2 {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // Wait until Bob's socket receives Alice's broadcast, proving the relay already applied it.
+    let _ = next_binary(&mut socket_bob).await;
+
+    // Bob sends his independent seed followed immediately by the in-flight handshake
+    // SyncStep2 echoing that same seed (matching SharedNoteLiveClient's wire order).
+    let bob_seed = text_update(&doc_bob, "Meeting notes");
+    let bob_step2 = Message::Sync(SyncMessage::SyncStep2(
+        doc_bob
+            .transact()
+            .encode_state_as_update_v1(&StateVector::default()),
+    ))
+    .encode_v1();
+    socket_bob.send(update_frame(bob_seed)).await.unwrap();
+    socket_bob
+        .send(WsMessage::Binary(bob_step2.into()))
+        .await
+        .unwrap();
+
+    let reset = next_text(&mut socket_bob).await;
+    assert_eq!(reset["type"], "reset");
+    let reset_doc_bob = Doc::new();
+    match Message::decode_v1(&next_binary(&mut socket_bob).await).unwrap() {
+        Message::Sync(SyncMessage::SyncStep2(update)) => reset_doc_bob
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&reset_doc_bob), "Meeting notes");
+    assert_eq!(store.seq(), 2);
+
+    // Bob can edit normally on his fresh post-reset document with zero duplication.
+    socket_bob
+        .send(update_frame(text_update(&reset_doc_bob, " + follow-up")))
+        .await
+        .unwrap();
+    match Message::decode_v1(&next_binary(&mut socket_alice).await).unwrap() {
+        Message::Sync(SyncMessage::Update(update)) => doc_alice
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&doc_alice), "Meeting notes + follow-up");
+    assert_eq!(store.seq(), 3);
+
+    let reopened_state = live_test_state(&server);
+    let reopened_base = serve(authed_router(reopened_state.clone(), "bob")).await;
+    let reopened_ticket = issue_ticket(authed_router(reopened_state, "bob")).await;
+    let reopened_doc = Doc::new();
+    let mut reopened_socket =
+        connect(&reopened_base, reopened_ticket["ticket"].as_str().unwrap()).await;
+    let reopened_ready = handshake(&mut reopened_socket, &reopened_doc).await;
+    assert_eq!(reopened_ready["seedRequired"], false);
+    assert_eq!(body_text(&reopened_doc), "Meeting notes + follow-up");
+}
+
+#[tokio::test]
 async fn bootstrap_with_full_update_page_and_missing_compaction_metadata_does_not_stall() {
     let server = MockServer::start().await;
     let store = FakeStore::default();

@@ -21,7 +21,7 @@ use tokio::sync::{Mutex, mpsc};
 use yrs::sync::{Message, SyncMessage};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
+use yrs::{ClientID, Doc, ReadTxn, StateVector, Transact, Update};
 
 use crate::error::{Result, SyncError};
 use crate::state::AppState;
@@ -691,12 +691,72 @@ fn update_carries_changes(decoded: &Update, current_sv: &StateVector, unseeded: 
     !unseeded && !decoded.delete_set().is_empty()
 }
 
+fn new_insertion_clients(decoded: &Update, current_sv: &StateVector) -> Vec<ClientID> {
+    decoded
+        .insertions(true)
+        .iter()
+        .filter_map(|(client_id, ranges)| {
+            let known = current_sv.get(client_id);
+            ranges
+                .iter()
+                .any(|range| range.end > known)
+                .then_some(*client_id)
+        })
+        .collect()
+}
+
+fn update_is_from_rejected_seed(decoded: &Update, rejected_clients: &[ClientID]) -> bool {
+    let insertions = decoded.insertions(true);
+    if insertions
+        .iter()
+        .any(|(client_id, _)| rejected_clients.contains(client_id))
+    {
+        return true;
+    }
+    insertions.is_empty()
+        && !decoded.delete_set().is_empty()
+        && decoded
+            .delete_set()
+            .iter()
+            .all(|(client_id, _)| rejected_clients.contains(client_id))
+}
+
+fn reset_frames(doc: &Doc) -> Vec<Outbound> {
+    let txn = doc.transact();
+    vec![
+        Outbound::Control(control_frame(&ControlMessage::Reset)),
+        Outbound::Binary(encode_frame(&Message::Sync(SyncMessage::SyncStep2(
+            txn.encode_state_as_update_v1(&StateVector::default()),
+        )))),
+    ]
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PeerSeedState {
+    /// Relay sent `seedRequired: true` to this peer; its first non-vacuous
+    /// update must either win the conditional append against an unseeded
+    /// document or reset the peer to the winner's state.
+    AwaitingSeed,
+    /// This peer's seed attempt lost the race and the relay sent `Reset`;
+    /// ignore trailing in-flight frames (such as the handshake `SyncStep2`
+    /// echoing the rejected seed) from the discarded Yjs client(s) until the
+    /// peer edits from a fresh post-reset document.
+    ResetSent { rejected_clients: Vec<ClientID> },
+    /// Peer is synchronized with the seeded document.
+    Synced,
+}
+
+struct PeerState {
+    sender: PeerSender,
+    seed_state: PeerSeedState,
+}
+
 struct LiveDocInner {
     lifecycle: EntryLifecycle,
     poller: PollerState,
     seed_state: SeedState,
     doc: Doc,
-    peers: HashMap<PeerId, PeerSender>,
+    peers: HashMap<PeerId, PeerState>,
     next_peer: PeerId,
 }
 
@@ -714,11 +774,13 @@ impl LiveDocInner {
     }
 
     fn broadcast(&mut self, from: Option<PeerId>, frame: &[u8]) {
-        self.peers.retain(|peer_id, sender| {
+        self.peers.retain(|peer_id, peer| {
             if Some(*peer_id) == from {
                 return true;
             }
-            sender.try_send(Outbound::Binary(frame.to_vec())).is_ok()
+            peer.sender
+                .try_send(Outbound::Binary(frame.to_vec()))
+                .is_ok()
         });
     }
 }
@@ -746,7 +808,19 @@ impl LiveDoc {
         }
         let peer_id = inner.next_peer;
         inner.next_peer += 1;
-        inner.peers.insert(peer_id, sender);
+        let seed_required = inner.seed_state.is_unseeded();
+        let peer_seed_state = if seed_required {
+            PeerSeedState::AwaitingSeed
+        } else {
+            PeerSeedState::Synced
+        };
+        inner.peers.insert(
+            peer_id,
+            PeerState {
+                sender,
+                seed_state: peer_seed_state,
+            },
+        );
         let txn = inner.doc.transact();
         let frames = vec![
             encode_frame(&Message::Sync(SyncMessage::SyncStep1(txn.state_vector()))),
@@ -755,7 +829,6 @@ impl LiveDoc {
             ))),
         ];
         drop(txn);
-        let seed_required = inner.seed_state.is_unseeded();
         let start_poller = match inner.poller {
             PollerState::Stopped => {
                 inner.poller = PollerState::Running;
@@ -780,7 +853,7 @@ impl LiveDoc {
         let sent = inner
             .peers
             .get(&peer_id)
-            .is_some_and(|sender| sender.try_send(frame).is_ok());
+            .is_some_and(|peer| peer.sender.try_send(frame).is_ok());
         if !sent {
             // A peer that cannot take a direct reply (stalled or gone) is
             // dropped rather than left with a partial protocol exchange.
@@ -984,42 +1057,120 @@ impl LiveDocs {
         user_id: &str,
         update: &[u8],
     ) -> Result<Vec<Outbound>> {
-        let require_empty = {
-            let inner = live.inner.lock().await;
+        enum PeerUpdateAction {
+            Ignore,
+            ResetNow(Vec<Outbound>),
+            Append {
+                require_empty: bool,
+                seed_clients: Vec<ClientID>,
+            },
+        }
+
+        let action = {
+            let mut inner = live.inner.lock().await;
             let decoded = Update::decode_v1(update).map_err(|_| {
                 SyncError::BadRequest("Live document update is invalid".to_string())
             })?;
-            let unseeded = inner.seed_state.is_unseeded();
-            let current_sv = inner.doc.transact().state_vector();
-            if !update_carries_changes(&decoded, &current_sv, unseeded) {
+            let Some(peer_seed_state) = inner
+                .peers
+                .get(&peer_id)
+                .map(|peer| peer.seed_state.clone())
+            else {
                 return Ok(Vec::new());
+            };
+            let current_sv = inner.doc.transact().state_vector();
+            match peer_seed_state {
+                PeerSeedState::AwaitingSeed => {
+                    if !update_carries_changes(&decoded, &current_sv, true) {
+                        PeerUpdateAction::Ignore
+                    } else {
+                        let seed_clients = new_insertion_clients(&decoded, &current_sv);
+                        if inner.seed_state.is_unseeded() {
+                            PeerUpdateAction::Append {
+                                require_empty: true,
+                                seed_clients,
+                            }
+                        } else {
+                            // Another peer already seeded this document on this
+                            // relay (or via polling). Reset this peer to the
+                            // authoritative state instead of appending its seed
+                            // as a regular edit.
+                            if let Some(peer) = inner.peers.get_mut(&peer_id) {
+                                peer.seed_state = PeerSeedState::ResetSent {
+                                    rejected_clients: seed_clients,
+                                };
+                            }
+                            PeerUpdateAction::ResetNow(reset_frames(&inner.doc))
+                        }
+                    }
+                }
+                PeerSeedState::ResetSent { rejected_clients } => {
+                    let unseeded = inner.seed_state.is_unseeded();
+                    if !update_carries_changes(&decoded, &current_sv, unseeded)
+                        || update_is_from_rejected_seed(&decoded, &rejected_clients)
+                    {
+                        PeerUpdateAction::Ignore
+                    } else {
+                        PeerUpdateAction::Append {
+                            require_empty: unseeded,
+                            seed_clients: Vec::new(),
+                        }
+                    }
+                }
+                PeerSeedState::Synced => {
+                    let unseeded = inner.seed_state.is_unseeded();
+                    if !update_carries_changes(&decoded, &current_sv, unseeded) {
+                        PeerUpdateAction::Ignore
+                    } else {
+                        PeerUpdateAction::Append {
+                            require_empty: unseeded,
+                            seed_clients: Vec::new(),
+                        }
+                    }
+                }
             }
-            unseeded
         };
+
+        let (require_empty, seed_clients) = match action {
+            PeerUpdateAction::Ignore => return Ok(Vec::new()),
+            PeerUpdateAction::ResetNow(frames) => return Ok(frames),
+            PeerUpdateAction::Append {
+                require_empty,
+                seed_clients,
+            } => (require_empty, seed_clients),
+        };
+
         let seq = match append_update(state, &live.share_id, user_id, update, require_empty).await?
         {
             AppendOutcome::Appended(seq) => seq,
             AppendOutcome::NotEmpty => {
-                // Another instance seeded first; pull the authoritative document
-                // (including compacted state if its update tail is empty) so this
-                // peer resets to the winner instead of merging its local seed.
+                // Another peer or instance seeded first; pull the authoritative
+                // document (including compacted state if its update tail is
+                // empty) so this peer resets to the winner instead of merging
+                // its local seed.
                 let synced = self.sync_from_compacted_document(state, live).await?;
                 if synced.page_full {
                     self.refresh(state, live).await?;
                 }
-                let inner = live.inner.lock().await;
-                let txn = inner.doc.transact();
-                return Ok(vec![
-                    Outbound::Control(control_frame(&ControlMessage::Reset)),
-                    Outbound::Binary(encode_frame(&Message::Sync(SyncMessage::SyncStep2(
-                        txn.encode_state_as_update_v1(&StateVector::default()),
-                    )))),
-                ]);
+                let mut inner = live.inner.lock().await;
+                if let Some(peer) = inner.peers.get_mut(&peer_id) {
+                    peer.seed_state = if seed_clients.is_empty() {
+                        PeerSeedState::Synced
+                    } else {
+                        PeerSeedState::ResetSent {
+                            rejected_clients: seed_clients,
+                        }
+                    };
+                }
+                return Ok(reset_frames(&inner.doc));
             }
         };
         let mut inner = live.inner.lock().await;
         let changed = inner.apply(update)?;
         inner.seed_state.record_local_append(seq);
+        if let Some(peer) = inner.peers.get_mut(&peer_id) {
+            peer.seed_state = PeerSeedState::Synced;
+        }
         if changed {
             let frame = encode_frame(&Message::Sync(SyncMessage::Update(update.to_vec())));
             inner.broadcast(Some(peer_id), &frame);
