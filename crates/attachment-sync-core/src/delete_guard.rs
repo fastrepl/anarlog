@@ -935,6 +935,12 @@ where
     Ok(prepared(DeleteGuardOutcome::DeleteWithGuard { guard_id }))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RetentionEvictedDeletePolicy {
+    DeferToCancel,
+    RecoverFromGuard,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn commit_delete_guard<F, K, L, LFut, Guard>(
     pool: &sqlx::SqlitePool,
@@ -963,9 +969,54 @@ where
         job_id,
         attempt_count,
         guard_id,
+        RetentionEvictedDeletePolicy::DeferToCancel,
         reconcile_staged_delete_guard_once,
     )
     .await
+}
+
+/// Recovers a recording from its linked sealed delete guard and clears the dead cloud reference
+/// after server cancellation reports `attachment_backup_delete_too_late`.
+///
+/// Unlike [`commit_delete_guard`], this recovers matching retention-evicted `session_audio`
+/// recordings because the server has already claimed the cloud backup and the sealed delete guard
+/// is the only remaining copy. The guard stays linked until the playable copy and DB commit succeed.
+#[allow(clippy::too_many_arguments)]
+pub async fn recover_expired_delete_guard<F, K, L, LFut, Guard>(
+    pool: &sqlx::SqlitePool,
+    paths: &TransferPaths,
+    resolve_destination: F,
+    workspace_key: K,
+    acquire_write_lock: L,
+    operation: &DownloadOperation,
+    job_id: &str,
+    attempt_count: i64,
+    guard_id: Option<&str>,
+) -> Result<()>
+where
+    F: Fn(&LocalAttachment) -> Result<PathBuf>,
+    K: Fn(&str) -> Result<WorkspaceKey>,
+    L: Fn() -> LFut,
+    LFut: Future<Output = Guard>,
+{
+    match commit_delete_guard_with_reconcile(
+        pool,
+        paths,
+        resolve_destination,
+        workspace_key,
+        acquire_write_lock,
+        operation,
+        job_id,
+        attempt_count,
+        guard_id,
+        RetentionEvictedDeletePolicy::RecoverFromGuard,
+        reconcile_staged_delete_guard_once,
+    )
+    .await?
+    {
+        CommitDeleteGuardOutcome::Committed => Ok(()),
+        CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel => Err(Error::InvalidTransferState),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -979,6 +1030,7 @@ async fn commit_delete_guard_with_reconcile<F, K, L, LFut, Guard, R>(
     job_id: &str,
     attempt_count: i64,
     guard_id: Option<&str>,
+    retention_policy: RetentionEvictedDeletePolicy,
     mut reconcile: R,
 ) -> Result<CommitDeleteGuardOutcome>
 where
@@ -1016,9 +1068,16 @@ where
     if !valid_sha256(&record.expected_sha256) || record.object_key.is_empty() {
         return Err(Error::InvalidTransferState);
     }
-    let initial_disposition = delete_commit_local_disposition(&record)?;
-    let staged = match &initial_disposition {
-        DeleteCommitLocalDisposition::RestoreLocal(attachment) => {
+    let initial_restore = match delete_commit_local_disposition(&record)? {
+        DeleteCommitLocalDisposition::RestoreLocal(attachment) => Some(attachment),
+        DeleteCommitLocalDisposition::PreserveRetentionAbsence => match retention_policy {
+            RetentionEvictedDeletePolicy::DeferToCancel => None,
+            RetentionEvictedDeletePolicy::RecoverFromGuard => delete_source_attachment(&record)?,
+        },
+        DeleteCommitLocalDisposition::NoLiveReference => None,
+    };
+    let staged = match initial_restore {
+        Some(attachment) => {
             if guard_id.is_empty() {
                 return Err(Error::DeleteGuardChanged);
             }
@@ -1044,7 +1103,7 @@ where
             {
                 return Err(Error::CacheUnavailable);
             }
-            let destination = resolve_destination(attachment).map_err(|error| match error {
+            let destination = resolve_destination(&attachment).map_err(|error| match error {
                 Error::InvalidMetadata | Error::LocalAttachmentUnavailable => {
                     Error::DeleteGuardChanged
                 }
@@ -1067,10 +1126,9 @@ where
             })
             .await
             .map_err(|_| Error::CacheUnavailable)??;
-            Some((staged, destination, attachment.clone()))
+            Some((staged, destination, attachment))
         }
-        DeleteCommitLocalDisposition::NoLiveReference
-        | DeleteCommitLocalDisposition::PreserveRetentionAbsence => None,
+        None => None,
     };
     operation.ensure_active()?;
 
@@ -1126,15 +1184,29 @@ where
                 drop(staged.take());
                 None
             }
-            DeleteCommitLocalDisposition::PreserveRetentionAbsence => {
-                // Live session_audio was retention-evicted while remote deletion was in flight;
-                // never clear `cloud_object_key`, retire the delete job, or delete the sealed
-                // guard until the caller cancels the exact server delete request.
-                drop(staged.take());
-                transaction.rollback().await?;
-                drop(write_guard);
-                return Ok(CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel);
-            }
+            DeleteCommitLocalDisposition::PreserveRetentionAbsence => match retention_policy {
+                RetentionEvictedDeletePolicy::DeferToCancel => {
+                    // Live session_audio was retention-evicted while remote deletion was in flight;
+                    // never clear `cloud_object_key`, retire the delete job, or delete the sealed
+                    // guard until the caller cancels the exact server delete request.
+                    drop(staged.take());
+                    transaction.rollback().await?;
+                    drop(write_guard);
+                    return Ok(CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel);
+                }
+                RetentionEvictedDeletePolicy::RecoverFromGuard => {
+                    let attachment =
+                        delete_source_attachment(&current)?.ok_or(Error::DeleteGuardChanged)?;
+                    if staged
+                        .as_ref()
+                        .map(|(_, _, staged_attachment, _)| staged_attachment)
+                        != Some(&attachment)
+                    {
+                        return Err(Error::DeleteGuardChanged);
+                    }
+                    Some(attachment)
+                }
+            },
         };
 
         // Cross the commit boundary before the first filesystem mutation so
@@ -1176,6 +1248,12 @@ where
     };
 
     if let Some(attachment) = current_attachment.as_ref() {
+        let retention_guard_sql = match retention_policy {
+            RetentionEvictedDeletePolicy::DeferToCancel => {
+                format!("AND NOT {RETENTION_EVICTED_AUDIO_SQL}")
+            }
+            RetentionEvictedDeletePolicy::RecoverFromGuard => String::new(),
+        };
         let local_state_sql = format!(
             "INSERT INTO attachment_local_state (
                attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink, updated_at
@@ -1199,7 +1277,7 @@ where
              WHERE attachment.id = ? AND attachment.session_id = ?
                AND attachment.workspace_id = ? AND attachment.relative_path = ?
                AND attachment.source_type = ? AND attachment.deleted_at IS NULL
-               AND NOT {RETENTION_EVICTED_AUDIO_SQL}
+               {retention_guard_sql}
              ON CONFLICT(attachment_id) DO UPDATE SET
                session_id = excluded.session_id,
                relative_path = excluded.relative_path,
@@ -2011,6 +2089,7 @@ mod tests {
                 "job-del",
                 1,
                 Some(&guard_id),
+                RetentionEvictedDeletePolicy::DeferToCancel,
                 move |staged, destination, expected_size, expected_sha256, conflicts| {
                     let attempt = reconcile_attempts;
                     reconcile_attempts += 1;
@@ -2365,6 +2444,82 @@ mod tests {
             .unwrap();
             assert_eq!(del_phase, "finalizing");
             assert_eq!(del_cache_id, guard_id);
+
+            // If server cancellation returns `attachment_backup_delete_too_late`, a failed recovery
+            // attempt must keep the guard linked and cloud reference intact until recovery commits.
+            let fail_recover_id = Uuid::new_v4().to_string();
+            control.begin(&fail_recover_id, None).unwrap();
+            let fail_recover_op = control.start(&fail_recover_id, None).unwrap();
+            let err = recover_expired_delete_guard(
+                db.pool(),
+                &paths,
+                |_| Ok(audio_path.clone()),
+                |_| Err(Error::WorkspaceKeyUnavailable),
+                || async {},
+                &fail_recover_op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, Error::WorkspaceKeyUnavailable));
+            assert!(guard_path.is_file());
+            assert!(!audio_path.exists());
+
+            // Once recovery succeeds, the recording is restored from the guard, the dead cloud
+            // reference is cleared, the delete job completes, and the guard file is removed.
+            let recover_id = Uuid::new_v4().to_string();
+            control.begin(&recover_id, None).unwrap();
+            let recover_op = control.start(&recover_id, None).unwrap();
+            recover_expired_delete_guard(
+                db.pool(),
+                &paths,
+                |_| Ok(audio_path.clone()),
+                |ws| {
+                    recovery_key
+                        .workspace_key(ws)
+                        .map_err(|_| Error::WorkspaceKeyUnavailable)
+                },
+                || async {},
+                &recover_op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(std::fs::read(&audio_path).unwrap(), canonical);
+            assert!(!guard_path.exists());
+            let (recovered_kind, recovered_key): (String, String) = sqlx::query_as(
+                "SELECT storage_kind, cloud_object_key
+                 FROM session_attachments WHERE id = 'session-audio:s1'",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(recovered_kind, "local_file");
+            assert!(recovered_key.is_empty());
+            let (recovered_avail, recovered_absent, recovered_pending): (String, String, i64) =
+                sqlx::query_as(
+                    "SELECT availability, absent_sha256, pending_unlink
+                     FROM attachment_local_state WHERE attachment_id = 'session-audio:s1'",
+                )
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+            assert_eq!(recovered_avail, "present");
+            assert!(recovered_absent.is_empty());
+            assert_eq!(recovered_pending, 0);
+            let (recovered_phase, recovered_cache_id): (String, String) = sqlx::query_as(
+                "SELECT phase, cache_id FROM attachment_transfer_jobs WHERE id = 'job-del'",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(recovered_phase, "completed");
+            assert!(recovered_cache_id.is_empty());
         }
     }
 }

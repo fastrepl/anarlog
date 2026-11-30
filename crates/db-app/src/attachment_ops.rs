@@ -534,24 +534,40 @@ pub async fn set_attachment_cloud_sync_flag(
     Ok(result.rows_affected())
 }
 
+const CATALOGED_DELETE_JOB_SQL: &str = "EXISTS (
+  SELECT 1
+  FROM session_attachments AS attachment
+  WHERE attachment.id = attachment_transfer_jobs.attachment_id
+    AND attachment.session_id = attachment_transfer_jobs.session_id
+    AND attachment.workspace_id = attachment_transfer_jobs.workspace_id
+    AND attachment.deleted_at IS NULL
+    AND attachment.cloud_object_key <> ''
+    AND attachment.cloud_object_key = attachment_transfer_jobs.object_key
+)";
+
 pub async fn complete_attachment_delete_jobs(
     conn: &mut SqliteConnection,
     now: &str,
     attachment_id: &str,
 ) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query(
+    // Only complete delete jobs targeting the attachment's currently cataloged `cloud_object_key`.
+    // Orphan delete jobs for unattached/reserved object keys are the sole record capable of
+    // deleting those remote objects and must survive re-enable.
+    let sql = format!(
         "UPDATE attachment_transfer_jobs
         SET phase = 'completed', completed_at = ?, updated_at = ?, last_error = ''
         WHERE attachment_id = ?
           AND direction IN ('delete')
           AND phase IN ('queued', 'retry_wait', 'failed')
-          AND (attempt_count = 0 OR phase = 'failed')",
-    )
-    .bind(now)
-    .bind(now)
-    .bind(attachment_id)
-    .execute(&mut *conn)
-    .await?;
+          AND (attempt_count = 0 OR phase = 'failed')
+          AND {CATALOGED_DELETE_JOB_SQL}"
+    );
+    let result = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(now)
+        .bind(now)
+        .bind(attachment_id)
+        .execute(&mut *conn)
+        .await?;
     Ok(result.rows_affected())
 }
 
@@ -560,19 +576,84 @@ pub async fn complete_failed_attachment_delete_jobs(
     now: &str,
     attachment_id: &str,
 ) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query(
+    // Only complete failed delete jobs for the cataloged `cloud_object_key` (which
+    // `enqueue_attachment_delete_job_disabled` recreates). Failed orphan delete jobs for reserved
+    // keys are recreated separately so opt-out retries never strand them.
+    let sql = format!(
         "UPDATE attachment_transfer_jobs
         SET phase = 'completed', completed_at = ?, updated_at = ?, last_error = ''
         WHERE attachment_id = ?
           AND direction = 'delete'
-          AND phase = 'failed'",
-    )
-    .bind(now)
-    .bind(now)
-    .bind(attachment_id)
-    .execute(&mut *conn)
-    .await?;
+          AND phase = 'failed'
+          AND {CATALOGED_DELETE_JOB_SQL}"
+    );
+    let result = sqlx::query(sqlx::AssertSqlSafe(sql))
+        .bind(now)
+        .bind(now)
+        .bind(attachment_id)
+        .execute(&mut *conn)
+        .await?;
     Ok(result.rows_affected())
+}
+
+async fn requeue_failed_orphan_delete_jobs(
+    conn: &mut SqliteConnection,
+    now: &str,
+    attachment_id: &str,
+) -> Result<u64, sqlx::Error> {
+    let select_sql = format!(
+        "SELECT attachment_id, session_id, workspace_id,
+                expected_sha256, expected_size_bytes, object_key
+         FROM attachment_transfer_jobs
+         WHERE attachment_id = ?
+           AND direction = 'delete'
+           AND phase = 'failed'
+           AND object_key <> ''
+           AND NOT {CATALOGED_DELETE_JOB_SQL}
+         ORDER BY created_at, id"
+    );
+    let failed_orphans =
+        sqlx::query_as::<_, OrphanUploadCandidate>(sqlx::AssertSqlSafe(select_sql))
+            .bind(attachment_id)
+            .fetch_all(&mut *conn)
+            .await?;
+    if failed_orphans.is_empty() {
+        return Ok(0);
+    }
+
+    let complete_sql = format!(
+        "UPDATE attachment_transfer_jobs
+         SET phase = 'completed', cache_id = '', completed_at = ?, updated_at = ?, last_error = ''
+         WHERE attachment_id = ?
+           AND direction = 'delete'
+           AND phase = 'failed'
+           AND object_key <> ''
+           AND NOT {CATALOGED_DELETE_JOB_SQL}"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(complete_sql))
+        .bind(now)
+        .bind(now)
+        .bind(attachment_id)
+        .execute(&mut *conn)
+        .await?;
+
+    let mut recreated = 0_u64;
+    for candidate in failed_orphans {
+        recreated = recreated.saturating_add(
+            enqueue_orphan_upload_delete(
+                conn,
+                &uuid::Uuid::new_v4().to_string(),
+                &candidate.attachment_id,
+                &candidate.session_id,
+                &candidate.workspace_id,
+                &candidate.expected_sha256,
+                candidate.expected_size_bytes,
+                &candidate.object_key,
+            )
+            .await?,
+        );
+    }
+    Ok(recreated)
 }
 
 /// Schedules deletion of a reserved or uploaded private-cloud object that will not be
@@ -877,6 +958,7 @@ async fn set_attachment_cloud_sync_enabled_in_tx(
 
     if enabled {
         complete_attachment_delete_jobs(conn, now, attachment_id).await?;
+        requeue_failed_orphan_delete_jobs(conn, now, attachment_id).await?;
         enqueue_attachment_upload_by_id(
             conn,
             &uuid::Uuid::new_v4().to_string(),
@@ -893,6 +975,7 @@ async fn set_attachment_cloud_sync_enabled_in_tx(
         .await?;
     } else {
         complete_failed_attachment_delete_jobs(conn, now, attachment_id).await?;
+        requeue_failed_orphan_delete_jobs(conn, now, attachment_id).await?;
         complete_attachment_upload_download_jobs(conn, now, attachment_id).await?;
         enqueue_attachment_download_job_disabled(
             conn,

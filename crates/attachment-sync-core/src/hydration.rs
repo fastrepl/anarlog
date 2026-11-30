@@ -27,8 +27,8 @@ use crate::layout::TransferPaths;
 use crate::models::{
     AttachmentLocalPresence, AttachmentTransferDirection, AttachmentTransferJob,
     AttachmentTransferPhase, LocalAttachment, PreparedUpload, ReconcileTransferAction,
-    RestoredAttachment, SharedAttachmentCacheResult, UploadCommitOutcome, UploadDescriptor,
-    UploadReservationState, UploadStepOutcome,
+    RestoredAttachment, SharedAttachmentCacheResult, UploadCommitOutcome, UploadCommitOwnership,
+    UploadDescriptor, UploadReservationState, UploadStepOutcome,
 };
 use crate::private_transfer::seal_attachment_to_cache;
 use crate::validation::{
@@ -1149,6 +1149,7 @@ pub async fn complete_upload(
     pool: &SqlitePool,
     job: &AttachmentTransferJob,
     object_key: &str,
+    ownership: UploadCommitOwnership,
 ) -> Result<UploadCommitOutcome> {
     if object_key.is_empty() {
         return Err(Error::InvalidMetadata);
@@ -1158,8 +1159,8 @@ pub async fn complete_upload(
         i64::try_from(job.expected_size_bytes).map_err(|_| Error::InvalidMetadata)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
-    let job_state: Option<(String, i64)> = sqlx::query_as(
-        "SELECT phase, attempt_count
+    let job_state: Option<(String, i64, String)> = sqlx::query_as(
+        "SELECT phase, attempt_count, object_key
          FROM attachment_transfer_jobs
          WHERE id = ? AND direction = 'upload'
          LIMIT 1",
@@ -1167,7 +1168,7 @@ pub async fn complete_upload(
     .bind(&job.id)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((phase, current_attempt)) = job_state else {
+    let Some((phase, current_attempt, reserved_object_key)) = job_state else {
         return Err(Error::InvalidTransferState);
     };
 
@@ -1177,7 +1178,9 @@ pub async fn complete_upload(
             "preparing" | "ready" | "transferring" | "finalizing"
         );
     // An in-flight upload may have been fenced by opt-out or retention/unlink absence after
-    // promoting `object_key` on the server; still schedule remote cleanup so it is never orphaned.
+    // promoting its own `object_key` on the server; still schedule remote cleanup for this
+    // attempt's own promoted object so it is never orphaned, without targeting another device's
+    // observed current backup.
     let was_fenced = phase == "completed" && current_attempt > job.attempt_count;
     if !is_active_attempt && !was_fenced {
         return Err(Error::InvalidTransferState);
@@ -1230,18 +1233,24 @@ pub async fn complete_upload(
         committed = updated.rows_affected() == 1;
     }
 
+    let mut orphan_delete_enqueued = false;
     if !committed {
-        enqueue_orphan_upload_delete(
-            &mut tx,
-            &Uuid::new_v4().to_string(),
-            &job.attachment_id,
-            &job.session_id,
-            &job.workspace_id,
-            &job.expected_sha256,
-            expected_size,
-            object_key,
-        )
-        .await?;
+        let targets_own_object = ownership == UploadCommitOwnership::CreatedByAttempt
+            && (reserved_object_key.is_empty() || reserved_object_key == object_key);
+        if targets_own_object {
+            enqueue_orphan_upload_delete(
+                &mut tx,
+                &Uuid::new_v4().to_string(),
+                &job.attachment_id,
+                &job.session_id,
+                &job.workspace_id,
+                &job.expected_sha256,
+                expected_size,
+                object_key,
+            )
+            .await?;
+            orphan_delete_enqueued = true;
+        }
     }
 
     if is_active_attempt {
@@ -1264,8 +1273,10 @@ pub async fn complete_upload(
     tx.commit().await?;
     Ok(if committed {
         UploadCommitOutcome::Committed
-    } else {
+    } else if orphan_delete_enqueued {
         UploadCommitOutcome::OrphanDeleteEnqueued
+    } else {
+        UploadCommitOutcome::AbortedWithoutOrphanDelete
     })
 }
 
@@ -3858,7 +3869,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            complete_upload(pool, job_optout, key_optout).await.unwrap(),
+            complete_upload(
+                pool,
+                job_optout,
+                key_optout,
+                UploadCommitOwnership::CreatedByAttempt,
+            )
+            .await
+            .unwrap(),
             UploadCommitOutcome::OrphanDeleteEnqueued
         );
 
@@ -3870,9 +3888,14 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            complete_upload(pool, job_tomb, key_tombstone)
-                .await
-                .unwrap(),
+            complete_upload(
+                pool,
+                job_tomb,
+                key_tombstone,
+                UploadCommitOwnership::CreatedByAttempt,
+            )
+            .await
+            .unwrap(),
             UploadCommitOutcome::OrphanDeleteEnqueued
         );
 
@@ -3881,7 +3904,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            complete_upload(pool, job_fenced, key_fenced).await.unwrap(),
+            complete_upload(
+                pool,
+                job_fenced,
+                key_fenced,
+                UploadCommitOwnership::CreatedByAttempt,
+            )
+            .await
+            .unwrap(),
             UploadCommitOutcome::OrphanDeleteEnqueued
         );
 
@@ -3974,5 +4004,155 @@ mod tests {
         ];
         expected_keys.sort();
         assert_eq!(claimed_keys, expected_keys);
+    }
+
+    #[tokio::test]
+    async fn complete_upload_never_enqueues_orphan_delete_for_foreign_observed_key() {
+        let db = test_db().await;
+        let pool = db.pool();
+        let sha = "c".repeat(64);
+        let own_reserved_key =
+            "11111111-1111-4111-8111-111111111111/77777777-7777-4777-8777-777777777777.anb1";
+        let foreign_current_key =
+            "11111111-1111-4111-8111-111111111111/88888888-8888-4888-8888-888888888888.anb1";
+
+        sqlx::query(
+            "INSERT INTO sessions (id, workspace_id, title) VALUES
+               ('s-observed', 'ws1', 'Observed'),
+               ('s-mismatch', 'ws1', 'Mismatch')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        for (att_id, sess_id, job_id) in [
+            ("session-audio:s-observed", "s-observed", "job-up-observed"),
+            ("session-audio:s-mismatch", "s-mismatch", "job-up-mismatch"),
+        ] {
+            sqlx::query(
+                "INSERT INTO session_attachments (
+                   id, workspace_id, session_id, filename, relative_path, content_type,
+                   size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                   source_type, source_id
+                 ) VALUES (?, 'ws1', ?, 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                           512, ?, 'local_file', '', 1, 'session_audio', 'primary')",
+            )
+            .bind(att_id)
+            .bind(sess_id)
+            .bind(&sha)
+            .execute(pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                 VALUES (?, ?, 'audio.mp3', 'present')",
+            )
+            .bind(att_id)
+            .bind(sess_id)
+            .execute(pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_transfer_jobs (
+                   id, attachment_id, session_id, workspace_id, direction,
+                   expected_sha256, expected_size_bytes, phase
+                 ) VALUES (?, ?, ?, 'ws1', 'upload', ?, 512, 'queued')",
+            )
+            .bind(job_id)
+            .bind(att_id)
+            .bind(sess_id)
+            .bind(&sha)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+
+        let job_observed = claim_next_transfer_job(pool).await.unwrap().unwrap();
+        let job_mismatch = claim_next_transfer_job(pool).await.unwrap().unwrap();
+        assert_eq!(
+            set_upload_reservation(
+                pool,
+                &job_observed,
+                "77777777-7777-4777-8777-777777777777",
+                own_reserved_key,
+                UploadReservationState::Unpromoted,
+            )
+            .await
+            .unwrap(),
+            UploadStepOutcome::Proceed
+        );
+        assert_eq!(
+            mark_transfer_phase(pool, &job_observed, AttachmentTransferPhase::Finalizing)
+                .await
+                .unwrap(),
+            UploadStepOutcome::Proceed
+        );
+        assert_eq!(
+            set_upload_reservation(
+                pool,
+                &job_mismatch,
+                "99999999-9999-4999-8999-999999999999",
+                "11111111-1111-4111-8111-111111111111/99999999-9999-4999-8999-999999999999.anb1",
+                UploadReservationState::Unpromoted,
+            )
+            .await
+            .unwrap(),
+            UploadStepOutcome::Proceed
+        );
+        assert_eq!(
+            mark_transfer_phase(pool, &job_mismatch, AttachmentTransferPhase::Finalizing)
+                .await
+                .unwrap(),
+            UploadStepOutcome::Proceed
+        );
+
+        // Simulate direct retention/opt-out state change before complete_upload runs.
+        sqlx::query(
+            "UPDATE attachment_local_state
+             SET availability = 'absent', absent_sha256 = ?
+             WHERE attachment_id IN ('session-audio:s-observed', 'session-audio:s-mismatch')",
+        )
+        .bind(&sha)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        // 1. Explicit `ObservedExisting` (head or 409 retry returned another device's key).
+        assert_eq!(
+            complete_upload(
+                pool,
+                &job_observed,
+                foreign_current_key,
+                UploadCommitOwnership::ObservedExisting,
+            )
+            .await
+            .unwrap(),
+            UploadCommitOutcome::AbortedWithoutOrphanDelete
+        );
+
+        // 2. Defense in depth: even if a caller passes `CreatedByAttempt`, a key different from
+        //    this attempt's persisted reservation key must never be enqueued for orphan deletion.
+        assert_eq!(
+            complete_upload(
+                pool,
+                &job_mismatch,
+                foreign_current_key,
+                UploadCommitOwnership::CreatedByAttempt,
+            )
+            .await
+            .unwrap(),
+            UploadCommitOutcome::AbortedWithoutOrphanDelete
+        );
+
+        let delete_keys: Vec<String> = sqlx::query_scalar(
+            "SELECT object_key FROM attachment_transfer_jobs WHERE direction = 'delete'",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap();
+        assert!(
+            delete_keys.is_empty(),
+            "foreign current key and unpromoted reservation keys must not enqueue orphan deletes, got {delete_keys:?}"
+        );
     }
 }

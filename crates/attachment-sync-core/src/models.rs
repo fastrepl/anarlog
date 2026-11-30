@@ -211,13 +211,31 @@ pub enum UploadStepOutcome {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadCommitOwnership {
+    /// This attempt created or promoted `object_key` from its own reservation. If committing
+    /// `cloud_object_key` fails because the attempt was fenced or the attachment became ineligible,
+    /// `complete_upload` enqueues an orphan delete for `object_key`.
+    CreatedByAttempt,
+    /// `object_key` was observed as an existing remote `current` backup (for example via `head`,
+    /// a 409 promote race, or an already-current reservation created elsewhere). If committing
+    /// `cloud_object_key` fails, `complete_upload` must not enqueue an orphan delete for it; any
+    /// unpromoted reservation from this attempt is left to gateway GC.
+    ObservedExisting,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UploadCommitOutcome {
     /// Attachment remained eligible; `cloud_object_key` was attached and the upload completed.
     Committed,
     /// Attachment became ineligible (opted out, tombstoned, replaced, or evicted) or the upload
     /// attempt was fenced while in flight; `cloud_object_key` was not attached and remote cleanup
-    /// was enqueued unless a live eligible attachment already owns the object.
+    /// was enqueued for the promoted object created by this attempt unless a live eligible
+    /// attachment already owns the object.
     OrphanDeleteEnqueued,
+    /// Attachment became ineligible or the upload attempt was fenced while in flight, but
+    /// `object_key` was not created by this attempt (so no orphan delete was enqueued and any
+    /// unpromoted reservation is left to gateway GC).
+    AbortedWithoutOrphanDelete,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

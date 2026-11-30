@@ -31,7 +31,7 @@ pub use delete_guard::{
     delete_guard_path, delete_source_attachment, delete_source_changed, exact_delete_dependency,
     guarded_file_matches_async, prepare_delete_guard, reconcile_delete_guard_files,
     reconcile_delete_guards, reconcile_staged_delete_guard, reconcile_staged_delete_guard_once,
-    same_delete_job, seal_delete_guard, stage_delete_guard_restore,
+    recover_expired_delete_guard, same_delete_job, seal_delete_guard, stage_delete_guard_restore,
 };
 pub use download::{
     DownloadObject, download_to_path, persist_staged_attachment, require_configured_supabase_url,
@@ -64,7 +64,7 @@ pub use models::{
     DeleteCommitLocalDisposition, DeleteGuardOutcome, DeleteSourcePreflight, LocalAttachment,
     PreparedDeleteGuard, PreparedSharedUpload, PreparedUpload, ReconcileTransferAction,
     RestoredAttachment, SharedAttachmentCacheResult, SharedUploadVersion, UploadCommitOutcome,
-    UploadDescriptor, UploadReservationState, UploadStepOutcome,
+    UploadCommitOwnership, UploadDescriptor, UploadReservationState, UploadStepOutcome,
 };
 pub use private_transfer::seal_attachment_to_cache;
 pub use tus::{
