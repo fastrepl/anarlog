@@ -20,10 +20,78 @@ use crate::ui::theme::Theme;
 /// Squared pixel movement threshold before a pointer jitter inside one byte counts as a drag.
 const DRAG_THRESHOLD_SQ: f32 = 16.0;
 
-/// Window across which single-click activations (links, transcript word-seek) wait so a native
-/// double-click (`click_count == 1` followed by `click_count == 2`) cancels activation and
-/// selects the word instead.
-pub const DOUBLE_CLICK_DELAY: Duration = Duration::from_millis(400);
+/// Default fallback double-click interval when the platform reports zero or an invalid value,
+/// and the deterministic interval used by unit tests.
+#[cfg(any(test, not(target_os = "linux")))]
+const DEFAULT_DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Matches `gpui_linux::linux::platform::DOUBLE_CLICK_INTERVAL` used by GPUI's X11 and Wayland
+/// click classifiers.
+#[cfg(all(not(test), target_os = "linux"))]
+const LINUX_DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
+
+#[cfg(any(test, target_os = "macos"))]
+fn double_click_interval_from_secs(secs: f64) -> Duration {
+    Duration::try_from_secs_f64(secs)
+        .ok()
+        .filter(|duration| !duration.is_zero())
+        .unwrap_or(DEFAULT_DOUBLE_CLICK_INTERVAL)
+}
+
+#[cfg(any(test, target_os = "windows"))]
+fn double_click_interval_from_ms(ms: u32) -> Duration {
+    if ms == 0 {
+        DEFAULT_DOUBLE_CLICK_INTERVAL
+    } else {
+        Duration::from_millis(u64::from(ms))
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_double_click_interval() -> Duration {
+    use objc2::{class, msg_send};
+
+    // Matches AppKit's `NSEvent.clickCount` classifier forwarded by `gpui_macos`.
+    let secs: f64 = unsafe { msg_send![class!(NSEvent), doubleClickInterval] };
+    double_click_interval_from_secs(secs)
+}
+
+#[cfg(target_os = "windows")]
+fn windows_double_click_interval() -> Duration {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
+
+    // Matches `gpui_windows`'s `ClickState` classifier.
+    double_click_interval_from_ms(unsafe { GetDoubleClickTime() })
+}
+
+/// Returns the double-click interval used by GPUI's click classifier on the current platform so
+/// single-click activations (links, transcript word-seek) wait long enough for a second press
+/// (`click_count == 2`) to cancel activation and select the word instead.
+pub fn platform_double_click_interval() -> Duration {
+    #[cfg(test)]
+    {
+        DEFAULT_DOUBLE_CLICK_INTERVAL
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        macos_double_click_interval()
+    }
+    #[cfg(all(not(test), target_os = "windows"))]
+    {
+        windows_double_click_interval()
+    }
+    #[cfg(all(not(test), target_os = "linux"))]
+    {
+        LINUX_DOUBLE_CLICK_INTERVAL
+    }
+    #[cfg(all(
+        not(test),
+        not(any(target_os = "macos", target_os = "windows", target_os = "linux"))
+    ))]
+    {
+        DEFAULT_DOUBLE_CLICK_INTERVAL
+    }
+}
 
 /// A point in rendered selectable text: an element key and a UTF-8 byte offset in its text.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -286,19 +354,21 @@ impl TextSelection {
     }
 
     /// Defers a single-click activation (such as opening a link or seeking audio) across
-    /// [`DOUBLE_CLICK_DELAY`] so a native double-click cancels it before selecting the word.
+    /// [`platform_double_click_interval`] so a native double-click cancels it before selecting the
+    /// word.
     pub fn schedule_activation<V: 'static>(
         &mut self,
         cx: &mut Context<V>,
         activate: impl FnOnce(&mut V, &mut Context<V>) + 'static,
     ) {
+        let delay = platform_double_click_interval();
         let generation = self.activation_generation.get().wrapping_add(1);
         self.activation_generation.set(generation);
         self.pending_activation_active.set(true);
         let current = self.activation_generation.clone();
         let active = self.pending_activation_active.clone();
         self.pending_activation = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(DOUBLE_CLICK_DELAY).await;
+            cx.background_executor().timer(delay).await;
             if current.get() != generation {
                 return;
             }
@@ -1115,6 +1185,8 @@ mod tests {
 
     struct TestSelectableView {
         lines: Vec<String>,
+        links: Vec<(Range<usize>, SharedString)>,
+        activations: Vec<SharedString>,
         selection: TextSelection,
     }
 
@@ -1148,24 +1220,70 @@ mod tests {
                 }))
                 .on_mouse_up(
                     MouseButton::Left,
-                    cx.listener(|this, _, _, cx| {
-                        this.selection.finish_drag();
+                    cx.listener(|this, event: &gpui::MouseUpEvent, window, cx| {
+                        let dragged = this.selection.finish_drag();
+                        if !dragged
+                            && let Some(url) =
+                                this.selection.take_clicked_link(event.position, window)
+                        {
+                            this.selection.schedule_activation(cx, move |this, _| {
+                                this.activations.push(url);
+                            });
+                        }
                         cx.notify();
                     }),
                 )
                 .children(self.lines.iter().enumerate().map(|(index, line)| {
                     let shared = SharedString::from(line.clone());
+                    let links = if index == 0 {
+                        self.links.clone()
+                    } else {
+                        Vec::new()
+                    };
                     element(
                         SharedString::from(format!("line-{index}")),
                         shared.clone(),
                         StyledText::new(shared),
                         Some(&render),
                         None,
-                        Vec::new(),
+                        links,
                     )
                 }))
                 .child(self.selection.paint_boundary())
         }
+    }
+
+    #[test]
+    fn platform_double_click_interval_converts_and_falls_back_cleanly() {
+        assert_eq!(double_click_interval_from_ms(0), Duration::from_millis(500));
+        assert_eq!(
+            double_click_interval_from_ms(650),
+            Duration::from_millis(650)
+        );
+        assert_eq!(
+            double_click_interval_from_secs(0.0),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            double_click_interval_from_secs(-0.5),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            double_click_interval_from_secs(f64::NAN),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            double_click_interval_from_secs(f64::INFINITY),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            double_click_interval_from_secs(0.75),
+            Duration::from_millis(750)
+        );
+        #[cfg(target_os = "macos")]
+        assert!(!macos_double_click_interval().is_zero());
+        #[cfg(target_os = "windows")]
+        assert!(!windows_double_click_interval().is_zero());
     }
 
     #[gpui::test]
@@ -1175,6 +1293,8 @@ mod tests {
         cx.update(crate::ui::theme::UiFonts::init);
         let (view, cx) = cx.add_window_view(|_, _| TestSelectableView {
             lines: vec!["Previous reply text".into()],
+            links: Vec::new(),
+            activations: Vec::new(),
             selection: TextSelection::new(),
         });
         cx.simulate_resize(size(px(400.), px(240.)));
@@ -1209,6 +1329,8 @@ mod tests {
         cx.update(crate::ui::theme::UiFonts::init);
         let (view, cx) = cx.add_window_view(|_, _| TestSelectableView {
             lines: vec!["Alpha beta gamma".into(), "Delta epsilon zeta".into()],
+            links: Vec::new(),
+            activations: Vec::new(),
             selection: TextSelection::new(),
         });
         cx.simulate_resize(size(px(400.), px(240.)));
@@ -1238,6 +1360,97 @@ mod tests {
             assert_eq!(
                 view.selection.selected_text().as_deref(),
                 Some("Alpha beta gamma\nDelta epsilon zeta")
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn double_click_within_platform_interval_cancels_activation_while_single_click_activates(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        let line = "Read release guide now";
+        let link_start = line.find("release guide").unwrap();
+        let link_end = link_start + "release guide".len();
+        let (view, cx) = cx.add_window_view(|_, _| TestSelectableView {
+            lines: vec![line.into()],
+            links: vec![(
+                link_start..link_end,
+                SharedString::from("https://anarlog.so"),
+            )],
+            activations: Vec::new(),
+            selection: TextSelection::new(),
+        });
+        cx.simulate_resize(size(px(400.), px(240.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let word_pt = view.read_with(cx, |view, _| {
+            let painted = view.selection.current_painted();
+            let painted = painted.borrow();
+            layout_byte_rects(
+                &painted[0].layout,
+                link_start..link_start + "release".len(),
+                false,
+            )[0]
+            .center()
+        });
+
+        // A second press near the end of the platform interval (e.g. 460 ms into a 500 ms window)
+        // must still cancel activation and select the word instead of activating prematurely.
+        let interval = platform_double_click_interval();
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 1,
+            first_mouse: false,
+        });
+        cx.executor().advance_clock(Duration::from_millis(20));
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 1,
+        });
+        cx.executor()
+            .advance_clock(interval.saturating_sub(Duration::from_millis(40)));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert!(view.activations.is_empty()));
+
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 2,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: word_pt,
+            modifiers: gpui::Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: 2,
+        });
+        cx.executor().advance_clock(interval);
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(view.activations.is_empty());
+            assert_eq!(view.selection.selected_text().as_deref(), Some("release"));
+        });
+
+        // An isolated single click still activates once the platform interval elapses.
+        cx.simulate_mouse_down(word_pt, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(word_pt, MouseButton::Left, gpui::Modifiers::none());
+        cx.executor()
+            .advance_clock(interval.saturating_sub(Duration::from_millis(1)));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| assert!(view.activations.is_empty()));
+
+        cx.executor().advance_clock(Duration::from_millis(1));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.activations,
+                vec![SharedString::from("https://anarlog.so")]
             );
         });
     }

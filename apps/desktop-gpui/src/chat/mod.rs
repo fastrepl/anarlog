@@ -1970,7 +1970,7 @@ mod tests {
         cx.simulate_mouse_down(bg_link_pt, gpui::MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(bg_link_pt, gpui::MouseButton::Left, gpui::Modifiers::none());
         cx.executor()
-            .advance_clock(crate::ui::selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
 
@@ -2005,7 +2005,7 @@ mod tests {
             click_count: 2,
         });
         cx.executor()
-            .advance_clock(crate::ui::selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
         cx.simulate_keystrokes("secondary-c");
@@ -2026,7 +2026,7 @@ mod tests {
             gpui::Modifiers::none(),
         );
         cx.executor()
-            .advance_clock(crate::ui::selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url().as_deref(), Some("https://table.example"));
 
@@ -2144,7 +2144,7 @@ mod tests {
             gpui::Modifiers::none(),
         );
         cx.executor()
-            .advance_clock(crate::ui::selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(crate::ui::selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
 

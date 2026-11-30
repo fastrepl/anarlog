@@ -15,6 +15,7 @@ use super::shell::WorkspaceView;
 use crate::{
     chat::markdown::{self, Block, CODE_PAD, Inline},
     ui::{
+        a11y::Accessible,
         selectable_text::{self, CodePillStyle, SelectionRender, TextSelection, code_pill_style},
         theme::{Theme, monospace_font, radius, theme},
     },
@@ -287,15 +288,22 @@ impl Palette {
 }
 
 fn plain_text(text: &str, id: String, palette: &Palette) -> AnyElement {
+    let element_id = SharedString::from(id);
     let shared = SharedString::from(text.to_owned());
-    selectable_text::element(
-        SharedString::from(id),
+    let element = selectable_text::element(
+        element_id.clone(),
         shared.clone(),
-        StyledText::new(shared),
+        StyledText::new(shared.clone()),
         Some(&palette.selection),
         None,
         Vec::new(),
-    )
+    );
+    div()
+        .id(element_id)
+        .min_w_0()
+        .when(!shared.is_empty(), |el| el.a11y_text(shared))
+        .child(element)
+        .into_any_element()
 }
 
 struct StyledRuns {
@@ -409,15 +417,25 @@ fn styled(inline: &Inline, id: String, base: Hsla, palette: &Palette) -> AnyElem
         pad_ranges: inline.pad_ranges(),
         pill: palette.code_pill,
     });
+    let element_id = SharedString::from(id);
+    let accessible_text = SharedString::from(inline.plain_text());
     let element = selectable_text::element(
-        SharedString::from(id),
+        element_id.clone(),
         shared,
         text,
         Some(&palette.selection),
         code,
         links,
     );
-    div().text_color(base).child(element).into_any_element()
+    div()
+        .id(element_id)
+        .min_w_0()
+        .when(!accessible_text.is_empty(), |el| {
+            el.a11y_text(accessible_text)
+        })
+        .text_color(base)
+        .child(element)
+        .into_any_element()
 }
 
 /// One block with the component classes of `@anlg/changelog` (`mb-1` blocks, `mt-4` headings).
@@ -1064,7 +1082,7 @@ mod tests {
         cx.simulate_mouse_move(end, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(end, MouseButton::Left, gpui::Modifiers::none());
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
 
@@ -1082,7 +1100,7 @@ mod tests {
         cx.simulate_mouse_move(link_right, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(link_right, MouseButton::Left, gpui::Modifiers::none());
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
 
@@ -1124,7 +1142,7 @@ mod tests {
             click_count: 2,
         });
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
         cx.simulate_keystrokes("secondary-c");
@@ -1155,7 +1173,7 @@ mod tests {
             }
         }
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url(), None);
         cx.simulate_keystrokes("secondary-c");
@@ -1170,7 +1188,7 @@ mod tests {
         cx.simulate_mouse_up(link_center, MouseButton::Left, gpui::Modifiers::none());
         assert_eq!(cx.opened_url(), None);
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         assert_eq!(cx.opened_url().as_deref(), Some("https://anarlog.so/docs"));
 
@@ -1193,6 +1211,51 @@ mod tests {
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()),
             Some("sentinel".into())
+        );
+    }
+
+    #[test]
+    fn changelog_linked_paragraph_exposes_accessible_text_without_code_padding() {
+        let markdown = "---\ndate: \"2026-11-30\"\n---\n\n## Release highlights\n\nRead the [release guide](https://anarlog.so/docs) for `stt-rt-v6` and 10\u{2009}000 users.\n\n```\ncargo test\n```\n\n<banner title=\"Heads up\" variant=\"info\">Restart after updating.</banner>\n";
+        let fetch: Fetch = Arc::new(move |_| Box::pin(async move { Some(markdown.to_owned()) }));
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(720.), px(480.)),
+            |_| {},
+            move |_, cx| ChangelogView::new("9.9.9".into(), fetch, WeakEntity::new_invalid(), cx),
+        );
+        window.platform.dispatcher.run_until_parked();
+        let tree = window.draw_tree();
+        let labels: Vec<&str> = tree
+            .root()
+            .items(gpui::Role::Label)
+            .into_iter()
+            .filter_map(|node| node.value())
+            .collect();
+        let expected_paragraph = "Read the release guide for stt-rt-v6 and 10\u{2009}000 users.";
+        assert!(
+            labels.contains(&expected_paragraph),
+            "expected linked paragraph in accessibility tree:\n{}",
+            tree.outline()
+        );
+        assert!(
+            labels.contains(&"Release highlights"),
+            "expected heading text in accessibility tree:\n{}",
+            tree.outline()
+        );
+        assert!(
+            labels.contains(&"cargo test"),
+            "expected code block text in accessibility tree:\n{}",
+            tree.outline()
+        );
+        assert!(
+            labels.contains(&"Heads up"),
+            "expected banner title in accessibility tree:\n{}",
+            tree.outline()
+        );
+        assert!(
+            labels.contains(&"Restart after updating."),
+            "expected banner body in accessibility tree:\n{}",
+            tree.outline()
         );
     }
 }

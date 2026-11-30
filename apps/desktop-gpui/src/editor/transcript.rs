@@ -3284,7 +3284,7 @@ mod tests {
         cx.simulate_mouse_up(click_pt, MouseButton::Left, gpui::Modifiers::none());
         view.read_with(cx, |view, _| assert!(view.sought_ms.is_empty()));
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         view.read_with(cx, |view, _| {
             assert_eq!(view.sought_ms, [200]);
@@ -3329,7 +3329,7 @@ mod tests {
             click_count: 2,
         });
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         cx.simulate_keystrokes("secondary-c");
         assert_eq!(
@@ -3347,7 +3347,7 @@ mod tests {
         cx.simulate_mouse_move(drag_end, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(drag_end, MouseButton::Left, gpui::Modifiers::none());
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         cx.simulate_keystrokes("secondary-c");
         assert_eq!(
@@ -3379,7 +3379,7 @@ mod tests {
             gpui::Modifiers::shift(),
         );
         cx.executor()
-            .advance_clock(selectable_text::DOUBLE_CLICK_DELAY);
+            .advance_clock(selectable_text::platform_double_click_interval());
         cx.run_until_parked();
         view.read_with(cx, |view, _| {
             assert_eq!(view.selected.len(), 2);
