@@ -32,6 +32,9 @@ export type AutomaticTaxDependencies = {
 export async function enableAutomaticTaxForEvent(
   event: Stripe.Event,
   dependencies?: AutomaticTaxDependencies,
+  // Char bills through Autumn on the same account. Autumn taxes what it
+  // creates, so only the one-off backfill opts in to its older subscriptions.
+  { includeAutumn = false }: { includeAutumn?: boolean } = {},
 ) {
   const isSubscriptionEvent = SUBSCRIPTION_EVENTS.includes(event.type);
   if (!isSubscriptionEvent && event.type !== "customer.updated") {
@@ -43,11 +46,7 @@ export async function enableAutomaticTaxForEvent(
     ? getId((event.data.object as Stripe.Subscription).customer)
     : (event.data.object as Stripe.Customer).id;
   const customer = await deps.getCustomer(customerId);
-  if (
-    !customer ||
-    isAutumnManagedCustomer(customer.metadata) ||
-    !getCustomerOwner(customer.metadata)
-  ) {
+  if (!customer || !isEligibleCustomer(customer, includeAutumn)) {
     return [];
   }
 
@@ -87,6 +86,14 @@ export async function enableAutomaticTaxForEvent(
   }
   return enabled;
 }
+
+const isEligibleCustomer = (
+  customer: Stripe.Customer,
+  includeAutumn: boolean,
+) =>
+  isAutumnManagedCustomer(customer.metadata)
+    ? includeAutumn
+    : Boolean(getCustomerOwner(customer.metadata));
 
 export const needsAutomaticTax = (subscription: Stripe.Subscription) =>
   !subscription.automatic_tax?.enabled &&

@@ -114,6 +114,22 @@ describe("enableAutomaticTaxForEvent", () => {
     }
   });
 
+  it("backfills Char customers only on opt-in", async () => {
+    const autumnCustomer = customer({ metadata: { autumn_id: "a" } });
+    for (const [includeAutumn, expected] of [
+      [false, []],
+      [true, ["sub_123"]],
+    ] as const) {
+      const { calls, deps } = setup({ stripeCustomer: autumnCustomer });
+      await enableAutomaticTaxForEvent(
+        event("customer.subscription.updated", subscription()),
+        deps,
+        { includeAutumn },
+      );
+      expect(calls.enabled).toEqual([...expected]);
+    }
+  });
+
   it("leaves the subscription untaxed when Stripe rejects the location", async () => {
     const { calls, deps } = setup({
       enableError: Stripe.errors.StripeError.generate({

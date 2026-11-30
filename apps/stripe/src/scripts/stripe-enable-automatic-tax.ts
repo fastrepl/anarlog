@@ -6,6 +6,9 @@
 // Subscriptions whose customer has no known location are left untouched; the
 // webhook enables tax once a card or address is added.
 //
+// Pass --include-autumn to also cover Char's (Autumn-managed) subscriptions;
+// Autumn's automatic tax setting only applies to what it creates from now on.
+//
 // Dry run by default. Pass --apply to write.
 import Stripe from "stripe";
 import { parseArgs } from "util";
@@ -22,6 +25,7 @@ const { values } = parseArgs({
   args: Bun.argv.slice(2),
   options: {
     apply: { type: "boolean", default: false },
+    "include-autumn": { type: "boolean", default: false },
     subscription: { type: "string" },
   },
   strict: true,
@@ -75,6 +79,7 @@ for await (const subscription of subscriptions) {
           setCustomerAddress: async () => {},
           enableAutomaticTax: async () => {},
         },
+    { includeAutumn: values["include-autumn"] ?? false },
   );
 
   if (enabled.length > 0) {
