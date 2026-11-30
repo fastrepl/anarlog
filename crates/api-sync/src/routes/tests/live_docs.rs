@@ -984,6 +984,104 @@ async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_dupli
 }
 
 #[tokio::test]
+async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_empty_seed() {
+    let server = MockServer::start().await;
+    let store = FakeStore::default();
+    store.mount(&server).await;
+    mock_access(&server, "alice", "editor").await;
+    mock_access(&server, "bob", "editor").await;
+
+    let state = live_test_state(&server);
+    let base = serve(authed_router(state.clone(), "alice")).await;
+    let ticket_alice = issue_ticket(authed_router(state.clone(), "alice")).await;
+    let ticket_bob = issue_ticket(authed_router(state, "bob")).await;
+
+    // Both editors open a title-only note (empty body) and signal seedSkipped
+    // because importing the snapshot produces no Yjs update.
+    let doc_alice = Doc::new();
+    let mut socket_alice = connect(&base, ticket_alice["ticket"].as_str().unwrap()).await;
+    let ready_alice = handshake(&mut socket_alice, &doc_alice).await;
+    assert_eq!(ready_alice["seedRequired"], true);
+    socket_alice
+        .send(WsMessage::Text(r#"{"type":"seedSkipped"}"#.into()))
+        .await
+        .unwrap();
+
+    let doc_bob = Doc::new();
+    let mut socket_bob = connect(&base, ticket_bob["ticket"].as_str().unwrap()).await;
+    let ready_bob = handshake(&mut socket_bob, &doc_bob).await;
+    assert_eq!(ready_bob["seedRequired"], true);
+    socket_bob
+        .send(WsMessage::Text(r#"{"type":"seedSkipped"}"#.into()))
+        .await
+        .unwrap();
+
+    // Alice types first; Bob receives her edit.
+    socket_alice
+        .send(update_frame(text_update(&doc_alice, "old Budget")))
+        .await
+        .unwrap();
+    match Message::decode_v1(&next_binary(&mut socket_bob).await).unwrap() {
+        Message::Sync(SyncMessage::Update(update)) => doc_bob
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&doc_bob), "old Budget");
+
+    // Bob appends text: must merge and relay to Alice without resetting Bob.
+    socket_bob
+        .send(update_frame(text_update(&doc_bob, " draft")))
+        .await
+        .unwrap();
+    match Message::decode_v1(&next_binary(&mut socket_alice).await).unwrap() {
+        Message::Sync(SyncMessage::Update(update)) => doc_alice
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&doc_alice), "old Budget draft");
+
+    // Bob performs a delete-only edit ("old " -> ""): must not be silently dropped.
+    let delete_update = {
+        let field = doc_bob.get_or_insert_text("body");
+        let mut txn = doc_bob.transact_mut();
+        let before = txn.before_state().clone();
+        field.remove_range(&mut txn, 0, 4);
+        drop(txn);
+        doc_bob.transact().encode_diff_v1(&before)
+    };
+    socket_bob.send(update_frame(delete_update)).await.unwrap();
+    match Message::decode_v1(&next_binary(&mut socket_alice).await).unwrap() {
+        Message::Sync(SyncMessage::Update(update)) => doc_alice
+            .transact_mut()
+            .apply_update(Update::decode_v1(&update).unwrap())
+            .unwrap(),
+        other => panic!("unexpected message {other:?}"),
+    }
+    assert_eq!(body_text(&doc_alice), "Budget draft");
+    assert_eq!(store.seq(), 3);
+
+    // Ensure Bob never received a spurious Reset control frame.
+    let unexpected =
+        tokio::time::timeout(std::time::Duration::from_millis(150), socket_bob.next()).await;
+    assert!(unexpected.is_err(), "Bob must not receive a spurious Reset");
+
+    // Reopening on a fresh instance preserves both Bob's insertion and deletion.
+    let reopened_state = live_test_state(&server);
+    let reopened_base = serve(authed_router(reopened_state.clone(), "bob")).await;
+    let reopened_ticket = issue_ticket(authed_router(reopened_state, "bob")).await;
+    let reopened_doc = Doc::new();
+    let mut reopened_socket =
+        connect(&reopened_base, reopened_ticket["ticket"].as_str().unwrap()).await;
+    let reopened_ready = handshake(&mut reopened_socket, &reopened_doc).await;
+    assert_eq!(reopened_ready["seedRequired"], false);
+    assert_eq!(body_text(&reopened_doc), "Budget draft");
+}
+
+#[tokio::test]
 async fn bootstrap_with_full_update_page_and_missing_compaction_metadata_does_not_stall() {
     let server = MockServer::start().await;
     let store = FakeStore::default();

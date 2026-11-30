@@ -53,6 +53,7 @@ class FakeSocket implements LiveSocket {
   onerror: ((event: Event) => void) | null = null;
   onmessage: ((event: MessageEvent) => void) | null = null;
   closed = false;
+  readonly sentControls: unknown[] = [];
   private readonly relay: FakeRelay;
   private readonly capability: "editor" | "viewer";
 
@@ -62,6 +63,10 @@ class FakeSocket implements LiveSocket {
   }
 
   send(data: string | ArrayBufferLike | ArrayBufferView): void {
+    if (typeof data === "string") {
+      this.sentControls.push(JSON.parse(data));
+      return;
+    }
     assert.ok(data instanceof Uint8Array);
     const decoder = decoding.createDecoder(data);
     assert.equal(decoding.readVarUint(decoder), 0);
@@ -253,4 +258,30 @@ test("reset swaps in a fresh doc and reports it", async () => {
   assert.equal(client.fragment.length, 0);
   assert.equal(client.isSynced(), false);
   client.destroy();
+});
+
+test("sends seedSkipped when seedRequired produces no updates", async () => {
+  const emptyRelay = new FakeRelay(true);
+  const emptyClient = new SharedNoteLiveClient({
+    connect: async () => ({ status: "ready", socket: emptyRelay.open() }),
+    seed: () => {},
+  });
+  await flush();
+  assert.deepEqual(emptyRelay.sockets[0]?.sentControls, [
+    { type: "seedSkipped" },
+  ]);
+  emptyClient.destroy();
+
+  const seededRelay = new FakeRelay(true);
+  const seededClient = new SharedNoteLiveClient({
+    connect: async () => ({ status: "ready", socket: seededRelay.open() }),
+    seed: (fragment) => {
+      const paragraph = new Y.XmlElement("paragraph");
+      paragraph.insert(0, [new Y.XmlText("body")]);
+      fragment.insert(0, [paragraph]);
+    },
+  });
+  await flush();
+  assert.deepEqual(seededRelay.sockets[0]?.sentControls, []);
+  seededClient.destroy();
 });

@@ -36,6 +36,7 @@ const LIVE_UPDATE_PAGE: i64 = 256;
 const COMPACT_AFTER_UPDATES: u32 = 200;
 const TICKET_DOMAIN: &[u8] = b"anarlog-live-ticket-v1:";
 const MAX_LIVE_RPC_RESPONSE_BYTES: usize = MAX_LIVE_STATE_BYTES + 256 * 1024;
+const MAX_CONTROL_FRAME_BYTES: usize = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -783,6 +784,37 @@ impl LiveDocInner {
                 .is_ok()
         });
     }
+
+    /// Atomically queues `frames` for `peer_id` while holding `LiveDocInner`.
+    /// Returns `false` and removes the peer if it is gone or its bounded queue
+    /// cannot accept every frame.
+    fn enqueue_to_peer(&mut self, peer_id: PeerId, frames: Vec<Outbound>) -> bool {
+        if frames.is_empty() {
+            return true;
+        }
+        let delivered = self
+            .peers
+            .get(&peer_id)
+            .and_then(|peer| peer.sender.try_reserve_many(frames.len()).ok())
+            .is_some_and(|permits| {
+                for (permit, frame) in permits.zip(frames) {
+                    permit.send(frame);
+                }
+                true
+            });
+        if !delivered {
+            // A peer that cannot take a direct reply (stalled or gone) is
+            // dropped rather than left with a partial protocol exchange.
+            self.peers.remove(&peer_id);
+        }
+        delivered
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FrameOutcome {
+    Continue,
+    Disconnect,
 }
 
 enum AttachOutcome {
@@ -801,14 +833,18 @@ pub(crate) struct LiveDoc {
 }
 
 impl LiveDoc {
-    async fn try_attach_peer(&self, sender: PeerSender) -> AttachOutcome {
+    async fn try_attach_peer(
+        &self,
+        capability: LiveCapability,
+        sender: PeerSender,
+    ) -> AttachOutcome {
         let mut inner = self.inner.lock().await;
         if inner.lifecycle == EntryLifecycle::Unloaded {
             return AttachOutcome::Unloaded(sender);
         }
         let peer_id = inner.next_peer;
         inner.next_peer += 1;
-        let seed_required = inner.seed_state.is_unseeded();
+        let seed_required = inner.seed_state.is_unseeded() && capability == LiveCapability::Editor;
         let peer_seed_state = if seed_required {
             PeerSeedState::AwaitingSeed
         } else {
@@ -843,24 +879,6 @@ impl LiveDoc {
             start_poller,
         }
     }
-
-    pub(crate) async fn send_to(
-        &self,
-        peer_id: PeerId,
-        frame: Outbound,
-    ) -> std::result::Result<(), ()> {
-        let mut inner = self.inner.lock().await;
-        let sent = inner
-            .peers
-            .get(&peer_id)
-            .is_some_and(|peer| peer.sender.try_send(frame).is_ok());
-        if !sent {
-            // A peer that cannot take a direct reply (stalled or gone) is
-            // dropped rather than left with a partial protocol exchange.
-            inner.peers.remove(&peer_id);
-        }
-        sent.then_some(()).ok_or(())
-    }
 }
 
 #[derive(Clone, Default)]
@@ -890,6 +908,20 @@ pub(crate) enum ControlMessage {
         seed_required: bool,
     },
     Reset,
+}
+
+/// Control messages a connected peer may send on the WebSocket text channel.
+#[derive(Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", tag = "type")]
+pub(crate) enum ClientControlMessage {
+    SeedSkipped,
+}
+
+pub(crate) fn parse_client_control_frame(text: &str) -> Option<ClientControlMessage> {
+    if text.len() > MAX_CONTROL_FRAME_BYTES {
+        return None;
+    }
+    serde_json::from_str(text).ok()
 }
 
 struct CompactedSync {
@@ -970,11 +1002,12 @@ impl LiveDocs {
         &self,
         state: &AppState,
         share_id: &str,
+        capability: LiveCapability,
         mut sender: PeerSender,
     ) -> Result<(Arc<LiveDoc>, PeerId, Vec<Vec<u8>>, bool)> {
         loop {
             let live = self.load(state, share_id).await?;
-            match live.try_attach_peer(sender).await {
+            match live.try_attach_peer(capability, sender).await {
                 AttachOutcome::Attached {
                     peer_id,
                     frames,
@@ -999,8 +1032,31 @@ impl LiveDocs {
         live.inner.lock().await.peers.remove(&peer_id);
     }
 
-    /// Handles one inbound frame from `peer_id`. Returns frames to send back to
-    /// that peer only.
+    /// Handles one inbound JSON control message from `peer_id`.
+    pub(crate) async fn handle_control(
+        &self,
+        live: &LiveDoc,
+        peer_id: PeerId,
+        capability: LiveCapability,
+        control: ClientControlMessage,
+    ) {
+        if capability != LiveCapability::Editor {
+            return;
+        }
+        match control {
+            ClientControlMessage::SeedSkipped => {
+                let mut inner = live.inner.lock().await;
+                if let Some(peer) = inner.peers.get_mut(&peer_id)
+                    && matches!(peer.seed_state, PeerSeedState::AwaitingSeed)
+                {
+                    peer.seed_state = PeerSeedState::Synced;
+                }
+            }
+        }
+    }
+
+    /// Handles one inbound binary frame from `peer_id`, queueing any direct
+    /// replies onto that peer's outbound channel while holding `live.inner`.
     pub(crate) async fn handle_frame(
         &self,
         state: &AppState,
@@ -1009,7 +1065,7 @@ impl LiveDocs {
         user_id: &str,
         capability: LiveCapability,
         frame: &[u8],
-    ) -> Result<Vec<Outbound>> {
+    ) -> Result<FrameOutcome> {
         if frame.len() > MAX_LIVE_UPDATE_BYTES {
             return Err(SyncError::BadRequest(
                 "Live document update is too large".to_string(),
@@ -1017,17 +1073,21 @@ impl LiveDocs {
         }
         match decode_frame(frame)? {
             Message::Sync(SyncMessage::SyncStep1(state_vector)) => {
-                let inner = live.inner.lock().await;
-                let txn = inner.doc.transact();
-                Ok(vec![Outbound::Binary(encode_frame(&Message::Sync(
-                    SyncMessage::SyncStep2(txn.encode_diff_v1(&state_vector)),
-                )))])
+                let mut inner = live.inner.lock().await;
+                let diff = inner.doc.transact().encode_diff_v1(&state_vector);
+                let reply =
+                    Outbound::Binary(encode_frame(&Message::Sync(SyncMessage::SyncStep2(diff))));
+                Ok(if inner.enqueue_to_peer(peer_id, vec![reply]) {
+                    FrameOutcome::Continue
+                } else {
+                    FrameOutcome::Disconnect
+                })
             }
             Message::Sync(SyncMessage::SyncStep2(update)) => {
                 if capability != LiveCapability::Editor {
                     // Viewers answer our sync step 1 with a step 2 that carries
                     // nothing we accept; drop it instead of treating it as an edit.
-                    return Ok(Vec::new());
+                    return Ok(FrameOutcome::Continue);
                 }
                 self.apply_from_peer(state, live, peer_id, user_id, &update)
                     .await
@@ -1041,7 +1101,7 @@ impl LiveDocs {
             }
             Message::Awareness(_) | Message::AwarenessQuery => {
                 // Presence is a later phase; frames are ignored rather than relayed.
-                Ok(Vec::new())
+                Ok(FrameOutcome::Continue)
             }
             Message::Auth(_) | Message::Custom(_, _) => Err(SyncError::BadRequest(
                 "Live document message is invalid".to_string(),
@@ -1056,10 +1116,10 @@ impl LiveDocs {
         peer_id: PeerId,
         user_id: &str,
         update: &[u8],
-    ) -> Result<Vec<Outbound>> {
+    ) -> Result<FrameOutcome> {
         enum PeerUpdateAction {
             Ignore,
-            ResetNow(Vec<Outbound>),
+            Disconnect,
             Append {
                 require_empty: bool,
                 seed_clients: Vec<ClientID>,
@@ -1076,7 +1136,7 @@ impl LiveDocs {
                 .get(&peer_id)
                 .map(|peer| peer.seed_state.clone())
             else {
-                return Ok(Vec::new());
+                return Ok(FrameOutcome::Disconnect);
             };
             let current_sv = inner.doc.transact().state_vector();
             match peer_seed_state {
@@ -1092,15 +1152,21 @@ impl LiveDocs {
                             }
                         } else {
                             // Another peer already seeded this document on this
-                            // relay (or via polling). Reset this peer to the
-                            // authoritative state instead of appending its seed
-                            // as a regular edit.
+                            // relay (or via polling). Queue Reset and its
+                            // snapshot while still holding `live.inner` so any
+                            // concurrent edit is either in the snapshot or
+                            // queued after it.
                             if let Some(peer) = inner.peers.get_mut(&peer_id) {
                                 peer.seed_state = PeerSeedState::ResetSent {
                                     rejected_clients: seed_clients,
                                 };
                             }
-                            PeerUpdateAction::ResetNow(reset_frames(&inner.doc))
+                            let frames = reset_frames(&inner.doc);
+                            if inner.enqueue_to_peer(peer_id, frames) {
+                                PeerUpdateAction::Ignore
+                            } else {
+                                PeerUpdateAction::Disconnect
+                            }
                         }
                     }
                 }
@@ -1112,7 +1178,7 @@ impl LiveDocs {
                         PeerUpdateAction::Ignore
                     } else {
                         PeerUpdateAction::Append {
-                            require_empty: unseeded,
+                            require_empty: false,
                             seed_clients: Vec::new(),
                         }
                     }
@@ -1123,7 +1189,7 @@ impl LiveDocs {
                         PeerUpdateAction::Ignore
                     } else {
                         PeerUpdateAction::Append {
-                            require_empty: unseeded,
+                            require_empty: false,
                             seed_clients: Vec::new(),
                         }
                     }
@@ -1132,8 +1198,8 @@ impl LiveDocs {
         };
 
         let (require_empty, seed_clients) = match action {
-            PeerUpdateAction::Ignore => return Ok(Vec::new()),
-            PeerUpdateAction::ResetNow(frames) => return Ok(frames),
+            PeerUpdateAction::Ignore => return Ok(FrameOutcome::Continue),
+            PeerUpdateAction::Disconnect => return Ok(FrameOutcome::Disconnect),
             PeerUpdateAction::Append {
                 require_empty,
                 seed_clients,
@@ -1162,7 +1228,12 @@ impl LiveDocs {
                         }
                     };
                 }
-                return Ok(reset_frames(&inner.doc));
+                let frames = reset_frames(&inner.doc);
+                return Ok(if inner.enqueue_to_peer(peer_id, frames) {
+                    FrameOutcome::Continue
+                } else {
+                    FrameOutcome::Disconnect
+                });
             }
         };
         let mut inner = live.inner.lock().await;
@@ -1175,7 +1246,7 @@ impl LiveDocs {
             let frame = encode_frame(&Message::Sync(SyncMessage::Update(update.to_vec())));
             inner.broadcast(Some(peer_id), &frame);
         }
-        Ok(Vec::new())
+        Ok(FrameOutcome::Continue)
     }
 
     /// Pulls updates appended by any instance (including this one) since the
@@ -1581,7 +1652,7 @@ mod tests {
         assert!(docs.unload_if_idle(&stale).await);
 
         let (tx1, _rx1) = mpsc::channel(PEER_OUTBOUND_CAPACITY);
-        let returned_tx = match stale.try_attach_peer(tx1).await {
+        let returned_tx = match stale.try_attach_peer(LiveCapability::Editor, tx1).await {
             AttachOutcome::Unloaded(tx) => tx,
             AttachOutcome::Attached { .. } => {
                 panic!("must never attach a peer to an unloaded LiveDoc entry")
@@ -1589,17 +1660,167 @@ mod tests {
         };
 
         // Joining reloads a fresh Active entry and shares it across concurrent peers.
-        let (live_a, peer_a, _, _) = docs.join(&state, share_id, returned_tx).await.unwrap();
+        let (live_a, peer_a, _, _) = docs
+            .join(&state, share_id, LiveCapability::Editor, returned_tx)
+            .await
+            .unwrap();
         assert!(!Arc::ptr_eq(&stale, &live_a));
         assert!(!docs.unload_if_idle(&live_a).await);
 
         let (tx2, _rx2) = mpsc::channel(PEER_OUTBOUND_CAPACITY);
-        let (live_b, peer_b, _, _) = docs.join(&state, share_id, tx2).await.unwrap();
+        let (live_b, peer_b, _, _) = docs
+            .join(&state, share_id, LiveCapability::Editor, tx2)
+            .await
+            .unwrap();
         assert!(Arc::ptr_eq(&live_a, &live_b));
 
         docs.leave(&live_a, peer_a).await;
         docs.leave(&live_b, peer_b).await;
         assert!(docs.unload_if_idle(&live_a).await);
+    }
+
+    #[tokio::test]
+    async fn losing_seed_queues_reset_atomically_under_lock_and_disconnects_when_queue_full() {
+        let share_id = "11111111-1111-4111-8111-111111111111";
+        let seeded_doc = Doc::new();
+        seeded_doc
+            .get_or_insert_text("body")
+            .push(&mut seeded_doc.transact_mut(), "winner");
+
+        let (tx_full, mut rx_full) = mpsc::channel(2);
+        let (tx_ok, mut rx_ok) = mpsc::channel(4);
+        // Leave only 1 free slot in `tx_full` so Reset + SyncStep2 (2 frames) cannot both fit.
+        tx_full
+            .try_send(Outbound::Binary(vec![0]))
+            .expect("prefill 1 of 2 slots");
+
+        let live = Arc::new(LiveDoc {
+            share_id: share_id.to_string(),
+            inner: Mutex::new(LiveDocInner {
+                lifecycle: EntryLifecycle::Active,
+                poller: PollerState::Stopped,
+                seed_state: SeedState::Seeded(SeededState {
+                    polled_through: 1,
+                    compacted_through: 0,
+                    updates_since_compaction: 1,
+                    compaction: CompactionState::Idle,
+                }),
+                doc: seeded_doc,
+                peers: HashMap::from([
+                    (
+                        1,
+                        PeerState {
+                            sender: tx_full,
+                            seed_state: PeerSeedState::AwaitingSeed,
+                        },
+                    ),
+                    (
+                        2,
+                        PeerState {
+                            sender: tx_ok,
+                            seed_state: PeerSeedState::AwaitingSeed,
+                        },
+                    ),
+                ]),
+                next_peer: 3,
+            }),
+        });
+
+        let state = AppState::new(
+            crate::SyncConfig::new("http://127.0.0.1:1", "anon-key", "service-role-key").unwrap(),
+        );
+        let docs = LiveDocs::default();
+
+        let loser = Doc::new();
+        loser
+            .get_or_insert_text("body")
+            .push(&mut loser.transact_mut(), "loser");
+        let loser_frame = encode_frame(&Message::Sync(SyncMessage::Update(
+            loser
+                .transact()
+                .encode_state_as_update_v1(&StateVector::default()),
+        )));
+
+        // Peer 1 cannot accept both Reset and SyncStep2: disconnect without enqueuing a partial Reset.
+        let outcome_full = docs
+            .handle_frame(
+                &state,
+                &live,
+                1,
+                "bob-full",
+                LiveCapability::Editor,
+                &loser_frame,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome_full, FrameOutcome::Disconnect);
+        assert!(!live.inner.lock().await.peers.contains_key(&1));
+        assert_eq!(rx_full.try_recv().unwrap(), Outbound::Binary(vec![0]));
+        assert!(rx_full.try_recv().is_err());
+
+        // Peer 2 accepts both Reset and SyncStep2 before handle_frame releases `live.inner`,
+        // so any subsequent edit broadcasts AFTER the reset snapshot rather than before it.
+        let outcome_ok = docs
+            .handle_frame(
+                &state,
+                &live,
+                2,
+                "bob-ok",
+                LiveCapability::Editor,
+                &loser_frame,
+            )
+            .await
+            .unwrap();
+        assert_eq!(outcome_ok, FrameOutcome::Continue);
+
+        // Apply a subsequent edit under `live.inner` and broadcast it.
+        {
+            let mut inner = live.inner.lock().await;
+            let before = inner.doc.transact().state_vector();
+            inner
+                .doc
+                .get_or_insert_text("body")
+                .push(&mut inner.doc.transact_mut(), " + next");
+            let diff = inner.doc.transact().encode_diff_v1(&before);
+            let frame = encode_frame(&Message::Sync(SyncMessage::Update(diff)));
+            inner.broadcast(None, &frame);
+        }
+
+        // Peer 2 observes [Reset, SyncStep2("winner"), Update(" + next")] in strict order.
+        let reset = rx_ok.try_recv().unwrap();
+        assert_eq!(
+            reset,
+            Outbound::Control(control_frame(&ControlMessage::Reset))
+        );
+        let snapshot = match rx_ok.try_recv().unwrap() {
+            Outbound::Binary(bytes) => bytes,
+            other => panic!("expected SyncStep2 snapshot after Reset, got {other:?}"),
+        };
+        let next_edit = match rx_ok.try_recv().unwrap() {
+            Outbound::Binary(bytes) => bytes,
+            other => panic!("expected subsequent edit after snapshot, got {other:?}"),
+        };
+        let fresh = Doc::new();
+        match decode_frame(&snapshot).unwrap() {
+            Message::Sync(SyncMessage::SyncStep2(update)) => fresh
+                .transact_mut()
+                .apply_update(Update::decode_v1(&update).unwrap())
+                .unwrap(),
+            other => panic!("unexpected snapshot message {other:?}"),
+        }
+        match decode_frame(&next_edit).unwrap() {
+            Message::Sync(SyncMessage::Update(update)) => fresh
+                .transact_mut()
+                .apply_update(Update::decode_v1(&update).unwrap())
+                .unwrap(),
+            other => panic!("unexpected edit message {other:?}"),
+        }
+        assert_eq!(
+            fresh
+                .get_or_insert_text("body")
+                .get_string(&fresh.transact()),
+            "winner + next"
+        );
     }
 
     #[tokio::test]

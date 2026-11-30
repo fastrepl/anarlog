@@ -17,8 +17,9 @@ use uuid::Uuid;
 
 use crate::error::{Result, SyncError};
 use crate::live_docs::{
-    ControlMessage, LIVE_TICKET_TTL, LiveCapability, MAX_LIVE_UPDATE_BYTES, Outbound,
-    PEER_OUTBOUND_CAPACITY, control_frame, issue_ticket, resolve_access, verify_ticket,
+    ControlMessage, FrameOutcome, LIVE_TICKET_TTL, LiveCapability, MAX_LIVE_UPDATE_BYTES, Outbound,
+    PEER_OUTBOUND_CAPACITY, control_frame, issue_ticket, parse_client_control_frame,
+    resolve_access, verify_ticket,
 };
 use crate::state::AppState;
 
@@ -164,20 +165,20 @@ async fn run_socket(
     let (mut sink, mut stream) = socket.split();
     let (sender, mut outbound) = mpsc::channel::<Outbound>(PEER_OUTBOUND_CAPACITY);
     let docs = state.live_docs.clone();
-    let (live, peer_id, handshake, seed_required) = match docs.join(&state, &share_id, sender).await
-    {
-        Ok(joined) => joined,
-        Err(error) => {
-            tracing::warn!(%error, %share_id, "live document could not be loaded");
-            let _ = sink.send(WsMessage::Close(None)).await;
-            return;
-        }
-    };
+    let (live, peer_id, handshake, seed_required) =
+        match docs.join(&state, &share_id, capability, sender).await {
+            Ok(joined) => joined,
+            Err(error) => {
+                tracing::warn!(%error, %share_id, "live document could not be loaded");
+                let _ = sink.send(WsMessage::Close(None)).await;
+                return;
+            }
+        };
 
     let ready = control_frame(&ControlMessage::Ready {
         capability,
         content_revision,
-        seed_required: seed_required && capability == LiveCapability::Editor,
+        seed_required,
     });
     let mut initial = std::collections::VecDeque::from([Outbound::Control(ready)]);
     initial.extend(handshake.into_iter().map(Outbound::Binary));
@@ -209,25 +210,22 @@ async fn run_socket(
         while let Some(Ok(message)) = stream.next().await {
             let frame = match message {
                 WsMessage::Binary(bytes) => bytes,
+                WsMessage::Text(text) => {
+                    if let Some(control) = parse_client_control_frame(&text) {
+                        docs.handle_control(&live, peer_id, capability, control)
+                            .await;
+                    }
+                    continue;
+                }
                 WsMessage::Close(_) => break,
-                WsMessage::Ping(_) | WsMessage::Pong(_) | WsMessage::Text(_) => continue,
+                WsMessage::Ping(_) | WsMessage::Pong(_) => continue,
             };
             match docs
                 .handle_frame(&state, &live, peer_id, &user_id, capability, &frame)
                 .await
             {
-                Ok(replies) => {
-                    let mut delivered = true;
-                    for reply in replies {
-                        if live.send_to(peer_id, reply).await.is_err() {
-                            delivered = false;
-                            break;
-                        }
-                    }
-                    if !delivered {
-                        break;
-                    }
-                }
+                Ok(FrameOutcome::Continue) => {}
+                Ok(FrameOutcome::Disconnect) => break,
                 Err(SyncError::SnapshotPublicationForbidden) => {
                     tracing::warn!(%share_id, "live document edit rejected");
                     break;
