@@ -27,8 +27,8 @@ export type AutomaticTaxDependencies = {
 
 // Card-less trials are created without an address, so Stripe Tax cannot run
 // on them at creation. Once the customer has a location (Checkout address or
-// the card's billing country), turn automatic tax on so VAT is carved out of
-// the tax-inclusive price wherever Fastrepl is registered.
+// a card), turn automatic tax on so VAT is carved out of the tax-inclusive
+// price wherever Fastrepl is registered.
 export async function enableAutomaticTaxForEvent(
   event: Stripe.Event,
   dependencies?: AutomaticTaxDependencies,
@@ -54,38 +54,76 @@ export async function enableAutomaticTaxForEvent(
     isSubscriptionEvent
       ? [event.data.object as Stripe.Subscription]
       : await deps.listSubscriptions(customerId)
-  ).filter(needsAutomaticTax);
-  if (subscriptions.length === 0) {
-    return [];
-  }
-
-  if (!hasCountry(customer.address)) {
-    const address = await findBillingAddress(customer, subscriptions, deps);
-    if (!address) {
-      return [];
-    }
-    await deps.setCustomerAddress(customerId, address);
-  }
+  ).filter(
+    (subscription) =>
+      needsAutomaticTax(subscription) &&
+      hasLocationSignal(customer, subscription),
+  );
 
   const enabled: string[] = [];
+  let fallbackSaved = false;
   for (const subscription of subscriptions) {
-    try {
-      await deps.enableAutomaticTax(subscription.id);
+    // Let Stripe resolve the location first (customer address, or the
+    // default card's billing details), so a later card keeps working.
+    if (await enableIfLocated(deps, subscription.id)) {
       enabled.push(subscription.id);
-    } catch (error) {
-      // An incomplete location (e.g. a US card without a postal code) stays
-      // untaxed until the customer updates their address.
-      if (
-        error instanceof Stripe.errors.StripeError &&
-        error.code === "customer_tax_location_invalid"
-      ) {
+      continue;
+    }
+    // Only when Stripe cannot place the customer, save the card's billing
+    // address on a customer who never gave one, then retry.
+    if (hasCountry(customer.address)) continue;
+    if (!fallbackSaved) {
+      const address = await findBillingAddress(customer, subscription, deps);
+      if (!address || !(await setAddressIfValid(deps, customerId, address))) {
         continue;
       }
-      throw error;
+      fallbackSaved = true;
+    }
+    if (await enableIfLocated(deps, subscription.id)) {
+      enabled.push(subscription.id);
     }
   }
   return enabled;
 }
+
+const isInvalidLocation = (error: unknown) =>
+  error instanceof Stripe.errors.StripeError &&
+  error.code === "customer_tax_location_invalid";
+
+async function enableIfLocated(
+  deps: AutomaticTaxDependencies,
+  subscriptionId: string,
+) {
+  try {
+    await deps.enableAutomaticTax(subscriptionId);
+    return true;
+  } catch (error) {
+    if (isInvalidLocation(error)) return false;
+    throw error;
+  }
+}
+
+async function setAddressIfValid(
+  deps: AutomaticTaxDependencies,
+  customerId: string,
+  address: Stripe.AddressParam,
+) {
+  try {
+    await deps.setCustomerAddress(customerId, address);
+    return true;
+  } catch (error) {
+    if (isInvalidLocation(error)) return false;
+    throw error;
+  }
+}
+
+const hasLocationSignal = (
+  customer: Stripe.Customer,
+  subscription: Stripe.Subscription,
+) =>
+  hasCountry(customer.address) ||
+  Boolean(subscription.default_payment_method) ||
+  Boolean(customer.invoice_settings?.default_payment_method);
 
 const isEligibleCustomer = (
   customer: Stripe.Customer,
@@ -95,17 +133,22 @@ const isEligibleCustomer = (
     ? includeAutumn
     : Boolean(getCustomerOwner(customer.metadata));
 
+// A price explicitly marked tax-exclusive would add VAT on top of the list
+// price, so those subscriptions are left for a manual decision.
 export const needsAutomaticTax = (subscription: Stripe.Subscription) =>
   !subscription.automatic_tax?.enabled &&
-  TAXABLE_STATUSES.has(subscription.status);
+  TAXABLE_STATUSES.has(subscription.status) &&
+  !(subscription.items?.data ?? []).some(
+    (item) => item.price.tax_behavior === "exclusive",
+  );
 
 async function findBillingAddress(
   customer: Stripe.Customer,
-  subscriptions: Stripe.Subscription[],
+  subscription: Stripe.Subscription,
   deps: AutomaticTaxDependencies,
 ): Promise<Stripe.AddressParam | null> {
   const paymentMethodIds = [
-    ...subscriptions.map((s) => s.default_payment_method),
+    subscription.default_payment_method,
     customer.invoice_settings?.default_payment_method,
   ]
     .filter((pm): pm is string | Stripe.PaymentMethod => Boolean(pm))
@@ -116,6 +159,7 @@ async function findBillingAddress(
     if (address && hasCountry(address)) {
       return {
         country: address.country!,
+        ...(address.state ? { state: address.state } : {}),
         ...(address.postal_code ? { postal_code: address.postal_code } : {}),
       };
     }
