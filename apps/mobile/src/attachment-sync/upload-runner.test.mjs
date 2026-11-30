@@ -476,7 +476,7 @@ test("completeMobileAttachmentUpload distinguishes committed from orphaned_by_op
   );
 });
 
-test("tombstoning during a ready reservation avoids current-only deletion retries and handles 404 attachment_backup_not_found terminally", async () => {
+test("tombstoning during a ready reservation avoids current-only deletion retries and handles null scheduleDelete 404 results terminally", async () => {
   resetDatabase();
   const { sessionId, attachmentId } = seedAttachment({
     sessionId: "session-ready-tombstone",
@@ -494,13 +494,10 @@ test("tombstoning during a ready reservation avoids current-only deletion retrie
     },
     onScheduleDelete(request) {
       deletedRequests.push(request);
-      // Matches schedule_attachment_backup_deletion + map_deletion_error:
-      // only `current` backups can be scheduled for deletion.
+      // Matches createAttachmentBackupClient.scheduleDelete: HTTP 404 (such as
+      // attachment_backup_not_found for unpromoted `ready` backups) returns null.
       if (serverObjectStates.get(request.objectKey) !== "current") {
-        throw new AttachmentBackupGatewayError(
-          404,
-          "attachment_backup_not_found",
-        );
+        return null;
       }
       return {
         ...request,
@@ -547,8 +544,8 @@ test("tombstoning during a ready reservation avoids current-only deletion retrie
   ]);
 
   // If a pre-existing delete job still targets an unpromoted `ready` or already
-  // reaped backup, the scheduler's 404 attachment_backup_not_found rejection
-  // must terminate the delete job instead of retrying indefinitely.
+  // reaped backup, createAttachmentBackupClient.scheduleDelete converts the
+  // server's 404 into null, which must terminate the delete job cleanly.
   const now = "2026-12-01T00:00:02.000Z";
   db.prepare(
     `INSERT INTO attachment_transfer_jobs (

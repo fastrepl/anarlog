@@ -296,6 +296,8 @@ async function runMobileAttachmentDelete(
   }
 
   try {
+    // scheduleDelete converts 404 (backup already gone or never promoted to
+    // current) into null, which falls through to terminal completion below.
     await dependencies.client.scheduleDelete(
       {
         objectKey: job.objectKey,
@@ -308,8 +310,7 @@ async function runMobileAttachmentDelete(
   } catch (error) {
     if (
       !isAttachmentBackupDependencyAppeared(error) &&
-      !isAttachmentBackupDeleteCancelled(error) &&
-      !isAttachmentBackupNotFound(error)
+      !isAttachmentBackupDeleteCancelled(error)
     ) {
       throw error;
     }
@@ -611,10 +612,7 @@ async function persistDeleteFailure(
     await store.retryDelete(job, MOBILE_ATTACHMENT_UPLOAD_PAUSED, new Date());
     return;
   }
-  if (
-    error instanceof AttachmentBackupGatewayError &&
-    (error.status === 400 || error.status === 404)
-  ) {
+  if (error instanceof AttachmentBackupGatewayError && error.status === 400) {
     await store.failDelete(job, message);
     return;
   }
@@ -626,14 +624,6 @@ async function persistDeleteFailure(
     new Date(
       Date.now() + attachmentUploadRetryDelayMs(job.attemptCount, status),
     ),
-  );
-}
-
-function isAttachmentBackupNotFound(error: unknown): boolean {
-  return (
-    error instanceof AttachmentBackupGatewayError &&
-    error.status === 404 &&
-    error.code === "attachment_backup_not_found"
   );
 }
 

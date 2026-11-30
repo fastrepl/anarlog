@@ -22,6 +22,8 @@ const fixture = (globalThis.recorderResumeFixture = {
   throwOnOperationalError: true,
   preparing: null,
   recordingCaptureStart: null,
+  startingStream: null,
+  onStreamStop: null,
   startingLiveActivity: null,
   liveActivityEnds: 0,
   failNextAppend: false,
@@ -43,7 +45,19 @@ const mocks = {
     export async function setAudioModeAsync() {}
     export function useAudioStream({onBuffer}) {
       f.send = (bytes = 3200) => onBuffer({data: new ArrayBuffer(bytes), sampleRate: 16000, channels: 1});
-      return {stream: {async start() {f.starts++;}, stop() {f.stops++;}, addListener: () => ({remove() {}})}};
+      return {
+        stream: {
+          async start() {
+            f.starts++;
+            if (f.startingStream) await f.startingStream;
+          },
+          stop() {
+            f.stops++;
+            f.onStreamStop?.();
+          },
+          addListener: () => ({remove() {}}),
+        },
+      };
     }`,
   "@/audio/session-wav-writer": `export class SessionWavWriter {}`,
   "@/audio/prepare-session-recording": `export class RecordingResumeError extends Error {}
@@ -295,6 +309,63 @@ test("save_error during stop releases captureActive so auth and Pro gates stay r
     assert.equal(getMobileCaptureActive(), false);
   } finally {
     fixture.failNextCatalog = false;
+    fixture.throwOnOperationalError = true;
+  }
+});
+
+test("stream.start() rejecting with ERR_AUDIO_STREAM_START_CANCELLED after a startup write failure preserves save_error and its writer for retry", async () => {
+  fixture.cleanups = [];
+  fixture.throwOnOperationalError = false;
+  fixture.duration = 0;
+  fixture.clearedPending = [];
+  const publishedBefore = fixture.published.length;
+  let rejectStart;
+  fixture.startingStream = new Promise((_resolve, reject) => {
+    rejectStart = reject;
+  });
+  fixture.onStreamStop = () => {
+    const cancelError = Object.assign(
+      new Error("Audio stream start cancelled"),
+      {
+        code: "ERR_AUDIO_STREAM_START_CANCELLED",
+      },
+    );
+    rejectStart?.(cancelError);
+    rejectStart = null;
+  };
+  try {
+    const recorder = useSessionRecorder("startup-write-error-cancelled", false);
+    const startPromise = recorder.start();
+    await new Promise(setImmediate);
+    assert.equal(getMobileCaptureActive(), true);
+
+    // Record one chunk before the write failure so retry() saves captured audio.
+    fixture.send();
+    fixture.failNextAppend = true;
+    fixture.send();
+
+    await startPromise;
+
+    assert.equal(fixture.lastMachineState.phase, "save_error");
+    assert.equal(fixture.lastMachineState.failure, "save_failed");
+    assert.equal(getMobileCaptureActive(), false);
+    assert.equal(fixture.writer.closed, false);
+    assert.equal(fixture.writer.file.exists, true);
+    assert.equal(
+      fixture.clearedPending.includes("startup-write-error-cancelled"),
+      false,
+    );
+
+    assert.equal(await recorder.retry(), "saved");
+    assert.equal(fixture.lastMachineState.phase, "saved");
+    assert.equal(fixture.writer.closed, true);
+    assert.equal(fixture.published.length, publishedBefore + 1);
+    assert.equal(fixture.published.at(-1).duration, 100);
+    assert.equal(getMobileCaptureActive(), false);
+  } finally {
+    fixture.startingStream = null;
+    fixture.onStreamStop = null;
+    fixture.failNextAppend = false;
     fixture.throwOnOperationalError = true;
   }
 });

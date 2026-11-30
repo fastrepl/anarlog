@@ -129,3 +129,78 @@ test("offline persisted fallback restores a session when no signOut occurred, an
   );
   assert.equal(machine.getState().status, "signed_out");
 });
+
+test("pre-sign-out deep-link handoff is rejected even when setSession emits TOKEN_REFRESHED or SIGNED_IN", () => {
+  const machine = new AuthSessionMachine();
+  const handoffEpoch = machine.beginDeepLinkSignIn();
+
+  machine.beginSignOut();
+  assert.equal(machine.getState().status, "signed_out");
+
+  const staleSession = fakeSession("user-stale", "token-stale");
+  assert.equal(machine.applyAuthStateChange("SIGNED_OUT", null).applied, false);
+  assert.equal(
+    machine.applyAuthStateChange("TOKEN_REFRESHED", staleSession).applied,
+    false,
+  );
+  assert.equal(
+    machine.applyAuthStateChange("SIGNED_IN", staleSession).applied,
+    false,
+  );
+  assert.equal(
+    machine.finishDeepLinkSignIn(handoffEpoch, {
+      ok: true,
+      session: staleSession,
+    }).applied,
+    false,
+  );
+  assert.equal(machine.getState().status, "signed_out");
+  assert.equal(machine.getState().session, null);
+});
+
+test("post-sign-out deep-link handoff with late SIGNED_OUT and expired-token TOKEN_REFRESHED commits cleanly", () => {
+  const machine = new AuthSessionMachine();
+  const startupEpoch = machine.beginStartupRestore();
+  machine.commitStartupRestore(startupEpoch, {
+    kind: "resolved",
+    session: fakeSession("user-a", "token-a"),
+  });
+
+  machine.beginSignOut();
+  assert.equal(machine.getState().status, "signed_out");
+
+  // Handoff starts after beginSignOut while the SDK's SIGNED_OUT callback for
+  // that same sign-out has not arrived yet.
+  const handoffEpoch = machine.beginDeepLinkSignIn();
+  assert.equal(machine.applyAuthStateChange("SIGNED_OUT", null).applied, false);
+
+  // Expired access tokens cause setSession to emit TOKEN_REFRESHED rather than
+  // SIGNED_IN while the machine is still signed_out.
+  const refreshedB = fakeSession("user-b", "token-b-refreshed");
+  const refreshed = machine.applyAuthStateChange("TOKEN_REFRESHED", refreshedB);
+  assert.equal(refreshed.applied, true);
+  assert.equal(machine.getState().status, "signed_in");
+  assert.equal(machine.getState().session?.user.id, "user-b");
+  assert.equal(machine.getState().session?.access_token, "token-b-refreshed");
+
+  const finished = machine.finishDeepLinkSignIn(handoffEpoch, {
+    ok: true,
+    session: refreshedB,
+  });
+  assert.equal(finished.applied, false);
+  assert.equal(machine.getState().status, "signed_in");
+  assert.equal(machine.getState().session?.user.id, "user-b");
+
+  // Existing SIGNED_IN path and subsequent unsolicited SIGNED_OUT stay intact.
+  const nextSignOut = machine.applyAuthStateChange("SIGNED_OUT", null);
+  assert.equal(nextSignOut.applied, true);
+  assert.equal(machine.getState().status, "signed_out");
+
+  const signedInC = fakeSession("user-c", "token-c");
+  assert.equal(
+    machine.applyAuthStateChange("SIGNED_IN", signedInC).applied,
+    true,
+  );
+  assert.equal(machine.getState().status, "signed_in");
+  assert.equal(machine.getState().session?.user.id, "user-c");
+});

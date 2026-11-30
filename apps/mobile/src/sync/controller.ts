@@ -548,7 +548,8 @@ export class MobileSyncController {
       if (
         phase === "reauth_required" &&
         latestSession &&
-        latestSession.accessToken !== lastUsedSession.accessToken
+        (latestSession.accessToken !== lastUsedSession.accessToken ||
+          latestSession.apiUrl !== lastUsedSession.apiUrl)
       ) {
         this.startAttempt(activationOwner, latestSession);
         return;
@@ -597,6 +598,7 @@ export class MobileSyncController {
       return;
     }
     const session = this.lifecycle.session;
+    let attemptedSession = session;
     try {
       const recoveryKey = await this.dependencies.readRecoveryKey(
         session.accountUserId,
@@ -612,9 +614,9 @@ export class MobileSyncController {
       if (generation !== this.generation || this.lifecycle.state !== "ready") {
         return;
       }
-      const latestSession = this.lifecycle.session;
+      attemptedSession = this.lifecycle.session;
       const result = await this.dependencies.bootstrap(
-        latestSession,
+        attemptedSession,
         recoveryKey,
         device,
       );
@@ -627,13 +629,13 @@ export class MobileSyncController {
           state: "failed",
           activationOwner,
           generation,
-          session: latestSession,
+          session: this.lifecycle.session,
           phase: "account_mismatch",
         };
         this.update({
           ...initialSnapshot,
           phase: "account_mismatch",
-          accountUserId: latestSession.accountUserId,
+          accountUserId: attemptedSession.accountUserId,
           hasRecoveryKey: true,
         });
         return;
@@ -646,13 +648,21 @@ export class MobileSyncController {
         return;
       }
       const phase = errorPhase(error);
+      const currentSession = this.lifecycle.session;
+      if (
+        phase === "reauth_required" &&
+        (currentSession.accessToken !== attemptedSession.accessToken ||
+          currentSession.apiUrl !== attemptedSession.apiUrl)
+      ) {
+        return;
+      }
       this.dependencies.reportError(error, "mobile_sync_token_refresh");
       this.clearTimers();
       this.lifecycle = {
         state: "failed",
         activationOwner,
         generation,
-        session: this.lifecycle.session,
+        session: currentSession,
         phase,
       };
       this.update({

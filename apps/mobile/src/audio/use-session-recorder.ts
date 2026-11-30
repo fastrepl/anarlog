@@ -438,6 +438,12 @@ export function useSessionRecorder(
         transcription_mode: "live_with_batch_fallback",
       });
     } catch (error) {
+      if (
+        stateRef.current.phase !== "starting" ||
+        stateRef.current.runId !== runId
+      ) {
+        return;
+      }
       await cleanupStartResources({
         clearPending: pendingCaptureRecorded,
         endActivity: true,

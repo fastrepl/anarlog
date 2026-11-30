@@ -34,6 +34,7 @@ import {
   AuthSessionMachine,
   type AuthSessionState,
 } from "@/auth/session-machine";
+import { AuthSessionOperations } from "@/auth/session-operations";
 import {
   buildSignInUrl,
   lastSignInMethodStorageKey,
@@ -135,6 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const identifiedUserIdRef = useRef<string | null>(null);
   const reportedUndecodableUserIdRef = useRef<string | null>(null);
   const billingRefreshRef = useRef<Promise<boolean> | null>(null);
+  const operationsRef = useRef<AuthSessionOperations | null>(null);
   // Prevents double init in React StrictMode (refresh token races)
   const initStartedRef = useRef(false);
 
@@ -237,44 +239,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [syncSideEffectsForState],
   );
 
-  const acceptAuthTokens = useCallback(
-    async (accessToken: string, refreshToken: string): Promise<boolean> => {
-      const client = supabase;
-      if (!client) {
-        return false;
-      }
-
-      const machine = machineRef.current!;
-      const capturedSignOutEpoch = machine.beginDeepLinkSignIn();
-      try {
-        const { data, error } = await client.auth.setSession({
-          access_token: accessToken,
-          refresh_token: refreshToken,
-        });
-        if (error) {
-          captureOperationalError(error, {
-            operation: "auth_session_set",
-            tags: { method: "browser_handoff" },
-          });
-          captureAnalytics("auth_failed", {
-            method: "browser_handoff",
-            failure_stage: "set_session",
-          });
-          const failed = machine.finishDeepLinkSignIn(capturedSignOutEpoch, {
-            ok: false,
-          });
-          if (failed.needsStartupRestore) runStartupRestore(client);
-          return false;
-        }
-        const committed = machine.finishDeepLinkSignIn(capturedSignOutEpoch, {
-          ok: true,
-          session: data.session ?? null,
-        });
-        if (committed.applied) {
-          syncSideEffectsForState(committed.state);
-        }
-        return true;
-      } catch (error) {
+  if (supabase && !operationsRef.current) {
+    const client = supabase;
+    operationsRef.current = new AuthSessionOperations({
+      machine: machineRef.current,
+      client,
+      storage: AsyncStorage,
+      storageKey: authStorageKey,
+      onStateChange: syncSideEffectsForState,
+      onSignOutStarted: () => {
+        suspendMobileSync();
+        captureAnalytics("user_signed_out");
+        resetAnalytics();
+      },
+      onNeedsStartupRestore: () => runStartupRestore(client),
+      onSetSessionError: (error) => {
         captureOperationalError(error, {
           operation: "auth_session_set",
           tags: { method: "browser_handoff" },
@@ -283,14 +262,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           method: "browser_handoff",
           failure_stage: "set_session",
         });
-        const failed = machine.finishDeepLinkSignIn(capturedSignOutEpoch, {
-          ok: false,
+      },
+      onSignOutError: (error) => {
+        captureOperationalError(error, {
+          operation: "auth_sign_out",
+          level: "warning",
         });
-        if (failed.needsStartupRestore) runStartupRestore(client);
+      },
+      onStorageClearError: (storageError) => {
+        captureOperationalError(storageError, {
+          operation: "auth_storage_clear",
+          level: "warning",
+        });
+      },
+    });
+  }
+
+  const acceptAuthTokens = useCallback(
+    async (accessToken: string, refreshToken: string): Promise<boolean> => {
+      const operations = operationsRef.current;
+      if (!operations) {
         return false;
       }
+      return operations.installDeepLinkSession(accessToken, refreshToken);
     },
-    [runStartupRestore, syncSideEffectsForState],
+    [],
   );
 
   const handleCompletedAuthCallback = useCallback(
@@ -510,35 +506,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [syncSideEffectsForState]);
 
   const signOut = useCallback(async () => {
-    if (!supabase) {
+    const operations = operationsRef.current;
+    if (!operations) {
       return;
     }
-
-    const signedOut = machineRef.current!.beginSignOut();
-    syncSideEffectsForState(signedOut.state);
-    suspendMobileSync();
-    captureAnalytics("user_signed_out");
-    resetAnalytics();
-
-    const { error } = await supabase.auth
-      .signOut({ scope: "local" })
-      .catch((error: unknown) => ({ error }));
-    if (error) {
-      captureOperationalError(error, {
-        operation: "auth_sign_out",
-        level: "warning",
-      });
-      // auth-js can early-return without clearing storage; force local cleanup
-      // so the session cannot silently resurrect on next launch.
-      supabase.auth.stopAutoRefresh();
-      await AsyncStorage.removeItem(authStorageKey).catch((storageError) => {
-        captureOperationalError(storageError, {
-          operation: "auth_storage_clear",
-          level: "warning",
-        });
-      });
-    }
-  }, [syncSideEffectsForState]);
+    await operations.signOut();
+  }, []);
 
   const session = bypass ? null : machineState.session;
   const accessToken = session?.access_token ?? null;

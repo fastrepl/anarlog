@@ -50,12 +50,17 @@ export class AuthSessionMachine {
   };
   private nextEpoch = 0;
   private signOutEpoch = 0;
+  private pendingSignOutEvents = 0;
   private startupRestoreEpoch: number | null = null;
-  private inFlightSetSessionCount = 0;
+  private inFlightDeepLinkEpochs: number[] = [];
   private startupRestoreSuppressedBySignIn = false;
 
   getState(): AuthSessionState {
     return this.state;
+  }
+
+  getSignOutEpoch(): number {
+    return this.signOutEpoch;
   }
 
   beginStartupRestore(): number {
@@ -68,7 +73,7 @@ export class AuthSessionMachine {
     return (
       this.state.status === "loading" &&
       this.state.epoch === startupEpoch &&
-      this.inFlightSetSessionCount === 0
+      this.inFlightDeepLinkEpochs.length === 0
     );
   }
 
@@ -93,6 +98,7 @@ export class AuthSessionMachine {
     }
 
     if (outcome.session) {
+      this.pendingSignOutEvents = 0;
       this.state = {
         status: "signed_in",
         session: outcome.session,
@@ -118,8 +124,13 @@ export class AuthSessionMachine {
   }
 
   beginDeepLinkSignIn(): number {
-    this.inFlightSetSessionCount += 1;
-    return this.signOutEpoch;
+    const capturedSignOutEpoch = this.signOutEpoch;
+    this.inFlightDeepLinkEpochs.push(capturedSignOutEpoch);
+    return capturedSignOutEpoch;
+  }
+
+  canCommitDeepLinkSignIn(capturedSignOutEpoch: number): boolean {
+    return this.signOutEpoch === capturedSignOutEpoch;
   }
 
   finishDeepLinkSignIn(
@@ -130,13 +141,13 @@ export class AuthSessionMachine {
     needsStartupRestore: boolean;
     state: AuthSessionState;
   } {
-    this.inFlightSetSessionCount = Math.max(
-      0,
-      this.inFlightSetSessionCount - 1,
-    );
+    const index = this.inFlightDeepLinkEpochs.indexOf(capturedSignOutEpoch);
+    if (index !== -1) {
+      this.inFlightDeepLinkEpochs.splice(index, 1);
+    }
     if (!result.ok) {
       const needsStartupRestore =
-        this.inFlightSetSessionCount === 0 &&
+        this.inFlightDeepLinkEpochs.length === 0 &&
         this.startupRestoreSuppressedBySignIn &&
         this.state.status === "loading";
       if (needsStartupRestore) {
@@ -166,6 +177,7 @@ export class AuthSessionMachine {
       };
     }
 
+    this.pendingSignOutEvents = 0;
     if (
       this.state.status === "signed_in" &&
       this.state.session.user.id === result.session.user.id &&
@@ -195,6 +207,7 @@ export class AuthSessionMachine {
   beginSignOut(): { epoch: number; state: AuthSessionState } {
     const epoch = ++this.nextEpoch;
     this.signOutEpoch += 1;
+    this.pendingSignOutEvents += 1;
     this.startupRestoreEpoch = null;
     this.startupRestoreSuppressedBySignIn = false;
     this.state = {
@@ -215,12 +228,13 @@ export class AuthSessionMachine {
         if (nextSession) {
           if (
             this.state.status !== "loading" ||
-            this.inFlightSetSessionCount > 0
+            this.inFlightDeepLinkEpochs.length > 0
           ) {
             return { applied: false, state: this.state };
           }
           const epoch = ++this.nextEpoch;
           this.startupRestoreEpoch = null;
+          this.pendingSignOutEvents = 0;
           this.state = {
             status: "signed_in",
             session: nextSession,
@@ -234,7 +248,7 @@ export class AuthSessionMachine {
         if (
           this.state.status !== "loading" ||
           this.startupRestoreEpoch !== null ||
-          this.inFlightSetSessionCount > 0
+          this.inFlightDeepLinkEpochs.length > 0
         ) {
           return { applied: false, state: this.state };
         }
@@ -252,9 +266,16 @@ export class AuthSessionMachine {
         if (!nextSession) {
           return { applied: false, state: this.state };
         }
+        if (
+          this.inFlightDeepLinkEpochs.length > 0 &&
+          !this.hasActiveDeepLinkForCurrentEpoch()
+        ) {
+          return { applied: false, state: this.state };
+        }
         const epoch = ++this.nextEpoch;
         this.startupRestoreEpoch = null;
         this.startupRestoreSuppressedBySignIn = false;
+        this.pendingSignOutEvents = 0;
         this.state = {
           status: "signed_in",
           session: nextSession,
@@ -265,8 +286,19 @@ export class AuthSessionMachine {
       }
 
       case "SIGNED_OUT": {
+        // beginSignOut already advanced signOutEpoch and transitioned to
+        // signed_out; consume its matching SDK callback without invalidating a
+        // handoff that started after beginSignOut.
+        if (
+          this.state.status === "signed_out" &&
+          this.pendingSignOutEvents > 0
+        ) {
+          this.pendingSignOutEvents -= 1;
+          return { applied: false, state: this.state };
+        }
         const epoch = ++this.nextEpoch;
         this.signOutEpoch += 1;
+        this.pendingSignOutEvents = 0;
         this.startupRestoreEpoch = null;
         this.startupRestoreSuppressedBySignIn = false;
         this.state = {
@@ -278,9 +310,50 @@ export class AuthSessionMachine {
         return { applied: true, state: this.state };
       }
 
+      case "TOKEN_REFRESHED": {
+        if (!nextSession) {
+          return { applied: false, state: this.state };
+        }
+        if (this.state.status === "signed_out") {
+          // setSession refreshes expired handoff tokens via TOKEN_REFRESHED
+          // instead of SIGNED_IN; accept it only while a current-epoch handoff
+          // is in flight.
+          if (!this.hasActiveDeepLinkForCurrentEpoch()) {
+            return { applied: false, state: this.state };
+          }
+          const epoch = ++this.nextEpoch;
+          this.startupRestoreEpoch = null;
+          this.startupRestoreSuppressedBySignIn = false;
+          this.pendingSignOutEvents = 0;
+          this.state = {
+            status: "signed_in",
+            session: nextSession,
+            epoch,
+            source: "auth_event",
+          };
+          return { applied: true, state: this.state };
+        }
+        if (
+          this.state.status === "signed_in" &&
+          this.state.session.user.id !== nextSession.user.id
+        ) {
+          return { applied: false, state: this.state };
+        }
+        const epoch = ++this.nextEpoch;
+        this.startupRestoreEpoch = null;
+        this.pendingSignOutEvents = 0;
+        this.state = {
+          status: "signed_in",
+          session: nextSession,
+          epoch,
+          source: "auth_event",
+        };
+        return { applied: true, state: this.state };
+      }
+
       default: {
-        // TOKEN_REFRESHED, USER_UPDATED, etc. must never resurrect a signed-out
-        // session or overwrite a different signed-in account.
+        // USER_UPDATED, etc. must never resurrect a signed-out session or
+        // overwrite a different signed-in account.
         if (!nextSession || this.state.status === "signed_out") {
           return { applied: false, state: this.state };
         }
@@ -292,6 +365,7 @@ export class AuthSessionMachine {
         }
         const epoch = ++this.nextEpoch;
         this.startupRestoreEpoch = null;
+        this.pendingSignOutEvents = 0;
         this.state = {
           status: "signed_in",
           session: nextSession,
@@ -334,6 +408,10 @@ export class AuthSessionMachine {
     return { applied: true, state: this.state };
   }
 
+  private hasActiveDeepLinkForCurrentEpoch(): boolean {
+    return this.inFlightDeepLinkEpochs.includes(this.signOutEpoch);
+  }
+
   private finishStartupRestoreTracking(startupEpoch: number): void {
     if (this.startupRestoreEpoch === startupEpoch) {
       this.startupRestoreEpoch = null;
@@ -341,7 +419,7 @@ export class AuthSessionMachine {
     if (
       this.state.status === "loading" &&
       this.state.epoch === startupEpoch &&
-      this.inFlightSetSessionCount > 0
+      this.inFlightDeepLinkEpochs.length > 0
     ) {
       this.startupRestoreSuppressedBySignIn = true;
     }

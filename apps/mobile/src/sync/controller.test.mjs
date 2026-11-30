@@ -794,3 +794,59 @@ test("original deactivation stops native sync after reauth recovery without affe
   await waitFor(() => stopCount === stopsBeforeStaleCleanups + 1);
   assert.equal(controller.getSnapshot().phase, "inactive");
 });
+
+test("superseded 401 during in-place token rotation does not block the queued latest token from staying ready", async () => {
+  const bootstrappedTokens = [];
+  const reportedErrors = [];
+  let rejectT1;
+  const controller = new MobileSyncController(
+    dependencies({
+      bootstrap: async (activeSession) => {
+        bootstrappedTokens.push(activeSession.accessToken);
+        if (activeSession.accessToken === "token-1") {
+          return await new Promise((_resolve, reject) => {
+            rejectT1 = reject;
+          });
+        }
+        if (activeSession.accessToken === "token-3") {
+          throw Object.assign(new Error("Unauthorized"), {
+            code: "reauth_required",
+          });
+        }
+        return "configured";
+      },
+      reportError: (error, operation) => {
+        reportedErrors.push({ error, operation });
+      },
+    }),
+    0,
+    0,
+    undefined,
+    instantSettle,
+  );
+
+  controller.activate({ ...session, accessToken: "token-0" });
+  await waitFor(() => controller.getSnapshot().phase === "ready");
+
+  controller.updateAccessToken({ ...session, accessToken: "token-1" });
+  await waitFor(() => rejectT1 !== undefined);
+
+  // A fresher token arrives before token-1's credential request returns 401.
+  controller.updateAccessToken({ ...session, accessToken: "token-2" });
+  rejectT1(
+    Object.assign(new Error("Unauthorized"), { code: "reauth_required" }),
+  );
+
+  await waitFor(() => bootstrappedTokens.includes("token-2"));
+  assert.equal(controller.getSnapshot().phase, "ready");
+  assert.equal(controller.getSnapshot().running, true);
+  assert.deepEqual(bootstrappedTokens, ["token-0", "token-1", "token-2"]);
+  assert.equal(reportedErrors.length, 0);
+
+  // When the current token itself returns 401, still transition to reauth_required.
+  controller.updateAccessToken({ ...session, accessToken: "token-3" });
+  await waitFor(() => controller.getSnapshot().phase === "reauth_required");
+  assert.equal(reportedErrors.length, 1);
+  assert.equal(reportedErrors[0].operation, "mobile_sync_token_refresh");
+  controller.suspend();
+});
