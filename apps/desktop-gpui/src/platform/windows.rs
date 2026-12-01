@@ -263,6 +263,61 @@ pub fn configure_floating_panel(window: &Window) {
     let _ = window;
 }
 
+/// Screen-coordinate anchor captured when a left-button press starts on a floating panel.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FloatingDragAnchor {
+    pointer_x: f64,
+    pointer_y: f64,
+    origin_x: f64,
+    origin_y: f64,
+}
+
+impl FloatingDragAnchor {
+    #[cfg(any(target_os = "macos", target_os = "windows", test))]
+    fn next_origin(self, pointer_x: f64, pointer_y: f64) -> (f64, f64) {
+        (
+            self.origin_x + (pointer_x - self.pointer_x),
+            self.origin_y + (pointer_y - self.pointer_y),
+        )
+    }
+}
+
+/// Captures the global pointer and native window origin for dragging a borderless floating panel.
+pub fn floating_drag_anchor(window: &Window) -> Option<FloatingDragAnchor> {
+    #[cfg(target_os = "macos")]
+    {
+        appkit::floating_drag_anchor(window)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        win32::floating_drag_anchor(window)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+/// Repositions a floating panel relative to its drag anchor using current global pointer
+/// coordinates, matching shipping's `FloatingBarView` drag behavior without activating the app.
+/// Returns `false` on platforms that delegate dragging to `window.start_window_move()`.
+pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        appkit::move_floating_panel(window, anchor, cx)
+    }
+    #[cfg(target_os = "windows")]
+    {
+        win32::move_floating_panel(window, anchor, cx)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        let _ = (window, anchor, cx);
+        false
+    }
+}
+
 /// Hides only the main window like shipping's `AppWindow::Main.hide` (`orderOut:`), leaving
 /// note windows open; the next tray or Dock action brings it back.
 pub fn hide_main(window: &Window, cx: &App) -> Result<()> {
@@ -684,23 +739,24 @@ mod win32 {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::{
         Win32::{
-            Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
+            Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
             Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             UI::{
                 HiDpi::GetDpiForWindow,
                 Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
                 WindowsAndMessaging::{
-                    GetClientRect, GetWindowRect, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-                    MINMAXINFO, SHOW_WINDOW_CMD, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW,
-                    SetWindowDisplayAffinity, ShowWindow, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE,
-                    WM_GETMINMAXINFO, WM_NCDESTROY,
+                    GetClientRect, GetCursorPos, GetWindowRect, IsIconic, IsWindow,
+                    IsWindowVisible, IsZoomed, MINMAXINFO, SHOW_WINDOW_CMD, SW_HIDE, SW_MAXIMIZE,
+                    SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, ShowWindowAsync,
+                    WDA_EXCLUDEFROMCAPTURE, WM_GETMINMAXINFO, WM_NCDESTROY,
                 },
             },
         },
         core::BOOL,
     };
 
-    use super::{App, Pixels, Result, ServiceError, Window};
+    use super::{App, FloatingDragAnchor, Pixels, Result, ServiceError, Window};
 
     const MIN_SIZE_SUBCLASS_ID: usize = 0x414E_4C47;
 
@@ -726,6 +782,56 @@ mod win32 {
         if let Err(error) = unsafe { SetWindowDisplayAffinity(native, WDA_EXCLUDEFROMCAPTURE) } {
             tracing::warn!(%error, "Could not exclude floating panel from screen capture");
         }
+    }
+
+    pub fn floating_drag_anchor(window: &Window) -> Option<FloatingDragAnchor> {
+        let native = hwnd(window).ok()?;
+        let mut pointer = POINT::default();
+        let mut rect = RECT::default();
+        // SAFETY: Read-only Win32 cursor and window rect queries on a live HWND.
+        unsafe {
+            GetCursorPos(&mut pointer).ok()?;
+            GetWindowRect(native, &mut rect).ok()?;
+        }
+        Some(FloatingDragAnchor {
+            pointer_x: f64::from(pointer.x),
+            pointer_y: f64::from(pointer.y),
+            origin_x: f64::from(rect.left),
+            origin_y: f64::from(rect.top),
+        })
+    }
+
+    pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App) -> bool {
+        let Ok(native) = hwnd(window) else {
+            return false;
+        };
+        let mut pointer = POINT::default();
+        // SAFETY: Read-only cursor query on the UI thread.
+        if unsafe { GetCursorPos(&mut pointer) }.is_err() {
+            return false;
+        }
+        let (x, y) = anchor.next_origin(f64::from(pointer.x), f64::from(pointer.y));
+        let (x, y) = (x.round() as i32, y.round() as i32);
+        cx.foreground_executor()
+            .spawn(async move {
+                // SAFETY: Deferring `SetWindowPos` avoids reentering GPUI's wndproc while `App`
+                // is borrowed, and `SWP_NOACTIVATE` keeps the floating panel from stealing focus.
+                if unsafe { IsWindow(Some(native)) }.as_bool() {
+                    let _ = unsafe {
+                        SetWindowPos(
+                            native,
+                            None,
+                            x,
+                            y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        )
+                    };
+                }
+            })
+            .detach();
+        true
     }
 
     pub fn hide_main(window: &Window, cx: &App) -> Result<()> {
@@ -1137,6 +1243,46 @@ mod appkit {
         }
     }
 
+    pub fn floating_drag_anchor(window: &gpui::Window) -> Option<super::FloatingDragAnchor> {
+        let panel = AppKitWindow::of(window)?;
+        // SAFETY: AppKit runs on the main thread; `mouseLocation` is a class method on `NSEvent`
+        // and `frame` is a plain getter on the retained `NSWindow`.
+        unsafe {
+            let pointer: CGPoint = msg_send![objc2::class!(NSEvent), mouseLocation];
+            let frame: CGRect = msg_send![&*panel.0, frame];
+            Some(super::FloatingDragAnchor {
+                pointer_x: pointer.x,
+                pointer_y: pointer.y,
+                origin_x: frame.origin.x,
+                origin_y: frame.origin.y,
+            })
+        }
+    }
+
+    pub fn move_floating_panel(
+        window: &gpui::Window,
+        anchor: super::FloatingDragAnchor,
+        cx: &gpui::App,
+    ) -> bool {
+        let Some(panel) = AppKitWindow::of(window) else {
+            return false;
+        };
+        // SAFETY: `NSEvent.mouseLocation` reads global pointer coordinates on the main thread.
+        let pointer: CGPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
+        let (x, y) = anchor.next_origin(pointer.x, pointer.y);
+        let origin = CGPoint { x, y };
+        cx.foreground_executor()
+            .spawn(async move {
+                // SAFETY: Deferred until GPUI releases its `App` borrow because `setFrameOrigin:`
+                // notifies `windowDidMove:` synchronously on the main thread.
+                unsafe {
+                    let _: () = msg_send![&*panel.0, setFrameOrigin: origin];
+                }
+            })
+            .detach();
+        true
+    }
+
     pub struct AppKitWindow(Retained<AnyObject>);
 
     impl AppKitWindow {
@@ -1509,5 +1655,17 @@ mod tests {
             FLOATING_PANEL_COLLECTION_BEHAVIOR
         );
         assert!(at_order_front.floating_panel);
+    }
+
+    #[test]
+    fn floating_drag_anchor_computes_origin_from_pointer_delta() {
+        let anchor = FloatingDragAnchor {
+            pointer_x: 500.0,
+            pointer_y: 300.0,
+            origin_x: 450.0,
+            origin_y: 280.0,
+        };
+        assert_eq!(anchor.next_origin(560.0, 255.0), (510.0, 235.0));
+        assert_eq!(anchor.next_origin(500.0, 300.0), (450.0, 280.0));
     }
 }

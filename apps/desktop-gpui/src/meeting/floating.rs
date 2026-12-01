@@ -2,14 +2,15 @@
 //! `FloatingBarView.swift`) with the live transcript bubbles from `meeting-float/route-state.ts`.
 //! It renders inside its own transparent window sized by [`container_size`].
 
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use anlg_listener_core::LiveTranscriptSegment;
 use anlg_transcript::{ChannelProfile, SegmentKey, SpeakerLabeler};
 use desktop_runtime::SessionId;
 use gpui::{
-    Context, Entity, EventEmitter, FontWeight, Hsla, MouseButton, Render, ScrollEvent,
-    SharedString, Size, Subscription, Window, canvas, div, point, prelude::*, px, rgb, size, svg,
+    Context, DispatchPhase, Entity, EventEmitter, FontWeight, Hsla, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Render, ScrollEvent, SharedString, Size, Subscription, Window,
+    canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 
 use super::live::{CaptureMode, LiveMeeting, LiveState};
@@ -37,6 +38,120 @@ const BUBBLE_LIMIT: usize = 200;
 const OVERLAP_MS: i64 = 300;
 /// The macOS bar's default `floating_bar_opacity`.
 const OPACITY: f32 = 0.78;
+/// Shipping's `FloatingBarLayout.dragClickThreshold`: movements past 4px drag the panel and
+/// suppress the release click on buttons underneath.
+const DRAG_CLICK_THRESHOLD: f32 = 4.;
+
+/// Tracks whole-bar dragging across buttons and content areas (shipping's `dragClickSuppressor`).
+#[derive(Default)]
+pub(crate) struct FloatingDrag {
+    press: Option<DragPress>,
+    suppress_click: bool,
+    #[cfg(test)]
+    drag_moves: usize,
+}
+
+struct DragPress {
+    start: gpui::Point<gpui::Pixels>,
+    anchor: Option<crate::platform::windows::FloatingDragAnchor>,
+    dragging: bool,
+}
+
+impl FloatingDrag {
+    fn begin(&mut self, position: gpui::Point<gpui::Pixels>, window: &Window) {
+        self.suppress_click = false;
+        self.press = Some(DragPress {
+            start: position,
+            anchor: crate::platform::windows::floating_drag_anchor(window),
+            dragging: false,
+        });
+    }
+
+    fn update(&mut self, event: &MouseMoveEvent, window: &Window, cx: &gpui::App) {
+        if event.pressed_button != Some(MouseButton::Left) {
+            self.press = None;
+            return;
+        }
+        let Some(press) = self.press.as_mut() else {
+            return;
+        };
+        let was_dragging = press.dragging;
+        if !was_dragging {
+            let dx = f32::from(event.position.x - press.start.x);
+            let dy = f32::from(event.position.y - press.start.y);
+            if dx.hypot(dy) < DRAG_CLICK_THRESHOLD {
+                return;
+            }
+            press.dragging = true;
+            self.suppress_click = true;
+        }
+        #[cfg(test)]
+        {
+            self.drag_moves += 1;
+        }
+        if let Some(anchor) = press.anchor {
+            if !crate::platform::windows::move_floating_panel(window, anchor, cx) && !was_dragging {
+                #[cfg(not(test))]
+                window.start_window_move();
+            }
+        } else if !was_dragging {
+            #[cfg(not(test))]
+            window.start_window_move();
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Some(press) = self.press.take()
+            && press.dragging
+        {
+            self.suppress_click = true;
+        }
+    }
+
+    fn clear_suppressed_click(&mut self) {
+        self.suppress_click = false;
+    }
+
+    pub(crate) fn suppressing_click(&self) -> bool {
+        self.suppress_click
+    }
+}
+
+/// Registers window-wide capture/bubble mouse listeners so dragging anywhere on a floating bar
+/// (including over buttons and the expanded transcript) moves the panel without triggering clicks.
+/// Must be mounted as the first child of the bar's root so its `Bubble` mouse-up runs after child
+/// `on_click` handlers and clears click suppression cleanly.
+pub(crate) fn floating_drag_canvas(drag: Rc<RefCell<FloatingDrag>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let down = drag.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    down.borrow_mut().begin(event.position, window);
+                }
+            });
+            let moved = drag.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase == DispatchPhase::Capture {
+                    moved.borrow_mut().update(event, window, cx);
+                }
+            });
+            let up = drag.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, _| {
+                if event.button != MouseButton::Left {
+                    return;
+                }
+                match phase {
+                    DispatchPhase::Capture => up.borrow_mut().finish(),
+                    DispatchPhase::Bubble => up.borrow_mut().clear_suppressed_click(),
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
+}
 
 pub enum FloatingEvent {
     Stop,
@@ -222,6 +337,7 @@ pub struct FloatingBar {
     segments: Option<Arc<[Arc<LiveTranscriptSegment>]>>,
     locale: &'static str,
     scroll: BottomAnchor,
+    drag: Rc<RefCell<FloatingDrag>>,
     _observe: Subscription,
     _locale_observe: Subscription,
 }
@@ -244,6 +360,7 @@ impl FloatingBar {
             segments: None,
             locale: crate::i18n::current_locale(cx),
             scroll: BottomAnchor::new(true),
+            drag: Rc::new(RefCell::new(FloatingDrag::default())),
             _observe: observe,
             _locale_observe: locale_observe,
         };
@@ -319,8 +436,8 @@ impl FloatingBar {
             .child(
                 div()
                     .id("floating-transcript")
+                    .debug_selector(|| "floating-transcript".into())
                     .size_full()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .overflow_y_scroll()
                     .track_scroll(self.scroll.handle())
                     .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
@@ -390,6 +507,9 @@ impl FloatingBar {
                                     ))
                                     .child("Go to bottom")
                                     .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.drag.borrow().suppressing_click() {
+                                            return;
+                                        }
                                         this.scroll.scroll_to_bottom();
                                         cx.notify();
                                     })),
@@ -586,6 +706,7 @@ impl Render for FloatingBar {
         let stop_text = crate::i18n::t("Stop", cx);
         let stop = div()
             .id("floating-stop")
+            .debug_selector(|| "floating-stop".into())
             .a11y_button(stop_listening.text)
             .a11y_language(stop_listening.locale)
             .w(px(stop_width))
@@ -600,12 +721,16 @@ impl Render for FloatingBar {
                 palette.control
             })
             .cursor_pointer()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 this.stop_hovered = *hovered;
                 cx.notify();
             }))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(FloatingEvent::Stop)))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if this.drag.borrow().suppressing_click() {
+                    return;
+                }
+                cx.emit(FloatingEvent::Stop);
+            }))
             .map(|stop| {
                 if self.stop_hovered {
                     stop.child(
@@ -649,6 +774,7 @@ impl Render for FloatingBar {
                 controls.child(
                     div()
                         .id("floating-expand")
+                        .debug_selector(|| "floating-expand".into())
                         .a11y_button(if expanded { "Collapse" } else { "Expand" })
                         .a11y_language(crate::i18n::SOURCE_LOCALE)
                         .aria_expanded(expanded)
@@ -658,7 +784,6 @@ impl Render for FloatingBar {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .hover(|style| style.bg(palette.control))
                         .child(icon(
                             if expanded {
@@ -669,9 +794,12 @@ impl Render for FloatingBar {
                             14.,
                             palette.content,
                         ))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.set_expanded(!expanded, cx)),
-                        ),
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.drag.borrow().suppressing_click() {
+                                return;
+                            }
+                            this.set_expanded(!expanded, cx);
+                        })),
                 )
             });
         let bar_height = body + if handle { px(HANDLE_RESERVED) } else { px(0.) };
@@ -694,7 +822,7 @@ impl Render for FloatingBar {
                     this.hovered = *hovered;
                     cx.notify();
                 }))
-                .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+                .child(floating_drag_canvas(self.drag.clone()))
                 .child(
                     div()
                         .absolute()
@@ -921,5 +1049,89 @@ mod tests {
             window.platform.dispatcher.run_until_parked();
             assert_locale(locale, dir);
         }
+    }
+
+    #[gpui::test]
+    fn dragging_anywhere_on_floating_bar_moves_panel_and_suppresses_button_clicks(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (bar, cx) = cx.add_window_view(|_, cx| {
+            let live = LiveState::install(cx);
+            let meeting = LiveMeeting::new(
+                SessionId("live-drag".into()),
+                super::super::live::SessionMode::Active,
+            );
+            live.update(cx, |state, cx| state.set(Some(meeting), cx));
+            FloatingBar::new(live, cx)
+        });
+        let stops = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stops_counter = stops.clone();
+        let _sub = cx.update(|_, cx| {
+            cx.subscribe(&bar, move |_, FloatingEvent::Stop, _| {
+                stops_counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            })
+        });
+        cx.simulate_resize(container_size(false, true));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        let stop_bounds = cx.debug_bounds("floating-stop").expect("stop bounds");
+        let expand_bounds = cx.debug_bounds("floating-expand").expect("expand bounds");
+        let drag_moves = |cx: &mut gpui::VisualTestContext| {
+            bar.read_with(cx, |bar, _| bar.drag.borrow().drag_moves)
+        };
+
+        // Dragging from the Stop button moves the panel and suppresses Stop on release.
+        let start = stop_bounds.center();
+        let dragged = point(start.x + px(20.), start.y + px(10.));
+        cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(dragged, Some(MouseButton::Left), gpui::Modifiers::none());
+        cx.simulate_mouse_move(start, Some(MouseButton::Left), gpui::Modifiers::none());
+        cx.simulate_mouse_up(start, MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(drag_moves(cx), 2);
+        assert_eq!(stops.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+        // A normal click on Stop (< 4px movement) still stops listening.
+        cx.simulate_click(start, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(stops.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        // Dragging from Expand moves the panel without expanding; clicking Expand expands.
+        let expand_start = expand_bounds.center();
+        cx.simulate_mouse_down(expand_start, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            point(expand_start.x + px(16.), expand_start.y),
+            Some(MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_mouse_up(expand_start, MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(drag_moves(cx), 3);
+        assert!(!bar.read_with(cx, |bar, _| bar.expanded()));
+
+        cx.simulate_click(expand_start, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(bar.read_with(cx, |bar, _| bar.expanded()));
+
+        // Expanded transcript body is also draggable across the whole panel.
+        cx.simulate_resize(container_size(true, true));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let transcript = cx
+            .debug_bounds("floating-transcript")
+            .expect("expanded transcript bounds")
+            .center();
+        cx.simulate_mouse_down(transcript, MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_move(
+            point(transcript.x + px(24.), transcript.y - px(12.)),
+            Some(MouseButton::Left),
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_mouse_up(transcript, MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(drag_moves(cx), 4);
     }
 }
