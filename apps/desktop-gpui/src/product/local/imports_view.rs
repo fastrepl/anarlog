@@ -553,8 +553,7 @@ pub(crate) fn group_button(
     colors: &Theme,
 ) -> Stateful<Div> {
     group_segment(id, primary, enabled, colors)
-        .pl_2()
-        .pr_1()
+        .px_1()
         .rounded_l(radius::FULL)
 }
 
@@ -571,8 +570,8 @@ pub(crate) fn group_caret(
         colors.foreground
     };
     group_segment(id, primary, enabled, colors)
-        .w(px(26.))
-        .pr(px(2.))
+        .w(px(24.))
+        .pr(px(1.))
         .flex_none()
         .rounded_r(radius::FULL)
         .when(enabled, |button| button.cursor_pointer())
@@ -859,13 +858,13 @@ impl ImportsView {
                     } else {
                         icon("product/ElectricPlugsIcon.svg", 14., text).into_any_element()
                     })
-                    .child(if connecting {
+                    .child(div().min_w_0().truncate().child(if connecting {
                         cancel_label
                     } else if checking {
                         checking_label
                     } else {
                         connect_label
-                    })
+                    }))
             });
             let group =
                 connect_group(format!("import-{id}"), signed_in, false, colors).child(button);
