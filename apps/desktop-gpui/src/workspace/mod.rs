@@ -29,6 +29,7 @@ pub mod proposals;
 pub mod resource_list;
 mod search;
 mod shell;
+mod short_recording;
 mod sidebar;
 pub mod task;
 pub mod templates;
