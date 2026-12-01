@@ -316,6 +316,14 @@ impl Render for WorkspaceView {
                                 .items_center()
                                 .justify_center()
                                 .child(
+                                    gpui::svg()
+                                        .path("workspace/AnarlogLogo.svg")
+                                        .w(px(180.))
+                                        .h(px(50.))
+                                        .mb(px(40.))
+                                        .text_color(colors.foreground),
+                                )
+                                .child(
                                     div()
                                         .min_w(px(280.))
                                         .flex()
