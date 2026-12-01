@@ -66,14 +66,16 @@ impl TranscriptStore {
                 "SELECT DISTINCT h.id AS human_id, h.name FROM humans h WHERE h.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(j.value) AND json_valid(json_extract(j.value, '$.value')) AND json_extract(json_extract(j.value, '$.value'), '$.human_id') = h.id))".into(),
                 vec![json!(session), json!(session)],
             ).await.map_err(failure)?;
-            let humans = humans.into_iter().map(|row| serde_json::from_value::<RenderTranscriptHuman>(row).map_err(failure)).collect::<Result<Vec<_>>>()?;
+            let mut humans = humans.into_iter().map(|row| serde_json::from_value::<RenderTranscriptHuman>(row).map_err(failure)).collect::<Result<Vec<_>>>()?;
+            let me = services.executor.execute(format!("SELECT {}", crate::workspace::contacts::me::self_columns()), vec![]).await.map_err(failure)?;
+            let self_human_id = crate::workspace::contacts::me::self_human(me.first(), &mut humans);
             let inputs = transcripts.iter().map(Transcript::render_input).collect::<Result<Vec<_>>>()?;
             let segments = anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
                 speaker_context: None,
                 preview: None,
                 transcripts: inputs,
                 participant_human_ids: Vec::new(),
-                self_human_id: None,
+                self_human_id: Some(self_human_id),
                 humans,
             }).into_iter().map(Arc::new).collect();
             Ok(SessionTranscript { segments, transcripts })
