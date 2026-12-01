@@ -2153,6 +2153,19 @@ impl EditorPane {
         self.edited(before, result, cx);
     }
 
+    /// Chat's "Add to memo": `body` (TipTap JSON) goes after the last block as one undoable edit
+    /// that autosaves.
+    pub fn append_content(&mut self, body: &str, cx: &mut Context<Self>) -> EditResult<()> {
+        let Some(model) = &mut self.model else {
+            return Err("The memo is still loading".into());
+        };
+        let before = model.revision;
+        Document::parse(body.to_owned().into())
+            .and_then(|fragment| model.append_blocks(fragment))?;
+        self.edited(before, Ok(()), cx);
+        Ok(())
+    }
+
     /// Shipping's `replaceContent` for text streamed into the document (the pre-meeting
     /// brief): the whole document becomes `body` (TipTap JSON) and autosaves, even while the
     /// editor is read-only for the user.

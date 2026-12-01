@@ -139,6 +139,42 @@ pub fn overlay(
             } else {
                 crate::i18n::t_resolved("Ask anything", cx)
             };
+            // While the note records, "What did I miss?" rides inside the bar.
+            let missed_chip = (matches!(route, Route::Session(_))
+                && chat.read(cx).missed_available(cx))
+            .then(|| {
+                let ask = chat.clone();
+                let label = crate::i18n::t_resolved("What did I miss?", cx);
+                div()
+                    .id("chat-cta-missed")
+                    .a11y_button(label.text)
+                    .a11y_language(label.locale)
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(28.))
+                    .px(px(10.))
+                    .rounded(radius::MD)
+                    .border_1()
+                    .border_color(colors.border)
+                    .bg(colors.muted.opacity(0.6))
+                    .text_color(colors.foreground)
+                    .text_xs()
+                    .line_height(px(16.))
+                    .font_weight(crate::ui::theme::MEDIUM)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(colors.accent))
+                    .on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        ask.update(cx, |chat, cx| {
+                            chat.event(ChatEvent::Open, window, cx);
+                            chat.what_did_i_miss(cx);
+                        })
+                    })
+                    .child(icon("chat/HistoryIcon.svg", 14., colors.foreground))
+                    .child(label.text)
+            });
             Some(
                 div()
                     .absolute()
@@ -159,7 +195,10 @@ pub fn overlay(
                             .h(px(40.))
                             .flex()
                             .items_center()
-                            .px_4()
+                            .gap_2()
+                            .pl_4()
+                            .when(missed_chip.is_some(), |view| view.pr(px(6.)))
+                            .when(missed_chip.is_none(), |view| view.pr_4())
                             .rounded(radius::XL)
                             .border_1()
                             .border_color(colors.border.opacity(0.7))
@@ -176,7 +215,8 @@ pub fn overlay(
                             .on_click(move |_, window, cx| {
                                 open.update(cx, |chat, cx| chat.event(ChatEvent::Open, window, cx))
                             })
-                            .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            .child(div().flex_1().min_w_0().truncate().child(cta.text))
+                            .children(missed_chip),
                     )
                     .into_any_element(),
             )
@@ -653,7 +693,10 @@ impl ChatView {
         let user = message.user;
         let group = SharedString::from(format!("chat-message-{}", message.id));
         let copied = self.copied.as_deref() == Some(message.id.as_str());
+        let added = self.added_to_memo.as_deref() == Some(message.id.as_str());
+        let memo = !user && self.memo_available();
         let (id, text) = (message.id.clone(), message.text());
+        let (memo_id, memo_text, press_id) = (id.clone(), text.clone(), id.clone());
         let body = self.visible_parts(entry, style, colors, window, cx);
         let speaker_label = if user {
             crate::i18n::t_resolved("You", cx)
@@ -662,6 +705,7 @@ impl ChatView {
         };
         let copy_message_label = crate::i18n::t_resolved("Copy message", cx);
         let regenerate_message_label = crate::i18n::t_resolved("Regenerate message", cx);
+        let add_to_memo_label = crate::i18n::t_resolved("Add to Memos", cx);
         div()
             .id(SharedString::from(format!("chat-message-{}", message.id)))
             .role(gpui::Role::ListItem)
@@ -732,6 +776,46 @@ impl ChatView {
                                             icon("chat/CopyIcon.svg", 14., colors.muted_foreground)
                                         }),
                                 )
+                                .when(memo, |view| {
+                                    view.child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "chat-add-to-memo-{}",
+                                                message.id
+                                            )))
+                                            .a11y_button(add_to_memo_label.text)
+                                            .a11y_language(add_to_memo_label.locale)
+                                            .p_1()
+                                            .rounded(radius::SM)
+                                            .cursor_pointer()
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(move |this, _, _, _| {
+                                                    this.press_add_to_memo(&press_id)
+                                                }),
+                                            )
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.add_to_memo(
+                                                    memo_id.clone(),
+                                                    memo_text.clone(),
+                                                    cx,
+                                                )
+                                            }))
+                                            .child(if added {
+                                                icon(
+                                                    "chat/CheckIcon.svg",
+                                                    14.,
+                                                    rgb(0x22c55e).into(),
+                                                )
+                                            } else {
+                                                icon(
+                                                    "chat/NoteAddIcon.svg",
+                                                    14.,
+                                                    colors.muted_foreground,
+                                                )
+                                            }),
+                                    )
+                                })
                                 .when(last_assistant, |view| {
                                     view.child(
                                         div()
@@ -1238,6 +1322,56 @@ impl ChatView {
                         ),
                 )
             })
+    }
+
+    /// "What did I miss?" is offered while the note records, and right after for a note that
+    /// already used it.
+    pub(super) fn missed_available(&self, cx: &App) -> bool {
+        self.context
+            .as_ref()
+            .is_some_and(|session| self.live_meeting(cx) || self.missed.contains_key(session))
+    }
+
+    /// The "What did I miss?" chip above the composer.
+    fn missed_row(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.missed_available(cx) {
+            return None;
+        }
+        let label = crate::i18n::t_resolved("What did I miss?", cx);
+        let right = self.mode == ChatMode::RightPanelOpen;
+        Some(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .pt_1()
+                .pb(px(6.))
+                .when(right, |view| view.px_2())
+                .when(!right, |view| view.px_3())
+                .child(
+                    div()
+                        .id("chat-missed")
+                        .a11y_button(label.text)
+                        .a11y_language(label.locale)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(28.))
+                        .px(px(10.))
+                        .rounded(radius::MD)
+                        .border_1()
+                        .border_color(colors.border)
+                        .bg(colors.background)
+                        .text_color(colors.foreground)
+                        .text_xs()
+                        .line_height(px(16.))
+                        .font_weight(crate::ui::theme::MEDIUM)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(colors.accent))
+                        .on_click(cx.listener(|this, _, _, cx| this.what_did_i_miss(cx)))
+                        .child(icon("chat/HistoryIcon.svg", 14., colors.foreground))
+                        .child(label.text),
+                ),
+        )
     }
 
     fn queue_list(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
@@ -1957,6 +2091,7 @@ impl Render for ChatView {
             .child(self.markdown.selection.paint_boundary())
             .when(self.model_ready(cx) == Some(true), |view| {
                 view.children(self.queue_list(&colors, cx))
+                    .children(self.missed_row(&colors, cx))
                     .child(self.composer_surface(window, cx))
             })
             .children(self.fullscreen_table(window, cx))

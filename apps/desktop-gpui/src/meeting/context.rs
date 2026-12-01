@@ -23,7 +23,10 @@ pub fn resolver(runtime: RuntimeHandle) -> ContextResolver {
         Box::pin(async move {
             match purpose {
                 ContextPurpose::Preview => {
-                    load_context(&runtime, session, SummaryRequest::Preview).await
+                    load_context(&runtime, session, SummaryRequest::Preview, None).await
+                }
+                ContextPurpose::Live(live) => {
+                    load_context(&runtime, session, SummaryRequest::Preview, Some(live)).await
                 }
                 ContextPurpose::Summarize => load(&runtime, session).await,
             }
@@ -40,6 +43,7 @@ pub async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<AiConte
             template: None,
             if_empty: false,
         },
+        None,
     )
     .await
 }
@@ -64,12 +68,52 @@ pub async fn load_summary(
             template,
             if_empty,
         },
+        None,
     )
     .await?
     else {
         return Ok(None);
     };
     Ok(Some(context.summary.ok_or(ServiceError::Conflict)?))
+}
+
+type LiveSegments = Arc<[Arc<anlg_listener_core::LiveTranscriptSegment>]>;
+
+/// For chat's "What did I miss?": when the note's transcript started (wall-clock ms) and where
+/// its latest speech ends (ms from that start), counting the live stream while recording.
+/// `None` when nothing has been transcribed yet.
+pub async fn speech_span(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    live: Option<LiveSegments>,
+) -> Result<Option<(i64, i64)>> {
+    let transcripts = TranscriptStore(runtime.clone())
+        .load(session, CancellationToken::new())?
+        .receive()
+        .await?;
+    let Some(started_at) = transcripts
+        .transcripts
+        .iter()
+        .filter_map(|t| u64::try_from(t.started_at).ok())
+        .min()
+    else {
+        return Ok(None);
+    };
+    let spoken = |text: &str, words: usize| !text.trim().is_empty() || words > 0;
+    let stored = transcripts
+        .segments
+        .iter()
+        .filter(|segment| spoken(&segment.text, segment.words.len()))
+        .map(|segment| segment.end_ms);
+    let live = live
+        .iter()
+        .flat_map(|live| live.iter())
+        .filter(|segment| spoken(&segment.text, segment.words.len()))
+        .map(|segment| segment.end_ms);
+    Ok(stored
+        .chain(live)
+        .max()
+        .map(|latest| (i64::try_from(started_at).unwrap_or(i64::MAX), latest)))
 }
 
 enum SummaryRequest {
@@ -103,8 +147,9 @@ async fn load_context(
     runtime: &RuntimeHandle,
     session: SessionId,
     request: SummaryRequest,
+    live: Option<LiveSegments>,
 ) -> Result<AiContext> {
-    load_context_opt(runtime, session, request)
+    load_context_opt(runtime, session, request, live)
         .await?
         .ok_or(ServiceError::Conflict)
 }
@@ -113,6 +158,7 @@ async fn load_context_opt(
     runtime: &RuntimeHandle,
     session: SessionId,
     request: SummaryRequest,
+    live: Option<LiveSegments>,
 ) -> Result<Option<AiContext>> {
     let settings = preferences(runtime).await?;
     let template_id = settings.text("selected_template_id");
@@ -123,24 +169,51 @@ async fn load_context_opt(
         .load(session.clone(), CancellationToken::new())?
         .receive()
         .await?;
-    let transcript = Transcript {
-        started_at: transcripts
-            .transcripts
-            .iter()
-            .filter_map(|t| u64::try_from(t.started_at).ok())
-            .min(),
-        ended_at: None,
-        segments: transcripts
-            .segments
-            .iter()
-            .map(|segment| Segment {
-                speaker: segment.speaker_label.clone(),
-                text: segment.text.clone(),
-                start_ms: Some(segment.start_ms),
-            })
-            .collect(),
-        // Shipping marks "now" only while the session is recording; this context has no capture state yet.
-        now_ms: None,
+    let started_at = transcripts
+        .transcripts
+        .iter()
+        .filter_map(|t| u64::try_from(t.started_at).ok())
+        .min();
+    let transcript = match live {
+        // While recording, the transcript the note shows (stored and live words), marked "now".
+        Some(live) => {
+            let stored: Vec<_> = transcripts
+                .segments
+                .iter()
+                .map(|segment| (**segment).clone())
+                .collect();
+            Transcript {
+                started_at,
+                ended_at: None,
+                segments: crate::editor::transcript::live_lines(&stored, &live)
+                    .into_iter()
+                    .map(|(speaker, start_ms, text)| Segment {
+                        speaker,
+                        text,
+                        start_ms: Some(start_ms),
+                    })
+                    .collect(),
+                now_ms: started_at.and_then(|started| {
+                    let now = u64::try_from(chrono::Utc::now().timestamp_millis()).ok()?;
+                    i64::try_from(now.checked_sub(started)?).ok()
+                }),
+            }
+        }
+        None => Transcript {
+            started_at,
+            ended_at: None,
+            segments: transcripts
+                .segments
+                .iter()
+                .map(|segment| Segment {
+                    speaker: segment.speaker_label.clone(),
+                    text: segment.text.clone(),
+                    start_ms: Some(segment.start_ms),
+                })
+                .collect(),
+            // Shipping marks "now" only while the session is recording.
+            now_ms: None,
+        },
     };
     let language = Some(settings.text("ai_language")).filter(|s| !s.is_empty());
     let system = anlg_template_app::render(Template::ChatSystem(anlg_template_app::ChatSystem {

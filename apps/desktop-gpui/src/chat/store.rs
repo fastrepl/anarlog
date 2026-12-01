@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
-use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle, ServiceError};
+use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle, ServiceError, SessionId};
 use serde_json::{Value, json};
 
 use crate::meeting::config::{ProviderKind, SecretResolver};
@@ -145,12 +145,41 @@ impl ChatMessage {
 /// Shipping's general scope excludes groups whose messages were sent from automations.
 const GENERAL_SCOPE: &str = "NOT EXISTS (SELECT 1 FROM chat_messages AS m WHERE m.chat_group_id = g.id AND m.deleted_at IS NULL AND CASE WHEN json_valid(m.metadata_json) THEN json_extract(m.metadata_json, '$.chatScope') ELSE NULL END = 'automations')";
 
+/// The note a user message was sent from, kept in its metadata so each note reopens its own
+/// conversation.
+const NOTE_SESSION: &str = "CASE WHEN json_valid(m.metadata_json) THEN json_extract(m.metadata_json, '$.contextSessionId') ELSE NULL END";
+
+/// The note's most recent conversation, by the latest message sent from it.
+pub fn session_thread(
+    runtime: &RuntimeHandle,
+    session: SessionId,
+    cancellation: CancellationToken,
+) -> Result<Reply<Option<Arc<str>>>> {
+    runtime.read(cancellation, move |services| async move {
+        let rows = services
+            .executor
+            .execute(
+                format!("SELECT m.chat_group_id AS id FROM chat_messages AS m JOIN chat_groups AS g ON g.id = m.chat_group_id AND g.deleted_at IS NULL WHERE m.deleted_at IS NULL AND m.role = 'user' AND {NOTE_SESSION} = ? ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1"),
+                vec![json!(session.0)],
+            )
+            .await
+            .map_err(failure)?;
+        Ok(rows
+            .first()
+            .and_then(|row| row["id"].as_str())
+            .filter(|id| !id.is_empty())
+            .map(Arc::from))
+    })
+}
+
+/// Recent conversations; one started from a note is titled after that note while it has a
+/// title, so a note titled after its meeting names its chat too.
 pub fn recent_groups(runtime: &RuntimeHandle, limit: u32) -> Result<Reply<Vec<ChatGroup>>> {
     runtime.read(CancellationToken::new(), move |services| async move {
         let rows = services
             .executor
             .execute(
-                format!("SELECT g.id, g.title, g.created_at FROM chat_groups AS g WHERE g.deleted_at IS NULL AND {GENERAL_SCOPE} ORDER BY g.created_at DESC, g.id DESC LIMIT ?"),
+                format!("SELECT g.id, COALESCE((SELECT NULLIF(TRIM(s.title), '') FROM chat_messages AS m JOIN sessions AS s ON s.id = {NOTE_SESSION} AND s.deleted_at IS NULL WHERE m.chat_group_id = g.id AND m.deleted_at IS NULL ORDER BY m.created_at, m.rowid LIMIT 1), g.title) AS title, g.created_at FROM chat_groups AS g WHERE g.deleted_at IS NULL AND {GENERAL_SCOPE} ORDER BY g.created_at DESC, g.id DESC LIMIT ?"),
                 vec![json!(limit)],
             )
             .await
@@ -265,14 +294,20 @@ fn timestamp(value: &Value) -> Option<DateTime<Utc>> {
 }
 
 /// Creates the group a new conversation is saved into; the owner follows shipping's
-/// owner-user lookup.
-pub fn create_group(runtime: &RuntimeHandle, id: Arc<str>, title: String) -> Result<Reply<()>> {
+/// owner-user lookup. A chat started from a titled note takes the note's title.
+pub fn create_group(
+    runtime: &RuntimeHandle,
+    id: Arc<str>,
+    title: String,
+    session: Option<SessionId>,
+) -> Result<Reply<()>> {
+    let session = session.map(|session| session.0.to_string());
     runtime.submit(move |services| async move {
         services
             .executor
             .execute_transaction(vec![statement(
-                "INSERT INTO chat_groups (id, workspace_id, owner_user_id, title) SELECT ?, '', COALESCE((SELECT user_id FROM (SELECT owner_user_id AS user_id, updated_at, 0 AS source_priority FROM sessions WHERE owner_user_id <> '' AND deleted_at IS NULL UNION ALL SELECT id AS user_id, updated_at, 1 FROM humans WHERE id = owner_user_id AND id <> '' AND deleted_at IS NULL UNION ALL SELECT owner_user_id AS user_id, updated_at, 2 FROM chat_groups WHERE owner_user_id <> '' AND deleted_at IS NULL) ORDER BY source_priority, updated_at DESC, user_id LIMIT 1), '00000000-0000-0000-0000-000000000000'), ?",
-                vec![json!(id), json!(title)],
+                "INSERT INTO chat_groups (id, workspace_id, owner_user_id, title) SELECT ?, '', COALESCE((SELECT user_id FROM (SELECT owner_user_id AS user_id, updated_at, 0 AS source_priority FROM sessions WHERE owner_user_id <> '' AND deleted_at IS NULL UNION ALL SELECT id AS user_id, updated_at, 1 FROM humans WHERE id = owner_user_id AND id <> '' AND deleted_at IS NULL UNION ALL SELECT owner_user_id AS user_id, updated_at, 2 FROM chat_groups WHERE owner_user_id <> '' AND deleted_at IS NULL) ORDER BY source_priority, updated_at DESC, user_id LIMIT 1), '00000000-0000-0000-0000-000000000000'), COALESCE((SELECT NULLIF(TRIM(title), '') FROM sessions WHERE id = ? AND deleted_at IS NULL), ?)",
+                vec![json!(id), json!(session), json!(title)],
                 Some(1),
             )])
             .await
@@ -358,13 +393,18 @@ async fn provider_config(runtime: &RuntimeHandle, provider: &str) -> Result<Valu
         .await
 }
 
-/// Records the user message's scope, time and mentions like shipping's message metadata.
+/// Records the user message's scope, time and mentions like shipping's message metadata, and
+/// the note it was sent from.
 pub fn set_metadata(
     runtime: &RuntimeHandle,
     message: String,
     refs: &[ContextRef],
+    session: Option<&SessionId>,
 ) -> Result<Reply<()>> {
     let mut metadata = json!({"chatScope": "general", "createdAt": Utc::now().timestamp_millis()});
+    if let Some(session) = session {
+        metadata["contextSessionId"] = json!(session.0);
+    }
     if !refs.is_empty() {
         metadata["contextRefs"] = Value::Array(refs.iter().map(ContextRef::to_json).collect());
     }
@@ -502,6 +542,79 @@ mod tests {
     }
 
     #[test]
+    fn a_notes_chat_is_found_again_and_titled_after_the_note() {
+        futures::executor::block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                database: directory.path().join("chat.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let run = |sql: &'static str| {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+            };
+            run("INSERT INTO sessions (id, title) VALUES ('s', 'Quarterly roadmap review'), ('t', '')")
+                .receive()
+                .await
+                .unwrap();
+            let note = |id: &str| SessionId(id.into());
+            for (group, title, session) in [
+                ("older", "First question", "s"),
+                ("newer", "Second question", "s"),
+                ("untitled", "Untitled note's question", "t"),
+            ] {
+                create_group(&runtime, group.into(), title.into(), Some(note(session)))
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+            }
+            run("INSERT INTO chat_messages (id, chat_group_id, role, created_at) VALUES ('o1', 'older', 'user', '2026-01-01T00:00:00.000Z'), ('n1', 'newer', 'user', '2026-01-02T00:00:00.000Z'), ('u1', 'untitled', 'user', '2026-01-03T00:00:00.000Z')")
+                .receive()
+                .await
+                .unwrap();
+            for (message, session) in [("o1", "s"), ("n1", "s"), ("u1", "t")] {
+                set_metadata(&runtime, message.into(), &[], Some(&note(session)))
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+            }
+            let thread = |id: &str| {
+                session_thread(&runtime, note(id), CancellationToken::new())
+                    .unwrap()
+                    .receive()
+            };
+            assert_eq!(thread("s").await.unwrap().as_deref(), Some("newer"));
+            assert_eq!(thread("t").await.unwrap().as_deref(), Some("untitled"));
+            assert_eq!(thread("other").await.unwrap(), None);
+            // A note titled later names its chat in Recent chats.
+            run("UPDATE sessions SET title = 'Design review' WHERE id = 't'")
+                .receive()
+                .await
+                .unwrap();
+            let groups = recent_groups(&runtime, 5).unwrap().receive().await.unwrap();
+            let title = |id: &str| {
+                groups
+                    .iter()
+                    .find(|group| group.id.as_ref() == id)
+                    .map(|group| group.title.clone())
+            };
+            assert_eq!(title("newer").as_deref(), Some("Quarterly roadmap review"));
+            assert_eq!(title("untitled").as_deref(), Some("Design review"));
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
     fn groups_exclude_automation_chats_and_new_groups_inherit_the_library_owner() {
         futures::executor::block_on(async {
             let directory = tempfile::tempdir().unwrap();
@@ -527,7 +640,7 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            create_group(&runtime, "new".into(), "New chat".into())
+            create_group(&runtime, "new".into(), "New chat".into(), None)
                 .unwrap()
                 .receive()
                 .await
