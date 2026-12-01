@@ -477,9 +477,18 @@ impl TrayAdapter for NativeTray {
             }
         }
         if previous.map(|previous| previous.icon) != Some(model.icon) {
-            self.icon
-                .set_icon(Some(native_icon(model.icon)?))
-                .map_err(failure)?;
+            let icon = native_icon(model.icon)?;
+            #[cfg(target_os = "macos")]
+            {
+                // tray-icon's set_icon clears the template flag set at build time.
+                self.icon
+                    .set_icon_with_as_template(Some(icon), true)
+                    .map_err(failure)?;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                self.icon.set_icon(Some(icon)).map_err(failure)?;
+            }
         }
         self.model = Some(model.clone());
         Ok(())
