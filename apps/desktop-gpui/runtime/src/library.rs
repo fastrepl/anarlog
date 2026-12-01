@@ -192,6 +192,23 @@ pub fn has_note_body_content(body: &str, format: &str) -> bool {
     trimmed != "&nbsp;"
 }
 
+fn prosemirror_task_done(node: &serde_json::Value) -> bool {
+    let Some(attrs) = node.get("attrs").and_then(serde_json::Value::as_object) else {
+        return false;
+    };
+    match attrs.get("status") {
+        None => false,
+        Some(serde_json::Value::Bool(done)) => *done,
+        Some(serde_json::Value::String(status))
+            if matches!(status.as_str(), "todo" | "in_progress") =>
+        {
+            false
+        }
+        Some(serde_json::Value::String(status)) if status == "done" => true,
+        Some(_) => attrs.get("checked") == Some(&serde_json::Value::Bool(true)),
+    }
+}
+
 fn prosemirror_value_has_content(node: &serde_json::Value) -> bool {
     if let Some(text) = node.get("text").and_then(serde_json::Value::as_str) {
         let trimmed = text.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{00a0}');
@@ -199,8 +216,11 @@ fn prosemirror_value_has_content(node: &serde_json::Value) -> bool {
             return true;
         }
     }
-    if let Some(kind) = node.get("type").and_then(serde_json::Value::as_str)
-        && !matches!(
+    if let Some(kind) = node.get("type").and_then(serde_json::Value::as_str) {
+        if kind == "taskItem" && prosemirror_task_done(node) {
+            return true;
+        }
+        if !matches!(
             kind,
             "doc"
                 | "paragraph"
@@ -212,15 +232,14 @@ fn prosemirror_value_has_content(node: &serde_json::Value) -> bool {
                 | "taskList"
                 | "taskItem"
                 | "codeBlock"
-                | "table"
                 | "tableRow"
                 | "tableCell"
                 | "tableHeader"
                 | "text"
                 | "hardBreak"
-        )
-    {
-        return true;
+        ) {
+            return true;
+        }
     }
     node.get("content")
         .and_then(serde_json::Value::as_array)
@@ -754,5 +773,26 @@ mod tests {
             tags.line().as_ref(),
             &expected[..expected.floor_char_boundary(TAG_LINE_BYTES)]
         );
+    }
+
+    #[test]
+    fn prosemirror_content_keeps_blank_tables_and_completed_tasks() {
+        let blank_table = r#"{"type":"doc","content":[{"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell","content":[{"type":"paragraph"}]}]}]}]}"#;
+        assert!(has_note_body_content(blank_table, "prosemirror_json"));
+
+        let done_task = r#"{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"status":"done","checked":true},"content":[{"type":"paragraph"}]}]}]}"#;
+        assert!(has_note_body_content(done_task, "prosemirror_json"));
+
+        let bool_done_task = r#"{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"status":true},"content":[{"type":"paragraph"}]}]}]}"#;
+        assert!(has_note_body_content(bool_done_task, "prosemirror_json"));
+
+        let unchecked_task = r#"{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"status":"todo","checked":true},"content":[{"type":"paragraph"}]}]}]}"#;
+        assert!(!has_note_body_content(unchecked_task, "prosemirror_json"));
+
+        let missing_status_task = r#"{"type":"doc","content":[{"type":"taskList","content":[{"type":"taskItem","attrs":{"checked":true},"content":[{"type":"paragraph"}]}]}]}"#;
+        assert!(!has_note_body_content(
+            missing_status_task,
+            "prosemirror_json"
+        ));
     }
 }

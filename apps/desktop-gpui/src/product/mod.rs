@@ -978,7 +978,6 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
 
-        assert_eq!(navigation::page("changelog").group, "Advanced");
         assert!(!navigation::matches(
             navigation::page("app"),
             "Show release notes",

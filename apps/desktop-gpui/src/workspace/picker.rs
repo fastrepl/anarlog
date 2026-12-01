@@ -111,6 +111,7 @@ pub struct NotePicker {
     /// Until the stored list is read, opened notes are kept in memory and not written back.
     restored: bool,
     viewer: Option<Arc<str>>,
+    active: Option<SessionId>,
     rows: Vec<Row>,
     selected: Option<usize>,
     list: ListState,
@@ -160,6 +161,7 @@ impl NotePicker {
             shipping: crate::shipping_store::ShippingStore::get(cx),
             restored: false,
             viewer: None,
+            active: None,
             rows: Vec::new(),
             selected: None,
             list: ListState::new(0, ListAlignment::Top, px(320.)),
@@ -195,8 +197,15 @@ impl NotePicker {
         }
     }
 
-    pub fn open(&mut self, offset: Pixels, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(
+        &mut self,
+        offset: Pixels,
+        active: Option<SessionId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.offset = offset;
+        self.active = active;
         self.input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
         self.input.focus_handle(cx).focus(window, cx);
@@ -210,6 +219,7 @@ impl NotePicker {
         self.cancel = CancellationToken::new();
         let generation = self.generation.advance();
         let viewer = self.viewer.clone();
+        let active = self.active.clone();
         let locale = crate::i18n::current_locale(cx).to_owned();
         let now = chrono::Utc::now();
         let notes = self
@@ -224,6 +234,10 @@ impl NotePicker {
                     .iter()
                     .filter(|row| {
                         if row["kind"] == "shared" {
+                            return true;
+                        }
+                        let id = row["id"].as_str().unwrap_or_default();
+                        if active.as_ref().is_some_and(|open| open.0.as_ref() == id) {
                             return true;
                         }
                         let has_content = row["has_related_content"].as_i64().unwrap_or(0) != 0

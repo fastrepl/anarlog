@@ -453,11 +453,9 @@ impl LibraryView {
     }
 
     fn selected_ids(&self) -> Arc<[SessionId]> {
-        self.page
-            .items
-            .iter()
-            .filter(|item| self.selection.ids.contains(&item.id))
-            .map(|item| item.id.clone())
+        self.visible_sessions()
+            .into_iter()
+            .filter(|id| self.selection.ids.contains(id))
             .collect()
     }
 
@@ -1438,8 +1436,7 @@ impl Render for LibraryView {
                     return;
                 }
                 if event.keystroke.modifiers.secondary(cx) && event.keystroke.key == "a" {
-                    this.selection.ids =
-                        this.page.items.iter().map(|item| item.id.clone()).collect();
+                    this.selection.ids = this.visible_sessions().into_iter().collect();
                     cx.stop_propagation();
                     cx.notify();
                 } else if event.keystroke.key == "escape" && !this.selection.ids.is_empty() {
@@ -1910,6 +1907,91 @@ mod tests {
                 .find(Role::Heading, no_folder.text)
                 .effective_language(),
             Some(no_folder.locale)
+        );
+    }
+
+    #[gpui::test]
+    fn select_all_and_bulk_delete_skip_hidden_empty_past_notes(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let newer: Arc<str> = (Utc::now() - chrono::Duration::days(1)).to_rfc3339().into();
+        let past_start: Arc<str> = (Utc::now() - chrono::Duration::days(2)).to_rfc3339().into();
+        let past_end: Arc<str> = (Utc::now() - chrono::Duration::days(2)
+            + chrono::Duration::minutes(30))
+        .to_rfc3339()
+        .into();
+        let page = Arc::new(LibraryPage {
+            items: Arc::from([
+                desktop_runtime::SessionSummary {
+                    id: SessionId("visible-1".into()),
+                    title: "Project notes".into(),
+                    created_at: newer.clone(),
+                    updated_at: newer,
+                    folder_path: "".into(),
+                    tag_line: "".into(),
+                    event_start: "".into(),
+                    event_end: "".into(),
+                    has_event: false,
+                    has_content: true,
+                },
+                desktop_runtime::SessionSummary {
+                    id: SessionId("hidden-empty-event".into()),
+                    title: "Skipped standup".into(),
+                    created_at: past_start.clone(),
+                    updated_at: past_start.clone(),
+                    folder_path: "".into(),
+                    tag_line: "".into(),
+                    event_start: past_start.clone(),
+                    event_end: past_end,
+                    has_event: true,
+                    has_content: false,
+                },
+                desktop_runtime::SessionSummary {
+                    id: SessionId("visible-2".into()),
+                    title: "Design review".into(),
+                    created_at: past_start.clone(),
+                    updated_at: past_start,
+                    folder_path: "".into(),
+                    tag_line: "".into(),
+                    event_start: "".into(),
+                    event_end: "".into(),
+                    has_event: false,
+                    has_content: true,
+                },
+            ]),
+            offset: 0,
+            has_more: false,
+        });
+        let (library, cx) = cx.add_window_view(|_, cx| {
+            let mut library = LibraryView::new(cx);
+            library.set_page(page, cx);
+            library
+        });
+        let deleted = Arc::new(std::sync::Mutex::new(Vec::<Arc<[SessionId]>>::new()));
+        let recorded = deleted.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&library, move |_, event, _| {
+                if let OpenNote::DeleteSelected(ids) = event {
+                    recorded.lock().unwrap().push(ids.clone());
+                }
+            })
+        });
+        cx.update(|window, cx| {
+            let focus = library.read(cx).focus.clone();
+            focus.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-a"
+        } else {
+            "ctrl-a"
+        });
+        cx.simulate_keystrokes("backspace");
+        let batches = deleted.lock().unwrap();
+        assert_eq!(batches.len(), 1);
+        assert_eq!(
+            batches[0].as_ref(),
+            &[SessionId("visible-1".into()), SessionId("visible-2".into())]
         );
     }
 }
