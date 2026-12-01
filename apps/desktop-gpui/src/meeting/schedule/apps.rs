@@ -201,6 +201,14 @@ pub fn is_browser(id: &str) -> bool {
     BROWSER_APP_IDS.contains(&id)
 }
 
+/// A known calling app that is not a browser, so its window reports its own call.
+pub fn is_native_call_app(app: &MicApp) -> bool {
+    !is_browser(&app.id)
+        && CALL_APPS
+            .iter()
+            .any(|(ids, _)| ids.contains(&app.id.as_str()))
+}
+
 /// Shipping's `isMeetingCapableMicApp`: a browser or a known calling app.
 pub fn is_meeting_capable(app: &MicApp) -> bool {
     let name = app.name.trim().to_lowercase();

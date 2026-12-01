@@ -458,6 +458,24 @@ pub fn ignorable(apps: &[MicApp]) -> Vec<MicApp> {
         .collect()
 }
 
+/// Anarlog's own microphone use, whichever way the process was resolved.
+pub fn is_own(app: &MicApp) -> bool {
+    app.id.starts_with("com.hyprnote.")
+        || app.id == format!("pid:{}", std::process::id())
+        || std::env::current_exe().is_ok_and(|path| path.to_string_lossy() == app.id.as_str())
+}
+
+/// The apps a capture that just started belongs to: whoever already holds the microphone,
+/// except Anarlog and apps detection does not watch.
+pub fn capture_start_triggers(mic: &[MicApp], policy: &super::detect::Policy) -> Vec<MicApp> {
+    let apps: Vec<MicApp> = mic
+        .iter()
+        .filter(|app| !is_own(app) && policy.tracks(&app.id))
+        .cloned()
+        .collect();
+    ignorable(&apps)
+}
+
 pub fn ignore_footer_text(apps: &[MicApp]) -> String {
     let first = apps
         .first()
@@ -731,6 +749,22 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&merged[1]).unwrap(),
             r#"{"app":"us.zoom.xos","name":"zoom.us","platform":"Zoom"}"#
+        );
+    }
+
+    #[test]
+    fn a_capture_belongs_to_the_watched_apps_already_on_the_microphone() {
+        let triggers = capture_start_triggers(
+            &[
+                MicApp::new("com.hyprnote.stable", "Anarlog"),
+                MicApp::new("com.microsoft.teams2", "Microsoft Teams"),
+                MicApp::new(format!("pid:{}", std::process::id()), "anarlog"),
+            ],
+            &super::super::detect::Policy::default(),
+        );
+        assert_eq!(
+            triggers,
+            vec![MicApp::new("com.microsoft.teams2", "Microsoft Teams")]
         );
     }
 }

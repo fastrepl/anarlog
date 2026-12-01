@@ -293,7 +293,12 @@ impl MeetingAutomation {
         match signal {
             Signal::MicStarted(apps) => {
                 let policy = self.prefs().detection();
-                self.detection.mic_started(&apps, &policy, Instant::now());
+                if self.capturing(cx) {
+                    self.detection
+                        .mic_started_while_capturing(&apps, &policy, Instant::now());
+                } else {
+                    self.detection.mic_started(&apps, &policy, Instant::now());
+                }
                 self.schedule_detection(cx);
             }
             Signal::MicStopped(apps) => {
