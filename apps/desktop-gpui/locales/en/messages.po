@@ -2968,6 +2968,10 @@ msgstr "History"
 msgid "History {0}/{1}"
 msgstr "History {0}/{1}"
 
+#: src/workspace/sidebar.rs
+msgid "Home"
+msgstr "Home"
+
 #: src/settings/stats/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Hours transcribed"
@@ -5913,6 +5917,10 @@ msgstr "Stop auto-add"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Stop listening"
+
+#: src/workspace/sidebar.rs
+msgid "Stop recording"
+msgstr "Stop recording"
 
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
