@@ -605,6 +605,8 @@ impl ApplicationView {
                 })
             },
         ));
+        #[cfg(not(target_os = "macos"))]
+        cx.set_global(QuitDrainClosing(false));
         let app_weak = cx.weak_entity();
         subscriptions.push(cx.intercept_keystrokes(move |event, window, cx| {
             let _ = app_weak.update(cx, |this, cx| {
@@ -612,8 +614,14 @@ impl ApplicationView {
                     return;
                 }
                 // Let quit shortcuts pass through to raw `KeyDownEvent` handlers so held
-                // auto-repeat events (`event.is_held`) cannot trigger force-quit.
+                // auto-repeat events (`event.is_held`) cannot trigger force-quit. Once the drain
+                // deadline has passed, bypass keybindings (which don't carry `is_held`) so raw
+                // `KeyDownEvent` handlers enforce the repeat guard before force-quitting.
                 if is_quit_shortcut(&event.keystroke) {
+                    if this.drain_timed_out && crate::ui::a11y::is_window_input_blocked(window, cx)
+                    {
+                        cx.stop_propagation();
+                    }
                     return;
                 }
                 if crate::ui::a11y::is_window_input_blocked(window, cx) {
@@ -688,7 +696,6 @@ impl ApplicationView {
                 self.workspace.update(cx, |view, cx| view.create(false, cx));
             }
             NativeEvent::About => self.show_about(cx),
-            NativeEvent::CloseMain => self.close_main(window, cx),
             NativeEvent::Quit => self.quit_now(window, cx),
             NativeEvent::Action(action) => self.lifecycle_action(action, window, cx),
             NativeEvent::DeepLink { raw, .. } => {
@@ -937,6 +944,8 @@ impl ApplicationView {
     }
 
     fn sync_input_blocked(&self, cx: &mut gpui::App) {
+        #[cfg(not(target_os = "macos"))]
+        cx.set_global(QuitDrainClosing(self.closing));
         crate::ui::a11y::set_window_input_blocked(
             self.window,
             self.closing || self.writers_paused,
@@ -2162,6 +2171,19 @@ impl ApplicationView {
             });
         });
     }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[derive(Default)]
+struct QuitDrainClosing(bool);
+
+#[cfg(not(target_os = "macos"))]
+impl gpui::Global for QuitDrainClosing {}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn is_quit_drain_closing(cx: &gpui::App) -> bool {
+    cx.try_global::<QuitDrainClosing>()
+        .is_some_and(|closing| closing.0)
 }
 
 pub(crate) fn is_quit_shortcut(keystroke: &gpui::Keystroke) -> bool {
