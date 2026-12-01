@@ -1703,11 +1703,44 @@ impl ApplicationView {
             && (!self.main_window_active
                 || (active_session.is_some()
                     && active_session == self.floating_pinned_session.as_ref()));
+        if !self.meeting_host.has_floating_handler() {
+            let weak = cx.weak_entity();
+            let main = self.window;
+            self.meeting_host
+                .set_floating_handler(std::rc::Rc::new(move |event, cx| {
+                    let event = event.clone();
+                    let weak = weak.clone();
+                    let _ = cx.update_window(main, |_, window, cx| {
+                        let _ = weak.update(cx, |this, cx| this.floating_event(event, window, cx));
+                    });
+                }));
+        }
+        let bar_size = self.notifications.floating_bar_size();
+        self.meeting_host.set_floating_size(bar_size, cx);
         if let Err(error) = self
             .meeting_host
             .sync_floating(enabled, self.services.as_ref(), cx)
         {
             self.status(&error.to_string(), cx);
+        }
+    }
+
+    /// The floating bar's Anarlog mark and "Take snapshot"; it stops capture itself.
+    fn floating_event(
+        &mut self,
+        event: crate::meeting::floating::FloatingEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::meeting::floating::FloatingEvent;
+        match event {
+            FloatingEvent::Stop => {}
+            FloatingEvent::OpenNote(session) => {
+                self.show_main(window, cx);
+                self.workspace
+                    .update(cx, |workspace, cx| workspace.open_session(session, cx));
+            }
+            FloatingEvent::TakeSnapshot(session) => self.take_snapshot_now(session, cx),
         }
     }
 

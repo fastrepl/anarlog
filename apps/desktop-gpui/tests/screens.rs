@@ -17,7 +17,7 @@ use desktop_gpui::{
     application::ApplicationView,
     chat::{ChatView, state::ChatEvent},
     meeting::{
-        floating::{FloatingBar, container_size, shows_expand},
+        floating::{BarSize, FloatingBar, meeting_container_size, shows_expand},
         live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
         upload::{Progress, Transcriber, TranscriberGlobal, Transcription, Warn},
     },
@@ -379,7 +379,8 @@ fn zoom(cx: &mut HeadlessAppContext, window: WindowHandle<ApplicationView>, out:
     set_live(cx, Some(live));
     let state = cx.update(|cx| LiveState::global(cx).unwrap());
     let shows = cx.update(|cx| state.read(cx).current().is_some_and(shows_expand));
-    let size = cx.update(|cx| zoom::window_size(container_size(false, shows), cx));
+    let size = cx
+        .update(|cx| zoom::window_size(meeting_container_size(false, shows, BarSize::Default), cx));
     let bar = cx
         .open_window(size, move |_, cx| cx.new(|cx| FloatingBar::new(state, cx)))
         .unwrap();
@@ -2154,7 +2155,7 @@ fn floating(
     );
     let live = cx.update(|cx| LiveState::global(cx).unwrap());
     let shows = cx.update(|cx| live.read(cx).current().is_some_and(shows_expand));
-    let size = container_size(expanded && shows, shows);
+    let size = meeting_container_size(expanded && shows, shows, BarSize::Default);
     let bar = cx
         .open_window(size, move |_, cx| {
             cx.new(|cx| {

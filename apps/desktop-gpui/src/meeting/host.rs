@@ -2,6 +2,8 @@
 //! requests, and shipping's floating bar window (`meeting-float/host.tsx`), shown while a
 //! meeting is actively listening.
 
+use std::rc::Rc;
+
 use desktop_runtime::{Result, ServiceError, SessionId};
 use gpui::{
     App, AppContext, Bounds, DisplayId, Entity, Pixels, Point, Subscription,
@@ -10,11 +12,14 @@ use gpui::{
 use tokio::sync::oneshot;
 
 use super::MeetingServices;
-use super::floating::{FloatingBar, FloatingEvent, container_size, shows_expand};
+use super::floating::{BarSize, FloatingBar, FloatingEvent, meeting_container_size, shows_expand};
 use super::live::{LiveState, SessionMode};
 use super::playback;
 
 type Reply = oneshot::Receiver<Result<()>>;
+
+/// Where the floating bar's requests other than Stop go: opening the note, taking a snapshot.
+pub type FloatingHandler = Rc<dyn Fn(&FloatingEvent, &mut App)>;
 
 struct SavedFloating {
     session: SessionId,
@@ -43,6 +48,8 @@ pub struct MeetingHost {
     recording: Option<SessionId>,
     floating: Option<(WindowHandle<FloatingBar>, Subscription)>,
     saved_floating: Option<SavedFloating>,
+    floating_handler: Option<FloatingHandler>,
+    bar_size: BarSize,
 }
 
 impl MeetingHost {
@@ -52,6 +59,35 @@ impl MeetingHost {
             recording: None,
             floating: None,
             saved_floating: None,
+            floating_handler: None,
+            bar_size: BarSize::default(),
+        }
+    }
+
+    pub fn has_floating_handler(&self) -> bool {
+        self.floating_handler.is_some()
+    }
+
+    pub fn set_floating_handler(&mut self, handler: FloatingHandler) {
+        self.floating_handler = Some(handler);
+    }
+
+    /// The `floating_bar_size` setting; an open bar resizes in place.
+    pub fn set_floating_size(&mut self, bar_size: BarSize, cx: &mut App) {
+        if self.bar_size != bar_size {
+            self.bar_size = bar_size;
+            self.update_floating(cx, |bar, cx| bar.set_size(bar_size, cx));
+        }
+    }
+
+    /// Updates the open floating bar, if any.
+    pub fn update_floating(
+        &self,
+        cx: &mut App,
+        update: impl FnOnce(&mut FloatingBar, &mut gpui::Context<FloatingBar>),
+    ) {
+        if let Some((handle, _)) = &self.floating {
+            let _ = handle.update(cx, |bar, _, cx| update(bar, cx));
         }
     }
 
@@ -177,8 +213,11 @@ impl MeetingHost {
                     .filter(|saved| saved.session == live.session);
                 let expanded =
                     saved.as_ref().is_some_and(|saved| saved.expanded) && shows_expand(live);
-                let size =
-                    crate::zoom::window_size(container_size(expanded, shows_expand(live)), cx);
+                let bar_size = self.bar_size;
+                let size = crate::zoom::window_size(
+                    meeting_container_size(expanded, shows_expand(live), bar_size),
+                    cx,
+                );
                 let saved_placement = saved.filter(|saved| {
                     saved
                         .display_id
@@ -224,24 +263,34 @@ impl MeetingHost {
                 };
                 let state = self.live.clone();
                 let services = services.clone();
+                let handler = self.floating_handler.clone();
                 let mut subscription = None;
                 let handle = cx
                     .open_window(options, |window, cx| {
                         crate::platform::windows::configure_floating_panel(window);
                         let bar = cx.new(|cx| FloatingBar::new(state, cx));
-                        if expanded {
-                            bar.update(cx, |bar, cx| bar.set_expanded(true, cx));
-                        }
-                        subscription = Some(cx.subscribe(&bar, move |_, event, cx| {
-                            let FloatingEvent::Stop = event;
-                            let reply = stop(&services);
-                            cx.background_executor()
-                                .spawn(async move {
-                                    if let Err(error) = acknowledged(reply).await {
-                                        tracing::warn!(%error, "floating bar stop failed");
-                                    }
-                                })
-                                .detach();
+                        bar.update(cx, |bar, cx| {
+                            bar.set_size(bar_size, cx);
+                            if expanded {
+                                bar.set_expanded(true, cx);
+                            }
+                        });
+                        subscription = Some(cx.subscribe(&bar, move |_, event, cx| match event {
+                            FloatingEvent::Stop => {
+                                let reply = stop(&services);
+                                cx.background_executor()
+                                    .spawn(async move {
+                                        if let Err(error) = acknowledged(reply).await {
+                                            tracing::warn!(%error, "floating bar stop failed");
+                                        }
+                                    })
+                                    .detach();
+                            }
+                            event => {
+                                if let Some(handler) = &handler {
+                                    handler(event, cx);
+                                }
+                            }
                         }));
                         bar
                     })

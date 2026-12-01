@@ -144,6 +144,14 @@
     ],
     "default": 0.78
   },
+  "floating_bar_size": {
+    "type": "string",
+    "path": [
+      "general",
+      "floating_bar_size"
+    ],
+    "default": "default"
+  },
   "live_caption_opacity": {
     "type": "number",
     "path": [

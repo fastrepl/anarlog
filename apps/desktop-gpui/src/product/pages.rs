@@ -1709,7 +1709,34 @@ impl PreferencesView {
                         true,
                         &colors,
                         cx,
-                    )),
+                    ))
+                    .when(self.flag("floating_bar_enabled"), |view| {
+                        let bar_size = self.text("floating_bar_size");
+                        view.child(setting_row(
+                            i18n::t_resolved("Floating bar size", cx),
+                            None,
+                            true,
+                            self.dropdown_select(
+                                "floating_bar_size",
+                                [
+                                    ("default", i18n::t_resolved("Default", cx)),
+                                    ("compact", i18n::t_resolved("Compact", cx)),
+                                ]
+                                .into_iter()
+                                .map(|(value, label)| SelectOption::localized(value, label))
+                                .collect(),
+                                &bar_size,
+                                i18n::LocalizedText::english(""),
+                                self.writable("floating_bar_size"),
+                                false,
+                                controls::CONTROL_WIDTH,
+                                |this, value, cx| this.set("floating_bar_size", json!(value), cx),
+                                window,
+                                cx,
+                            ),
+                            &colors,
+                        ))
+                    }),
             )
             .child(
                 div()
