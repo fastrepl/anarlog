@@ -146,8 +146,9 @@ impl CloudServices {
         decision: ConflictDecision,
     ) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
+        let runtime = self.runtime.clone();
         Box::pin(async move {
-            this.runtime
+            runtime
                 .service(move |services| async move {
                     if services.shutdown_requested.is_cancelled() {
                         return Err(ServiceError::Cancelled);
@@ -185,7 +186,8 @@ impl CloudServices {
                         scope.account_id.clone(),
                     );
                     let lease = this.core.lease(&scope).await?;
-                    this.core
+                    let result = this
+                        .core
                         .resolve_share_conflict(
                             &services,
                             &lease,
@@ -195,8 +197,13 @@ impl CloudServices {
                             &mut flush,
                             &mut mutation_session,
                         )
-                        .await?;
-                    Ok(())
+                        .await;
+                    let follow_up = mutation_session.take_auto_publish_follow_up();
+                    drop(mutation_session);
+                    if let Some(follow_up) = follow_up {
+                        this.schedule_auto_publish_follow_up(&services, follow_up, Some(&ticket));
+                    }
+                    result
                 })?
                 .receive()
                 .await

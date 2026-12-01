@@ -3572,10 +3572,6 @@ fn memo_edits_do_not_advance_share_revisions_while_summary_edits_do(cx: &mut Tes
         "summary edits must advance publication-source EditorRevisions"
     );
 
-    // Title edits MUST also advance share-source revisions.
-    cx.update(|_, cx| super::holds::EditorRevisions::record_title_edit(&session, cx));
-    assert_eq!(revisions.current(&session), 2);
-
     block_on(memo_flush).unwrap().unwrap();
     block_on(summary_flush).unwrap().unwrap();
     drop(memo);

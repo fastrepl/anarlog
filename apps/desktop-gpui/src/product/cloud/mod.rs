@@ -660,7 +660,8 @@ impl ProductServices for CloudServices {
                             request.scope.account_id.clone(),
                         )
                     };
-                    this.core
+                    let result = this
+                        .core
                         .perform(
                             surface,
                             &request,
@@ -669,7 +670,13 @@ impl ProductServices for CloudServices {
                             &mut flush,
                             &mut mutation_session,
                         )
-                        .await
+                        .await;
+                    let follow_up = mutation_session.take_auto_publish_follow_up();
+                    drop(mutation_session);
+                    if let Some(follow_up) = follow_up {
+                        this.schedule_auto_publish_follow_up(&services, follow_up, ticket.as_ref());
+                    }
+                    result
                 })?
                 .receive()
                 .await
