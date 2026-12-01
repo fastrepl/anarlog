@@ -128,7 +128,7 @@ tasks:
       # - '[ ! -f supabase/signing_keys.json ] && pnpm exec supabase gen signing-key --algorithm ES256 | jq -s ''.'' > supabase/signing_keys.json || true'
       # - cargo xtask toml-set supabase/config.toml auth.signing_keys_path '"./signing_keys.json"'
       - pnpm exec dprint fmt supabase/config.toml
-      - pnpm exec supabase start -x realtime,logflare
+      - pnpm exec supabase start -x realtime,logflare,vector
       - task: supabase-env
       - pnpm exec supabase migration up --local
 
