@@ -127,9 +127,17 @@ impl ProfileCard {
                 let execute = |sql: &str, params: Vec<Value>| {
                     services.executor.execute(sql.into(), params)
                 };
-                let (id, email) = match account {
-                    Some((id, email)) => (id.to_string(), email),
-                    None => {
+                // A contact chosen with "This is me" is the profile, signed in or not.
+                let chosen = execute(crate::workspace::contacts::me::CHOSEN_SELF_ID_SQL, vec![])
+                    .await
+                    .map_err(failure)?
+                    .first()
+                    .and_then(|row| row["id"].as_str())
+                    .map(str::to_owned);
+                let (id, email) = match (chosen, account) {
+                    (Some(id), account) => (id, account.and_then(|(_, email)| email)),
+                    (None, Some((id, email))) => (id.to_string(), email),
+                    (None, None) => {
                         let owner = execute(OWNER_SQL, vec![]).await.map_err(failure)?;
                         let id = owner
                             .first()

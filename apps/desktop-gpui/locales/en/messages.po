@@ -6239,6 +6239,11 @@ msgstr "This guest needs Team access"
 msgid "This is a prerecorded demo, so your camera stays off. Click Join & record to see Anarlog in action."
 msgstr "This is a prerecorded demo, so your camera stays off. Click Join & record to see Anarlog in action."
 
+#: src/workspace/contacts/list.rs
+#: src/workspace/contacts/mod.rs
+msgid "This is me"
+msgstr "This is me"
+
 #: src/settings/sync/index.tsx
 msgid "This name is synced to your other devices signed in to this account."
 msgstr "This name is synced to your other devices signed in to this account."

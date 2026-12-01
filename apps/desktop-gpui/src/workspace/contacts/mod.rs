@@ -7,6 +7,7 @@ pub(crate) mod avatar;
 mod data;
 pub(crate) mod identity;
 mod list;
+pub(crate) mod me;
 pub(crate) mod ops;
 mod organization;
 mod person;
@@ -362,6 +363,12 @@ impl Contacts {
 
     fn toggle_pin(&mut self, kind: Kind, id: SharedString, cx: &mut Context<Self>) {
         self.write(Write::TogglePin(kind, id.to_string()), cx);
+    }
+
+    /// "This is me": `id` becomes your own contact.
+    fn set_self(&mut self, id: SharedString, cx: &mut Context<Self>) {
+        self.write(Write::SetSelf(id.to_string()), cx);
+        self.select(Some(Selection::Person(id)), cx);
     }
 
     fn delete(&mut self, kind: Kind, id: SharedString, cx: &mut Context<Self>) {
@@ -774,7 +781,8 @@ impl Contacts {
                 )
                 .child(resolved.text)
         };
-        let (pin_id, remove_id, delete_id) = (id.clone(), id.clone(), id);
+        let you = kind == Kind::Human && id == self.owner();
+        let (pin_id, remove_id, me_id, delete_id) = (id.clone(), id.clone(), id.clone(), id);
         floating_panel(192., colors)
             .id("contact-options-menu")
             .occlude()
@@ -817,15 +825,32 @@ impl Contacts {
                             )),
                         )
                     })
-                    .child(div().my_1().mx(px(-4.)).h(px(1.)).bg(colors.muted))
-                    .child(
-                        item("contact-delete", "chat/TrashIcon.svg", "Delete", true).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.menu = false;
-                                this.delete(kind, delete_id.clone(), cx);
-                            }),
-                        ),
-                    ),
+                    .when(kind == Kind::Human && !you, |menu| {
+                        menu.child(
+                            item(
+                                "contact-this-is-me",
+                                "editor/UserIcon.svg",
+                                "This is me",
+                                false,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.menu = false;
+                                    this.set_self(me_id.clone(), cx);
+                                },
+                            )),
+                        )
+                    })
+                    .when(!you, |menu| {
+                        menu.child(div().my_1().mx(px(-4.)).h(px(1.)).bg(colors.muted))
+                            .child(
+                                item("contact-delete", "chat/TrashIcon.svg", "Delete", true)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.menu = false;
+                                        this.delete(kind, delete_id.clone(), cx);
+                                    })),
+                            )
+                    }),
             )
     }
 

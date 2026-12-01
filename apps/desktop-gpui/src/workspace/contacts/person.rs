@@ -441,7 +441,10 @@ impl Contacts {
         };
         let human = self.data.human(&page.id).cloned().unwrap_or_default();
         let owner = self.owner();
-        let read_only = human.id == owner;
+        let you = human.id == owner;
+        // The library owner's record is edited from the Account page; a contact chosen as
+        // "me" stays editable here.
+        let read_only = you && !self.data.is_chosen_self(&human.id);
         let name = human.avatar_name();
         let compact = avatar::person(human.avatar.as_ref(), &name, 24.);
         let large = avatar::person(human.avatar.as_ref(), &name, 64.);
@@ -484,6 +487,8 @@ impl Contacts {
                         div()
                             .py_6()
                             .flex()
+                            .flex_col()
+                            .gap_2()
                             .items_center()
                             .justify_center()
                             .border_b_1()
@@ -499,7 +504,8 @@ impl Contacts {
                                         cx,
                                     ))
                                 }
-                            }),
+                            })
+                            .when(you, |view| view.child(super::list::you_badge(colors, cx))),
                     )
                     .when(!read_only, |view| {
                         view.children(self.enrich_status(&human, colors, cx))

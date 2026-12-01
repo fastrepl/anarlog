@@ -78,6 +78,8 @@ pub enum Write {
         selected: String,
         duplicate: String,
     },
+    /// "This is me" (see `me::set_self`).
+    SetSelf(String),
     /// The calendar plugin's `apply_contact_enhancement`: (re)creates the person when asked,
     /// fills the given fields and links the company when the person has none.
     Enhance {
@@ -184,6 +186,7 @@ async fn run(conn: &mut SqliteConnection, write: Write, now: &str) -> Result<()>
             selected,
             duplicate,
         } => merge(conn, &selected, &duplicate, now).await?,
+        Write::SetSelf(id) => super::me::set_self(conn, &id).await?,
         Write::Enhance {
             id,
             owner,
@@ -283,9 +286,12 @@ async fn merge(
     let rows = db::list_merge_humans(conn, selected, duplicate)
         .await
         .map_err(failure)?;
+    // The contact chosen as "me" is kept like shipping's own record.
+    let chosen = super::me::chosen(conn).await?;
     let self_id = rows
         .iter()
-        .find(|row| row.id == row.owner_user_id)
+        .find(|row| chosen.as_deref() == Some(row.id.as_str()))
+        .or_else(|| rows.iter().find(|row| row.id == row.owner_user_id))
         .map(|row| row.id.as_str())
         .unwrap_or(if duplicate == db::DEFAULT_USER_ID {
             duplicate
@@ -596,6 +602,52 @@ mod tests {
             assert_eq!(
                 sql(&runtime, "SELECT group_concat(session_id) AS value FROM (SELECT session_id FROM session_participants WHERE human_id = 'me' AND deleted_at IS NULL ORDER BY session_id)").await,
                 "s1,s2"
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn merging_a_duplicate_into_the_contact_chosen_as_me_keeps_that_contact() {
+        block_on(async {
+            let (_directory, runtime) = start().await;
+            runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO humans (id, owner_user_id, name) VALUES
+                           ('owner', 'owner', ''),
+                           ('alex', 'owner', 'Alex Rivera'),
+                           ('dup', 'owner', 'Alex R');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                    .map(|_| ())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            apply(&runtime, Write::SetSelf("alex".into())).await;
+            apply(
+                &runtime,
+                Write::Merge {
+                    selected: "dup".into(),
+                    duplicate: "alex".into(),
+                },
+            )
+            .await;
+            assert_eq!(
+                sql(
+                    &runtime,
+                    "SELECT group_concat(id) AS value FROM (SELECT id FROM humans WHERE deleted_at IS NULL ORDER BY id)"
+                )
+                .await,
+                "alex,owner"
+            );
+            assert_eq!(
+                sql(&runtime, "SELECT id AS value FROM (SELECT h.id FROM humans h WHERE h.deleted_at IS NULL AND h.id = (SELECT json_extract(value_json, '$') FROM app_settings WHERE id = 'self_contact_id'))").await,
+                "alex"
             );
             runtime.shutdown().await.unwrap();
         });
