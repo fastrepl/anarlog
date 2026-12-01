@@ -39,6 +39,30 @@
     ],
     "default": false
   },
+  "dictation_hold_shortcuts": {
+    "type": "string",
+    "path": [
+      "dictation",
+      "hold_shortcuts"
+    ],
+    "default": ""
+  },
+  "dictation_handsfree_shortcuts": {
+    "type": "string",
+    "path": [
+      "dictation",
+      "handsfree_shortcuts"
+    ],
+    "default": ""
+  },
+  "dictation_paste_last_shortcut": {
+    "type": "string",
+    "path": [
+      "dictation",
+      "paste_last_shortcut"
+    ],
+    "default": ""
+  },
   "export_directory": {
     "type": "string",
     "path": [
