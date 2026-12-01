@@ -20,6 +20,8 @@ use crate::meeting::{
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
 const HEADING_HEIGHT: f32 = 28.;
+/// Space above every date heading after the first, separating it from the previous day's notes.
+const HEADING_GAP: f32 = 14.;
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
@@ -541,6 +543,10 @@ impl LibraryView {
             None => div().into_any_element(),
             Some(Row::TopSpacer) => div().h(px(36.)).into_any_element(),
             Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
+                .when(
+                    row > 0 && self.timeline.heading_for(row - 1).is_some(),
+                    |view| view.h(px(HEADING_HEIGHT + HEADING_GAP)).pt(px(HEADING_GAP)),
+                )
                 .id(("timeline-heading", row))
                 .a11y_heading(gpui::SharedString::from(label), 3)
                 .when_some(locale, |heading, locale| heading.a11y_language(locale))
@@ -758,14 +764,7 @@ impl LibraryView {
         .collect::<Vec<_>>()
         .join(", ");
         let cursor = session.is_some() && self.selection.cursor == session;
-        // Shipping's stylesheet never generates the item's `bg-destructive/8`, `bg-destructive/20`
-        // and `text-destructive-foreground/65` classes, so upcoming items have no tint or gauge
-        // track and live metadata stays full white. Match what ships.
-        let secondary = if live {
-            colors.destructive_foreground
-        } else {
-            colors.muted_foreground
-        };
+        let secondary = colors.muted_foreground;
         let content = div()
             .id(id)
             .a11y_row(label, selected)
@@ -784,15 +783,9 @@ impl LibraryView {
             .cursor_pointer()
             .rounded(radius::LG)
             .overflow_hidden()
-            .when(!selected && !live, |view| {
-                view.hover(|style| style.bg(colors.accent.opacity(0.5)))
-            })
-            .when(selected, |view| view.bg(colors.accent))
-            .when(live, |view| {
-                view.bg(colors.destructive)
-                    .text_color(colors.destructive_foreground)
-                    .hover(|style| style.bg(colors.destructive.opacity(0.9)))
-            })
+            // Selection and recording show without a fill: the selected title is semibold and a
+            // recording keeps its red level meter.
+            .hover(|style| style.bg(colors.accent.opacity(0.5)))
             .when(muted && !live && upcoming.is_none(), |view| {
                 view.opacity(0.65)
             })
@@ -915,6 +908,9 @@ impl LibraryView {
                     .text_sm()
                     .line_height(px(20.))
                     .truncate()
+                    .when(selected, |view| {
+                        view.font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
                     .child(if title.is_empty() {
                         crate::i18n::t_shared("Untitled", cx)
                     } else {
@@ -980,7 +976,7 @@ impl LibraryView {
                 )
             })
             .when(live, |view| {
-                let white = gpui::white();
+                let meter = colors.destructive;
                 let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
                     div()
@@ -1000,8 +996,8 @@ impl LibraryView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_color(white.opacity(0.8))
-                                .hover(|style| style.bg(white.opacity(0.15)).text_color(white))
+                                .text_color(meter)
+                                .hover(|style| style.bg(colors.accent))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|_, _, _, cx| {
                                     cx.stop_propagation();
@@ -1013,7 +1009,7 @@ impl LibraryView {
                                         .child(dancing_sticks(
                                             "sidebar-live",
                                             amplitude,
-                                            white.opacity(0.8),
+                                            meter,
                                             (13., 14.),
                                             (2., 2.),
                                         )),
@@ -1027,7 +1023,7 @@ impl LibraryView {
                                             svg()
                                                 .path("meeting/SquareIcon.svg")
                                                 .size(px(10.))
-                                                .text_color(white),
+                                                .text_color(meter),
                                         ),
                                 ),
                         ),
@@ -1197,10 +1193,17 @@ impl LibraryView {
             return None;
         }
         let viewport = self.scroll.viewport_bounds();
+        // The next bucket pushes this one out when its label, below the heading gap, arrives.
         let shift = end
-            .and_then(|end| self.scroll.bounds_for_item(end))
-            .map_or(px(0.), |bounds| {
-                (bounds.top() - viewport.top() - px(HEADING_HEIGHT)).min(px(0.))
+            .and_then(|end| {
+                let gap = match self.timeline.rows.get(end) {
+                    Some(Row::Heading { .. }) => HEADING_GAP,
+                    _ => 0.,
+                };
+                Some(self.scroll.bounds_for_item(end)?.top() + px(gap))
+            })
+            .map_or(px(0.), |top| {
+                (top - viewport.top() - px(HEADING_HEIGHT)).min(px(0.))
             });
         Some(
             div().absolute().inset_0().overflow_hidden().child(
@@ -1219,12 +1222,14 @@ fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
     div()
         .h(px(HEADING_HEIGHT))
         .pr_1()
-        .pb_1()
+        .pb(px(6.))
         .pl_3()
+        .flex()
+        .items_end()
         .bg(colors.background)
-        .text_color(colors.foreground)
-        .text_base()
-        .line_height(px(24.))
+        .text_color(colors.muted_foreground)
+        .text_size(px(14.))
+        .line_height(px(18.))
         .font_weight(gpui::FontWeight::BOLD)
         .child(gpui::SharedString::from(label))
 }
