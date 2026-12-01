@@ -10,7 +10,7 @@ use std::{
 use super::apps::MicApp;
 
 const COOLDOWN: Duration = Duration::from_secs(10 * 60);
-const DEFAULT_THRESHOLD_SECS: u64 = 15;
+const DEFAULT_THRESHOLD_SECS: u64 = 5;
 
 /// Apps never treated as meetings unless the user includes them (`AppCategory::all()`).
 pub const DEFAULT_IGNORED: &[&str] = &[

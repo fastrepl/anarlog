@@ -7,7 +7,7 @@ use std::{collections::HashMap, path::Path, time::Duration};
 
 use anlg_notification_interface::{
     Notification, NotificationAction, NotificationActionMenu, NotificationContext,
-    NotificationFooter, NotificationSource,
+    NotificationFooter, NotificationSource, NotificationStyle,
 };
 use chrono::{DateTime, Utc};
 use desktop_runtime::SessionId;
@@ -25,6 +25,9 @@ use crate::{
 const REMINDER_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 const REMINDER_TTL: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 const BRIEF: Duration = Duration::from_secs(15);
+/// The meeting prompt is the main way into a recording, so it stays up longer than the
+/// informational notifications (the timer still pauses while hovered).
+const PROMPT: Duration = Duration::from_secs(30);
 
 /// Reads the Notifications and Meetings settings, falling back to the schema defaults until
 /// the first snapshot arrives.
@@ -128,6 +131,16 @@ pub fn mic_detected(
     nearby: Option<&NearbyEvent>,
     resources: Option<&Path>,
 ) -> Notification {
+    mic_detected_for_locale(key, apps, nearby, resources, crate::i18n::active_locale())
+}
+
+pub fn mic_detected_for_locale(
+    key: String,
+    apps: &[MicApp],
+    nearby: Option<&NearbyEvent>,
+    resources: Option<&Path>,
+    locale: &str,
+) -> Notification {
     let ignorable = apps::ignorable(apps);
     let platform = apps::browser_platform(apps, nearby);
     let shown: Vec<MicApp> = ignorable
@@ -144,22 +157,25 @@ pub fn mic_detected(
         .into(),
         icon: apps::footer_icon(resources, &ignorable, platform),
     });
+    let named: Vec<MicApp> = apps
+        .iter()
+        .map(|app| apps::display_app(app, platform))
+        .collect();
     let mut notification = Notification::builder()
         .key(key)
-        .title(apps::detected_title(nearby))
-        .message("")
-        .timeout(BRIEF)
+        .title(apps::detected_title(nearby, locale))
+        .message(apps::mic_in_use_text(&named, locale))
+        .timeout(PROMPT)
+        .style(NotificationStyle::Prompt)
         .source(NotificationSource::MicDetected {
-            app_names: apps
-                .iter()
-                .map(|app| apps::display_name(&apps::display_app(app, platform)))
-                .collect(),
+            app_names: named.iter().map(apps::display_name).collect(),
             app_ids: ignorable.iter().map(|app| app.id.clone()).collect(),
             event_ids: nearby
                 .map(|event| vec![event.id.clone()])
                 .unwrap_or_default(),
         })
-        .action_label("Yes")
+        .action_label(crate::i18n::t_static(locale, "Start recording"))
+        .dismiss_label(crate::i18n::t_static(locale, "Not now"))
         .build();
     notification.footer = footer;
     if let Some(icon) = apps::detected_icon(resources, apps, platform) {
