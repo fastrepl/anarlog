@@ -3433,6 +3433,7 @@ dependencies = [
  "local-model",
  "local-stt-core",
  "macos-accessibility-client",
+ "markdown",
  "markup5ever_rcdom",
  "meeting-import",
  "mime_guess",

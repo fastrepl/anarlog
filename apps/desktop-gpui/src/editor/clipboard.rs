@@ -6,6 +6,23 @@ use super::{
     sequence::Measured,
 };
 
+/// Writes `markdown` as plain text with `html` as the rich flavor that Notion, Google Docs and
+/// Mail paste with its formatting. Falls back to plain text when the system clipboard refuses.
+pub fn write_rich(cx: &mut gpui::App, markdown: String, html: String) {
+    let written = arboard::Clipboard::new()
+        .and_then(|mut clipboard| clipboard.set_html(html, Some(markdown.clone())))
+        .is_ok();
+    if !written {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(markdown));
+    }
+}
+
+/// GitHub-flavored Markdown as an HTML fragment; raw HTML in the source stays escaped.
+pub fn markdown_html(markdown: &str) -> String {
+    markdown::to_html_with_options(markdown, &markdown::Options::gfm())
+        .unwrap_or_else(|_| markdown::to_html(markdown))
+}
+
 pub struct CopyPayload {
     pub text: String,
     pub metadata: String,
