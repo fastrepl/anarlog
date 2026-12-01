@@ -485,7 +485,7 @@ pub(crate) fn connect_group(
         .h(px(28.))
         .flex_none()
         .flex()
-        .rounded(radius::MD)
+        .rounded(radius::FULL)
         .overflow_hidden()
         .map(|group| {
             if primary {
@@ -501,18 +501,21 @@ pub(crate) fn connect_group(
                     .top_0()
                     .bottom_0()
                     .w(relative(1. / 3.))
+                    .rounded(radius::FULL)
                     .bg(colors.primary_foreground.opacity(0.2))
                     .with_animation(
                         ElementId::Name(format!("{id}-busy").into()),
                         Animation::new(Duration::from_millis(1400)).repeat(),
-                        |bar, delta| bar.left(relative(-1. / 3. + delta * 4. / 3.)),
+                        |bar, delta| {
+                            let edge = (delta * 5.).min((1. - delta) * 5.).clamp(0., 1.);
+                            bar.left(relative(delta * 2. / 3.)).opacity(edge)
+                        },
                     ),
             )
         })
 }
 
-/// A `size="sm"` button inside a connect group.
-pub(crate) fn group_button(
+fn group_segment(
     id: impl Into<ElementId>,
     primary: bool,
     enabled: bool,
@@ -542,6 +545,19 @@ pub(crate) fn group_button(
         })
 }
 
+/// A `size="sm"` button inside a connect group.
+pub(crate) fn group_button(
+    id: impl Into<ElementId>,
+    primary: bool,
+    enabled: bool,
+    colors: &Theme,
+) -> Stateful<Div> {
+    group_segment(id, primary, enabled, colors)
+        .pl_2()
+        .pr_1()
+        .rounded_l(radius::FULL)
+}
+
 /// The caret half of a connect group, with the divider shipping draws in `before:`.
 pub(crate) fn group_caret(
     id: impl Into<ElementId>,
@@ -554,9 +570,11 @@ pub(crate) fn group_caret(
     } else {
         colors.foreground
     };
-    group_button(id, primary, enabled, colors)
-        .w(px(24.))
+    group_segment(id, primary, enabled, colors)
+        .w(px(26.))
+        .pr(px(2.))
         .flex_none()
+        .rounded_r(radius::FULL)
         .when(enabled, |button| button.cursor_pointer())
         .child(
             div()
@@ -588,9 +606,9 @@ pub(crate) fn menu_entry(
         .flex()
         .items_center()
         .gap_2()
-        .px_2()
+        .px_3()
         .py(px(6.))
-        .rounded(radius::MD)
+        .rounded(radius::FULL)
         .text_sm()
         .line_height(px(20.))
         .when(!enabled, |item| item.opacity(0.5))
@@ -669,7 +687,7 @@ impl ImportsView {
                 .items_center()
                 .justify_center()
                 .gap_2()
-                .rounded(radius::MD)
+                .rounded(radius::FULL)
                 .border_1()
                 .border_color(colors.input)
                 .bg(colors.background)
@@ -1068,11 +1086,11 @@ impl Render for ImportsView {
                     .a11y_button(documentation.text)
                     .a11y_language(documentation.locale)
                     .h(px(28.))
-                    .px_2()
+                    .px_3()
                     .flex()
                     .items_center()
                     .gap_2()
-                    .rounded(radius::MD)
+                    .rounded(radius::FULL)
                     .text_xs()
                     .font_weight(MEDIUM)
                     .cursor_pointer()

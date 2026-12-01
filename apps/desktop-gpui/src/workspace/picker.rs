@@ -551,7 +551,7 @@ impl NotePicker {
             .gap_3()
             .px_3()
             .py(px(10.))
-            .rounded(radius::MD)
+            .rounded(radius::FULL)
             .text_size(px(14.))
             .line_height(px(20.))
             .text_color(muted)

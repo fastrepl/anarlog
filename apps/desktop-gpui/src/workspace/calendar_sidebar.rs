@@ -345,7 +345,7 @@ pub fn context_menu(
                                 .a11y_disabled(item.disabled)
                                 .h(px(30.))
                                 .px_3()
-                                .rounded(radius::MD)
+                                .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
                                 .text_sm()
@@ -815,9 +815,9 @@ impl CalendarSidebar {
                     .a11y_button(provider.name())
                     .when(!needs_permission, |row| row.aria_expanded(open))
                     .group(group.clone())
-                    .mx(px(-8.))
-                    .px_2()
-                    .rounded(radius::MD)
+                    .mx(px(-12.))
+                    .px_3()
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .gap_1()
@@ -1223,7 +1223,7 @@ impl CalendarSidebar {
                                     .a11y_button(refresh.text)
                                     .a11y_language(refresh.locale)
                                     .p_1()
-                                    .rounded(radius::SM)
+                                    .rounded(radius::FULL)
                                     .cursor_pointer()
                                     .hover(move |style| style.bg(colors.accent))
                                     .child(
@@ -1288,7 +1288,7 @@ impl CalendarSidebar {
                                         .a11y_button(refresh.text)
                                         .a11y_disabled(loading)
                                         .p_1()
-                                        .rounded(radius::SM)
+                                        .rounded(radius::FULL)
                                         .flex_shrink_0()
                                         .when(loading, |button| button.opacity(0.5))
                                         .when(!loading, |button| {
@@ -1347,9 +1347,9 @@ impl CalendarSidebar {
             .when_some(account, |header, account| {
                 let right_click = account.clone();
                 header
-                    .mx(px(-8.))
-                    .px_2()
-                    .rounded(radius::MD)
+                    .mx(px(-12.))
+                    .px_3()
+                    .rounded(radius::FULL)
                     .hover(move |style| style.bg(colors.accent))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -1619,7 +1619,7 @@ impl Render for CalendarSidebar {
                             .a11y_language(go_home.locale)
                             .group("calendar-back")
                             .size(px(28.))
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .justify_center()

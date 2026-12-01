@@ -763,7 +763,7 @@ impl Render for ChangelogView {
                                 .id("changelog-close")
                                 .ml_auto()
                                 .size_7()
-                                .rounded(radius::MD)
+                                .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
                                 .justify_center()

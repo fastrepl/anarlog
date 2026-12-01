@@ -1,7 +1,6 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import * as React from "react";
 
-import { useSquircleRef } from "@anlg/ui/hooks/use-squircle";
 import { cn } from "@anlg/utils";
 
 const badgeVariants = cva(
@@ -55,14 +54,13 @@ function Badge({
   ref,
   ...props
 }: BadgeProps) {
-  const squircleRef = useSquircleRef<HTMLDivElement>(ref);
   return (
     <div
       className={cn([badgeVariants({ variant, size, disabled }), className])}
       aria-label={label}
       role="status"
       {...props}
-      ref={squircleRef}
+      ref={ref}
     >
       {children}
     </div>

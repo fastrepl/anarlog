@@ -173,7 +173,7 @@ impl PlayerView {
                                         .a11y_disabled(disabled)
                                         .h(px(30.))
                                         .px_3()
-                                        .rounded(radius::MD)
+                                        .rounded(radius::FULL)
                                         .flex()
                                         .items_center()
                                         .text_sm()
@@ -271,8 +271,8 @@ impl Render for PlayerView {
             .items_center()
             .gap_2()
             .py(px(6.))
-            .pl_1()
-            .pr_3()
+            .pl(px(6.))
+            .pr_4()
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -404,8 +404,8 @@ impl Render for PlayerView {
                     .a11y_button(format!("Playback speed, {}x", self.snapshot.rate))
                     .aria_expanded(self.rates_open)
                     .h_6()
-                    .px(px(6.))
-                    .rounded(radius::MD)
+                    .px_2()
+                    .rounded(radius::FULL)
                     .flex()
                     .flex_shrink_0()
                     .items_center()

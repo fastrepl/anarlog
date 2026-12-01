@@ -720,6 +720,8 @@ impl CrmView {
                 )
                 .flex_1()
                 .min_w_0()
+                .rounded_r(radius::FULL)
+                .px_3()
                 .when(enabled, |button| {
                     button.on_click(
                         cx.listener(move |this, _: &ClickEvent, _, cx| this.connect(provider, cx)),

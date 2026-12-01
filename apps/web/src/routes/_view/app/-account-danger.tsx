@@ -89,7 +89,7 @@ export function DangerAreaSection() {
               placeholder={email ?? "your@email.com"}
               autoComplete="off"
               className={cn([
-                "h-10 w-full rounded-lg border border-neutral-300 bg-white px-3 text-sm",
+                "h-10 w-full rounded-full border border-neutral-300 bg-white px-4 text-sm",
                 "focus:border-stone-500 focus:outline-none",
               ])}
             />

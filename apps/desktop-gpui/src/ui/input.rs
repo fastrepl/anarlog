@@ -1268,9 +1268,13 @@ impl Render for TextInput {
             .when(self.fill, |view| view.h_full())
             .overflow_hidden()
             .when(!self.inline, |view| {
-                view.px_2()
+                view.when_else(self.multiline, |view| view.px_2(), |view| view.px_3())
                     .py_1()
-                    .rounded(radius::MD)
+                    .rounded(if self.multiline {
+                        radius::MD
+                    } else {
+                        radius::FULL
+                    })
                     .border_1()
                     .border_color(if self.focus.is_focused(window) {
                         colors.ring

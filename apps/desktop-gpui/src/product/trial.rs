@@ -306,7 +306,7 @@ fn button(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(radius::MD)
+        .rounded(radius::FULL)
         .text_xs()
         .font_weight(crate::ui::theme::MEDIUM)
         .cursor_pointer()

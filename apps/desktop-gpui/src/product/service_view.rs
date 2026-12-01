@@ -363,7 +363,11 @@ impl Render for ServiceView {
                         .a11y_disabled(busy || reason.is_some())
                         .px_3()
                         .py_2()
-                        .rounded(radius::MD)
+                        .rounded(if reason.is_some() {
+                            radius::MD
+                        } else {
+                            radius::FULL
+                        })
                         .bg(colors.accent)
                         .child(label)
                         .when_some(reason.clone(), |view, reason| {

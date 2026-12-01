@@ -2359,8 +2359,9 @@ impl Render for ApplicationView {
                                                     .id("hide-meeting")
                                                     .a11y_button(hide.text)
                                                     .a11y_language(hide.locale)
-                                                    .p_2()
-                                                    .rounded(crate::ui::theme::radius::MD)
+                                                    .px_3()
+                                                    .py_2()
+                                                    .rounded(crate::ui::theme::radius::FULL)
                                                     .cursor_pointer()
                                                     .child(hide.text)
                                                     .on_click(cx.listener(|this, _, _, cx| {

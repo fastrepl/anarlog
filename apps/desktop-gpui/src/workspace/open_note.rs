@@ -2738,7 +2738,7 @@ impl NoteView {
                     })
                     .aria_expanded(open)
                     .h(px(28.))
-                    .rounded(radius::MD)
+                    .rounded(radius::FULL)
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -2752,7 +2752,7 @@ impl NoteView {
                         if folder.is_empty() || compact {
                             view.w(px(28.)).justify_center()
                         } else {
-                            view.max_w(px(144.)).min_w_0().gap_1().px(px(6.))
+                            view.max_w(px(144.)).min_w_0().gap_1().px(px(10.))
                         }
                     })
                     .on_hover(cx.listener(|this, hovering: &bool, _, _| {
@@ -2874,7 +2874,7 @@ impl NoteView {
             .p(px(2.))
             .gap(px(2.))
             .items_center()
-            .rounded(radius::LG)
+            .rounded(radius::FULL)
             .bg(colors.foreground.opacity(0.1))
             .children(tabs.iter().enumerate().map(|(index, tab)| {
                 let active = tab == current;
@@ -2993,8 +2993,8 @@ impl NoteView {
                         view.aria_expanded(self.picker.is_some())
                     })
                     .h(px(24.))
-                    .px_2()
-                    .rounded(radius::MD)
+                    .px(px(10.))
+                    .rounded(radius::FULL)
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -3023,8 +3023,8 @@ impl NoteView {
                     // A live transcript tab is red and wide enough for its dancing sticks.
                     .when(active && recording, |view| {
                         let dark = is_dark(colors);
-                        view.w(px(98.))
-                            .min_w(px(98.))
+                        view.w(px(102.))
+                            .min_w(px(102.))
                             .bg(if dark {
                                 Hsla::from(rgb(0x450a0a)).opacity(0.5)
                             } else {
@@ -3169,7 +3169,7 @@ impl NoteView {
         Some(
             div().flex_shrink_0().px_1().pt_1().pb_2().child(
                 div()
-                    .rounded(radius::LG)
+                    .rounded(radius::FULL)
                     .overflow_hidden()
                     .border_1()
                     .border_color(colors.border.opacity(0.7))
@@ -3211,7 +3211,7 @@ impl NoteView {
                         .a11y_language(share.locale)
                         .aria_expanded(open)
                         .size(px(28.))
-                        .rounded(radius::MD)
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -3239,9 +3239,9 @@ impl NoteView {
             .id("record-note")
             .mx_1()
             .h(px(28.))
-            .pl(px(6.))
-            .pr(px(10.))
-            .rounded(radius::MD)
+            .pl(px(8.))
+            .pr(px(12.))
+            .rounded(radius::FULL)
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -3379,11 +3379,14 @@ impl NoteView {
                                         .a11y_button("Comments")
                                         .aria_expanded(comments_open)
                                         .h(px(28.))
-                                        .px(px(6.))
-                                        .rounded(radius::MD)
+                                        .rounded(radius::FULL)
                                         .flex()
                                         .items_center()
-                                        .gap(px(4.))
+                                        .when_else(
+                                            comment_count > 0,
+                                            |btn| btn.px(px(10.)).gap(px(4.)),
+                                            |btn| btn.w(px(28.)).justify_center(),
+                                        )
                                         .text_xs()
                                         .text_color(tint)
                                         .when(comments_open, |btn| btn.bg(colors.accent))
@@ -3413,7 +3416,7 @@ impl NoteView {
                             .a11y_language(more.locale)
                             .aria_expanded(self.menu)
                             .size(px(28.))
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -3542,9 +3545,9 @@ impl NoteView {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .px_2()
+                            .px_3()
                             .py(px(6.))
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .text_sm()
                             .line_height(px(20.))
                             .when(destructive, |view| view.text_color(red))
@@ -3692,7 +3695,7 @@ impl NoteView {
                                 .a11y_disabled(disabled)
                                 .h(px(30.))
                                 .px_3()
-                                .rounded(radius::MD)
+                                .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
                                 .text_sm()

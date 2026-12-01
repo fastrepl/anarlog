@@ -707,7 +707,7 @@ impl CommentsPopover {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(radius::SM)
+                                .rounded(radius::FULL)
                                 .cursor_pointer()
                                 .hover(|style| style.bg(colors.accent))
                                 .when(!deleting, |btn| {
@@ -796,7 +796,7 @@ impl Render for CommentsPopover {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(radius::SM)
+                                    .rounded(radius::FULL)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.accent))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -816,7 +816,7 @@ impl Render for CommentsPopover {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .rounded(radius::SM)
+                                    .rounded(radius::FULL)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(colors.accent))
                                     .on_click(cx.listener(|_, _, _, cx| {
@@ -922,7 +922,7 @@ impl Render for CommentsPopover {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .rounded(radius::SM)
+                                            .rounded(radius::FULL)
                                             .cursor_pointer()
                                             .hover(|style| style.bg(colors.accent))
                                             .on_click(cx.listener(|this, _, _, cx| {

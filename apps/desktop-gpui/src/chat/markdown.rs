@@ -556,9 +556,9 @@ fn render_block(block: &Block, style: &Style, id: &str) -> AnyElement {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .px(px(6.))
+                            .px_2()
                             .py_1()
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .border_1()
                             .border_color(colors.border)
                             .child(download_button(
@@ -917,7 +917,7 @@ fn control(
             .a11y_disabled(style.streaming)
             .group(group.clone())
             .p_1()
-            .rounded(radius::SM)
+            .rounded(radius::FULL)
             .when(style.streaming, |view| view.opacity(0.5))
             .when(!style.streaming, |view| view.cursor_pointer())
             .child(

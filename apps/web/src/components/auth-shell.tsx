@@ -1,7 +1,7 @@
 import { cn } from "@anlg/utils";
 
 export const authInputClassName = cn([
-  "h-12 w-full rounded-xl border border-[#d9d1c5] bg-white px-4",
+  "h-12 w-full rounded-full border border-[#d9d1c5] bg-white px-5",
   "text-[#181613] placeholder:text-[#9a9082]",
   "transition-colors hover:border-[#b9ae9f]",
   "focus:border-[#181613] focus:ring-2 focus:ring-[#181613]/10 focus:outline-hidden",

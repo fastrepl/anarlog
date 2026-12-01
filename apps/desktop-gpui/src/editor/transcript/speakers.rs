@@ -677,7 +677,7 @@ impl TranscriptView {
                                         .id("speaker-confirm")
                                         .h_8()
                                         .px_3()
-                                        .rounded(radius::MD)
+                                        .rounded(radius::FULL)
                                         .flex()
                                         .items_center()
                                         .bg(colors.primary)
