@@ -5,16 +5,16 @@ extension NotificationManager {
     notification: NotificationInstance, screen: NSScreen, timeoutSeconds: Double
   ) {
     let screenRect = screen.visibleFrame
-    let finalX = screenRect.maxX - panelWidth() - Layout.rightMargin + buttonOverhang()
+    let size = panelSize(for: notification.payload)
+    let finalX = screenRect.maxX - size.width - Layout.rightMargin + buttonOverhang()
     let y = notification.panel.frame.minY
-    let hasFooter = notification.payload.footer != nil
 
     notification.panel.setFrame(
       NSRect(
         x: screenRect.maxX + Layout.slideInOffset,
         y: y,
-        width: panelWidth(),
-        height: panelHeight(hasFooter: hasFooter)
+        width: size.width,
+        height: size.height
       ),
       display: false
     )
@@ -24,8 +24,7 @@ extension NotificationManager {
 
     animate(duration: Timing.slideIn, timing: .easeOut) {
       notification.panel.animator().setFrame(
-        NSRect(
-          x: finalX, y: y, width: self.panelWidth(), height: self.panelHeight(hasFooter: hasFooter)),
+        NSRect(x: finalX, y: y, width: size.width, height: size.height),
         display: true
       )
       notification.panel.animator().alphaValue = 1.0

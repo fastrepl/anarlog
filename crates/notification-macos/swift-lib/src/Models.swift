@@ -207,6 +207,13 @@ enum NotificationActionVariant: String, Codable {
   case destructive = "destructive"
 }
 
+/// How the panel draws a notification. `prompt` is the larger, high-contrast card that asks
+/// the user to start recording; `standard` keeps the compact glass style.
+enum NotificationStyle: String, Codable {
+  case standard = "default"
+  case prompt
+}
+
 enum NotificationSchedule {
   static let startedLinger: TimeInterval = 5 * 60
 
@@ -231,6 +238,12 @@ struct NotificationPayload: Codable {
   let options: [String]?
   let footer: NotificationFooter?
   let icon: NotificationIcon?
+  var style: NotificationStyle? = nil
+  var dismissLabel: String? = nil
+
+  var isPrompt: Bool {
+    return style == .prompt
+  }
 
   var isPersistent: Bool {
     return timeoutSeconds <= 0

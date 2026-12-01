@@ -71,3 +71,50 @@ enum CloseButtonConfig {
   static let symbolPointSize: CGFloat = 9.5
   static let positionAdjustment = CGSize(width: -10, height: 10)
 }
+
+/// The meeting prompt (`NotificationStyle.prompt`): a larger, opaque, high-contrast card.
+enum PromptLayout {
+  static let width: CGFloat = 380
+  static let cornerRadius: CGFloat = 20
+  static let padding: CGFloat = 20
+  static let headerHeight: CGFloat = 28
+  static let headerIconSize: CGFloat = 28
+  static let headerToTitle: CGFloat = 14
+  static let titleToSubtitle: CGFloat = 6
+  static let subtitleHeight: CGFloat = 18
+  static let subtitleIconSize: CGFloat = 16
+  static let textToButtons: CGFloat = 18
+  static let buttonHeight: CGFloat = 38
+  static let buttonSpacing: CGFloat = 10
+  static let buttonHorizontalPadding: CGFloat = 20
+  static let titleMaxLines = 2
+  static let footerTopSpacing: CGFloat = 14
+  static let footerHeight: CGFloat = 20
+  static let footerBottomPadding: CGFloat = 12
+}
+
+enum PromptFonts {
+  static let brandSize: CGFloat = 13
+  static let titleSize: CGFloat = 19
+  static let titleWeight: NSFont.Weight = .bold
+  static let subtitleSize: CGFloat = 13
+  static let buttonSize: CGFloat = 14
+  static let footerSize: CGFloat = 11
+}
+
+/// A saturated yellow (#FFD230) with stone-900 ink (#1C1917, 13.6:1 contrast), so the prompt stands
+/// out from the glass notifications.
+/// Colors are explicit so the card reads the same in light and dark mode.
+enum PromptColors {
+  static let background = NSColor(srgbRed: 1.0, green: 0.824, blue: 0.188, alpha: 1.0)
+  static let border = NSColor(srgbRed: 0.11, green: 0.098, blue: 0.09, alpha: 0.12)
+  static let ink = NSColor(srgbRed: 0.11, green: 0.098, blue: 0.09, alpha: 1.0)
+  static let secondaryInk = NSColor(srgbRed: 0.161, green: 0.145, blue: 0.141, alpha: 0.82)
+  static let footerInk = NSColor(srgbRed: 0.267, green: 0.251, blue: 0.235, alpha: 1.0)
+  static let divider = NSColor(srgbRed: 0.11, green: 0.098, blue: 0.09, alpha: 0.14)
+  static let primaryBg = NSColor(srgbRed: 0.11, green: 0.098, blue: 0.09, alpha: 1.0)
+  static let primaryPressedBg = NSColor(srgbRed: 0.267, green: 0.251, blue: 0.235, alpha: 1.0)
+  static let primaryInk = NSColor.white
+  static let secondaryBg = NSColor(srgbRed: 0.11, green: 0.098, blue: 0.09, alpha: 0.09)
+  static let secondaryPressedBg = NSColor(srgbRed: 0.11, green: 0.098, blue: 0.09, alpha: 0.18)
+}

@@ -180,6 +180,18 @@ pub enum NotificationActionVariant {
     Destructive,
 }
 
+/// How the macOS panel draws a notification. `Prompt` is the larger, high-contrast card that
+/// asks the user to start recording; everything else keeps the compact glass style.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationStyle {
+    #[default]
+    Default,
+    Prompt,
+}
+
 /// An explicit calendar reminder action. These are intentionally semantic so the
 /// app can decide whether foregrounding its window is appropriate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -213,6 +225,11 @@ pub struct Notification {
     pub options: Option<Vec<String>>,
     pub footer: Option<NotificationFooter>,
     pub icon: Option<NotificationIcon>,
+    #[serde(default)]
+    pub style: NotificationStyle,
+    /// The prompt's secondary button, which dismisses like the close button.
+    #[serde(default)]
+    pub dismiss_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -478,6 +495,8 @@ pub struct NotificationBuilder {
     options: Option<Vec<String>>,
     footer: Option<NotificationFooter>,
     icon: Option<NotificationIcon>,
+    style: NotificationStyle,
+    dismiss_label: Option<String>,
 }
 
 impl NotificationBuilder {
@@ -559,6 +578,16 @@ impl NotificationBuilder {
         self
     }
 
+    pub fn style(mut self, style: NotificationStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub fn dismiss_label(mut self, label: impl Into<String>) -> Self {
+        self.dismiss_label = Some(label.into());
+        self
+    }
+
     pub fn build(self) -> Notification {
         let source = self.source;
         let icon = self
@@ -581,6 +610,8 @@ impl NotificationBuilder {
             options: self.options,
             footer: self.footer,
             icon,
+            style: self.style,
+            dismiss_label: self.dismiss_label,
         }
     }
 }

@@ -43,6 +43,13 @@ class NotificationBackgroundView: NSView {
     borderLayer.borderColor = NSColor(calibratedWhite: 0.75, alpha: 0.5).cgColor
   }
 
+  func makeBackgroundPrompt() {
+    bgLayer.backgroundColor = PromptColors.background.cgColor
+    applyCornerRadius()
+    borderLayer.borderWidth = 1.0
+    borderLayer.borderColor = PromptColors.border.cgColor
+  }
+
   func makeBackgroundLiquidGlass() {
     bgLayer.backgroundColor = NSColor(calibratedWhite: 1.0, alpha: 0.24).cgColor
     applyCornerRadius()
@@ -159,6 +166,8 @@ class ClickableView: NSView {
     alphaValue = 0.95
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.alphaValue = 1.0 }
     if let notification = notification {
+      // The prompt only acts through its buttons, so a stray click never starts a recording.
+      if notification.payload.isPrompt { return }
       if notification.payload.hasOptions, let optionsButton = findOptionsButton(in: self) {
         optionsButton.showOptionsMenu()
       } else if notification.payload.hasExpandableContent {
