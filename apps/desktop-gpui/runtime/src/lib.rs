@@ -32,6 +32,7 @@ pub use anlg_search_core::{
     CreatedAtFilter, HighlightRange, SearchDocument, SearchFilters, SearchHit, SearchOptions,
     SearchRequest, SearchResult, Snippet, escape_literal_query,
 };
+pub use library::has_note_body_content;
 pub use metrics::RuntimeMetrics;
 pub use shutdown::ShutdownPhase;
 pub use types::*;

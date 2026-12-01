@@ -32,11 +32,61 @@ use crate::{
 
 /// Local notes newest first (ties keep shipping's `created_at DESC, id`), then the viewer's
 /// shared notes that are not already a managed local note.
-pub(super) const NOTES_QUERY: &str = "SELECT kind, id, title FROM (
-    SELECT 'session' AS kind, id, substr(title,1,4096) AS title, created_at AS date, 0 AS source
+pub(super) const NOTES_QUERY: &str = "WITH base AS (
+    SELECT id, substr(title,1,4096) AS title, created_at, event_id, owner_user_id, locked,
+        CASE WHEN json_valid(event_json) THEN event_json END AS saved,
+        CASE WHEN event_id <> '' OR event_json <> '' THEN 1 ELSE 0 END AS has_event
     FROM sessions WHERE deleted_at IS NULL
+), linked AS (
+    SELECT base.*, COALESCE(
+        (SELECT e.id FROM events e WHERE e.id = base.event_id AND e.deleted_at IS NULL),
+        (SELECT e.id FROM events e
+            WHERE e.deleted_at IS NULL AND e.tracking_id_event <> ''
+                AND e.calendar_id = COALESCE(json_extract(base.saved, '$.calendar_id'), '')
+                AND e.tracking_id_event = json_extract(base.saved, '$.tracking_id')
+            ORDER BY e.started_at, e.id LIMIT 1)) AS live
+    FROM base
+), local_sessions AS (
+    SELECT linked.id, linked.title, linked.created_at, linked.has_event,
+        COALESCE(CAST(CASE WHEN live IS NULL THEN json_extract(saved, '$.started_at')
+            ELSE (SELECT started_at FROM events WHERE id = live) END AS TEXT), '') AS event_start,
+        COALESCE(CAST(CASE WHEN live IS NULL THEN json_extract(saved, '$.ended_at')
+            ELSE (SELECT ended_at FROM events WHERE id = live) END AS TEXT), '') AS event_end,
+        CASE WHEN linked.locked <> 0
+            OR EXISTS(SELECT 1 FROM session_documents d WHERE d.session_id = linked.id
+                AND d.kind <> 'note' AND d.deleted_at IS NULL)
+            OR EXISTS(SELECT 1 FROM transcripts t WHERE t.session_id = linked.id
+                AND t.deleted_at IS NULL
+                AND (trim(t.memo) <> '' OR (trim(t.words_json) <> '' AND trim(t.words_json) <> '[]')))
+            OR EXISTS(SELECT 1 FROM session_attachments a WHERE a.session_id = linked.id
+                AND a.deleted_at IS NULL)
+            OR EXISTS(SELECT 1 FROM session_participants p WHERE p.session_id = linked.id
+                AND p.source NOT IN ('auto', 'excluded')
+                AND p.human_id <> linked.owner_user_id AND p.deleted_at IS NULL)
+            OR EXISTS(SELECT 1 FROM session_tags st WHERE st.session_id = linked.id
+                AND st.deleted_at IS NULL)
+            OR EXISTS(SELECT 1 FROM app_settings ap
+                WHERE ap.id = 'capture_lifecycle_pending:' || linked.id)
+        THEN 1 ELSE 0 END AS has_related_content
+    FROM linked
+)
+SELECT kind, id, title, created_at, event_start, event_end, has_event, has_related_content, note_body, note_format FROM (
+    SELECT 'session' AS kind, s.id, s.title, s.created_at AS date, 0 AS source,
+        s.created_at, s.event_start, s.event_end, s.has_event, s.has_related_content,
+        CASE WHEN s.has_related_content = 0 THEN COALESCE(
+            (SELECT d.body FROM session_documents d
+                WHERE d.session_id = s.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
+        ELSE '' END AS note_body,
+        CASE WHEN s.has_related_content = 0 THEN COALESCE(
+            (SELECT d.body_format FROM session_documents d
+                WHERE d.session_id = s.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
+        ELSE '' END AS note_format
+    FROM local_sessions s
     UNION ALL
-    SELECT 'shared', c.share_id, substr(c.title,1,4096), c.published_at, 1
+    SELECT 'shared', c.share_id, substr(c.title,1,4096), c.published_at, 1,
+        '', '', '', 0, 1, '', ''
     FROM shared_session_cache c WHERE c.viewer_user_id = ?1
         AND NOT (c.manage_access = 1 AND EXISTS(
             SELECT 1 FROM sessions s WHERE s.id = c.session_id AND s.deleted_at IS NULL))
@@ -160,6 +210,8 @@ impl NotePicker {
         self.cancel = CancellationToken::new();
         let generation = self.generation.advance();
         let viewer = self.viewer.clone();
+        let locale = crate::i18n::current_locale(cx).to_owned();
+        let now = chrono::Utc::now();
         let notes = self
             .runtime
             .read(self.cancel.clone(), move |services| async move {
@@ -170,6 +222,28 @@ impl NotePicker {
                     .map_err(failure)?;
                 Ok(rows
                     .iter()
+                    .filter(|row| {
+                        if row["kind"] == "shared" {
+                            return true;
+                        }
+                        let has_content = row["has_related_content"].as_i64().unwrap_or(0) != 0
+                            || desktop_runtime::has_note_body_content(
+                                row["note_body"].as_str().unwrap_or_default(),
+                                row["note_format"].as_str().unwrap_or_default(),
+                            );
+                        !super::timeline::is_empty_past_session_fields(
+                            super::timeline::SessionActivity {
+                                title: row["title"].as_str().unwrap_or_default(),
+                                created_at: row["created_at"].as_str().unwrap_or_default(),
+                                event_start: row["event_start"].as_str().unwrap_or_default(),
+                                event_end: row["event_end"].as_str().unwrap_or_default(),
+                                has_event: row["has_event"].as_i64().unwrap_or(0) != 0,
+                                has_content,
+                            },
+                            now,
+                            &locale,
+                        )
+                    })
                     .map(|row| {
                         let id = row["id"].as_str().unwrap_or_default();
                         Note {

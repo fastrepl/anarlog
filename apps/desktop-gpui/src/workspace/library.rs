@@ -305,6 +305,8 @@ impl LibraryView {
 
     fn rebuild(&mut self, remeasure: bool, cx: &mut Context<Self>) {
         let events = self.events.clone();
+        let active = self.active.as_ref();
+        let recording = &self.recording;
         let timeline = timeline::build_for_locale(
             &self.page.items,
             &events,
@@ -312,6 +314,7 @@ impl LibraryView {
             Utc::now(),
             self.timezone,
             crate::i18n::current_locale(cx),
+            |id| active == Some(id) || recording.contains(id),
         );
         let keys = row_keys(&timeline, &self.page, &events);
         let old = &self.keys;
@@ -366,8 +369,7 @@ impl LibraryView {
         if self.active != active {
             self.active = active;
             self.reveal_active = self.active.is_some();
-            self.reveal_active_row();
-            cx.notify();
+            self.rebuild(false, cx);
         }
     }
 
@@ -413,7 +415,7 @@ impl LibraryView {
             self.recording.remove(&id)
         };
         if changed {
-            cx.notify();
+            self.rebuild(false, cx);
         }
     }
 
@@ -1534,6 +1536,8 @@ mod tests {
                     tag_line: "".into(),
                     event_start: "".into(),
                     event_end: "".into(),
+                    has_event: false,
+                    has_content: false,
                 }
             })
             .collect();
@@ -1613,6 +1617,8 @@ mod tests {
                     tag_line: "".into(),
                     event_start: "".into(),
                     event_end: "".into(),
+                    has_event: false,
+                    has_content: false,
                 }
             })
             .collect();
@@ -1720,6 +1726,8 @@ mod tests {
                 tag_line: "".into(),
                 event_start: "".into(),
                 event_end: "".into(),
+                has_event: false,
+                has_content: false,
             }]),
             offset: 0,
             has_more: false,
@@ -1810,6 +1818,8 @@ mod tests {
                 tag_line: "".into(),
                 event_start: "".into(),
                 event_end: "".into(),
+                has_event: false,
+                has_content: false,
             }
         };
         let page = Arc::new(LibraryPage {

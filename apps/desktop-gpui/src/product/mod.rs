@@ -402,6 +402,11 @@ impl ProductPane {
             "sync" => Some(Surface::CloudSync),
             "permissions" => Some(Surface::Permissions),
             "developers" => Some(Surface::Developers),
+            "changelog" => {
+                cx.emit(OpenWorkspaceSection("changelog"));
+                cx.notify();
+                return;
+            }
             _ if navigation::opens_workspace(page) => {
                 cx.emit(OpenWorkspaceSection(page.id));
                 cx.notify();
@@ -568,7 +573,6 @@ impl ProductPane {
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
         let no_results = crate::i18n::t_resolved("No results found.", cx);
         let requires_pro = crate::i18n::t_resolved("Requires Anarlog Pro", cx);
-        let release_notes_label = crate::i18n::t_resolved("Release notes", cx);
         let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
         let header = div()
             .h(px(48.))
@@ -704,6 +708,9 @@ impl ProductPane {
                         let page_label = crate::i18n::t_resolved(page.label, cx);
                         div()
                             .id(page.id)
+                            .when(page.id == "changelog", |view| {
+                                view.debug_selector(|| "settings-release-notes".into())
+                            })
                             .a11y_row(
                                 if locked {
                                     format!("{}, {}", page_label.text, requires_pro.text)
@@ -750,47 +757,6 @@ impl ProductPane {
                             })
                     }))
             }));
-        let release_notes = div()
-            .flex_shrink_0()
-            .py_2()
-            .border_t_1()
-            .border_color(colors.border)
-            .child(
-                div()
-                    .id("settings-release-notes")
-                    .debug_selector(|| "settings-release-notes".into())
-                    .a11y_button(release_notes_label.text)
-                    .a11y_language(release_notes_label.locale)
-                    .group("settings-release-notes")
-                    .w_full()
-                    .px_3()
-                    .py_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(radius::MD)
-                    .text_sm()
-                    .line_height(px(20.))
-                    .cursor_pointer()
-                    .text_color(muted)
-                    .hover(|style| style.bg(hover).text_color(colors.foreground))
-                    .on_click(cx.listener(|_, _, _, cx| {
-                        cx.emit(OpenWorkspaceSection("changelog"));
-                    }))
-                    .child(
-                        controls::icon("workspace/FileTextIcon.svg", 15., muted)
-                            .group_hover("settings-release-notes", |style| {
-                                style.text_color(colors.foreground)
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(release_notes_label.text),
-                    ),
-            );
         div()
             .w(px(200.))
             .h_full()
@@ -810,7 +776,6 @@ impl ProductPane {
                     .overflow_y_scroll()
                     .child(list),
             )
-            .child(release_notes)
     }
 
     fn page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Div {
@@ -1013,14 +978,30 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
 
+        assert_eq!(navigation::page("changelog").group, "Advanced");
         assert!(!navigation::matches(
             navigation::page("app"),
             "Show release notes",
             crate::i18n::SOURCE_LOCALE,
         ));
+        // Inside the scrollable Advanced section (not sticky at the bottom of the 640px viewport).
+        let below_fold = cx
+            .debug_bounds("settings-release-notes")
+            .expect("sidebar release notes row");
+        assert!(
+            below_fold.top() > px(640.),
+            "release notes should scroll with Advanced instead of staying sticky"
+        );
+        pane.update(cx, |pane, cx| {
+            pane.search
+                .update(cx, |search, cx| search.set_text("Release notes".into(), cx));
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
         let button = cx
             .debug_bounds("settings-release-notes")
-            .expect("sidebar release notes button");
+            .expect("filtered release notes row");
         cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);

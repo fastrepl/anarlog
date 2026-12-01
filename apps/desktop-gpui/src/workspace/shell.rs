@@ -1271,6 +1271,8 @@ impl WorkspaceView {
                                         && a.tag_line == b.tag_line
                                         && a.event_start == b.event_start
                                         && a.event_end == b.event_end
+                                        && a.has_event == b.has_event
+                                        && a.has_content == b.has_content
                                 })
                         }) {
                             return;
