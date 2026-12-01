@@ -232,6 +232,10 @@ impl CloudCalls for CloudServices {
     fn sync(&self, command: SyncCommand) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>> {
         self.worker(move |this, services, lease| {
             Box::pin(async move {
+                if let SyncCommand::DownloadRecoveryKey(code) = command {
+                    this.core.host.export_recovery(code).await?;
+                    return Ok(None);
+                }
                 let _guard = this
                     .core
                     .mutations

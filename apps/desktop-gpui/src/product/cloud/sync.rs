@@ -214,6 +214,7 @@ impl SyncPhase {
 struct SyncLifecycle {
     generation: u64,
     stop_epoch: u64,
+    teardown_requests: u64,
     teardown_cancel: CancellationToken,
     phase: SyncPhase,
 }
@@ -366,23 +367,30 @@ impl Sync {
     /// Signals cancellation to any in-flight sync configuration, refresh, or attachment-key
     /// unlock and advances `stop_epoch` so pre-teardown work cannot commit after acquiring
     /// `Core::mutations`.
-    pub(super) fn begin_teardown_request(&self) {
-        let (previous_cancel, cfg_cancel) = {
+    pub(super) fn begin_teardown_request(&self) -> u64 {
+        let (seq, previous_cancel, cfg_cancel) = {
             let mut lifecycle = self.lock_lifecycle();
             lifecycle.stop_epoch = lifecycle.stop_epoch.wrapping_add(1);
             lifecycle.generation = lifecycle.generation.wrapping_add(1);
+            lifecycle.teardown_requests = lifecycle.teardown_requests.wrapping_add(1);
+            let seq = lifecycle.teardown_requests;
             let previous =
                 std::mem::replace(&mut lifecycle.teardown_cancel, CancellationToken::new());
             let cfg_cancel = match &lifecycle.phase {
                 SyncPhase::Configuring(cfg) => Some(cfg.cancel.clone()),
                 _ => None,
             };
-            (previous, cfg_cancel)
+            (seq, previous, cfg_cancel)
         };
         previous_cancel.cancel();
         if let Some(cancel) = cfg_cancel {
             cancel.cancel();
         }
+        seq
+    }
+
+    pub(super) fn teardown_requests(&self) -> u64 {
+        self.lock_lifecycle().teardown_requests
     }
 
     pub fn workspace_key(
@@ -693,6 +701,7 @@ impl Sync {
         if keys.is_empty() {
             return Ok(());
         }
+        let mut lifecycle = self.lock_lifecycle();
         lease.check()?;
         let identity = core.auth.identity();
         if identity.account_id.as_deref() != Some(owner)
@@ -700,7 +709,6 @@ impl Sync {
         {
             return Err(ServiceError::Cancelled);
         }
-        let mut lifecycle = self.lock_lifecycle();
         if ticket.is_cancelled() || lifecycle.stop_epoch != ticket.stop_epoch {
             return Err(ServiceError::Cancelled);
         }
@@ -713,6 +721,9 @@ impl Sync {
             }
             SyncPhase::Blocked(blocked) if blocked.account == owner => {
                 merge_delete_only_keys(&mut blocked.delete_only, owner, keys);
+            }
+            SyncPhase::Configuring(cfg) if cfg.account == owner => {
+                merge_delete_only_keys(&mut cfg.delete_only, owner, keys);
             }
             SyncPhase::Stopped | SyncPhase::Paused(_) | SyncPhase::Blocked(_) => {
                 lifecycle.phase = SyncPhase::Paused(DeleteOnlyState {
@@ -739,12 +750,6 @@ impl Sync {
         lease.check()?;
         let owner = account(lease)?;
         let ticket = self.begin_ticket();
-        let _guard = tokio::select! {
-            biased;
-            _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
-            _ = lease.cancelled.cancelled() => return Err(ServiceError::Cancelled),
-            guard = core.mutations.lock() => guard,
-        };
         self.verify_cleanup_epoch(core, lease, owner, &ticket)?;
 
         let targets: Vec<&str> = if required_remote_workspaces.is_empty() {
@@ -808,6 +813,15 @@ impl Sync {
             }
         }
 
+        // Acquire `Core::mutations` only for the synchronous commit so network/keychain I/O
+        // never blocks sync settings commands with `Busy`, while still serializing against
+        // sign-out/account-switch teardown between `sync.stop()` and `auth.sign_out()`.
+        let _guard = tokio::select! {
+            biased;
+            _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
+            _ = lease.cancelled.cancelled() => return Err(ServiceError::Cancelled),
+            guard = core.mutations.lock() => guard,
+        };
         self.commit_cleanup_keys(core, lease, owner, &ticket, unlocked)?;
         Ok(true)
     }
@@ -1651,8 +1665,10 @@ impl Sync {
 
     /// The Sync page's view of this device: preference, block, status, health and log.
     pub async fn state(&self, core: &Core, services: &Services) -> Result<SyncState> {
+        let enabled = self.enabled(services).await?;
+        let health = health(services).await;
         let current_account = core.auth.identity().account_id;
-        let (block, running) = {
+        let (block, running, configured, replica, activity_paused) = {
             let lifecycle = self.lock_lifecycle();
             let block = match &lifecycle.phase {
                 SyncPhase::Blocked(blocked)
@@ -1667,22 +1683,23 @@ impl Sync {
                 SyncPhase::Running(active)
                     if Some(active.account.as_str()) == current_account.as_deref()
             );
-            (block, running)
+            let configured = running && self.hook.replica_transport_configured();
+            let replica = self.hook.replica_status();
+            let activity_paused = self.hook.activity_paused();
+            (block, running, configured, replica, activity_paused)
         };
-        let enabled = self.enabled(services).await?;
-        let replica = self.hook.replica_status();
         Ok(SyncState {
             enabled,
             block,
             status: SyncStatus {
-                configured: running && self.hook.replica_transport_configured(),
+                configured,
                 running,
                 last_sync_at_ms: replica.last_sync_at_ms,
                 has_unsent_changes: replica.pending_changes,
                 consecutive_failures: replica.consecutive_failures,
-                activity_paused: self.hook.activity_paused(),
+                activity_paused,
             },
-            health: health(services).await,
+            health,
             fingerprint: core
                 .auth
                 .transport

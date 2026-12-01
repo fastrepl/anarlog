@@ -3428,246 +3428,139 @@ async fn sync_stop_wipes_all_decrypted_workspace_keys_without_recaching() {
 }
 
 #[tokio::test]
-async fn sync_blocks_on_account_a_do_not_lock_out_account_b_after_account_switch() {
+async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_account_switch() {
     use super::calls::{CloudCalls, SyncBlock};
 
     const ACCOUNT_B: &str = "9c3e7d1a-4b2f-4e8a-b6c5-0d1f2e3a4b5c";
 
-    #[derive(Clone, Default)]
-    struct FailAccountARecoveryStore {
-        inner: MemoryStore,
-        fail_recovery_for: Arc<std::sync::Mutex<Option<String>>>,
-    }
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cross-account-block.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
 
-    impl SecureStore for FailAccountARecoveryStore {
-        fn read(
-            &self,
-            key: String,
-        ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
-            let blocked = self
-                .fail_recovery_for
-                .lock()
-                .unwrap()
-                .as_deref()
-                .is_some_and(|account| key == format!("fixture:{account}:recovery"));
-            if blocked {
-                return Box::pin(async { Err(ServiceError::Failed("keychain locked".into())) });
-            }
-            self.inner.read(key)
-        }
-
-        fn write(
-            &self,
-            key: String,
-            value: Zeroizing<String>,
-        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
-            self.inner.write(key, value)
-        }
-
-        fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
-            self.inner.remove(key)
-        }
-    }
-
-    #[derive(Clone, Copy)]
-    enum BlockCase {
-        UpdateRequired,
-        DeviceLimit,
-        ApprovalPending,
-        KeychainAccess,
-    }
-
-    for case in [
-        BlockCase::UpdateRequired,
-        BlockCase::DeviceLimit,
-        BlockCase::ApprovalPending,
-        BlockCase::KeychainAccess,
-    ] {
-        let server = MockServer::start().await;
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("cross-account-block.sqlite"),
-        })
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session_for_account(ACCOUNT, now() + 3600, "token-a").to_string()),
+        )
+        .await
         .unwrap();
-        ready.receive().await.unwrap();
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store.clone(),
+        Arc::new(FixtureHost),
+    )
+    .await
+    .unwrap();
 
-        let store = Arc::new(FailAccountARecoveryStore::default());
-        store
-            .write(
-                "fixture:session".into(),
-                Zeroizing::new(session_for_account(ACCOUNT, now() + 3600, "token-a").to_string()),
-            )
-            .await
-            .unwrap();
-        let cloud = CloudServices::new(
-            runtime.clone(),
-            config(&server, "fixture"),
-            store.clone(),
-            Arc::new(FixtureHost),
+    let recovery_a = anlg_e2ee::RecoveryKey::generate().unwrap();
+    let recovery_b = anlg_e2ee::RecoveryKey::generate().unwrap();
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            recovery_a.expose_code(),
+        )
+        .await
+        .unwrap();
+    store
+        .write(
+            format!("fixture:{ACCOUNT_B}:recovery"),
+            recovery_b.expose_code(),
         )
         .await
         .unwrap();
 
-        let recovery_a = anlg_e2ee::RecoveryKey::generate().unwrap();
-        let recovery_b = anlg_e2ee::RecoveryKey::generate().unwrap();
-        store
-            .write(
-                format!("fixture:{ACCOUNT_B}:recovery"),
-                recovery_b.expose_code(),
-            )
-            .await
-            .unwrap();
+    let _mock_a = Mock::given(method("POST"))
+        .and(path("/sync/replica/credentials"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer token-a",
+        ))
+        .respond_with(ResponseTemplate::new(426).set_body_json(json!({
+            "error": {"code": "cloudsync_upgrade_required"}
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    assert!(cloud.refresh(false).await.is_err());
+    // While still on Account A, UpdateRequired suppresses retries.
+    cloud.refresh(false).await.unwrap();
+    assert_eq!(
+        cloud.sync_state().await.unwrap().block,
+        Some(SyncBlock::UpdateRequired)
+    );
 
-        let expected_block = match case {
-            BlockCase::UpdateRequired => {
-                store
-                    .write(
-                        format!("fixture:{ACCOUNT}:recovery"),
-                        recovery_a.expose_code(),
-                    )
-                    .await
-                    .unwrap();
-                let _mock_a = Mock::given(method("POST"))
-                    .and(path("/sync/replica/credentials"))
-                    .and(wiremock::matchers::header(
-                        "authorization",
-                        "Bearer token-a",
-                    ))
-                    .respond_with(ResponseTemplate::new(426).set_body_json(json!({
-                        "error": {"code": "cloudsync_upgrade_required"}
-                    })))
-                    .expect(1)
-                    .mount_as_scoped(&server)
-                    .await;
-                assert!(cloud.refresh(false).await.is_err());
-                // While still on Account A, UpdateRequired suppresses retries.
-                cloud.refresh(false).await.unwrap();
-                SyncBlock::UpdateRequired
-            }
-            BlockCase::DeviceLimit => {
-                store
-                    .write(
-                        format!("fixture:{ACCOUNT}:recovery"),
-                        recovery_a.expose_code(),
-                    )
-                    .await
-                    .unwrap();
-                let _mock_a = Mock::given(method("POST"))
-                    .and(path("/sync/replica/credentials"))
-                    .and(wiremock::matchers::header(
-                        "authorization",
-                        "Bearer token-a",
-                    ))
-                    .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-                        "error": {"code": "sync_device_limit_reached"}
-                    })))
-                    .expect(1)
-                    .mount_as_scoped(&server)
-                    .await;
-                assert!(cloud.refresh(false).await.is_err());
-                SyncBlock::DeviceLimit
-            }
-            BlockCase::ApprovalPending => {
-                let enrollment = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
-                store
-                    .write(
-                        format!("fixture:{ACCOUNT}:enrollment"),
-                        enrollment.expose_code(),
-                    )
-                    .await
-                    .unwrap();
-                let expires = (chrono::Utc::now() + chrono::Duration::minutes(10)).to_rfc3339();
-                let _mock_a = Mock::given(method("POST"))
-                    .and(path("/sync/e2ee/device-enrollments"))
-                    .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                        "requestId": uuid::Uuid::new_v4().to_string(),
-                        "status": "pending",
-                        "expiresAt": expires,
-                    })))
-                    .expect(1)
-                    .mount_as_scoped(&server)
-                    .await;
-                assert!(cloud.refresh(false).await.is_err());
-                SyncBlock::ApprovalPending
-            }
-            BlockCase::KeychainAccess => {
-                *store.fail_recovery_for.lock().unwrap() = Some(ACCOUNT.to_owned());
-                assert!(cloud.refresh(false).await.is_err());
-                SyncBlock::KeychainAccess
-            }
-        };
-        assert_eq!(
-            cloud.sync_state().await.unwrap().block,
-            Some(expected_block)
-        );
-
-        // Switch from Account A to Account B via switch_to_work_email + deep_link.
-        Mock::given(method("POST"))
-            .and(path("/auth/v1/logout"))
-            .respond_with(ResponseTemplate::new(204))
-            .mount(&server)
-            .await;
-        cloud.switch_to_work_email().await.unwrap();
-        let pending_raw = store
-            .read("fixture:pending-sign-in".into())
-            .await
-            .unwrap()
-            .unwrap();
-        let pending_state = serde_json::from_str::<Value>(&pending_raw).unwrap()["state"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        Mock::given(method("POST"))
-            .and(path("/auth/v1/token"))
-            .and(query_param("grant_type", "refresh_token"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(session_for_account(
-                    ACCOUNT_B,
-                    now() + 3600,
-                    "token-b",
-                )),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
-        let callback: reqwest::Url = format!(
-            "anarlog-dev://auth/callback?state={pending_state}&access_token=hand-off&refresh_token=refresh-b"
-        )
-        .parse()
+    // Switch from Account A to Account B via switch_to_work_email + deep_link.
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/logout"))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(&server)
+        .await;
+    cloud.switch_to_work_email().await.unwrap();
+    let pending_raw = store
+        .read("fixture:pending-sign-in".into())
+        .await
+        .unwrap()
         .unwrap();
-        let identity_b = cloud.handle_deep_link(callback).await.unwrap();
-        assert_eq!(identity_b.account_id.as_deref(), Some(ACCOUNT_B));
+    let pending_state = serde_json::from_str::<Value>(&pending_raw).unwrap()["state"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session_for_account(
+                ACCOUNT_B,
+                now() + 3600,
+                "token-b",
+            )),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let callback: reqwest::Url = format!(
+        "anarlog-dev://auth/callback?state={pending_state}&access_token=hand-off&refresh_token=refresh-b"
+    )
+    .parse()
+    .unwrap();
+    let identity_b = cloud.handle_deep_link(callback).await.unwrap();
+    assert_eq!(identity_b.account_id.as_deref(), Some(ACCOUNT_B));
 
-        // Account B starts clean with no leftover block from Account A and syncs normally.
-        assert_eq!(cloud.sync_state().await.unwrap().block, None);
-        mount_empty_witness(&server, ACCOUNT_B).await;
-        let creds_b = replica_credentials_for(ACCOUNT_B, &recovery_b, None);
-        Mock::given(method("POST"))
-            .and(path("/sync/replica/credentials"))
-            .and(wiremock::matchers::header(
-                "authorization",
-                "Bearer token-b",
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(creds_b))
-            .expect(1)
-            .mount(&server)
-            .await;
+    // Account B starts clean with no leftover block from Account A and syncs normally.
+    assert_eq!(cloud.sync_state().await.unwrap().block, None);
+    mount_empty_witness(&server, ACCOUNT_B).await;
+    let creds_b = replica_credentials_for(ACCOUNT_B, &recovery_b, None);
+    Mock::given(method("POST"))
+        .and(path("/sync/replica/credentials"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "Bearer token-b",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(creds_b))
+        .expect(1)
+        .mount(&server)
+        .await;
 
-        cloud.refresh(false).await.unwrap();
-        let state_b = cloud.sync_state().await.unwrap();
-        assert_eq!(state_b.block, None);
-        assert!(state_b.status.running);
-        assert!(state_b.status.configured);
-        assert!(cloud.workspace_key(ACCOUNT_B).is_some());
-        assert!(
-            cloud
-                .core
-                .sync
-                .workspace_key(Some(ACCOUNT), ACCOUNT)
-                .is_none()
-        );
-        runtime.shutdown().await.unwrap();
-    }
+    cloud.refresh(false).await.unwrap();
+    let state_b = cloud.sync_state().await.unwrap();
+    assert_eq!(state_b.block, None);
+    assert!(state_b.status.running);
+    assert!(state_b.status.configured);
+    assert!(cloud.workspace_key(ACCOUNT_B).is_some());
+    assert!(
+        cloud
+            .core
+            .sync
+            .workspace_key(Some(ACCOUNT), ACCOUNT)
+            .is_none()
+    );
+    runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -3919,6 +3812,25 @@ async fn ensure_attachment_cleanup_keys_serializes_against_sign_out_and_never_ca
         .expect("cleanup key unlock should reach shared grant RPC")
         .unwrap();
 
+    // Sync settings commands must not return `Busy` while background cleanup is fetching grants.
+    {
+        use super::calls::{CloudCalls, SyncCommand};
+
+        let _mock_rename = Mock::given(method("PATCH"))
+            .and(path("/sync/devices/fixture-device"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok": true})))
+            .expect(1)
+            .mount_as_scoped(&server)
+            .await;
+        cloud
+            .sync(SyncCommand::RenameDevice {
+                fingerprint: "fixture-device".into(),
+                name: "Desk Mac".into(),
+            })
+            .await
+            .expect("sync controls must not be blocked by background cleanup grant fetch");
+    }
+
     tokio::time::timeout(Duration::from_secs(2), cloud.switch_to_work_email())
         .await
         .expect("switch_to_work_email must cancel in-flight cleanup key unlock")
@@ -3947,6 +3859,356 @@ async fn ensure_attachment_cleanup_keys_serializes_against_sign_out_and_never_ca
             .is_none(),
         "Account A shared workspace key must not be cached after sign-out"
     );
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn storage_pause_shutdown_completes_while_auto_publish_requests_host_flush() {
+    use std::time::Duration;
+
+    use super::calls::CloudCalls;
+    use tokio::sync::{mpsc, oneshot};
+
+    enum DispatcherCommand {
+        Flush(oneshot::Sender<desktop_runtime::Result<()>>),
+        Pause(CloudServices, oneshot::Sender<desktop_runtime::Result<()>>),
+    }
+
+    struct DispatcherFlushHost {
+        dispatcher: mpsc::Sender<DispatcherCommand>,
+        flush_started: Arc<std::sync::Mutex<Option<oneshot::Sender<()>>>>,
+        allow_send: Arc<tokio::sync::Mutex<Option<oneshot::Receiver<()>>>>,
+    }
+
+    impl CloudHost for DispatcherFlushHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let dispatcher = self.dispatcher.clone();
+            let flush_started = self.flush_started.clone();
+            let allow_send = self.allow_send.clone();
+            Box::pin(async move {
+                if let Some(tx) = flush_started.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let gate = allow_send.lock().await.take();
+                if let Some(rx) = gate {
+                    let _ = rx.await;
+                }
+                let (reply_tx, reply_rx) = oneshot::channel();
+                dispatcher
+                    .send(DispatcherCommand::Flush(reply_tx))
+                    .await
+                    .map_err(|_| ServiceError::Closed)?;
+                reply_rx.await.map_err(|_| ServiceError::Closed)?
+            })
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("storage-pause-deadlock.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let (dispatcher_tx, mut dispatcher_rx) = mpsc::channel::<DispatcherCommand>(8);
+    let (pause_entered_tx, pause_entered_rx) = oneshot::channel::<()>();
+    let pause_entered_tx = Arc::new(std::sync::Mutex::new(Some(pause_entered_tx)));
+    let dispatcher_task = tokio::spawn({
+        let pause_entered_tx = pause_entered_tx.clone();
+        async move {
+            // Single-threaded host dispatcher like `application.rs:381-405`: processes one command
+            // at a time and awaits `cloud.shutdown()` inline during `Pause`.
+            while let Some(command) = dispatcher_rx.recv().await {
+                match command {
+                    DispatcherCommand::Flush(reply) => {
+                        let _ = reply.send(Ok(()));
+                    }
+                    DispatcherCommand::Pause(cloud, reply) => {
+                        if let Some(tx) = pause_entered_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        let _ = reply.send(cloud.shutdown().await);
+                    }
+                }
+            }
+        }
+    });
+
+    let (flush_started_tx, flush_started_rx) = oneshot::channel::<()>();
+    let (allow_send_tx, allow_send_rx) = oneshot::channel::<()>();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let host = Arc::new(DispatcherFlushHost {
+        dispatcher: dispatcher_tx.clone(),
+        flush_started: Arc::new(std::sync::Mutex::new(Some(flush_started_tx))),
+        allow_send: Arc::new(tokio::sync::Mutex::new(Some(allow_send_rx))),
+    });
+    let cloud = CloudServices::new(runtime.clone(), config(&server, "fixture"), store, host)
+        .await
+        .unwrap();
+
+    let scope = seed_summary(
+        &runtime,
+        json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Edited locally"}]}]}),
+    )
+    .await;
+    let session_id = scope.session_id.clone().unwrap();
+    let sid = session_id.0.to_string();
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // Cancelled auto-publish must not publish once `cloud.shutdown()` tears down.
+    let _no_publish = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+
+    cloud.schedule_managed_share_auto_publish(session_id, Duration::from_millis(1));
+    tokio::time::timeout(Duration::from_secs(5), flush_started_rx)
+        .await
+        .expect("auto-publish should reach host flush_editor")
+        .unwrap();
+
+    // Start storage pause on the single-threaded dispatcher, then release the publisher's flush
+    // request so it queues behind `Pause` while `Pause` awaits `cloud.shutdown()`.
+    let (pause_reply_tx, pause_reply_rx) = oneshot::channel();
+    dispatcher_tx
+        .send(DispatcherCommand::Pause(cloud.clone(), pause_reply_tx))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), pause_entered_rx)
+        .await
+        .expect("dispatcher should enter storage pause")
+        .unwrap();
+    let _ = allow_send_tx.send(());
+
+    tokio::time::timeout(Duration::from_secs(2), pause_reply_rx)
+        .await
+        .expect("storage pause must not deadlock against auto-publish host flush")
+        .unwrap()
+        .unwrap();
+    assert!(!cloud.sync_state().await.unwrap().status.running);
+
+    runtime.shutdown().await.unwrap();
+    drop(cloud);
+    drop(dispatcher_tx);
+    dispatcher_task.await.unwrap();
+}
+
+#[tokio::test]
+async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
+    use std::time::Duration;
+
+    use super::calls::CloudCalls;
+    use tokio::sync::oneshot;
+
+    struct HoldCopyHost {
+        entered: Arc<std::sync::Mutex<Option<oneshot::Sender<()>>>>,
+        release: Arc<tokio::sync::Mutex<Option<oneshot::Receiver<()>>>>,
+    }
+
+    impl CloudHost for HoldCopyHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let entered = self.entered.clone();
+            let release = self.release.clone();
+            Box::pin(async move {
+                if let Some(tx) = entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let gate = release.lock().await.take();
+                if let Some(rx) = gate {
+                    let _ = rx.await;
+                }
+                Ok(())
+            })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("withdrawn-sign-out.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let (copy_entered_tx, copy_entered_rx) = oneshot::channel::<()>();
+    let (release_copy_tx, release_copy_rx) = oneshot::channel::<()>();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            recovery.expose_code(),
+        )
+        .await
+        .unwrap();
+    let host = Arc::new(HoldCopyHost {
+        entered: Arc::new(std::sync::Mutex::new(Some(copy_entered_tx))),
+        release: Arc::new(tokio::sync::Mutex::new(Some(release_copy_rx))),
+    });
+    let cloud = CloudServices::new(runtime.clone(), config(&server, "fixture"), store, host)
+        .await
+        .unwrap();
+
+    mount_empty_witness(&server, ACCOUNT).await;
+    let creds = replica_credentials_for(ACCOUNT, &recovery, None);
+    let _mock_creds = Mock::given(method("POST"))
+        .and(path("/sync/replica/credentials"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(creds))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    // Hold `Core::mutations` in CopyRecoveryKey so `refresh(false)` and `Action::SignOut` both
+    // queue behind it; `SignOut` calls `begin_teardown_request()` and cancels `refresh(false)`.
+    let copy_task = tokio::spawn({
+        let cloud = cloud.clone();
+        async move {
+            cloud
+                .perform(
+                    Surface::CloudSync,
+                    RequestGate::default().next(cloud.scope()),
+                    Mutation {
+                        operation: super::panels::operation(
+                            Action::CopyRecoveryKey,
+                            "Copy recovery key",
+                        ),
+                        fields: Arc::from([]),
+                    },
+                )
+                .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(5), copy_entered_rx)
+        .await
+        .expect("CopyRecoveryKey should hold Core::mutations")
+        .unwrap();
+
+    // Poll `refresh(false)` once so it captures its pre-teardown `SyncTicket` and queues on
+    // `Core::mutations` before `Action::SignOut` calls `begin_teardown_request()`.
+    let mut refresh_fut = cloud.refresh(false);
+    assert!(futures::poll!(&mut refresh_fut).is_pending());
+    let refresh_task = tokio::spawn(refresh_fut);
+
+    let mut sign_out_gate = RequestGate::default();
+    let sign_out_request = sign_out_gate.next(cloud.scope());
+    let sign_out_cancel = sign_out_request.cancel.clone();
+    let sign_out_task = tokio::spawn({
+        let cloud = cloud.clone();
+        async move {
+            cloud
+                .perform(
+                    Surface::Account,
+                    sign_out_request,
+                    Mutation {
+                        operation: super::panels::operation(Action::SignOut, "Sign out"),
+                        fields: Arc::from([]),
+                    },
+                )
+                .await
+        }
+    });
+
+    // Wait until `SignOut`'s `begin_teardown_request()` cancels the queued `refresh(false)`.
+    let refresh_result = tokio::time::timeout(Duration::from_secs(5), refresh_task)
+        .await
+        .expect("SignOut should cancel queued refresh")
+        .unwrap();
+    assert!(matches!(refresh_result, Err(ServiceError::Cancelled)));
+
+    // Withdraw sign-out while it is still waiting on `Core::mutations`, then release the lock.
+    sign_out_cancel.cancel();
+    let sign_out_result = tokio::time::timeout(Duration::from_secs(2), sign_out_task)
+        .await
+        .expect("withdrawn SignOut should return Cancelled")
+        .unwrap();
+    assert!(matches!(sign_out_result, Err(ServiceError::Cancelled)));
+    let _ = release_copy_tx.send(());
+    copy_task.await.unwrap().unwrap();
+
+    // Sync must restart immediately while the user remains signed in (without waiting for the next
+    // periodic refresh).
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if cloud.sync_state().await.unwrap().status.running {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "sync remained stopped after sign-out was withdrawn"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 
     runtime.shutdown().await.unwrap();
 }

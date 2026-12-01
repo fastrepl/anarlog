@@ -62,8 +62,11 @@ impl NativeHost {
                         let _ = reply.send(Ok(()));
                     }
                     HostCommand::Flush(session, reply) => {
-                        let result = cx.update(|cx| flush(session, cx)).await;
-                        let _ = reply.send(result);
+                        let flush = cx.update(|cx| flush(session, cx));
+                        cx.spawn(async move |_| {
+                            let _ = reply.send(flush.await);
+                        })
+                        .detach();
                     }
                 }
             }

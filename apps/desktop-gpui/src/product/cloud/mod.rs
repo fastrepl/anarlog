@@ -119,6 +119,7 @@ impl CloudServices {
                 Box::new(move || {
                     Box::pin(async move {
                         shutdown.sync.begin_teardown_request();
+                        sharing::cancel_pending_auto_publishes(&shutdown);
                         let _guard = shutdown.mutations.lock().await;
                         shutdown.sync.stop().await;
                         let paths = attachments::default_transfer_paths(&shutdown.vault);
@@ -315,6 +316,7 @@ impl CloudServices {
         let this = self.clone();
         Box::pin(async move {
             this.core.sync.begin_teardown_request();
+            sharing::cancel_pending_auto_publishes(&this.core);
             let core = this.core.clone();
             match this.runtime.service(move |_| async move {
                 let _guard = core.mutations.lock().await;
@@ -400,6 +402,50 @@ impl CloudServices {
                 .await
         })
     }
+    fn restart_sync_after_withdrawn_sign_out(&self, expected_account: Arc<str>, teardown_seq: u64) {
+        let this = self.clone();
+        let _ = self.runtime.service(move |services| async move {
+            let shutdown = services.shutdown_requested.clone();
+            let work = async move {
+                let _guard = this.core.mutations.lock().await;
+                if services.shutdown_requested.is_cancelled()
+                    || this.core.sync.teardown_requests() != teardown_seq
+                    || this.core.auth.identity().account_id.as_deref()
+                        != Some(expected_account.as_ref())
+                    || !this.core.sync.is_stopped()
+                {
+                    return Ok(());
+                }
+                let ticket = this.core.sync.begin_ticket();
+                let lease = tokio::select! {
+                    biased;
+                    _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
+                    result = this.core.auth.lease(&expected_account, false) => result,
+                };
+                match lease {
+                    Ok(lease) => {
+                        if services.shutdown_requested.is_cancelled() {
+                            return Err(ServiceError::Cancelled);
+                        }
+                        ticket.check(&this.core.sync)?;
+                        this.core
+                            .sync
+                            .resume(&this.core, &services, &lease, false, &ticket)
+                            .await
+                    }
+                    Err(error) => {
+                        this.core.sync.stop().await;
+                        Err(error)
+                    }
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                result = work => result,
+            }
+        });
+    }
 }
 
 impl ProductServices for CloudServices {
@@ -414,39 +460,103 @@ impl ProductServices for CloudServices {
     ) -> BoxFuture<'static, Result<Outcome>> {
         let this = self.clone();
         Box::pin(async move {
-            this.runtime
+            let runtime = this.runtime.clone();
+            runtime
                 .service(move |services| async move {
                     let is_sign_out = matches!(
                         mutation.operation.action,
                         Action::SignOut | Action::LogoutLibrary
                     ) && panels::allowed(surface, &mutation.operation.action)
                         && request.scope.account_id == this.core.auth.identity().account_id;
-                    let _guard = if is_sign_out {
+                    let (mut flush, _guard) = if is_sign_out {
                         if request.cancel.is_cancelled()
                             || services.shutdown_requested.is_cancelled()
                         {
                             return Err(ServiceError::Cancelled);
                         }
-                        this.core.sync.begin_teardown_request();
-                        tokio::select! {
+                        let teardown_seq = this.core.sync.begin_teardown_request();
+                        let guard = tokio::select! {
                             biased;
-                            _ = request.cancel.cancelled() => return Err(ServiceError::Cancelled),
+                            _ = request.cancel.cancelled() => None,
                             _ = services.shutdown_requested.cancelled() => {
                                 return Err(ServiceError::Cancelled);
                             }
-                            guard = this.core.mutations.lock() => guard,
+                            guard = this.core.mutations.lock() => Some(guard),
+                        };
+                        match guard {
+                            Some(guard)
+                                if !request.cancel.is_cancelled()
+                                    && !services.shutdown_requested.is_cancelled() =>
+                            {
+                                (sharing::EditorFlush::ok(), guard)
+                            }
+                            guard => {
+                                drop(guard);
+                                // Sign-out was withdrawn after cancelling in-flight sync
+                                // configuration; restart sync immediately if the same account is
+                                // still signed in and no newer teardown superseded us.
+                                if !services.shutdown_requested.is_cancelled()
+                                    && let Some(account_id) = request.scope.account_id.clone()
+                                    && this.core.auth.identity().account_id.as_deref()
+                                        == Some(account_id.as_ref())
+                                {
+                                    this.restart_sync_after_withdrawn_sign_out(
+                                        account_id,
+                                        teardown_seq,
+                                    );
+                                }
+                                return Err(ServiceError::Cancelled);
+                            }
                         }
                     } else {
-                        this.core
+                        if request.cancel.is_cancelled()
+                            || services.shutdown_requested.is_cancelled()
+                        {
+                            return Err(ServiceError::Cancelled);
+                        }
+                        if this.core.mutations.try_lock().is_err() {
+                            return Err(ServiceError::Busy);
+                        }
+                        let needs_flush = surface == Surface::Sharing
+                            && matches!(
+                                mutation.operation.action,
+                                Action::CreateShare
+                                    | Action::PublishShare
+                                    | Action::InviteToShare
+                                    | Action::ResendInvitation
+                            );
+                        let flush = if needs_flush && let Some(session) = &request.scope.session_id
+                        {
+                            tokio::select! {
+                                biased;
+                                _ = request.cancel.cancelled() => {
+                                    return Err(ServiceError::Cancelled);
+                                }
+                                _ = services.shutdown_requested.cancelled() => {
+                                    return Err(ServiceError::Cancelled);
+                                }
+                                flush = sharing::EditorFlush::run(
+                                    this.core.host.as_ref(),
+                                    session,
+                                ) => flush,
+                            }
+                        } else {
+                            sharing::EditorFlush::ok()
+                        };
+                        let guard = this
+                            .core
                             .mutations
                             .try_lock()
-                            .map_err(|_| ServiceError::Busy)?
+                            .map_err(|_| ServiceError::Busy)?;
+                        if request.cancel.is_cancelled()
+                            || services.shutdown_requested.is_cancelled()
+                        {
+                            return Err(ServiceError::Cancelled);
+                        }
+                        (flush, guard)
                     };
-                    if request.cancel.is_cancelled() || services.shutdown_requested.is_cancelled() {
-                        return Err(ServiceError::Cancelled);
-                    }
                     this.core
-                        .perform(surface, &request, mutation, &services)
+                        .perform(surface, &request, mutation, &services, &mut flush)
                         .await
                 })?
                 .receive()
@@ -576,6 +686,7 @@ impl Core {
         request: &Request,
         mutation: Mutation,
         services: &Services,
+        flush: &mut sharing::EditorFlush,
     ) -> Result<Outcome> {
         *self.notice.lock().await = None;
         if !panels::allowed(surface, &mutation.operation.action) {
@@ -659,7 +770,7 @@ impl Core {
             Surface::Teams => self.team_action(&lease, &request.scope, &mutation).await?,
             Surface::CloudSync => self.sync.action(self, services, &lease, &mutation).await?,
             Surface::Sharing => {
-                self.share_action(services, &lease, &request.scope, &mutation)
+                self.share_action(services, &lease, &request.scope, &mutation, flush)
                     .await?
             }
             _ => return Err(failure("Route this surface to its product service")),

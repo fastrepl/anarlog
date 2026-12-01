@@ -40,7 +40,7 @@ use super::{
         SharedNoteAttachment, SharedSnapshot, parse_attachments, validate_shared_attachment,
     },
     sharing::{
-        KeptWebSnapshot, LocalSourceBaseline, Publication, ShareSource, fingerprint,
+        EditorFlush, KeptWebSnapshot, LocalSourceBaseline, Publication, ShareSource, fingerprint,
         validate_document,
     },
     transport::{Transport, failure, first, text, uuid},
@@ -1400,6 +1400,21 @@ impl CloudServices {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
                 }
+                if this.core.mutations.try_lock().is_err() {
+                    return Err(ServiceError::Busy);
+                }
+                let mut flush = if let Some(session) = &scope.session_id {
+                    tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
+                        flush = EditorFlush::run(this.core.host.as_ref(), session) => flush,
+                    }
+                } else {
+                    EditorFlush::ok()
+                };
+                if cancel.is_cancelled() {
+                    return Err(ServiceError::Cancelled);
+                }
                 let _guard = this
                     .core
                     .mutations
@@ -1416,6 +1431,7 @@ impl CloudServices {
                         &paths,
                         &tus_config,
                         &cancel,
+                        &mut flush,
                     )
                     .await
             })?
@@ -1710,6 +1726,7 @@ impl super::Core {
         paths: &TransferPaths,
         tus_config: &TusUploadConfig,
         cancel: &CancellationToken,
+        flush: &mut EditorFlush,
     ) -> Result<Vec<SharedNoteAttachment>> {
         let session = scope
             .session_id
@@ -1734,7 +1751,7 @@ impl super::Core {
                 (fresh, guard)
             }
             None => {
-                let source = self.share_source(services, lease, scope).await?;
+                let source = self.share_source(services, lease, scope, flush).await?;
                 let created = self
                     .rpc(
                         lease,
@@ -1784,7 +1801,13 @@ impl super::Core {
         }
 
         let source = self
-            .share_source_for_summary(services, lease, scope, publication.summary_id.as_deref())
+            .share_source_for_summary(
+                services,
+                lease,
+                scope,
+                publication.summary_id.as_deref(),
+                flush,
+            )
             .await?;
         let local_attachments = load_session_share_attachments(pool, session.0.as_ref())
             .await

@@ -10,7 +10,7 @@ use super::{
     auth::AuthLease,
     host,
     panels::operation,
-    sharing::ConflictSource,
+    sharing::{ConflictSource, EditorFlush},
     transport::{Response, Transport, failure, first, text},
 };
 use crate::product::services::{Action, Mutation, Outcome, Request, Scope, Surface};
@@ -36,13 +36,26 @@ impl CloudServices {
         Box::pin(async move {
             this.runtime
                 .service(move |services| async move {
+                    if request.cancel.is_cancelled() || services.shutdown_requested.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    if this.core.mutations.try_lock().is_err() {
+                        return Err(ServiceError::Busy);
+                    }
+                    let code = tokio::select! {
+                        biased;
+                        _ = request.cancel.cancelled() => return Err(ServiceError::Cancelled),
+                        _ = services.shutdown_requested.cancelled() => {
+                            return Err(ServiceError::Cancelled);
+                        }
+                        code = host::import_recovery() => code?,
+                    };
                     let _guard = this
                         .core
                         .mutations
                         .try_lock()
                         .map_err(|_| ServiceError::Busy)?;
-                    let code = host::import_recovery().await?;
-                    if request.cancel.is_cancelled() {
+                    if request.cancel.is_cancelled() || services.shutdown_requested.is_cancelled() {
                         return Err(ServiceError::Cancelled);
                     }
                     this.core
@@ -60,6 +73,7 @@ impl CloudServices {
                                 )]),
                             },
                             &services,
+                            &mut EditorFlush::ok(),
                         )
                         .await
                 })?
@@ -88,6 +102,7 @@ impl CloudServices {
                     let Some(remote) = state.conflict else {
                         return Ok(None);
                     };
+                    let mut flush = EditorFlush::run(this.core.host.as_ref(), session).await;
                     let (local_title, local_preview) = match this
                         .core
                         .conflict_source_for_summary(
@@ -95,6 +110,7 @@ impl CloudServices {
                             &lease,
                             &scope,
                             state.summary_id.as_deref(),
+                            &mut flush,
                         )
                         .await?
                     {
@@ -131,11 +147,31 @@ impl CloudServices {
         Box::pin(async move {
             this.runtime
                 .service(move |services| async move {
+                    if services.shutdown_requested.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    if this.core.mutations.try_lock().is_err() {
+                        return Err(ServiceError::Busy);
+                    }
+                    let mut flush = if let Some(session) = &scope.session_id {
+                        tokio::select! {
+                            biased;
+                            _ = services.shutdown_requested.cancelled() => {
+                                return Err(ServiceError::Cancelled);
+                            }
+                            flush = EditorFlush::run(this.core.host.as_ref(), session) => flush,
+                        }
+                    } else {
+                        EditorFlush::ok()
+                    };
                     let _guard = this
                         .core
                         .mutations
                         .try_lock()
                         .map_err(|_| ServiceError::Busy)?;
+                    if services.shutdown_requested.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
                     let lease = this.core.lease(&scope).await?;
                     this.core
                         .resolve_share_conflict(
@@ -144,6 +180,7 @@ impl CloudServices {
                             &scope,
                             reviewed_revision,
                             decision,
+                            &mut flush,
                         )
                         .await?;
                     Ok(())
@@ -155,6 +192,7 @@ impl CloudServices {
 }
 
 impl Core {
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn resolve_share_conflict(
         &self,
         services: &Services,
@@ -162,6 +200,7 @@ impl Core {
         scope: &Scope,
         reviewed_revision: u64,
         decision: ConflictDecision,
+        flush: &mut EditorFlush,
     ) -> Result<()> {
         let session = scope
             .session_id
@@ -203,6 +242,7 @@ impl Core {
                         lease,
                         scope,
                         state.summary_id.as_deref(),
+                        flush,
                     )
                     .await?
                 {
@@ -314,6 +354,7 @@ impl Core {
                     reviewed_revision,
                     attachments,
                     &share_guard,
+                    flush,
                 )
                 .await?;
             }
