@@ -163,6 +163,7 @@ impl SessionParams {
 pub struct SessionContext {
     pub runtime: Arc<dyn ListenerRuntime>,
     pub audio: Arc<dyn AudioProvider>,
+    pub capture_id: Option<String>,
     pub requested_transcription_mode: TranscriptionMode,
     pub params: SessionParams,
     pub app_dir: PathBuf,

@@ -3426,6 +3426,8 @@ mod tests {
             }
         }
 
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
         let fixture = open_app_with_detached_note(cx);
         let delivered = Arc::new(AtomicUsize::new(0));
         let delivered_hook = delivered.clone();

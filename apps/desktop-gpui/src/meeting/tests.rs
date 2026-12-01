@@ -2858,6 +2858,7 @@ async fn dont_save_retry_over_retained_archive_survives_startup_cleanup() {
 
 #[tokio::test]
 async fn native_streaming_capture_saves_transcript_and_releases_dont_save_audio() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let _ = tracing_subscriber::fmt()
         .with_env_filter("listener_core=debug,owhisper_client=debug")
         .with_test_writer()
@@ -2977,6 +2978,7 @@ async fn native_streaming_capture_saves_transcript_and_releases_dont_save_audio(
 
 #[tokio::test]
 async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;
     let server = provider_fixture().await;
     fixture
@@ -3290,9 +3292,15 @@ async fn worker_flushes_corrections_and_runtime_shutdown_barrier() {
         .await
         .unwrap();
     fixture.runtime.shutdown().await.unwrap();
-    let (runtime, ready) = RuntimeHandle::start(Profile {
-        database: fixture.directory.join("db.sqlite"),
-    })
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile {
+            database: fixture.directory.join("db.sqlite"),
+        },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(5),
+            ..Default::default()
+        },
+    )
     .unwrap();
     ready.receive().await.unwrap();
     let snapshot = TranscriptStore(runtime.clone())
@@ -5639,6 +5647,327 @@ async fn retired_capture_workers_do_not_exhaust_runtime_flush_slots() {
 }
 
 #[tokio::test]
+async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
+    use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
+
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+
+    // Block transcript journaling in SQLite so Stop's retirement flush times out while the
+    // persistence actor is still retrying the accepted delta.
+    fixture
+        .runtime
+        .submit(|services| async move {
+            sqlx::query(
+                "CREATE TRIGGER test_block_journal \
+                 BEFORE INSERT ON transcript_live_deltas \
+                 BEGIN SELECT RAISE(ABORT, 'journal_blocked'); END",
+            )
+            .execute(services.db.pool())
+            .await
+            .map(|_| ())
+            .map_err(super::model::failure)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    lease
+        .push(delta("pending-1", "preserved", 1_000))
+        .await
+        .unwrap();
+    let retirer = lease.retirer();
+    let handle = lease.handle();
+    let retire_err = retirer
+        .retire_with_timeout(std::time::Duration::from_millis(150))
+        .await
+        .unwrap_err();
+    assert!(
+        retire_err.to_string().contains("timed out"),
+        "expected retirement timeout, got: {retire_err}"
+    );
+    // Drop the lease just like CaptureService::finish does after fail_finish.
+    drop(lease);
+
+    assert!(matches!(
+        handle.push(delta("late", "rejected", 2_000)).await,
+        Err(ServiceError::Closed)
+    ));
+    assert_eq!(group.draining_len(), 1);
+
+    // (a) The failed retirement freed its active-capture slot so all 16 active slots remain
+    // available; only a 17th concurrent active capture hits the cap.
+    let mut active_leases = Vec::new();
+    for _ in 0..16 {
+        active_leases.push(
+            group
+                .transcript(&fixture.runtime, fixture.transcript.clone())
+                .await
+                .unwrap(),
+        );
+    }
+    assert!(matches!(
+        group
+            .transcript(&fixture.runtime, fixture.transcript.clone())
+            .await,
+        Err(ServiceError::Busy)
+    ));
+    for active in active_leases {
+        active.retire().await.unwrap();
+    }
+    assert_eq!(group.draining_len(), 1);
+
+    // (b) Shutdown flush must still wait for the draining worker's accepted batch before closing
+    // SQLite. Unblock journaling only after the runtime has entered its Flushing shutdown phase.
+    let db_path = fixture.directory.join("db.sqlite");
+    let unblock_db = db_path.clone();
+    let mut runtime_state = fixture.runtime.state();
+    let unblock = tokio::spawn(async move {
+        loop {
+            if matches!(
+                *runtime_state.borrow_and_update(),
+                desktop_runtime::RuntimeState::Flushing
+            ) {
+                break;
+            }
+            runtime_state.changed().await.unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            matches!(
+                *runtime_state.borrow(),
+                desktop_runtime::RuntimeState::Flushing
+            ),
+            "shutdown must remain in Flushing until the draining persistence worker succeeds"
+        );
+        let mut conn = SqliteConnection::connect_with(
+            &SqliteConnectOptions::new()
+                .filename(&unblock_db)
+                .busy_timeout(std::time::Duration::from_secs(5)),
+        )
+        .await
+        .unwrap();
+        sqlx::query("DROP TRIGGER test_block_journal")
+            .execute(&mut conn)
+            .await
+            .unwrap();
+        conn.close().await.unwrap();
+    });
+
+    let _tempdir = fixture.tempdir;
+    fixture.runtime.shutdown().await.unwrap();
+    unblock.await.unwrap();
+    assert_eq!(group.draining_len(), 0);
+
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile { database: db_path },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ready.receive().await.unwrap();
+    let snapshot = TranscriptStore(runtime.clone())
+        .snapshot(fixture.transcript)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(snapshot.words.len(), 1);
+    assert_eq!(snapshot.words[0].id, "pending-1");
+    assert_eq!(snapshot.words[0].text, "preserved");
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn live_flush_never_acquires_admission_or_blocks_try_push_with_busy() {
+    use std::sync::atomic::AtomicUsize;
+
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let handle = lease.handle();
+
+    let live_phase = Arc::new(AtomicBool::new(true));
+    let worker_locks_while_live = Arc::new(AtomicUsize::new(0));
+    let live_busy_errors = Arc::new(AtomicUsize::new(0));
+    let worker_locks_after_retire = Arc::new(AtomicUsize::new(0));
+    {
+        let hook_handle = handle.clone();
+        let hook_live = live_phase.clone();
+        let hook_live_locks = worker_locks_while_live.clone();
+        let hook_busy = live_busy_errors.clone();
+        let hook_retired_locks = worker_locks_after_retire.clone();
+        handle.set_worker_admission_hook_for_test(Box::new(move || {
+            if hook_live.load(Ordering::SeqCst) {
+                hook_live_locks.fetch_add(1, Ordering::SeqCst);
+                if matches!(
+                    hook_handle.try_push(delta("during-flush", "live", 1_500)),
+                    Err(ServiceError::Busy)
+                ) {
+                    hook_busy.fetch_add(1, Ordering::SeqCst);
+                }
+            } else {
+                hook_retired_locks.fetch_add(1, Ordering::SeqCst);
+            }
+        }));
+    }
+
+    handle
+        .try_push(delta("before-flush", "hello", 1_000))
+        .unwrap();
+    handle.flush().await.unwrap();
+    assert_eq!(
+        worker_locks_while_live.load(Ordering::SeqCst),
+        0,
+        "live flush must check retired before attempting to acquire admission"
+    );
+    assert_eq!(
+        live_busy_errors.load(Ordering::SeqCst),
+        0,
+        "live flush must never cause try_push to return Busy"
+    );
+    assert!(!handle.is_drained_for_test());
+
+    handle
+        .try_push(delta("after-flush", "world", 2_000))
+        .unwrap();
+    live_phase.store(false, Ordering::SeqCst);
+    lease.retire().await.unwrap();
+    assert_eq!(
+        worker_locks_after_retire.load(Ordering::SeqCst),
+        1,
+        "retired flush must still synchronize with admission before marking drained"
+    );
+    assert!(handle.is_drained_for_test());
+
+    let snapshot = fixture
+        .store
+        .snapshot(fixture.transcript.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let ids: Vec<&str> = snapshot.words.iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(ids, vec!["before-flush", "after-flush"]);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_and_first_barrier()
+{
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let handle = lease.handle();
+
+    // Hold all word permits so `push` acquires `admission`, passes the `retired` check, and then
+    // pauses before sending `Command::Delta` while still holding `admission`.
+    let words_hold = handle.acquire_all_words_for_test().await;
+    let push_handle = handle.clone();
+    let push_task = tokio::spawn(async move {
+        push_handle
+            .push(delta("admitted-1", "survivor", 1_000))
+            .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !handle.admission_is_locked_for_test() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    // Dropping the lease sets `retired` and keeps the member in `draining` because admission is
+    // still held by the in-flight producer.
+    drop(lease);
+    assert_eq!(group.draining_len(), 1);
+
+    // First barrier completes while the producer still holds admission; the worker must not mark
+    // the member drained, and a short-timeout `flush_all` must retain it instead of dropping it.
+    handle.flush().await.unwrap();
+    assert!(!handle.is_drained_for_test());
+    assert_eq!(group.draining_len(), 1);
+    assert!(
+        group
+            .flush_all_with_timeout(std::time::Duration::from_millis(150))
+            .await
+            .is_err()
+    );
+    assert_eq!(group.draining_len(), 1);
+
+    // Shutdown's `flush_all` must wait for the in-flight admitted producer, re-flush once the
+    // producer enqueues its delta, and journal the delta before closing SQLite and removing it.
+    let db_path = fixture.directory.join("db.sqlite");
+    let mut runtime_state = fixture.runtime.state();
+    let release_producer = tokio::spawn(async move {
+        loop {
+            if matches!(
+                *runtime_state.borrow_and_update(),
+                desktop_runtime::RuntimeState::Flushing
+            ) {
+                break;
+            }
+            runtime_state.changed().await.unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            matches!(
+                *runtime_state.borrow(),
+                desktop_runtime::RuntimeState::Flushing
+            ),
+            "shutdown must stay in Flushing while an admitted producer is still finishing push"
+        );
+        drop(words_hold);
+        push_task.await.unwrap().unwrap();
+    });
+
+    let _tempdir = fixture.tempdir;
+    fixture.runtime.shutdown().await.unwrap();
+    release_producer.await.unwrap();
+    assert_eq!(group.draining_len(), 0);
+    assert!(handle.is_drained_for_test());
+
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile { database: db_path },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ready.receive().await.unwrap();
+    let snapshot = TranscriptStore(runtime.clone())
+        .snapshot(fixture.transcript)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(snapshot.words.len(), 1);
+    assert_eq!(snapshot.words[0].id, "admitted-1");
+    assert_eq!(snapshot.words[0].text, "survivor");
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn summaries_reject_notes_active_capture_and_stale_targets() {
     let fixture = Fixture::new().await;
     let base = fixture
@@ -5930,6 +6259,7 @@ impl anlg_storage::StorageRuntime for FixtureStorage {
 
 #[tokio::test]
 async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
     let fixture = Fixture::new().await;
     let capture = super::capture::CaptureService::spawn(
         fixture.runtime.clone(),

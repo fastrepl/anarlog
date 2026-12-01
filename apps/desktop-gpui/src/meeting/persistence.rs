@@ -1,5 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,6 +30,48 @@ enum Command {
     Flush(oneshot::Sender<Result<()>>),
 }
 
+struct Admission {
+    mutex: tokio::sync::Mutex<()>,
+    #[cfg(test)]
+    on_worker_lock: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+impl Admission {
+    fn new() -> Self {
+        Self {
+            mutex: tokio::sync::Mutex::new(()),
+            #[cfg(test)]
+            on_worker_lock: Mutex::new(None),
+        }
+    }
+
+    async fn lock(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.mutex.lock().await
+    }
+
+    fn try_lock(
+        &self,
+    ) -> std::result::Result<tokio::sync::MutexGuard<'_, ()>, tokio::sync::TryLockError> {
+        self.mutex.try_lock()
+    }
+
+    fn try_lock_worker(
+        &self,
+    ) -> std::result::Result<tokio::sync::MutexGuard<'_, ()>, tokio::sync::TryLockError> {
+        let guard = self.mutex.try_lock()?;
+        #[cfg(test)]
+        if let Some(hook) = self
+            .on_worker_lock
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .as_ref()
+        {
+            hook();
+        }
+        Ok(guard)
+    }
+}
+
 #[derive(Clone)]
 pub struct Persistence {
     sender: mpsc::Sender<Command>,
@@ -38,7 +80,9 @@ pub struct Persistence {
     text: Arc<Semaphore>,
     pub error: watch::Receiver<Option<ServiceError>>,
     retired: Arc<AtomicBool>,
-    admission: Arc<tokio::sync::Mutex<()>>,
+    admission: Arc<Admission>,
+    pending_entries: Arc<AtomicUsize>,
+    drained: Arc<AtomicBool>,
     final_ends: FinalEnds,
 }
 
@@ -48,12 +92,20 @@ impl Persistence {
             .submit(move |services| async move {
                 let (sender, receiver) = mpsc::channel(16);
                 let (error, state) = watch::channel(None);
+                let retired = Arc::new(AtomicBool::new(false));
+                let admission = Arc::new(Admission::new());
+                let pending_entries = Arc::new(AtomicUsize::new(0));
+                let drained = Arc::new(AtomicBool::new(false));
                 let final_ends = FinalEnds::default();
                 tokio::spawn(run(
                     services,
                     transcript,
                     receiver,
                     error,
+                    retired.clone(),
+                    admission.clone(),
+                    pending_entries.clone(),
+                    drained.clone(),
                     final_ends.clone(),
                 ));
                 Ok(Self {
@@ -62,8 +114,10 @@ impl Persistence {
                     replacements: Arc::new(Semaphore::new(MAX_WORDS)),
                     text: Arc::new(Semaphore::new(MAX_TEXT)),
                     error: state,
-                    retired: Arc::new(AtomicBool::new(false)),
-                    admission: Arc::new(tokio::sync::Mutex::new(())),
+                    retired,
+                    admission,
+                    pending_entries,
+                    drained,
                     final_ends,
                 })
             })?
@@ -84,6 +138,9 @@ impl Persistence {
     }
 
     pub async fn push(&self, mut delta: LiveTranscriptDelta) -> Result<()> {
+        if self.retired.load(Ordering::Acquire) {
+            return Err(ServiceError::Closed);
+        }
         let _admission = self.admission.lock().await;
         if self.retired.load(Ordering::Acquire) {
             return Err(ServiceError::Closed);
@@ -113,16 +170,23 @@ impl Persistence {
                     .map_err(|_| ServiceError::Closed)?,
             );
         }
-        self.sender
-            .send(Command::Delta(Entry {
-                delta,
-                _permits: permits,
-            }))
+        let permit = self
+            .sender
+            .reserve()
             .await
-            .map_err(|_| ServiceError::Closed)
+            .map_err(|_| ServiceError::Closed)?;
+        self.pending_entries.fetch_add(1, Ordering::AcqRel);
+        permit.send(Command::Delta(Entry {
+            delta,
+            _permits: permits,
+        }));
+        Ok(())
     }
 
     pub fn try_push(&self, mut delta: LiveTranscriptDelta) -> Result<()> {
+        if self.retired.load(Ordering::Acquire) {
+            return Err(ServiceError::Closed);
+        }
         let _admission = self.admission.try_lock().map_err(|_| ServiceError::Busy)?;
         if self.retired.load(Ordering::Acquire) {
             return Err(ServiceError::Closed);
@@ -151,15 +215,16 @@ impl Persistence {
                     .map_err(|_| ServiceError::Busy)?,
             );
         }
-        self.sender
-            .try_send(Command::Delta(Entry {
-                delta,
-                _permits: permits,
-            }))
-            .map_err(|error| match error {
-                mpsc::error::TrySendError::Full(_) => ServiceError::Busy,
-                mpsc::error::TrySendError::Closed(_) => ServiceError::Closed,
-            })
+        let permit = self.sender.try_reserve().map_err(|error| match error {
+            mpsc::error::TrySendError::Full(_) => ServiceError::Busy,
+            mpsc::error::TrySendError::Closed(_) => ServiceError::Closed,
+        })?;
+        self.pending_entries.fetch_add(1, Ordering::AcqRel);
+        permit.send(Command::Delta(Entry {
+            delta,
+            _permits: permits,
+        }));
+        Ok(())
     }
 
     /// Through when every channel's speech is durably journaled (shipping's
@@ -177,14 +242,42 @@ impl Persistence {
     }
 
     pub async fn retire(&self) -> Result<()> {
+        self.retire_with_timeout(FLUSH_TIMEOUT).await
+    }
+
+    async fn close_admission(&self) {
         let _admission = self.admission.lock().await;
-        self.flush().await?;
         self.retired.store(true, Ordering::Release);
-        Ok(())
+    }
+
+    async fn retire_with_timeout(&self, timeout: Duration) -> Result<()> {
+        self.drain_with_timeout(timeout).await
+    }
+
+    pub(crate) fn close_immediately(&self) {
+        self.retired.store(true, Ordering::Release);
+    }
+
+    fn is_drained(&self) -> bool {
+        self.drained.load(Ordering::Acquire)
+    }
+
+    fn needs_drain(&self) -> bool {
+        if self.is_drained() {
+            return false;
+        }
+        self.admission.try_lock().is_err() || self.pending_entries.load(Ordering::Acquire) > 0
     }
 
     pub async fn flush(&self) -> Result<()> {
-        tokio::time::timeout(FLUSH_TIMEOUT, async {
+        self.flush_with_timeout(FLUSH_TIMEOUT).await
+    }
+
+    async fn flush_with_timeout(&self, timeout: Duration) -> Result<()> {
+        if self.is_drained() {
+            return Ok(());
+        }
+        tokio::time::timeout(timeout, async {
             let (reply, receive) = oneshot::channel();
             self.sender
                 .send(Command::Flush(reply))
@@ -195,11 +288,175 @@ impl Persistence {
         .await
         .map_err(|_| failure("Transcript flush timed out; journal and pending writes retained."))?
     }
+
+    async fn drain_with_timeout(&self, timeout: Duration) -> Result<()> {
+        if self.is_drained() {
+            return Ok(());
+        }
+        self.close_immediately();
+        tokio::time::timeout(timeout, async {
+            self.close_admission().await;
+            let (reply, receive) = oneshot::channel();
+            self.sender
+                .send(Command::Flush(reply))
+                .await
+                .map_err(|_| ServiceError::Closed)?;
+            receive.await.map_err(|_| ServiceError::Closed)??;
+            if !self.is_drained() {
+                let _admission = self.admission.lock().await;
+                if self.retired.load(Ordering::Acquire)
+                    && self.pending_entries.load(Ordering::Acquire) == 0
+                {
+                    self.drained.store(true, Ordering::Release);
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| failure("Transcript flush timed out; journal and pending writes retained."))?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_worker_admission_hook_for_test(&self, hook: Box<dyn Fn() + Send + Sync>) {
+        *self
+            .admission
+            .on_worker_lock
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(hook);
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn acquire_all_words_for_test(&self) -> OwnedSemaphorePermit {
+        self.words
+            .clone()
+            .acquire_many_owned(MAX_WORDS as u32)
+            .await
+            .unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn admission_is_locked_for_test(&self) -> bool {
+        self.admission.try_lock().is_err()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_drained_for_test(&self) -> bool {
+        self.is_drained()
+    }
+}
+
+const MAX_PERSISTENCE_MEMBERS: usize = 16;
+const MAX_DRAINING_MEMBERS: usize = 64;
+
+#[derive(Clone)]
+struct GroupMember {
+    id: u64,
+    persistence: Persistence,
+}
+
+#[derive(Default)]
+struct GroupState {
+    active: Vec<GroupMember>,
+    draining: Vec<GroupMember>,
+}
+
+/// Owned membership lease in a [`PersistenceGroup`]. Dropping the lease closes admission and
+/// frees its active-capture slot immediately so failed or aborted starts never leak capacity,
+/// while preserving any still-undrained accepted writes in the group's bounded draining set.
+pub struct PersistenceLease {
+    persistence: Persistence,
+    group: PersistenceGroup,
+    id: u64,
+}
+
+impl PersistenceLease {
+    pub fn handle(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
+    pub fn retirer(&self) -> PersistenceRetirer {
+        PersistenceRetirer {
+            persistence: self.persistence.clone(),
+            group: self.group.clone(),
+            id: self.id,
+        }
+    }
+
+    pub async fn retire(&self) -> Result<()> {
+        self.retirer().retire().await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_detached() -> Self {
+        let (sender, _receiver) = mpsc::channel(1);
+        let (_error_tx, error) = watch::channel(None);
+        Self {
+            persistence: Persistence {
+                sender,
+                words: Arc::new(Semaphore::new(MAX_WORDS)),
+                replacements: Arc::new(Semaphore::new(MAX_WORDS)),
+                text: Arc::new(Semaphore::new(MAX_TEXT)),
+                error,
+                retired: Arc::new(AtomicBool::new(false)),
+                admission: Arc::new(Admission::new()),
+                pending_entries: Arc::new(AtomicUsize::new(0)),
+                drained: Arc::new(AtomicBool::new(false)),
+                final_ends: FinalEnds::default(),
+            },
+            group: PersistenceGroup::default(),
+            id: 0,
+        }
+    }
+}
+
+impl std::ops::Deref for PersistenceLease {
+    type Target = Persistence;
+
+    fn deref(&self) -> &Self::Target {
+        &self.persistence
+    }
+}
+
+impl Drop for PersistenceLease {
+    fn drop(&mut self) {
+        self.persistence.close_immediately();
+        self.group.release_lease(self.id, &self.persistence);
+    }
+}
+
+#[derive(Clone)]
+pub struct PersistenceRetirer {
+    persistence: Persistence,
+    group: PersistenceGroup,
+    id: u64,
+}
+
+impl PersistenceRetirer {
+    pub async fn retire(&self) -> Result<()> {
+        self.retire_inner(FLUSH_TIMEOUT).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn retire_with_timeout(&self, timeout: Duration) -> Result<()> {
+        self.retire_inner(timeout).await
+    }
+
+    async fn retire_inner(&self, timeout: Duration) -> Result<()> {
+        let result = self.persistence.retire_with_timeout(timeout).await;
+        match &result {
+            Ok(()) if self.persistence.is_drained() => self.group.finish_retired(self.id),
+            Ok(()) | Err(_) => self
+                .group
+                .move_to_draining(self.id, self.persistence.clone()),
+        }
+        result
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct PersistenceGroup {
-    members: Arc<Mutex<Vec<Persistence>>>,
+    state: Arc<Mutex<GroupState>>,
+    next_id: Arc<AtomicU64>,
 }
 
 impl PersistenceGroup {
@@ -208,35 +465,186 @@ impl PersistenceGroup {
         let flush = group.clone();
         runtime
             .register_flush(Box::new(move || {
-                Box::pin(async move {
-                    let members = flush.members.lock().map_err(failure)?.clone();
-                    let mut result = Ok(());
-                    for member in members {
-                        if let Err(error) = member.flush().await {
-                            result = Err(error);
-                        }
-                    }
-                    result
-                })
+                Box::pin(async move { flush.flush_all().await })
             }))?
             .receive()
             .await?;
         Ok(group)
     }
 
+    async fn flush_all(&self) -> Result<()> {
+        self.flush_all_with_timeout(FLUSH_TIMEOUT).await
+    }
+
+    pub(crate) async fn flush_all_with_timeout(&self, timeout: Duration) -> Result<()> {
+        let (active, draining) = {
+            let mut state = self.state.lock().map_err(failure)?;
+            state
+                .active
+                .retain(|member| !member.persistence.is_drained());
+            state
+                .draining
+                .retain(|member| !member.persistence.is_drained());
+            let mut seen = HashSet::new();
+            let active: Vec<GroupMember> = state
+                .active
+                .iter()
+                .filter(|member| seen.insert(member.id))
+                .cloned()
+                .collect();
+            let draining: Vec<GroupMember> = state
+                .draining
+                .iter()
+                .filter(|member| seen.insert(member.id))
+                .cloned()
+                .collect();
+            (active, draining)
+        };
+        let active_results = futures::future::join_all(
+            active
+                .into_iter()
+                .map(|member| async move { member.persistence.flush_with_timeout(timeout).await }),
+        )
+        .await;
+        let draining_results = futures::future::join_all(draining.into_iter().map(|member| {
+            let group = self.clone();
+            async move {
+                let result = member.persistence.drain_with_timeout(timeout).await;
+                if result.is_ok() && member.persistence.is_drained() {
+                    group.prune_drained();
+                }
+                result
+            }
+        }))
+        .await;
+        let mut result = Ok(());
+        for outcome in active_results.into_iter().chain(draining_results) {
+            if let Err(error) = outcome {
+                result = Err(error);
+            }
+        }
+        result
+    }
+
     pub async fn transcript(
         &self,
         runtime: &RuntimeHandle,
         transcript: Arc<str>,
-    ) -> Result<Persistence> {
+    ) -> Result<PersistenceLease> {
+        {
+            let mut state = self.state.lock().map_err(failure)?;
+            state
+                .active
+                .retain(|member| !member.persistence.is_drained());
+            state
+                .draining
+                .retain(|member| !member.persistence.is_drained());
+            if state.active.len() >= MAX_PERSISTENCE_MEMBERS
+                || state.active.len() + state.draining.len() >= MAX_DRAINING_MEMBERS
+            {
+                return Err(ServiceError::Busy);
+            }
+        }
         let handle = Persistence::spawn(runtime, transcript).await?;
-        let mut members = self.members.lock().map_err(failure)?;
-        members.retain(|member| !member.retired.load(Ordering::Acquire));
-        if members.len() >= 16 {
+        let mut state = self.state.lock().map_err(failure)?;
+        state
+            .active
+            .retain(|member| !member.persistence.is_drained());
+        state
+            .draining
+            .retain(|member| !member.persistence.is_drained());
+        if state.active.len() >= MAX_PERSISTENCE_MEMBERS
+            || state.active.len() + state.draining.len() >= MAX_DRAINING_MEMBERS
+        {
+            handle.close_immediately();
             return Err(ServiceError::Busy);
         }
-        members.push(handle.clone());
-        Ok(handle)
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        state.active.push(GroupMember {
+            id,
+            persistence: handle.clone(),
+        });
+        Ok(PersistenceLease {
+            persistence: handle,
+            group: self.clone(),
+            id,
+        })
+    }
+
+    fn finish_retired(&self, id: u64) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .active
+            .retain(|member| member.id != id && !member.persistence.is_drained());
+        state
+            .draining
+            .retain(|member| member.id != id && !member.persistence.is_drained());
+    }
+
+    fn move_to_draining(&self, id: u64, persistence: Persistence) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .active
+            .retain(|member| member.id != id && !member.persistence.is_drained());
+        state
+            .draining
+            .retain(|member| !member.persistence.is_drained());
+        if !persistence.is_drained()
+            && !state.draining.iter().any(|member| member.id == id)
+            && state.draining.len() < MAX_DRAINING_MEMBERS
+        {
+            state.draining.push(GroupMember { id, persistence });
+        }
+    }
+
+    fn release_lease(&self, id: u64, persistence: &Persistence) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .active
+            .retain(|member| member.id != id && !member.persistence.is_drained());
+        state
+            .draining
+            .retain(|member| !member.persistence.is_drained());
+        if persistence.needs_drain()
+            && !state.draining.iter().any(|member| member.id == id)
+            && state.draining.len() < MAX_DRAINING_MEMBERS
+        {
+            state.draining.push(GroupMember {
+                id,
+                persistence: persistence.clone(),
+            });
+        }
+    }
+
+    fn prune_drained(&self) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .draining
+            .retain(|member| !member.persistence.is_drained());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn draining_len(&self) -> usize {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .draining
+            .retain(|member| !member.persistence.is_drained());
+        state.draining.len()
     }
 }
 
@@ -261,11 +669,16 @@ pub fn coalesce(deltas: impl IntoIterator<Item = LiveTranscriptDelta>) -> LiveTr
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run(
     services: Services,
     transcript: Arc<str>,
     mut receiver: mpsc::Receiver<Command>,
     errors: watch::Sender<Option<ServiceError>>,
+    retired: Arc<AtomicBool>,
+    admission: Arc<Admission>,
+    pending_entries: Arc<AtomicUsize>,
+    drained: Arc<AtomicBool>,
     final_ends: FinalEnds,
 ) {
     while let Some(first) = receiver.recv().await {
@@ -284,6 +697,7 @@ async fn run(
             }
         }
         if !entries.is_empty() {
+            let entry_count = entries.len();
             let operation = uuid::Uuid::new_v4().to_string();
             let delta = coalesce(entries.iter_mut().map(|entry| {
                 std::mem::replace(
@@ -311,6 +725,7 @@ async fn run(
                 match result {
                     Ok(()) => {
                         errors.send_replace(None);
+                        pending_entries.fetch_sub(entry_count, Ordering::Release);
                         let mut ends = final_ends
                             .lock()
                             .unwrap_or_else(|poison| poison.into_inner());
@@ -345,6 +760,11 @@ async fn run(
             .await;
             if let Err(error) = &result {
                 errors.send_replace(Some(error.clone()));
+            } else if retired.load(Ordering::Acquire)
+                && let Ok(_admission) = admission.try_lock_worker()
+                && pending_entries.load(Ordering::Acquire) == 0
+            {
+                drained.store(true, Ordering::Release);
             }
             let _ = reply.send(result);
         }
