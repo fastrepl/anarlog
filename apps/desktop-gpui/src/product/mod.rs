@@ -17,6 +17,7 @@ mod profile;
 pub(crate) mod provider_catalog;
 mod provider_models;
 pub(crate) mod providers;
+mod rename_notes_settings;
 mod service_view;
 pub mod services;
 pub mod settings;

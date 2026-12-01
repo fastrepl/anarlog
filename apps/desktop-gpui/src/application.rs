@@ -10,6 +10,7 @@ pub mod lock;
 mod meeting_schedule;
 mod note_windows;
 mod notifications;
+mod provisional_title;
 mod release_notes;
 mod shared_notes;
 mod startup;
@@ -879,6 +880,10 @@ impl ApplicationView {
 
     fn summary_completed(&mut self, session: SessionId, title: &str, cx: &mut Context<Self>) {
         crate::meeting::automation::summary_ready(&session, title, cx);
+        // The summary job may have named the meeting.
+        if !title.is_empty() {
+            self.title_saved(session.clone(), title.into(), cx);
+        }
         self.workspace.update(cx, |workspace, cx| {
             workspace.run_automations(
                 crate::workspace::automation_runner::Trigger::NoteEnhanced,

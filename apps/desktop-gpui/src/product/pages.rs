@@ -1709,7 +1709,16 @@ impl PreferencesView {
                         true,
                         &colors,
                         cx,
-                    )),
+                    ))
+                    .child(self.switch_row(
+                        "auto_title_meetings",
+                        i18n::t_resolved("Name untitled meetings with AI", cx),
+                        None,
+                        true,
+                        &colors,
+                        cx,
+                    ))
+                    .child(self.rename_notes_row(window, cx)),
             )
             .child(
                 div()

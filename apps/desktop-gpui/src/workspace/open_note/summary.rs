@@ -529,6 +529,7 @@ impl SummaryJobs {
             cx.notify();
             return;
         };
+        let summary_text = stream.clone();
         let observer: StreamObserver = Arc::new(move |update| {
             if let Ok(mut stream) = stream.lock() {
                 stream.0.push_str(&update.text);
@@ -565,6 +566,16 @@ impl SummaryJobs {
                 &result,
             );
             let saved = result?;
+            let summary = summary_text
+                .lock()
+                .map(|stream| stream.0.clone())
+                .unwrap_or_default();
+            // Named before the completion event, so its notification and automations get it.
+            if let Err(error) =
+                super::auto_title::after_summary(&runtime, &ai, id.clone(), &summary).await
+            {
+                tracing::warn!(%error, "automatic meeting title skipped");
+            }
             let title = match runtime.read(CancellationToken::new(), move |services| async move {
                 services
                     .executor
