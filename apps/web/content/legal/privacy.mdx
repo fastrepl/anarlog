@@ -30,7 +30,8 @@ Cloud features — cloud transcription, AI summaries, Cloud Sync, sharing, and t
 - **Usage data.** Pseudonymous events about how you use the app — onboarding, downloads, note creation, transcription, summaries, exports, settings. If you're signed in, these are associated with your account.
 - **Device information.** Device type, operating system, browser type, IP address, and a stable device identifier.
 - **Log data.** Access times, pages viewed, and technical diagnostics like latency, status codes, and errors.
-- **Website analytics.** On our websites: page views, clicks and scrolling, referrers, rough location from your IP address, and browser details — including session replays collected by our website analytics providers.
+- **Website analytics.** On our websites, if you accept analytics cookies: page views, clicks and scrolling, referrers, rough location from your IP address, and browser details — including masked session replays collected by our website analytics providers (PostHog, Google Analytics, and Microsoft Clarity).
+- **Company-level visitor identification.** On our marketing website, if you accept marketing cookies, a visitor identification provider ([provider to be confirmed]) matches your IP address to the organization it belongs to, so we can see which companies visit pages like pricing or security. We use this to identify companies, not individual people, and we don't combine it with your account.
 - **Service telemetry.** Pseudonymous identifiers, app version, and cloud usage metadata (transcription minutes, AI token counts, latency, which provider and model served a request). We use this to run the service, bill correctly, improve the product, and prevent abuse.
 - **Error and crash reports.** Error events with messages and content stripped out, sanitized diagnostics, and crash reports. On a small sample of desktop sessions we record a masked session replay — all text hidden, all media blocked — to diagnose issues. These replays only happen while `Share usage data` is on (see Section 9.4).
 
@@ -110,7 +111,8 @@ We share information with providers who do work on our behalf:
 - **Hosting, infrastructure, and sync storage** (e.g., Fly.io, Netlify, Supabase, Render, Amazon Web Services, Cloudflare) for running the service, storing data and end-to-end encrypted Cloud Sync records securely, and delivering downloads
 - **Integrations** (e.g., Nango) for encrypted OAuth credential storage, token refresh, and the proxy that retrieves connected-account data
 - **Payments** (e.g., Stripe)
-- **Analytics** (e.g., PostHog, Google Analytics, Microsoft Clarity) for understanding how people use Anarlog, including website session replay
+- **Analytics** (PostHog, Google Analytics, Microsoft Clarity) for understanding how people use Anarlog, including website session replay
+- **Company visitor identification** ([provider to be confirmed]) for identifying which organizations visit our marketing website, only with your marketing consent
 - **Error monitoring and observability** (e.g., Sentry, Honeycomb) for finding and fixing issues
 - **Speech-to-text** (e.g., Deepgram, Soniox, AssemblyAI, Gladia, ElevenLabs, Fireworks AI, OpenAI, Mistral, Alibaba Cloud) for cloud transcription; a request may be routed to any of these for reliability
 - **AI gateway and models** (OpenRouter, routing to models from providers such as Anthropic, Google, and Mistral) for cloud AI features
@@ -158,7 +160,7 @@ Delete your account yourself from the Account page in the web app (`anarlog.so/a
 ### 9.4 Analytics controls
 
 - **In the desktop app:** turn off `Share usage data` in Settings. That stops product analytics events and desktop session replay. Error and crash reporting stays on so we can keep the app reliable — reports are sanitized as described in Section 3.2.
-- **On our websites:** we honor Global Privacy Control (GPC) for non-essential tracking, including analytics, session replay, and tracing.
+- **On our websites:** analytics, session replay, tracing, and marketing tools load only after you accept them in the cookie banner. Change your choice at any time from `Cookie settings` in the site footer. We treat a Global Privacy Control (GPC) signal as a rejection of all non-essential tracking.
 
 ### 9.5 Connected account controls
 
@@ -166,7 +168,13 @@ You can choose which calendars Anarlog displays or disconnect an account from th
 
 ### 9.6 Cookies
 
-Our websites use cookies for signing you in and keeping your session (essential), and for the analytics described in Section 3.2 (non-essential). No advertising cookies, no pixels. Limit non-essential cookies through your browser settings or by turning on Global Privacy Control.
+Our websites group cookies and similar technologies into three categories:
+
+- **Necessary:** signing you in, keeping your session secure, and remembering your cookie choice. Always on.
+- **Analytics:** PostHog, Google Analytics, and Microsoft Clarity, as described in Section 3.2. Off until you accept them.
+- **Marketing:** Google Ads conversion measurement and company-level visitor identification ([provider to be confirmed]), as described in Section 3.2. Off until you accept them.
+
+Our marketing website asks for your choice in a cookie banner, where accepting and rejecting are equally easy. The web app, sign-in, and authorization pages don't show the banner and don't load analytics or marketing tools. Change your choice at any time from `Cookie settings` in the site footer, limit cookies through your browser settings, or turn on Global Privacy Control.
 
 ## 10. Your regional rights
 

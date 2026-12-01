@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { openCookiePreferences } from "@/components/cookie-consent-banner";
 import { fetchUser } from "@/functions/auth";
 
 const footerGroups = [
@@ -39,6 +40,7 @@ const footerGroups = [
       { label: "EU & GDPR", to: "/eu/" },
       { label: "Privacy", to: "/privacy/" },
       { label: "Terms", to: "/terms/" },
+      { label: "Cookie settings", onClick: openCookiePreferences },
     ],
   },
 ];
@@ -88,7 +90,7 @@ export function SiteFooter() {
               {group.title}
             </span>
             {group.links.map((link) =>
-              link.to ? (
+              "to" in link ? (
                 <Link
                   key={link.label}
                   to={link.to}
@@ -96,6 +98,15 @@ export function SiteFooter() {
                 >
                   {link.label}
                 </Link>
+              ) : "onClick" in link ? (
+                <button
+                  key={link.label}
+                  type="button"
+                  onClick={link.onClick}
+                  className="w-fit cursor-pointer text-left hover:text-[#181613]"
+                >
+                  {link.label}
+                </button>
               ) : (
                 <a
                   key={link.label}
