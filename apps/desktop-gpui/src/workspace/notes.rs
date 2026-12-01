@@ -1,6 +1,9 @@
 use std::{path::PathBuf, sync::Arc};
 
-use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle, SessionId};
+use desktop_runtime::{
+    CancellationToken, OpenSession, RenameSession, Reply, Result, RuntimeHandle, ServiceError,
+    SessionId,
+};
 use serde_json::json;
 
 use super::mutations::{NOW, failure, statement, transaction};
@@ -41,6 +44,40 @@ pub fn directory(runtime: &RuntimeHandle, session: SessionId) -> Result<Reply<Pa
         .await
         .map_err(failure)?
     })
+}
+
+/// Renames a note by id. The rename is conditional on the stored row, so it reads that row
+/// first and retries once when a concurrent write, such as a live recording's, moved it.
+pub async fn rename(
+    runtime: &RuntimeHandle,
+    id: SessionId,
+    title: Arc<str>,
+) -> Result<OpenSession> {
+    let title: Arc<str> = title.trim().into();
+    if title.is_empty() {
+        return Err(failure("A note title cannot be empty."));
+    }
+    let mut retried = false;
+    loop {
+        let base = runtime
+            .open_session(id.clone(), CancellationToken::new())?
+            .receive()
+            .await?;
+        if base.summary.title == title {
+            return Ok(base);
+        }
+        let renamed = runtime
+            .rename_session(RenameSession {
+                base: base.summary,
+                title: title.clone(),
+            })?
+            .receive()
+            .await;
+        match renamed {
+            Err(ServiceError::Conflict) if !retried => retried = true,
+            result => return result,
+        }
+    }
 }
 
 pub fn select_template(

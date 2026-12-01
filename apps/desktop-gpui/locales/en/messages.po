@@ -4144,6 +4144,10 @@ msgstr "note"
 msgid "Note is Locked"
 msgstr "Note is Locked"
 
+#: src/workspace/library.rs
+msgid "Note title"
+msgstr "Note title"
+
 #: src/settings/appearance/app-icon.tsx
 msgid "Notepad"
 msgstr "Notepad"
