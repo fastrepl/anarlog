@@ -28,7 +28,7 @@ use super::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label, image_width,
     },
     find::FindOptions,
-    holds::NoteHolds,
+    holds::{EditorRevisions, NoteHolds},
     menu::{
         BlockCommand, EditorRequest, MentionCandidate, MentionMenu, MentionResults, MentionTarget,
         SlashMenu,
@@ -58,6 +58,9 @@ pub struct EditorPane {
     pub context: LaneContext,
     pub init: EditorInit,
     backend: EditorBackend,
+    /// True for summary editors whose content feeds managed share publications; false for memo
+    /// and external editors so memo typing cannot invalidate summary share flushes.
+    pub(super) tracks_share_revisions: bool,
     external_emitted_revision: u64,
     pub(super) model: Option<EditorModel>,
     pub(super) focus: FocusHandle,
@@ -357,6 +360,7 @@ impl EditorPane {
             context,
             init,
             backend: EditorBackend::External,
+            tracks_share_revisions: false,
             external_emitted_revision: 0,
             focus,
             model: Some(model),
@@ -615,10 +619,12 @@ impl EditorPane {
                 }
             }
         }).detach();
+        let tracks_share_revisions = title.is_some();
         Self {
             context,
             init,
             backend: EditorBackend::LocalJournal,
+            tracks_share_revisions,
             external_emitted_revision: 0,
             focus,
             model: None,
@@ -1817,6 +1823,12 @@ impl EditorPane {
         cx.notify();
     }
 
+    pub(super) fn record_share_source_edit(&self, cx: &mut Context<Self>) {
+        if self.tracks_share_revisions {
+            EditorRevisions::record_summary_edit(&self.init.session_id, cx);
+        }
+    }
+
     pub(super) fn edited(&mut self, before: u64, result: EditResult<()>, cx: &mut Context<Self>) {
         Caret::reset_entity(&self.caret, cx);
         if let Err(error) = result {
@@ -1839,6 +1851,9 @@ impl EditorPane {
             self.dirty = true;
             match self.backend {
                 EditorBackend::LocalJournal => {
+                    if self.tracks_share_revisions {
+                        EditorRevisions::record_summary_edit(&self.init.session_id, cx);
+                    }
                     if !model.composing()
                         && let Some(journal) = &self.journal
                     {

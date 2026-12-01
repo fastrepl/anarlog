@@ -718,7 +718,11 @@ impl EntityInputHandler for EditorPane {
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         Caret::reset_entity(&self.caret, cx);
         if let Some(model) = &mut self.model {
+            let was_composing = model.composing();
             model.commit_composition();
+            if was_composing && self.journal.is_some() && self.tracks_share_revisions {
+                super::holds::EditorRevisions::record_summary_edit(&self.init.session_id, cx);
+            }
             if let Some(journal) = &self.journal {
                 journal.publish(model.revision, model.document.clone());
             }

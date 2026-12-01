@@ -42,7 +42,7 @@ use crate::{
     editor::{
         EditorPane,
         find::{FindBar, FindTarget},
-        holds::NoteHolds,
+        holds::{EditorRevisions, NoteHolds},
         menu::EditorRequest,
         persistence::Flush,
         title::first_line_title,
@@ -585,7 +585,11 @@ impl NoteView {
                 InputEvent::Rejected => {
                     this.message = "Title input is limited to 4096 bytes.".into()
                 }
-                InputEvent::Changed => {}
+                InputEvent::Changed => {
+                    if let Some(session_id) = this.current.as_ref().map(|s| s.summary.id.clone()) {
+                        EditorRevisions::record_title_edit(&session_id, cx);
+                    }
+                }
             }
             cx.notify();
         });
@@ -1217,6 +1221,7 @@ impl NoteView {
                             crate::telemetry::track("note_edited", &[("has_content", json!(true))]);
                         }
                         this.memo_saved(&session, cx);
+                        this.retry_deferred_share_reconciliation(&session, cx);
                     }
                 })
             });
@@ -1747,11 +1752,13 @@ impl NoteView {
             }
         }
         if let Some(title) = next_title
-            && self
+            && let Some(session_id) = self
                 .current
                 .as_ref()
-                .is_some_and(|session| session.summary.title.as_ref() != title)
+                .filter(|session| session.summary.title.as_ref() != title)
+                .map(|session| session.summary.id.clone())
         {
+            EditorRevisions::record_title_edit(&session_id, cx);
             self.title.update(cx, |input, cx| input.set_text(title, cx));
             self.rename(cx);
         }
@@ -4353,18 +4360,28 @@ mod tests {
     /// first line still showed.
     #[gpui::test]
     fn a_summary_save_after_a_header_rename_keeps_the_new_title(cx: &mut gpui::TestAppContext) {
+        use gpui::EntityInputHandler as _;
+
         let (fixture, cx) = summary_fixture(cx, "Old", &["summary"]);
         let note = fixture.note.clone();
+        let session = fixture.open.summary.id.clone();
+        let revisions = cx.update(|_, cx| cx.default_global::<EditorRevisions>().clone());
         let title = |cx: &mut gpui::VisualTestContext| {
             note.read_with(cx, |note, _| {
                 note.current.as_ref().unwrap().summary.title.to_string()
             })
         };
-        note.update(cx, |note, cx| {
-            note.title
-                .update(cx, |title, cx| title.set_text("New".into(), cx));
+        let rev_before_title = revisions.current(&session);
+        note.update_in(cx, |note, window, cx| {
+            note.title.update(cx, |title, cx| {
+                title.replace_text_in_range(Some(0..3), "New", window, cx);
+            });
             note.rename(cx);
         });
+        assert!(
+            revisions.current(&session) > rev_before_title,
+            "header title edits must advance share-source EditorRevisions"
+        );
         settle(cx, |cx| title(cx) == "New");
         let editor = summary_editor(&note, "summary", cx);
         edit_summary(&editor, summary_body("Old", "Edited"), cx);
@@ -4374,9 +4391,14 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(title(cx), "New");
-        // Editing the first line itself still names the note.
+        // Editing the first line itself still names the note and advances share-source revisions.
         edit_summary(&editor, summary_body("Newest", "Edited"), cx);
+        let rev_after_summary_edit = revisions.current(&session);
         settle(cx, |cx| title(cx) == "Newest");
+        assert!(
+            revisions.current(&session) > rev_after_summary_edit,
+            "summary heading renames must advance share-source EditorRevisions"
+        );
     }
 
     /// Summary editors once had no attachment service, so local images never resolved, and

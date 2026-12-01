@@ -33,6 +33,7 @@ impl EditorPane {
                 self.init.document = remote;
                 self.external = None;
                 self.message.clear();
+                self.record_share_source_edit(cx);
             }
             Err(error) => self.message = error.to_string(),
         }
@@ -141,6 +142,7 @@ impl EditorPane {
         self.init.document = remote;
         self.external = None;
         self.projection.clear();
+        self.record_share_source_edit(cx);
         Ok(())
     }
 }
