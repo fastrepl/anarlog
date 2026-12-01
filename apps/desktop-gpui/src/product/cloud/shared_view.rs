@@ -9,7 +9,7 @@ use desktop_runtime::{CancellationToken, Result, ServiceError, SessionId};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::SqlitePool;
+use sqlx::{Row as _, SqlitePool};
 use uuid::Uuid;
 
 use super::{
@@ -77,6 +77,11 @@ impl CloudServices {
                     biased;
                     _ = cancel.cancelled() => Err(ServiceError::Cancelled),
                     result = async {
+                        let _share_guard = this
+                            .core
+                            .share_reconciliation
+                            .lock(&account, &share)
+                            .await;
                         let lease = this.core.auth.lease(&account, false).await?;
                         let response = this.core.rpc(&lease, "read_my_session_share_snapshot_v2", json!({"p_share_id": share})).await?;
                         let rows = response.as_array().ok_or_else(|| failure("Invalid shared-note snapshot"))?;
@@ -86,7 +91,14 @@ impl CloudServices {
                                 Ok(())
                             }
                             [row] if row["share_id"] == share.as_str() => {
-                                cache_snapshot(services.db.pool(), &account, row).await
+                                cache_snapshot_with_source(
+                                    services.db.pool(),
+                                    &account,
+                                    row,
+                                    SnapshotSource::LockedByIdRead,
+                                )
+                                .await
+                                .map(|_| ())
                             }
                             _ => Err(failure("Invalid shared-note snapshot")),
                         }
@@ -152,10 +164,55 @@ impl CloudServices {
                         }
                         let shares = rows.iter().map(|row| row["share_id"].as_str()).collect::<Option<Vec<_>>>().ok_or_else(invalid)?;
                         for (share, cached_at) in cached.iter().filter(|(share, _)| !shares.contains(&share.as_str())) {
+                            let _share_guard = this
+                                .core
+                                .share_reconciliation
+                                .lock(&account, share)
+                                .await;
                             remove_cached_share(pool, &account, share, Some(cached_at)).await?;
                         }
-                        for row in &rows {
-                            cache_snapshot(pool, &account, row).await?;
+                        for (row, share_id) in rows.iter().zip(shares.iter()) {
+                            let _share_guard = this
+                                .core
+                                .share_reconciliation
+                                .lock(&account, share_id)
+                                .await;
+                            if cache_snapshot_with_source(
+                                pool,
+                                &account,
+                                row,
+                                SnapshotSource::List,
+                            )
+                            .await?
+                                == CacheSnapshotOutcome::VerifyLegacyWebEditBase
+                            {
+                                let response = this
+                                    .core
+                                    .rpc(
+                                        &lease,
+                                        "read_my_session_share_snapshot_v2",
+                                        json!({"p_share_id": share_id}),
+                                    )
+                                    .await?;
+                                let fresh_rows = response
+                                    .as_array()
+                                    .ok_or_else(|| failure("Invalid shared-note snapshot"))?;
+                                match fresh_rows.as_slice() {
+                                    [] => {
+                                        remove_cached_share(pool, &account, share_id, None).await?;
+                                    }
+                                    [fresh_row] if fresh_row["share_id"] == *share_id => {
+                                        cache_snapshot_with_source(
+                                            pool,
+                                            &account,
+                                            fresh_row,
+                                            SnapshotSource::LockedByIdRead,
+                                        )
+                                        .await?;
+                                    }
+                                    _ => return Err(failure("Invalid shared-note snapshot")),
+                                }
+                            }
                         }
                         evict_orphaned_attachment_cache(pool, &account).await?;
                         purge_foreign_viewer_caches(
@@ -342,6 +399,135 @@ fn parse_web_edit_base(
     }
 }
 
+const PROVISIONAL_WEB_EDIT_BASE_PREFIX: &str = "gpui.share_cache.provisional_web_edit_base.";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct WebEditBaseMarker {
+    #[serde(default)]
+    provisional_revision: Option<i64>,
+    #[serde(default)]
+    confirmed_cleared_through: i64,
+}
+
+fn provisional_web_edit_base_key(account: &str, share_id: &str) -> String {
+    format!("{PROVISIONAL_WEB_EDIT_BASE_PREFIX}{account}.{share_id}")
+}
+
+async fn read_web_edit_base_marker_tx(
+    conn: &mut sqlx::SqliteConnection,
+    account: &str,
+    share_id: &str,
+) -> std::result::Result<WebEditBaseMarker, sqlx::Error> {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
+            .bind(provisional_web_edit_base_key(account, share_id))
+            .fetch_optional(&mut *conn)
+            .await?;
+    Ok(raw
+        .as_deref()
+        .map(str::trim)
+        .and_then(|value| {
+            serde_json::from_str::<WebEditBaseMarker>(value)
+                .ok()
+                .or_else(|| {
+                    value.parse::<i64>().ok().map(|rev| WebEditBaseMarker {
+                        provisional_revision: Some(rev),
+                        confirmed_cleared_through: 0,
+                    })
+                })
+        })
+        .unwrap_or_default())
+}
+
+async fn write_web_edit_base_marker_tx(
+    conn: &mut sqlx::SqliteConnection,
+    account: &str,
+    share_id: &str,
+    marker: WebEditBaseMarker,
+) -> std::result::Result<(), sqlx::Error> {
+    if marker.provisional_revision.is_none() && marker.confirmed_cleared_through <= 0 {
+        return clear_provisional_web_edit_base_tx(conn, account, share_id).await;
+    }
+    let encoded = serde_json::to_string(&marker).unwrap_or_else(|_| "{}".to_owned());
+    sqlx::query(
+        "INSERT INTO app_settings (id, value_json, updated_at)
+         VALUES (?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+         ON CONFLICT(id) DO UPDATE SET
+           value_json = excluded.value_json,
+           updated_at = excluded.updated_at",
+    )
+    .bind(provisional_web_edit_base_key(account, share_id))
+    .bind(encoded)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn mark_provisional_web_edit_base_tx(
+    conn: &mut sqlx::SqliteConnection,
+    account: &str,
+    share_id: &str,
+    content_revision: i64,
+) -> std::result::Result<(), sqlx::Error> {
+    let mut marker = read_web_edit_base_marker_tx(conn, account, share_id).await?;
+    marker.provisional_revision = Some(content_revision);
+    write_web_edit_base_marker_tx(conn, account, share_id, marker).await
+}
+
+async fn clear_provisional_revision_only_tx(
+    conn: &mut sqlx::SqliteConnection,
+    account: &str,
+    share_id: &str,
+) -> std::result::Result<(), sqlx::Error> {
+    let mut marker = read_web_edit_base_marker_tx(conn, account, share_id).await?;
+    if marker.provisional_revision.take().is_some() {
+        write_web_edit_base_marker_tx(conn, account, share_id, marker).await?;
+    }
+    Ok(())
+}
+
+pub(super) async fn clear_provisional_web_edit_base_tx(
+    conn: &mut sqlx::SqliteConnection,
+    account: &str,
+    share_id: &str,
+) -> std::result::Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM app_settings WHERE id = ?")
+        .bind(provisional_web_edit_base_key(account, share_id))
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn clear_provisional_web_edit_base_up_to_tx(
+    conn: &mut sqlx::SqliteConnection,
+    account: &str,
+    share_id: &str,
+    content_revision: i64,
+) -> std::result::Result<(), sqlx::Error> {
+    let mut marker = read_web_edit_base_marker_tx(conn, account, share_id).await?;
+    if marker
+        .provisional_revision
+        .is_some_and(|provisional_rev| provisional_rev <= content_revision)
+    {
+        marker.provisional_revision = None;
+    }
+    marker.confirmed_cleared_through = marker.confirmed_cleared_through.max(content_revision);
+    write_web_edit_base_marker_tx(conn, account, share_id, marker).await
+}
+
+pub(super) async fn clear_provisional_web_edit_bases_for_viewer_tx(
+    conn: &mut sqlx::SqliteConnection,
+    viewer: &str,
+) -> std::result::Result<(), sqlx::Error> {
+    let prefix = format!("{PROVISIONAL_WEB_EDIT_BASE_PREFIX}{viewer}.");
+    sqlx::query("DELETE FROM app_settings WHERE substr(id, 1, length(?)) = ?")
+        .bind(&prefix)
+        .bind(&prefix)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 async fn remove_cached_share(
     pool: &SqlitePool,
     account: &str,
@@ -406,6 +592,9 @@ async fn remove_cached_share(
         .execute(&mut *tx)
         .await
         .map_err(unwritable)?;
+        clear_provisional_web_edit_base_tx(&mut tx, account, share_id)
+            .await
+            .map_err(unwritable)?;
     }
     tx.commit().await.map_err(unwritable)?;
     Ok(())
@@ -649,6 +838,9 @@ pub(super) async fn persist_published_snapshot_with_attachments(
         ));
     }
 
+    clear_provisional_web_edit_base_up_to_tx(&mut tx, account, share_id, content_revision)
+        .await
+        .map_err(unwritable)?;
     reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, attachments)
         .await
         .map_err(unwritable)?;
@@ -740,6 +932,10 @@ pub(super) async fn persist_reviewed_snapshot(
         ));
     }
 
+    clear_provisional_web_edit_base_up_to_tx(&mut tx, account, share_id, reviewed_i64)
+        .await
+        .map_err(unwritable)?;
+
     if let Some(attachments) = parsed_attachments.as_deref() {
         reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, attachments)
             .await
@@ -801,7 +997,101 @@ pub(super) fn conflict_snapshot_from_row(row: &Value, expected_share_id: &str) -
     }))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SnapshotSource {
+    List,
+    LockedByIdRead,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CacheSnapshotOutcome {
+    Applied,
+    VerifyLegacyWebEditBase,
+}
+
+enum WebEditBaseRefresh {
+    Keep,
+    Clear,
+    SetFromAuthoritative,
+    VerifyViaLockedRead,
+}
+
+enum CacheSnapshotTransition {
+    Insert,
+    AdvanceContent,
+    RefreshMetadata { web_edit_base: WebEditBaseRefresh },
+    IgnoreStale,
+}
+
+struct ExistingCacheSnapshot {
+    content_revision: i64,
+    access_version: i64,
+    has_web_edit_base: bool,
+    web_edit_base_provisional: bool,
+    web_edit_base_confirmed_cleared: bool,
+}
+
+fn decide_cache_snapshot_transition(
+    existing: Option<ExistingCacheSnapshot>,
+    incoming_content_revision: i64,
+    incoming_access_version: i64,
+    incoming_has_web_edit_base: bool,
+    source: SnapshotSource,
+) -> CacheSnapshotTransition {
+    let Some(existing) = existing else {
+        return CacheSnapshotTransition::Insert;
+    };
+    if existing.content_revision < incoming_content_revision {
+        return CacheSnapshotTransition::AdvanceContent;
+    }
+    if existing.content_revision == incoming_content_revision
+        && existing.access_version <= incoming_access_version
+    {
+        let web_edit_base = if existing.web_edit_base_provisional {
+            // The cached revision came from a save/conflict receipt that omitted
+            // `web_edit_base_*`. Restore directly only from a fresh by-ID read
+            // executed under the per-share lock; otherwise verify under lock.
+            if incoming_has_web_edit_base {
+                match source {
+                    SnapshotSource::LockedByIdRead => WebEditBaseRefresh::SetFromAuthoritative,
+                    SnapshotSource::List => WebEditBaseRefresh::VerifyViaLockedRead,
+                }
+            } else {
+                WebEditBaseRefresh::Clear
+            }
+        } else if !existing.has_web_edit_base
+            && incoming_has_web_edit_base
+            && !existing.web_edit_base_confirmed_cleared
+        {
+            // Unmarked legacy row written before provisional/cleared tracking:
+            // confirm via a fresh by-ID read under the share lock before restoring
+            // so earlier list responses can never resurrect acknowledged bases.
+            match source {
+                SnapshotSource::LockedByIdRead => WebEditBaseRefresh::SetFromAuthoritative,
+                SnapshotSource::List => WebEditBaseRefresh::VerifyViaLockedRead,
+            }
+        } else if existing.has_web_edit_base && !incoming_has_web_edit_base {
+            WebEditBaseRefresh::Clear
+        } else {
+            WebEditBaseRefresh::Keep
+        };
+        return CacheSnapshotTransition::RefreshMetadata { web_edit_base };
+    }
+    CacheSnapshotTransition::IgnoreStale
+}
+
 pub(super) async fn cache_snapshot(pool: &SqlitePool, account: &str, row: &Value) -> Result<()> {
+    cache_snapshot_with_source(pool, account, row, SnapshotSource::List)
+        .await
+        .map(|_| ())
+}
+
+async fn cache_snapshot_with_source(
+    pool: &SqlitePool,
+    account: &str,
+    row: &Value,
+    source: SnapshotSource,
+) -> Result<CacheSnapshotOutcome> {
     let text = |key: &str| {
         row[key]
             .as_str()
@@ -845,54 +1135,290 @@ pub(super) async fn cache_snapshot(pool: &SqlitePool, account: &str, row: &Value
         .begin_with("BEGIN IMMEDIATE")
         .await
         .map_err(unwritable)?;
-    let written = sqlx::query(
-        "INSERT INTO shared_session_cache
-          (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision, title,
-           body_json, attachments_json, capability, manage_access, access_version, web_editable,
-           web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json,
-           published_at, cached_at)
-         VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
-         ON CONFLICT(viewer_user_id, share_id) DO UPDATE SET
-          workspace_id = excluded.workspace_id, session_id = excluded.session_id,
-          content_revision = excluded.content_revision, title = excluded.title,
-          body_json = excluded.body_json, attachments_json = excluded.attachments_json,
-          capability = excluded.capability, manage_access = excluded.manage_access,
-          access_version = excluded.access_version, web_editable = excluded.web_editable,
-          web_edit_base_content_revision = excluded.web_edit_base_content_revision,
-          web_edit_base_title = excluded.web_edit_base_title,
-          web_edit_base_body_json = excluded.web_edit_base_body_json,
-          published_at = excluded.published_at, cached_at = excluded.cached_at
-         WHERE shared_session_cache.content_revision <= excluded.content_revision",
-    )
-    .bind(share_id)
-    .bind(account)
-    .bind(workspace_id)
-    .bind(session_id)
-    .bind(content_revision)
-    .bind(title)
-    .bind(body.to_string())
-    .bind(&attachments_json)
-    .bind(capability)
-    .bind(manage_access)
-    .bind(access_version)
-    .bind(web_editable)
-    .bind(web_edit_base.as_ref().map(|base| base.content_revision))
-    .bind(web_edit_base.as_ref().map(|base| base.title.as_str()))
-    .bind(web_edit_base.as_ref().map(|base| base.body_json.as_str()))
-    .bind(published_at)
-    .execute(&mut *tx)
-    .await
-    .map_err(unwritable)?;
-
-    if written.rows_affected() == 0 {
-        tx.commit().await.map_err(unwritable)?;
-        return Ok(());
-    }
-
-    reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, &attachments)
+    let marker = read_web_edit_base_marker_tx(&mut tx, account, share_id)
         .await
         .map_err(unwritable)?;
+    let acknowledged_clean_rev: Option<i64> = sqlx::query_scalar(
+        "SELECT acknowledged_content_revision
+         FROM session_share_sync_state
+         WHERE viewer_user_id = ? AND share_id = ? AND status = 'clean'",
+    )
+    .bind(account)
+    .bind(share_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(unwritable)?;
+    let existing_state = sqlx::query(
+        "SELECT content_revision, access_version,
+                web_edit_base_content_revision IS NOT NULL AS has_web_edit_base
+         FROM shared_session_cache
+         WHERE viewer_user_id = ? AND share_id = ?",
+    )
+    .bind(account)
+    .bind(share_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(unwritable)?
+    .map(|existing| {
+        let rev = existing.try_get::<i64, _>("content_revision").unwrap_or(0);
+        let access_ver = existing.try_get::<i64, _>("access_version").unwrap_or(0);
+        let has_base = existing
+            .try_get::<bool, _>("has_web_edit_base")
+            .or_else(|_| {
+                existing
+                    .try_get::<i64, _>("has_web_edit_base")
+                    .map(|value| value != 0)
+            })
+            .unwrap_or(false);
+        let confirmed_cleared = marker.confirmed_cleared_through >= rev
+            || acknowledged_clean_rev.is_some_and(|ack| ack >= rev);
+        ExistingCacheSnapshot {
+            content_revision: rev,
+            access_version: access_ver,
+            has_web_edit_base: has_base,
+            web_edit_base_provisional: marker.provisional_revision == Some(rev)
+                && !confirmed_cleared,
+            web_edit_base_confirmed_cleared: confirmed_cleared,
+        }
+    });
+
+    let mut outcome = CacheSnapshotOutcome::Applied;
+    match decide_cache_snapshot_transition(
+        existing_state,
+        content_revision,
+        access_version,
+        web_edit_base.is_some(),
+        source,
+    ) {
+        CacheSnapshotTransition::Insert => {
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision, title,
+                   body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json,
+                   published_at, cached_at)
+                 VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            )
+            .bind(share_id)
+            .bind(account)
+            .bind(workspace_id)
+            .bind(session_id)
+            .bind(content_revision)
+            .bind(title)
+            .bind(body.to_string())
+            .bind(&attachments_json)
+            .bind(capability)
+            .bind(manage_access)
+            .bind(access_version)
+            .bind(web_editable)
+            .bind(web_edit_base.as_ref().map(|base| base.content_revision))
+            .bind(web_edit_base.as_ref().map(|base| base.title.as_str()))
+            .bind(web_edit_base.as_ref().map(|base| base.body_json.as_str()))
+            .bind(published_at)
+            .execute(&mut *tx)
+            .await
+            .map_err(unwritable)?;
+            if manage_access && web_edit_base.is_none() {
+                clear_provisional_web_edit_base_up_to_tx(
+                    &mut tx,
+                    account,
+                    share_id,
+                    content_revision,
+                )
+                .await
+                .map_err(unwritable)?;
+            } else {
+                clear_provisional_revision_only_tx(&mut tx, account, share_id)
+                    .await
+                    .map_err(unwritable)?;
+            }
+            reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, &attachments)
+                .await
+                .map_err(unwritable)?;
+        }
+        CacheSnapshotTransition::AdvanceContent => {
+            sqlx::query(
+                "UPDATE shared_session_cache
+                 SET workspace_id = ?, session_id = ?, content_revision = ?, title = ?,
+                     body_json = ?, attachments_json = ?, capability = ?, manage_access = ?,
+                     access_version = ?, web_editable = ?,
+                     web_edit_base_content_revision = ?, web_edit_base_title = ?,
+                     web_edit_base_body_json = ?, published_at = ?,
+                     cached_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE viewer_user_id = ? AND share_id = ? AND content_revision < ?",
+            )
+            .bind(workspace_id)
+            .bind(session_id)
+            .bind(content_revision)
+            .bind(title)
+            .bind(body.to_string())
+            .bind(&attachments_json)
+            .bind(capability)
+            .bind(manage_access)
+            .bind(access_version)
+            .bind(web_editable)
+            .bind(web_edit_base.as_ref().map(|base| base.content_revision))
+            .bind(web_edit_base.as_ref().map(|base| base.title.as_str()))
+            .bind(web_edit_base.as_ref().map(|base| base.body_json.as_str()))
+            .bind(published_at)
+            .bind(account)
+            .bind(share_id)
+            .bind(content_revision)
+            .execute(&mut *tx)
+            .await
+            .map_err(unwritable)?;
+            if manage_access && web_edit_base.is_none() {
+                clear_provisional_web_edit_base_up_to_tx(
+                    &mut tx,
+                    account,
+                    share_id,
+                    content_revision,
+                )
+                .await
+                .map_err(unwritable)?;
+            } else {
+                clear_provisional_revision_only_tx(&mut tx, account, share_id)
+                    .await
+                    .map_err(unwritable)?;
+            }
+            reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, &attachments)
+                .await
+                .map_err(unwritable)?;
+        }
+        CacheSnapshotTransition::RefreshMetadata {
+            web_edit_base: base_refresh,
+        } => {
+            // Same revision: never overwrite content or resurrect an explicitly cleared
+            // `web_edit_base_*`. Only repair a provisional or unmarked legacy base after
+            // a locked by-ID read confirms it is still pending, or clear after remote ack.
+            match base_refresh {
+                WebEditBaseRefresh::SetFromAuthoritative => {
+                    sqlx::query(
+                        "UPDATE shared_session_cache
+                         SET capability = ?, manage_access = ?, access_version = ?, web_editable = ?,
+                             web_edit_base_content_revision = ?,
+                             web_edit_base_title = ?,
+                             web_edit_base_body_json = ?,
+                             cached_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                         WHERE viewer_user_id = ? AND share_id = ? AND content_revision = ?",
+                    )
+                    .bind(capability)
+                    .bind(manage_access)
+                    .bind(access_version)
+                    .bind(web_editable)
+                    .bind(web_edit_base.as_ref().map(|base| base.content_revision))
+                    .bind(web_edit_base.as_ref().map(|base| base.title.as_str()))
+                    .bind(web_edit_base.as_ref().map(|base| base.body_json.as_str()))
+                    .bind(account)
+                    .bind(share_id)
+                    .bind(content_revision)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(unwritable)?;
+                    clear_provisional_revision_only_tx(&mut tx, account, share_id)
+                        .await
+                        .map_err(unwritable)?;
+                }
+                WebEditBaseRefresh::Clear => {
+                    sqlx::query(
+                        "UPDATE shared_session_cache
+                         SET capability = ?, manage_access = ?, access_version = ?, web_editable = ?,
+                             web_edit_base_content_revision = NULL,
+                             web_edit_base_title = NULL,
+                             web_edit_base_body_json = NULL,
+                             cached_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                         WHERE viewer_user_id = ? AND share_id = ? AND content_revision = ?",
+                    )
+                    .bind(capability)
+                    .bind(manage_access)
+                    .bind(access_version)
+                    .bind(web_editable)
+                    .bind(account)
+                    .bind(share_id)
+                    .bind(content_revision)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(unwritable)?;
+                    if manage_access {
+                        clear_provisional_web_edit_base_up_to_tx(
+                            &mut tx,
+                            account,
+                            share_id,
+                            content_revision,
+                        )
+                        .await
+                        .map_err(unwritable)?;
+                    } else {
+                        clear_provisional_revision_only_tx(&mut tx, account, share_id)
+                            .await
+                            .map_err(unwritable)?;
+                    }
+                }
+                WebEditBaseRefresh::Keep => {
+                    sqlx::query(
+                        "UPDATE shared_session_cache
+                         SET capability = ?, manage_access = ?, access_version = ?, web_editable = ?,
+                             cached_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                         WHERE viewer_user_id = ? AND share_id = ? AND content_revision = ?",
+                    )
+                    .bind(capability)
+                    .bind(manage_access)
+                    .bind(access_version)
+                    .bind(web_editable)
+                    .bind(account)
+                    .bind(share_id)
+                    .bind(content_revision)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(unwritable)?;
+                    if manage_access && web_edit_base.is_none() {
+                        clear_provisional_web_edit_base_up_to_tx(
+                            &mut tx,
+                            account,
+                            share_id,
+                            content_revision,
+                        )
+                        .await
+                        .map_err(unwritable)?;
+                    } else if marker
+                        .provisional_revision
+                        .is_some_and(|rev| rev <= content_revision)
+                    {
+                        clear_provisional_revision_only_tx(&mut tx, account, share_id)
+                            .await
+                            .map_err(unwritable)?;
+                    }
+                }
+                WebEditBaseRefresh::VerifyViaLockedRead => {
+                    sqlx::query(
+                        "UPDATE shared_session_cache
+                         SET capability = ?, manage_access = ?, access_version = ?, web_editable = ?,
+                             cached_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                         WHERE viewer_user_id = ? AND share_id = ? AND content_revision = ?",
+                    )
+                    .bind(capability)
+                    .bind(manage_access)
+                    .bind(access_version)
+                    .bind(web_editable)
+                    .bind(account)
+                    .bind(share_id)
+                    .bind(content_revision)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(unwritable)?;
+                    outcome = CacheSnapshotOutcome::VerifyLegacyWebEditBase;
+                }
+            }
+            reconcile_attachment_cache_tx(&mut tx, account, share_id, access_version, &attachments)
+                .await
+                .map_err(unwritable)?;
+        }
+        CacheSnapshotTransition::IgnoreStale => {
+            tx.commit().await.map_err(unwritable)?;
+            return Ok(CacheSnapshotOutcome::Applied);
+        }
+    }
 
     tx.commit().await.map_err(unwritable)?;
-    Ok(())
+    Ok(outcome)
 }

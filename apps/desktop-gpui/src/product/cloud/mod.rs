@@ -60,6 +60,7 @@ struct Core {
     sync: sync::Sync,
     vault: Arc<PathBuf>,
     download_control: DownloadControl,
+    share_reconciliation: sharing::ShareReconciliationCoordinator,
     mutations: Mutex<()>,
     notice: Mutex<Option<String>>,
 }
@@ -104,6 +105,7 @@ impl CloudServices {
                     sync,
                     vault: services.vault.clone(),
                     download_control: DownloadControl::default(),
+                    share_reconciliation: sharing::ShareReconciliationCoordinator::default(),
                     mutations: Mutex::new(()),
                     notice: Mutex::new(None),
                 }))

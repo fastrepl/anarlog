@@ -16,18 +16,30 @@ import { readAuthenticatedSharedNote } from "@/functions/shared-notes";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import {
   buildSharedNoteLiveSocketUrl,
-  LIVE_SEED_ORIGIN,
+  recordLiveDocRevision,
+  SharedNoteFlushController,
   type SharedNoteLiveConnection,
   SharedNoteLiveClient,
-  titleFromDocument,
+  type SharedNoteWebEditInput,
 } from "@/lib/shared-note-live";
 import {
+  type SharedNoteDocument,
   type SharedNoteSnapshot,
   withoutDuplicateLeadingTitle,
 } from "@/lib/shared-notes";
 
-const FLUSH_DEBOUNCE_MS = 2_000;
-const MAX_AUTO_RETRIES = 3;
+function seedLiveBody(body: SharedNoteDocument, fragment: Y.XmlFragment): void {
+  seedFragment(schema, body, fragment);
+}
+
+function readLiveBody(fragment: Y.XmlFragment): unknown {
+  return yXmlFragmentToProsemirrorJSON(fragment);
+}
+
+interface LiveSession {
+  client: SharedNoteLiveClient;
+  flusher: SharedNoteFlushController;
+}
 
 /**
  * Editable shared-note surface bound to the api-sync live document. The CRDT
@@ -51,59 +63,30 @@ export function SharedNoteLiveSurface({
   shareId: string;
   snapshot: SharedNoteSnapshot;
 }) {
-  const revisionRef = useRef(snapshot.contentRevision);
-  const dirtyRef = useRef(false);
-  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scheduleFlushRef = useRef<(delayMs?: number) => void>(() => {});
-  const failedFlushesRef = useRef(0);
   const [generation, setGeneration] = useState(0);
 
   const saveMutation = useMutation({
-    mutationFn: async (fragment: Y.XmlFragment) => {
-      const body = yXmlFragmentToProsemirrorJSON(fragment);
-      const attempt = () =>
-        saveSharedNoteWebEdit({
-          data: {
-            shareId,
-            baseRevision: revisionRef.current,
-            mutationId: crypto.randomUUID(),
-            title: titleFromDocument(body, snapshot.title),
-            body,
-            attachmentIds: snapshot.attachments.map((a) => a.id),
-          },
-        });
-      let result = await attempt();
-      if (result.status === "conflict") {
-        const current = await readAuthenticatedSharedNote({ data: shareId });
-        if (current.status === "ready") {
-          revisionRef.current = Math.max(
-            revisionRef.current,
-            current.note.snapshot.contentRevision,
-          );
-          result = await attempt();
-        }
-      }
-      if (result.status === "ready") {
-        revisionRef.current = Math.max(
-          revisionRef.current,
-          result.snapshot.contentRevision,
-        );
-      }
-      return result;
-    },
+    mutationFn: (input: SharedNoteWebEditInput) =>
+      saveSharedNoteWebEdit({ data: input }),
     retry: false,
   });
-  const { mutate: save, data: saveResult } = saveMutation;
+  const { mutateAsync: saveAsync, data: saveResult } = saveMutation;
 
-  const clientRef = useRef<SharedNoteLiveClient | null>(null);
-  const createClient = useCallback(() => {
+  const mountedRef = useRef(true);
+  const sessionRef = useRef<LiveSession | null>(null);
+  const createSession = useCallback((): LiveSession => {
+    let observedRevision = snapshot.contentRevision;
+    let flusher: SharedNoteFlushController | null = null;
+
+    const observeRevision = (contentRevision: number) => {
+      observedRevision = Math.max(observedRevision, contentRevision);
+      flusher?.observeRemoteRevision(contentRevision);
+    };
+
     const connect = async (): Promise<SharedNoteLiveConnection> => {
       const result = await createSharedNoteLiveTicket({ data: shareId });
       if (result.status !== "ready") return result;
-      revisionRef.current = Math.max(
-        revisionRef.current,
-        result.ticket.contentRevision,
-      );
+      observeRevision(result.ticket.contentRevision);
       return {
         status: "ready",
         socket: new WebSocket(
@@ -115,111 +98,80 @@ export function SharedNoteLiveSurface({
         ),
       };
     };
-    const liveClient = new SharedNoteLiveClient({
+
+    const client = new SharedNoteLiveClient({
       connect,
-      seed: (fragment) =>
-        seedFragment(
-          schema,
+      seed: (fragment) => {
+        seedLiveBody(
           withoutDuplicateLeadingTitle(snapshot.body, snapshot.title),
           fragment,
-        ),
+        );
+        recordLiveDocRevision(fragment.doc, snapshot);
+      },
       onReset: () => {
-        dirtyRef.current = false;
-        setGeneration((value) => value + 1);
+        flusher?.handleReset();
+        if (mountedRef.current) {
+          setGeneration((value) => value + 1);
+        }
       },
-      onRemoteRevision: (contentRevision) => {
-        revisionRef.current = Math.max(revisionRef.current, contentRevision);
+      onRemoteRevision: observeRevision,
+    });
+
+    flusher = new SharedNoteFlushController({
+      client,
+      shareId,
+      fallbackTitle: snapshot.title,
+      attachmentIds: snapshot.attachments.map((attachment) => attachment.id),
+      initialRevision: snapshot.contentRevision,
+      initialSnapshot: snapshot,
+      seedBody: seedLiveBody,
+      readBody: readLiveBody,
+      save: (input) =>
+        mountedRef.current
+          ? saveAsync(input)
+          : saveSharedNoteWebEdit({ data: input }),
+      readCurrentSnapshot: async () => {
+        const current = await readAuthenticatedSharedNote({ data: shareId });
+        return current.status === "ready" ? current.note.snapshot : null;
       },
     });
-    return liveClient;
-  }, [shareId, snapshot]);
-
-  // The client lives for exactly one effect lifetime, so a StrictMode
-  // mount/unmount/mount cycle gets a fresh connection instead of a destroyed one.
-  if (clientRef.current === null) clientRef.current = createClient();
-  const client = clientRef.current;
-
-  const flushNow = useCallback(() => {
-    const current = clientRef.current;
-    if (!current || !dirtyRef.current || current.getStatus().kind !== "live") {
-      return;
+    if (observedRevision > snapshot.contentRevision) {
+      flusher.observeRemoteRevision(observedRevision);
     }
-    dirtyRef.current = false;
-    save(current.fragment, {
-      onSettled: (result) => {
-        if (result?.status === "ready") {
-          failedFlushesRef.current = 0;
-          return;
-        }
-        // Keep the edits marked unsaved so a later flush retries them. Only a
-        // few backed-off retries run on their own; after that (or when the
-        // server refuses the edit) the next local edit triggers the retry.
-        dirtyRef.current = true;
-        failedFlushesRef.current += 1;
-        if (
-          result?.status !== "forbidden" &&
-          failedFlushesRef.current <= MAX_AUTO_RETRIES
-        ) {
-          scheduleFlushRef.current(
-            FLUSH_DEBOUNCE_MS * 2 ** failedFlushesRef.current,
-          );
-        }
-      },
-    });
-  }, [save]);
 
-  const scheduleFlush = useCallback(
-    (delayMs: number = FLUSH_DEBOUNCE_MS) => {
-      if (flushTimerRef.current !== null) clearTimeout(flushTimerRef.current);
-      flushTimerRef.current = setTimeout(() => {
-        flushTimerRef.current = null;
-        flushNow();
-      }, delayMs);
-    },
-    [flushNow],
-  );
-  scheduleFlushRef.current = scheduleFlush;
+    return { client, flusher };
+  }, [saveAsync, shareId, snapshot]);
+
+  // The session lives for exactly one effect lifetime, so a StrictMode
+  // mount/unmount/mount cycle gets a fresh connection instead of a destroyed one.
+  if (sessionRef.current === null) sessionRef.current = createSession();
+  const { client, flusher } = sessionRef.current;
 
   useMountEffect(() => {
-    if (clientRef.current === null) {
-      clientRef.current = createClient();
+    mountedRef.current = true;
+    if (sessionRef.current === null) {
+      sessionRef.current = createSession();
       setGeneration((value) => value + 1);
     }
-    const client = clientRef.current;
-    // Only edits authored in this tab are flushed: remote peers flush their
-    // own, and the relay-applied updates carry the client as origin.
-    const onUpdate = (_update: Uint8Array, origin: unknown, doc: Y.Doc) => {
-      if (
-        origin === client ||
-        origin === LIVE_SEED_ORIGIN ||
-        doc !== client.doc
-      ) {
-        return;
-      }
-      dirtyRef.current = true;
-      scheduleFlush();
-    };
-    let boundDoc = client.doc;
-    boundDoc.on("update", onUpdate);
-    const rebind = client.subscribe(() => {
-      if (client.doc === boundDoc) return;
-      boundDoc = client.doc;
-      boundDoc.on("update", onUpdate);
-    });
-    window.addEventListener("pagehide", flushNow);
+    const active = sessionRef.current;
+    const handlePageHide = () => active.flusher.flushNow();
+    window.addEventListener("pagehide", handlePageHide);
     return () => {
-      window.removeEventListener("pagehide", flushNow);
-      rebind();
-      if (flushTimerRef.current !== null) clearTimeout(flushTimerRef.current);
-      flushNow();
-      client.destroy();
-      clientRef.current = null;
+      mountedRef.current = false;
+      window.removeEventListener("pagehide", handlePageHide);
+      void active.flusher.flushAndDestroy();
+      active.client.destroy();
+      sessionRef.current = null;
     };
   });
 
   const subscribe = useCallback(
     (listener: () => void) => client.subscribe(listener),
     [client],
+  );
+  const subscribeFlusher = useCallback(
+    (listener: () => void) => flusher.subscribe(listener),
+    [flusher],
   );
   const status = useSyncExternalStore(
     subscribe,
@@ -229,6 +181,16 @@ export function SharedNoteLiveSurface({
   const synced = useSyncExternalStore(
     subscribe,
     () => client.isSynced(),
+    () => false,
+  );
+  const hasConflict = useSyncExternalStore(
+    subscribeFlusher,
+    () => flusher.hasConflict(),
+    () => false,
+  );
+  const liveDocReconciled = useSyncExternalStore(
+    subscribeFlusher,
+    () => flusher.isLiveDocReconciled(),
     () => false,
   );
 
@@ -243,12 +205,21 @@ export function SharedNoteLiveSurface({
     snapshot,
   };
 
-  if (!editable || !synced) {
+  if (!editable || !synced || !liveDocReconciled) {
     return (
-      <SharedNoteReadSurface
-        key={`read:${snapshot.contentRevision}`}
-        {...surfaceProps}
-      />
+      <>
+        <SharedNoteReadSurface
+          key={`read:${snapshot.contentRevision}`}
+          {...surfaceProps}
+        />
+        {editable && synced && !liveDocReconciled && hasConflict && (
+          <p className="text-color-muted mt-4 text-sm" role="status">
+            A newer version of this shared note was published elsewhere. Live
+            editing is paused until the collaborative document catches up to the
+            latest published copy.
+          </p>
+        )}
+      </>
     );
   }
 
@@ -260,9 +231,15 @@ export function SharedNoteLiveSurface({
         collaboration={{ fragment: client.fragment }}
       />
       {saveResult?.status === "forbidden" && (
-        <p className="text-color-muted mt-4 text-xs" role="status">
+        <p className="text-color-muted mt-4 text-sm" role="status">
           Your edits are live for collaborators but could not be saved to the
           shared note.
+        </p>
+      )}
+      {hasConflict && (
+        <p className="text-color-muted mt-4 text-sm" role="status">
+          A newer version of this shared note was published elsewhere. Reload to
+          see the latest copy before saving changes.
         </p>
       )}
     </>

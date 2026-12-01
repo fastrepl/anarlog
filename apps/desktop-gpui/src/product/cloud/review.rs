@@ -167,6 +167,15 @@ impl Core {
             .session_id
             .as_ref()
             .ok_or_else(|| failure("Select a meeting"))?;
+        let viewer = super::account(lease)?.to_owned();
+        let initial_state = self
+            .share_state(services, lease, session)
+            .await?
+            .ok_or(ServiceError::Conflict)?;
+        let share_guard = self
+            .share_reconciliation
+            .lock(&viewer, &initial_state.share_id)
+            .await;
         let mut state = self
             .share_state(services, lease, session)
             .await?
@@ -286,7 +295,7 @@ impl Core {
                     services,
                     lease,
                     session,
-                    &state,
+                    &mut state,
                     &remote,
                     &baseline_hash,
                     true,
@@ -297,13 +306,14 @@ impl Core {
                 // Keep the reviewed snapshot and retryable mutation intact until the snapshot PUT
                 // succeeds; a failed PUT leaves the conflict review retryable, and a newer 409
                 // replaces the reviewed snapshot with the newer conflict.
-                self.publish_conflict_resolution(
+                self.publish_conflict_resolution_locked(
                     services,
                     lease,
                     scope,
                     state,
                     reviewed_revision,
                     attachments,
+                    &share_guard,
                 )
                 .await?;
             }
