@@ -85,6 +85,9 @@ const RECORD_RED: u32 = 0xef4444;
 pub struct NoteView {
     runtime: RuntimeHandle,
     title: Entity<TextInput>,
+    /// The Memos tab's title line, editing the same draft as `title`. It keeps the title
+    /// editable while recording, when the header shows the view switcher instead.
+    heading: Entity<TextInput>,
     current: Option<Arc<OpenSession>>,
     content: Option<AnyView>,
     message: String,
@@ -110,6 +113,8 @@ pub struct NoteView {
     transcript_events: Option<Subscription>,
     player: Option<Entity<PlayerView>>,
     menu: bool,
+    /// The tab the header's Copy button just copied, shown as a check until the task ends.
+    copied: Option<(NoteTab, Task<()>)>,
     menu_index: Option<usize>,
     menu_focus: FocusHandle,
     return_focus: Option<FocusHandle>,
@@ -458,6 +463,15 @@ fn stored_markdown(body: &str, format: &str) -> String {
         .unwrap_or_default()
 }
 
+/// A stored or live body as `(markdown, html)` for the Copy button; `None` when empty.
+fn copy_flavors(body: &str, format: &str) -> Option<(String, String)> {
+    let markdown = stored_markdown(body, format);
+    (!markdown.is_empty()).then(|| {
+        let html = crate::editor::markdown_html(&markdown);
+        (markdown, html)
+    })
+}
+
 /// The view `forward` (or back) from `current`, wrapping like shipping's ⌘⌥←/→.
 fn adjacent_tab(tabs: &[NoteTab], current: &NoteTab, forward: bool) -> Option<NoteTab> {
     let index = tabs.iter().position(|tab| tab == current)?;
@@ -598,17 +612,63 @@ impl NoteView {
                 this.rename(cx);
             }
         });
+        let heading = cx.new(|cx| {
+            TextInput::new(title_placeholder, cx)
+                .inline()
+                .text_size(px(24.))
+                .label(title_label)
+        });
+        let heading_input =
+            cx.subscribe_in(&heading, window, |this, heading, event, window, cx| {
+                match event {
+                    InputEvent::Changed => {
+                        let text = heading.read(cx).buffer.text.clone();
+                        if this.title.read(cx).buffer.text != text {
+                            this.title.update(cx, |title, cx| title.set_text(text, cx));
+                        }
+                    }
+                    InputEvent::Submitted => {
+                        if !this.summaries_read_only {
+                            this.rename(cx);
+                        }
+                        window.blur(cx);
+                    }
+                    InputEvent::Rejected => {
+                        this.message = "Title input is limited to 4096 bytes.".into()
+                    }
+                }
+                cx.notify();
+            });
+        let heading_blur = cx.on_blur(&heading.focus_handle(cx), window, |this, _, cx| {
+            if !this.summaries_read_only {
+                this.rename(cx);
+            }
+        });
+        // Loads, renames, restores and header typing all reach the heading through the title.
+        let heading_sync = cx.observe(&title, |this, title, cx| {
+            let text = title.read(cx).buffer.text.clone();
+            this.heading.update(cx, |heading, cx| {
+                if heading.buffer.text != text {
+                    heading.set_text(text, cx);
+                }
+            });
+        });
         let uploads = Uploads::global(cx);
         let summary_jobs = summary::SummaryJobs::global(cx);
         let mut subscriptions = vec![
             input,
             blur,
+            heading_input,
+            heading_blur,
+            heading_sync,
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
                 let placeholder = crate::i18n::t("Untitled", cx);
-                this.title.update(cx, |input, cx| {
-                    input.set_placeholder(placeholder);
-                    cx.notify();
-                });
+                for input in [this.title.clone(), this.heading.clone()] {
+                    input.update(cx, |input, cx| {
+                        input.set_placeholder(placeholder);
+                        cx.notify();
+                    });
+                }
                 cx.notify();
             }),
             cx.observe_global::<MeetingServices>(|this, cx| this.load_audio(cx)),
@@ -681,6 +741,7 @@ impl NoteView {
         Self {
             runtime,
             title,
+            heading,
             current: None,
             content: None,
             message: "Select a note from your local library.".into(),
@@ -699,6 +760,7 @@ impl NoteView {
             transcript_events: None,
             player: None,
             menu: false,
+            copied: None,
             menu_index: None,
             menu_focus: cx.focus_handle(),
             return_focus: None,
@@ -1787,9 +1849,11 @@ impl NoteView {
     /// the shown note.
     fn hold_title(&mut self, cx: &mut Context<Self>) {
         let deletion_held = self.session_id().is_some_and(|id| NoteHolds::held(cx, id));
-        self.title.update(cx, |title, cx| {
-            title.set_read_only(deletion_held || self.summaries_read_only, cx)
-        });
+        for input in [self.title.clone(), self.heading.clone()] {
+            input.update(cx, |input, cx| {
+                input.set_read_only(deletion_held || self.summaries_read_only, cx)
+            });
+        }
         if let Some(id) = self
             .brief_job
             .as_ref()
@@ -2209,23 +2273,8 @@ impl NoteView {
     fn choose_tab_menu(&mut self, menu: TabMenu, label: &str, cx: &mut Context<Self>) {
         self.tab_menu = None;
         match (menu, label) {
-            (TabMenu::Memo, "Copy") => {
-                let (body, format) = &self.details.memo;
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(stored_markdown(
-                    body, format,
-                )));
-                toasts::success("Memo copied to clipboard", cx);
-            }
-            (TabMenu::Summary(id), "Copy") => {
-                if let Some(summary) = self.details.summaries.iter().find(|s| s.id.0 == id) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(stored_markdown(
-                        &summary.body,
-                        &summary.body_format,
-                    )));
-                    let title = self.summary_title(&id, cx);
-                    toasts::success(format!("{title} copied to clipboard"), cx);
-                }
-            }
+            (TabMenu::Memo, "Copy") => self.copy_tab(&NoteTab::Memos, cx),
+            (TabMenu::Summary(id), "Copy") => self.copy_tab(&NoteTab::Summary(id), cx),
             (TabMenu::Summary(_), "Regenerate") => self.regenerate(cx),
             (TabMenu::Summary(id), "Remove") => self.remove_summary(id, cx),
             _ => {}
@@ -3269,6 +3318,148 @@ impl NoteView {
             .into_any_element()
     }
 
+    /// Whether the header shows the title as a breadcrumb; otherwise the Memos tab shows it.
+    fn breadcrumb_title(&self, tabs: &[NoteTab]) -> bool {
+        tabs.len() <= 1 && self.mode == SessionMode::Inactive && !self.meeting_over()
+    }
+
+    /// The tab's content as `(markdown, html)`: the live editor's document when there is one,
+    /// else the stored body. `None` when the tab has nothing to copy.
+    fn tab_copy(&self, tab: &NoteTab, cx: &gpui::App) -> Option<(String, String)> {
+        let live = |editor: Option<Entity<EditorPane>>| {
+            editor.and_then(|editor| editor.read(cx).document_body())
+        };
+        match tab {
+            NoteTab::Summary(id) => live(
+                self.summary_editors
+                    .get(&DocumentId(id.clone()))
+                    .map(|summary| summary.editor.clone()),
+            )
+            .map(|body| copy_flavors(&body, "prosemirror_json"))
+            .or_else(|| {
+                self.details
+                    .summaries
+                    .iter()
+                    .find(|summary| &summary.id.0 == id)
+                    .map(|summary| copy_flavors(&summary.body, &summary.body_format))
+            })
+            .flatten(),
+            NoteTab::Memos => match live(self.memo_editor()) {
+                Some(body) => copy_flavors(&body, "prosemirror_json"),
+                None => copy_flavors(&self.details.memo.0, &self.details.memo.1),
+            },
+            NoteTab::Transcript => None,
+        }
+    }
+
+    fn tab_copy_empty(&self, tab: &NoteTab, cx: &gpui::App) -> bool {
+        match tab {
+            NoteTab::Summary(id) => match self.summary_editors.get(&DocumentId(id.clone())) {
+                Some(summary) => summary.editor.read(cx).is_pristine(),
+                None => self
+                    .details
+                    .summaries
+                    .iter()
+                    .find(|summary| &summary.id.0 == id)
+                    .is_none_or(|summary| !snapshot_has_content(summary)),
+            },
+            NoteTab::Memos => match self.memo_editor() {
+                Some(editor) => editor.read(cx).is_pristine(),
+                None => stored_markdown(&self.details.memo.0, &self.details.memo.1).is_empty(),
+            },
+            NoteTab::Transcript => self
+                .transcript
+                .as_ref()
+                .is_none_or(|transcript| !transcript.read(cx).has_words()),
+        }
+    }
+
+    /// Copies the whole tab: Markdown as plain text, plus HTML for apps that paste formatting.
+    fn copy_tab(&mut self, tab: &NoteTab, cx: &mut Context<Self>) {
+        if *tab == NoteTab::Transcript {
+            if let Some(transcript) = self.transcript.clone() {
+                transcript.update(cx, |transcript, cx| transcript.copy_all(cx));
+            }
+            return;
+        }
+        let Some((markdown, html)) = self.tab_copy(tab, cx) else {
+            return;
+        };
+        crate::editor::write_rich(cx, markdown, html);
+        match tab {
+            NoteTab::Summary(id) => {
+                let title = self.summary_title(id, cx);
+                toasts::success(format!("{title} copied to clipboard"), cx);
+            }
+            _ => toasts::success("Memo copied to clipboard", cx),
+        }
+    }
+
+    /// The header's Copy button for the shown tab.
+    fn copy_button(&self, current: &NoteTab, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let empty = self.tab_copy_empty(current, cx);
+        let copied = self.copied.as_ref().is_some_and(|(tab, _)| tab == current);
+        let label = crate::i18n::t_resolved("Copy", cx);
+        let tab = current.clone();
+        div()
+            .id("note-copy")
+            .a11y_button(label.text)
+            .a11y_language(label.locale)
+            .a11y_disabled(empty)
+            .size(px(28.))
+            .rounded(radius::MD)
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .when(empty, |view| view.opacity(0.4))
+            .when(!empty, |view| {
+                view.cursor_pointer()
+                    .hover(|view| view.bg(colors.accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_tab(&tab, cx);
+                        let reset = cx.spawn(async move |this, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(1500))
+                                .await;
+                            let _ = this.update(cx, |this, cx| {
+                                this.copied = None;
+                                cx.notify();
+                            });
+                        });
+                        this.copied = Some((tab.clone(), reset));
+                        cx.notify();
+                    }))
+            })
+            .child(if copied {
+                icon("chat/CheckIcon.svg", 14., colors.foreground)
+            } else {
+                icon("chat/CopyIcon.svg", 14., colors.muted_foreground)
+            })
+            .into_any_element()
+    }
+
+    /// The Memos tab's title line, in the summary title's size and weight.
+    fn memo_heading(&self, colors: Theme) -> AnyElement {
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .pt_4()
+            .pb_2()
+            .px(crate::ui::NOTE_SIDE_PADDING)
+            .bg(colors.card)
+            .child(
+                div()
+                    .w_full()
+                    .max_w(crate::ui::NOTE_MAX_WIDTH)
+                    .px_3()
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .child(self.heading.clone()),
+            )
+            .into_any_element()
+    }
+
     fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_comments_popover(window, cx);
         let colors = theme(window);
@@ -3285,7 +3476,7 @@ impl NoteView {
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
-        let breadcrumb = !switcher && self.mode == SessionMode::Inactive && !self.meeting_over();
+        let breadcrumb = self.breadcrumb_title(&tabs);
         // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
         // `max-w-56`; the input itself draws 14px text.
         let title_width = {
@@ -3360,6 +3551,10 @@ impl NoteView {
                     .flex()
                     .flex_shrink_0()
                     .items_center()
+                    .when(
+                        current != NoteTab::Transcript || self.transcript.is_some(),
+                        |view| view.child(self.copy_button(&current, colors, cx)),
+                    )
                     .when(!breadcrumb, |view| {
                         view.child(self.folder_chip(true, colors, cx))
                     })
@@ -3861,11 +4056,25 @@ impl Render for NoteView {
                     .into_any_element()
             }),
             _ => self.content.clone().map(|content| {
+                let heading = (ready
+                    && current == NoteTab::Memos
+                    && !self.breadcrumb_title(&tabs)
+                    && self.memo_editor().is_some())
+                .then(|| self.memo_heading(colors));
                 div()
                     .relative()
                     .size_full()
-                    .child(content)
-                    .children(self.memo_templates_overlay(colors, cx))
+                    .flex()
+                    .flex_col()
+                    .children(heading)
+                    .child(
+                        div()
+                            .relative()
+                            .flex_1()
+                            .min_h_0()
+                            .child(content)
+                            .children(self.memo_templates_overlay(colors, cx)),
+                    )
                     .into_any_element()
             }),
         };
@@ -3912,11 +4121,11 @@ impl Render for NoteView {
                 }
             }))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape"
-                    && this.title.focus_handle(cx).is_focused(window)
-                    && this.title.read(cx).buffer.marked.is_none()
-                    && this.has_unsaved_title(cx)
-                {
+                let editing = [&this.title, &this.heading].into_iter().any(|input| {
+                    input.focus_handle(cx).is_focused(window)
+                        && input.read(cx).buffer.marked.is_none()
+                });
+                if event.keystroke.key == "escape" && editing && this.has_unsaved_title(cx) {
                     this.restore_title(cx);
                     cx.stop_propagation();
                 }
@@ -4040,6 +4249,33 @@ mod tests {
         assert_eq!(
             current_tab(Some(&NoteTab::Transcript), false, &note_tabs(&[], false)),
             NoteTab::Memos
+        );
+    }
+
+    #[test]
+    fn copy_keeps_formatting_as_markdown_and_html() {
+        let body = json!({"type": "doc", "content": [
+            {"type": "heading", "attrs": {"level": 2}, "content": [{"type": "text", "text": "Next steps"}]},
+            {"type": "bulletList", "content": [{"type": "listItem", "content": [
+                {"type": "paragraph", "content": [
+                    {"type": "text", "text": "Ship "},
+                    {"type": "text", "text": "Friday", "marks": [{"type": "bold"}]},
+                    {"type": "text", "text": " <after review>"}
+                ]}
+            ]}]}
+        ]})
+        .to_string();
+        let (markdown, html) = copy_flavors(&body, "prosemirror_json").unwrap();
+        assert!(markdown.starts_with("## Next steps"), "{markdown}");
+        assert!(markdown.contains("**Friday**"), "{markdown}");
+        assert!(html.contains("<h2>Next steps</h2>"), "{html}");
+        assert!(
+            html.contains("<li>Ship <strong>Friday</strong> &lt;after review&gt;</li>"),
+            "{html}"
+        );
+        assert_eq!(
+            copy_flavors("{\"type\":\"doc\",\"content\":[]}", "prosemirror_json"),
+            None
         );
     }
 

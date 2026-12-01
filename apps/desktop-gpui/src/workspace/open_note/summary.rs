@@ -378,6 +378,32 @@ fn pulse(element: impl IntoElement + 'static, id: &'static str) -> impl IntoElem
     )
 }
 
+/// Bars rising and falling in a staggered loop while the model works before any text streams.
+fn loading_wave(color: Hsla) -> impl IntoElement {
+    const BARS: usize = 7;
+    const HEIGHT: f32 = 36.;
+    div()
+        .h(px(HEIGHT))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .with_animation(
+            "summary-loading-wave",
+            Animation::new(Duration::from_millis(1200)).repeat(),
+            move |row, delta| {
+                row.children((0..BARS).map(|index| {
+                    let phase = delta - index as f32 / BARS as f32 * 0.6;
+                    let swing = 0.5 - 0.5 * (phase * std::f32::consts::TAU).cos();
+                    div()
+                        .w(px(4.))
+                        .h(px(HEIGHT * (0.25 + 0.75 * swing)))
+                        .rounded(radius::FULL)
+                        .bg(color)
+                }))
+            },
+        )
+}
+
 /// A shadcn `Button`.
 fn button(
     id: &'static str,
@@ -1028,11 +1054,18 @@ impl NoteView {
         cx: &gpui::App,
     ) -> AnyElement {
         let local = self.model.is_some_and(|model| model.local);
-        let frame = div().px_3().pt_2().pb_2();
+        // The streamed text lines up with the note column the finished summary renders in.
+        let frame = div()
+            .w_full()
+            .max_w(crate::ui::NOTE_MAX_WIDTH + crate::ui::NOTE_SIDE_PADDING * 2.)
+            .mx_auto()
+            .px(crate::ui::NOTE_SIDE_PADDING + px(12.))
+            .pt_2()
+            .pb_2();
         if job.text.trim().is_empty() {
             let (status, tip) = if job.reasoning {
                 (
-                    crate::i18n::t("Model is thinking...", cx),
+                    crate::i18n::t_resolved("Model is thinking...", cx),
                     crate::i18n::t(
                         "Reasoning models think through the transcript before writing.",
                         cx,
@@ -1040,7 +1073,7 @@ impl NoteView {
                 )
             } else if local {
                 (
-                    crate::i18n::t("Analyzing structure...", cx),
+                    crate::i18n::t_resolved("Analyzing structure...", cx),
                     crate::i18n::t(
                         "On-device models can take a few minutes to warm up before text appears.",
                         cx,
@@ -1048,38 +1081,45 @@ impl NoteView {
                 )
             } else {
                 (
-                    crate::i18n::t("Analyzing structure...", cx),
+                    crate::i18n::t_resolved("Analyzing structure...", cx),
                     crate::i18n::t("Tip: The Anarlog team loves our users!", cx),
                 )
             };
-            return frame
+            return centered()
+                .min_h(px(504.))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .text_sm()
-                .text_color(colors.muted_foreground)
-                .child(pulse(
-                    div().line_height(px(20.)).child(status),
-                    "summary-status",
-                ))
+                .items_center()
+                .justify_center()
+                .gap_5()
+                .px_6()
+                .text_center()
+                .child(loading_wave(colors.muted_foreground))
                 .child(
                     div()
+                        .max_w(px(448.))
                         .flex()
-                        .items_start()
-                        .gap(px(6.))
-                        .pl_4()
-                        .text_xs()
-                        .line_height(px(20.))
+                        .flex_col()
+                        .gap_2()
+                        .child(crate::i18n::locale_scope(
+                            "summary-status-locale",
+                            status.locale,
+                            div()
+                                .id("summary-status")
+                                .a11y_status(status.text, false)
+                                .text_base()
+                                .line_height(px(24.))
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .text_color(colors.foreground)
+                                .child(status.text),
+                        ))
                         .child(
                             div()
-                                .mt(px(5.))
-                                .size_2()
-                                .flex_shrink_0()
-                                .border_b_1()
-                                .border_l_1()
-                                .border_color(colors.muted_foreground.opacity(0.6)),
-                        )
-                        .child(tip),
+                                .text_sm()
+                                .line_height(px(22.75))
+                                .text_color(colors.muted_foreground)
+                                .child(tip),
+                        ),
                 )
                 .into_any_element();
         }

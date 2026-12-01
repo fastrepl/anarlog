@@ -165,6 +165,7 @@ hound = { workspace = true }
 html5ever = "=0.38.0"
 image = { workspace = true, features = ["png"] }
 keyring = { workspace = true }
+markdown = "=1.0.0"
 markup5ever_rcdom = "=0.38.0"
 mime_guess = "=2.0.5"
 open = "=5.3.3"

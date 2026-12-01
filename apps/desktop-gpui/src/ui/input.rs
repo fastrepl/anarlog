@@ -1254,6 +1254,8 @@ impl Render for TextInput {
         });
         let colors = theme(window);
         let input = cx.entity();
+        // Display-size fields, such as the note heading, grow with their text.
+        let line_height = (self.text_size * 1.25).max(px(24.));
         let weak_focus = cx.weak_entity();
         let weak_select = cx.weak_entity();
         let weak_replace = cx.weak_entity();
@@ -1460,7 +1462,7 @@ impl Render for TextInput {
                     )
                     .w_full()
                     .min_w_0()
-                    .h(px(24.)),
+                    .h(line_height),
                 )
             })
     }

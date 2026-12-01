@@ -248,6 +248,17 @@ impl TranscriptView {
 
     /// The session's saved audio: it decides the empty screen's copy, makes words seekable
     /// and follows playback for the current line.
+    pub fn has_words(&self) -> bool {
+        self.segments
+            .iter()
+            .any(|segment| !segment.words.is_empty())
+    }
+
+    /// The tab menu's Copy, for the note header's Copy button.
+    pub fn copy_all(&mut self, cx: &mut Context<Self>) {
+        self.tab_action(TabAction::Copy, cx);
+    }
+
     pub fn set_audio(&mut self, audio: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.audio == audio {
             return;
@@ -1581,10 +1592,7 @@ impl Render for TranscriptView {
         if !self.loaded && self.error.is_none() {
             return div().id("note-transcript").size_full();
         }
-        let has_words = self
-            .segments
-            .iter()
-            .any(|segment| !segment.words.is_empty());
+        let has_words = self.has_words();
         let job = self.uploads.read(cx).job(&self.session).cloned();
         let screen = screen(job.as_ref(), live.as_ref(), has_words, self.audio.is_some());
         if !matches!(screen, Screen::Ready) {
@@ -1905,10 +1913,26 @@ impl Render for TranscriptView {
                                         .child(format!("Transcript unavailable: {error}")),
                                 )
                             })
-                            .children(children)
-                            .when_some(paused, |view, message| {
-                                view.child(div().pt_8().child(paused_notice(colors, message)))
-                            })
+                            .child(
+                                div()
+                                    .w_full()
+                                    .flex()
+                                    .justify_center()
+                                    .px(crate::ui::NOTE_SIDE_PADDING)
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .max_w(crate::ui::NOTE_MAX_WIDTH)
+                                            .children(children)
+                                            .when_some(paused, |view, message| {
+                                                view.child(
+                                                    div()
+                                                        .pt_8()
+                                                        .child(paused_notice(colors, message)),
+                                                )
+                                            }),
+                                    ),
+                            )
                             .child(
                                 div()
                                     .id("note-transcript-scroll-anchor")
@@ -2304,10 +2328,7 @@ impl TranscriptView {
                 .as_ref()
                 .is_none_or(|live| live.read(cx).session(&self.session).is_none());
         let uploads = self.uploads.read(cx);
-        let has_words = self
-            .segments
-            .iter()
-            .any(|segment| !segment.words.is_empty());
+        let has_words = self.has_words();
         let mut items = vec![(TabAction::Copy, "Copy", !has_words)];
         if inactive {
             items.push((TabAction::ResumeListening, "Resume listening", false));

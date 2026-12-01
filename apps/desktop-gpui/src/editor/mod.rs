@@ -26,6 +26,7 @@ pub use attachments::{
     AttachmentBackupStatus, AttachmentCloudBackup, AttachmentPreview, AttachmentPreviewError,
     AttachmentService,
 };
+pub use clipboard::{markdown_html, write_rich};
 pub use pane::EditorPane;
 
 #[cfg(test)]

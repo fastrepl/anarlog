@@ -5166,6 +5166,22 @@ impl EditorPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
+        let block = self.render_block_content(index, window, cx);
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .px(crate::ui::NOTE_SIDE_PADDING)
+            .child(div().w_full().max_w(crate::ui::NOTE_MAX_WIDTH).child(block))
+            .into_any_element()
+    }
+
+    fn render_block_content(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         if index >= self.list_count
             && let Some(footer) = &self.footer
         {
