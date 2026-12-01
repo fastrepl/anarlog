@@ -1709,6 +1709,14 @@ impl PreferencesView {
                         true,
                         &colors,
                         cx,
+                    ))
+                    .child(self.switch_row(
+                        "auto_summarize_meetings",
+                        i18n::t_resolved("Summarize meetings automatically", cx),
+                        None,
+                        true,
+                        &colors,
+                        cx,
                     )),
             )
             .child(

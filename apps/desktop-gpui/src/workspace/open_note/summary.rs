@@ -170,6 +170,13 @@ pub(super) async fn auto_summary(
     if_empty: bool,
     pro: bool,
 ) -> Result<AutoSummary> {
+    let enabled = crate::meeting::config::preferences(runtime)
+        .await
+        .map(|settings| settings.value("auto_summarize_meetings") != &Value::Bool(false))
+        .unwrap_or(true);
+    if !enabled {
+        return Ok(AutoSummary::Skip);
+    }
     let model = load_model(runtime)?.receive().await?;
     if !model.configured || (model.hosted && !pro) {
         return Ok(AutoSummary::Skip);
@@ -1609,7 +1616,17 @@ mod tests {
             decide(session.clone(), true).await.unwrap(),
             AutoSummary::Skip
         );
-        assert_eq!(decide(session, false).await.unwrap(), AutoSummary::Generate);
+        assert_eq!(
+            decide(session.clone(), false).await.unwrap(),
+            AutoSummary::Generate
+        );
+        // Turning off "Summarize meetings automatically" skips every automatic summary.
+        sql(
+            "INSERT INTO app_settings(id,value_json) VALUES ('auto_summarize_meetings','false')",
+            vec![],
+        )
+        .await;
+        assert_eq!(decide(session, false).await.unwrap(), AutoSummary::Skip);
         runtime.shutdown().await.unwrap();
     }
 
