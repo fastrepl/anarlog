@@ -173,6 +173,8 @@ impl PreferencesView {
         if let Some(status) = crate::dictation::DictationStatus::global(cx) {
             subscriptions.push(cx.observe(&status, |_, _, cx| cx.notify()));
         }
+        let rename_notes = crate::workspace::rename_notes::model(cx);
+        subscriptions.push(cx.observe(&rename_notes, |_, _, cx| cx.notify()));
         // Leaving settings while it listens for a shortcut must not leave dictation paused.
         cx.on_release(|this: &mut Self, cx| {
             if this.recording_shortcut {

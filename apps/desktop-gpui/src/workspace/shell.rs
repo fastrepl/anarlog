@@ -615,6 +615,19 @@ impl WorkspaceView {
         &self.note
     }
 
+    /// A title saved outside the note views (provisional or AI title): the sidebar takes it,
+    /// and the open note rereads it.
+    pub fn title_saved(&mut self, id: SessionId, title: Arc<str>, cx: &mut Context<Self>) {
+        self.cache_title(id.clone(), title);
+        self.reload(cx);
+        self.note.update(cx, |note, cx| {
+            if note.session_id() == Some(&id) {
+                note.refresh_session(cx);
+            }
+        });
+        cx.notify();
+    }
+
     /// Whether the open note shows a summary with content, for chat's rewrite suggestions.
     pub fn editable_summary_shown(&self, cx: &gpui::App) -> bool {
         self.note.read(cx).editable_summary_shown()

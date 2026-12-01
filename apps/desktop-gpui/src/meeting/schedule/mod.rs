@@ -7,6 +7,7 @@ pub mod attendance;
 pub mod auto_start;
 pub mod auto_stop;
 pub mod capture;
+pub mod provisional_title;
 pub mod records;
 
 use std::sync::Arc;

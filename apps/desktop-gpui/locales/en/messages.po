@@ -1068,6 +1068,10 @@ msgstr "Cancel the invitation for {0}? They will no longer be able to join using
 msgid "Cancel transfer"
 msgstr "Cancel transfer"
 
+#: src/workspace/open_note/rename_notes.rs
+msgid "Cancelled. Renamed {renamed}, skipped {skipped}"
+msgstr "Cancelled. Renamed {renamed}, skipped {skipped}"
+
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture 10 conversations. More moments you can return to."
 msgstr "Capture 10 conversations. More moments you can return to."
@@ -2681,6 +2685,10 @@ msgstr "Filled {filled} from {provider}."
 msgid "Find key decisions."
 msgstr "Find key decisions."
 
+#: src/workspace/open_note/rename_notes.rs
+msgid "Finding notes…"
+msgstr "Finding notes…"
+
 #: src/settings/stats/badge-collection.tsx
 msgid "Finding Your Rhythm"
 msgstr "Finding Your Rhythm"
@@ -2826,6 +2834,10 @@ msgstr "Get Pro"
 #: src/sidebar/automations.tsx
 msgid "Get started"
 msgstr "Get started"
+
+#: src/product/rename_notes_settings.rs
+msgid "Give existing notes a title written from their summary, memo or transcript."
+msgstr "Give existing notes a title written from their summary, memo or transcript."
 
 #: src/sidebar/timeline/index.tsx
 msgid "Go back to now"
@@ -3277,6 +3289,22 @@ msgstr "Language & transcription"
 msgid "Language model needed"
 msgstr "Language model needed"
 
+#: src/workspace/open_note/rename_notes.rs
+msgid "Last 10 notes"
+msgstr "Last 10 notes"
+
+#: src/workspace/open_note/rename_notes.rs
+msgid "Last 100 notes"
+msgstr "Last 100 notes"
+
+#: src/workspace/open_note/rename_notes.rs
+msgid "Last 25 notes"
+msgstr "Last 25 notes"
+
+#: src/workspace/open_note/rename_notes.rs
+msgid "Last 50 notes"
+msgstr "Last 50 notes"
+
 #. placeholder {0}: webhook.last_delivery_status
 #: src/settings/developers/webhooks.tsx
 msgid "Last delivery {0}"
@@ -3286,6 +3314,10 @@ msgstr "Last delivery {0}"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Last dictation"
 msgstr "Last dictation"
+
+#: src/product/rename_notes_settings.rs
+msgid "Last error: {error}"
+msgstr "Last error: {error}"
 
 #. placeholder {0}: lastRun.imported
 #. placeholder {0}: result.imported
@@ -3818,6 +3850,10 @@ msgstr "name"
 msgid "Name"
 msgstr "Name"
 
+#: src/product/pages.rs
+msgid "Name untitled meetings with AI"
+msgstr "Name untitled meetings with AI"
+
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Need more time? Refer a friend."
 msgstr "Need more time? Refer a friend."
@@ -4020,6 +4056,10 @@ msgstr "No models available."
 msgid "No models ready to use."
 msgstr "No models ready to use."
 
+#: src/workspace/open_note/rename_notes.rs
+msgid "No notes to rename."
+msgstr "No notes to rename."
+
 #: src/settings/automations/starter-config.tsx
 msgid "No page selected yet."
 msgstr "No page selected yet."
@@ -4157,6 +4197,18 @@ msgstr "Notes"
 msgid "Notes database"
 msgstr "Notes database"
 
+#: src/workspace/open_note/rename_notes.rs
+msgid "Notes from the last 30 days"
+msgstr "Notes from the last 30 days"
+
+#: src/workspace/open_note/rename_notes.rs
+msgid "Notes from the last 7 days"
+msgstr "Notes from the last 7 days"
+
+#: src/workspace/open_note/rename_notes.rs
+msgid "Notes from the last 90 days"
+msgstr "Notes from the last 90 days"
+
 #: src/settings/appearance/sidebar-item-fields.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Notes list"
@@ -4167,6 +4219,10 @@ msgstr "Notes list"
 #: src/sidebar/folder-materials.tsx
 msgid "Notes stay in All notes. Materials in this folder will be deleted."
 msgstr "Notes stay in All notes. This folder, its nested folders, and all their materials will be deleted."
+
+#: src/product/rename_notes_settings.rs
+msgid "Notes without a title or named after the meeting app and time."
+msgstr "Notes without a title or named after the meeting app and time."
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4233,6 +4289,10 @@ msgstr "Only public repositories are supported."
 #: src/settings/todo/provider-content.tsx
 msgid "Only sync items from this {0}."
 msgstr "Only sync items from this {0}."
+
+#: src/product/rename_notes_settings.rs
+msgid "Only untitled notes"
+msgstr "Only untitled notes"
 
 #: src/calendar/components/apple/permission.tsx
 #: src/task/resource-view.tsx
@@ -4870,9 +4930,21 @@ msgstr "Rename device"
 msgid "Rename folder"
 msgstr "Rename folder"
 
+#: src/product/rename_notes_settings.rs
+msgid "Rename notes with AI"
+msgstr "Rename notes with AI"
+
 #: src/settings/sync/index.tsx
 msgid "Rename this device"
 msgstr "Rename this device"
+
+#: src/workspace/open_note/rename_notes.rs
+msgid "Renamed {renamed}, skipped {skipped}"
+msgstr "Renamed {renamed}, skipped {skipped}"
+
+#: src/workspace/open_note/rename_notes.rs
+msgid "Renaming {current} of {total}…"
+msgstr "Renaming {current} of {total}…"
 
 #: src/automations/starters.tsx
 msgid "Render canonical Markdown"
@@ -5362,6 +5434,10 @@ msgstr "Set as current"
 #: src/templates/details.tsx
 msgid "Set as default"
 msgstr "Set as default"
+
+#: src/workspace/open_note/rename_notes.rs
+msgid "Set up a language model to rename notes."
+msgstr "Set up a language model to rename notes."
 
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Set up AI summaries"
@@ -6297,6 +6373,10 @@ msgstr "Tip: Add teammate names, acronyms, company jargon, and product terms."
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "Tip: The Anarlog team loves our users!"
 msgstr "Tip: The Anarlog team loves our users!"
+
+#: src/product/rename_notes_settings.rs
+msgid "Titles you typed will be replaced. Calendar titles are kept."
+msgstr "Titles you typed will be replaced. Calendar titles are kept."
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "Today"

@@ -684,7 +684,7 @@ impl ApplicationView {
     }
 
     /// Shipping's `triggerAppIds`: detection's triggers plus apps auto-stop found on the call.
-    fn triggers(&self, cx: &gpui::App) -> Vec<String> {
+    pub(super) fn triggers(&self, cx: &gpui::App) -> Vec<String> {
         let mut triggers = crate::meeting::schedule::notices(cx)
             .map(|notices| notices.trigger_apps(cx))
             .unwrap_or_default();
@@ -880,6 +880,7 @@ impl ApplicationView {
         let tasks = vec![
             self.capture_chat(session.clone(), apps.clone(), cx),
             self.capture_screens(session.clone(), apps.clone(), cx),
+            self.provisional_title(session.clone(), apps.clone(), cx),
         ];
         self.schedule.capture = Some((session.clone(), tasks));
         if self.schedule.flag("consent_auto_send_chat", false)
