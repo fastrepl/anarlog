@@ -470,19 +470,21 @@ mod linux {
     const ICONIC_STATE: u32 = 3;
 
     thread_local! {
-        static DRAG_CONNECTION: RefCell<Option<(RustConnection, usize)>> = const { RefCell::new(None) };
+        static DRAG_CONNECTION: RefCell<Option<RustConnection>> = const { RefCell::new(None) };
     }
 
-    fn with_drag_connection<T>(f: impl FnOnce(&RustConnection, usize) -> Option<T>) -> Option<T> {
+    fn with_drag_connection<T>(
+        f: impl FnOnce(&RustConnection) -> std::result::Result<T, ()>,
+    ) -> Option<T> {
         DRAG_CONNECTION.with(|slot| {
             let mut slot = slot.borrow_mut();
             if slot.is_none() {
-                *slot = x11rb::connect(None).ok();
+                *slot = x11rb::connect(None).ok().map(|(connection, _)| connection);
             }
-            let (connection, screen_num) = slot.as_ref()?;
-            match f(connection, *screen_num) {
-                Some(value) => Some(value),
-                None => {
+            let connection = slot.as_ref()?;
+            match f(connection) {
+                Ok(value) => Some(value),
+                Err(()) => {
                     *slot = None;
                     None
                 }
@@ -490,34 +492,46 @@ mod linux {
         })
     }
 
-    fn xcb_window_id(handle: RawWindowHandle) -> Option<u32> {
-        match handle {
-            RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
-            // Wayland panels delegate dragging to `window.start_window_move()`.
-            _ => None,
-        }
-    }
-
     /// X11 `WindowKind::PopUp` windows set `override_redirect`, so window managers ignore
     /// `_NET_WM_MOVERESIZE` from `window.start_window_move()`. Move them directly via X11.
     pub(super) fn floating_drag_anchor(window: &gpui::Window) -> Option<super::FloatingDragAnchor> {
         let handle = HasWindowHandle::window_handle(window).ok()?;
-        let x_window = xcb_window_id(handle.as_raw())?;
-        with_drag_connection(|connection, screen_num| {
-            let root = connection.setup().roots.get(screen_num)?.root;
-            let pointer = connection.query_pointer(root).ok()?.reply().ok()?;
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
+            // Wayland panels delegate dragging to `window.start_window_move()`.
+            return None;
+        };
+        let x_window = handle.window.get();
+        with_drag_connection(|connection| {
+            let root = connection
+                .get_geometry(x_window)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?
+                .root;
+            let pointer = connection
+                .query_pointer(root)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            if !pointer.same_screen {
+                return Ok(None);
+            }
             let origin = connection
                 .translate_coordinates(x_window, root, 0, 0)
-                .ok()?
+                .map_err(|_| ())?
                 .reply()
-                .ok()?;
-            Some(super::FloatingDragAnchor {
+                .map_err(|_| ())?;
+            if !origin.same_screen {
+                return Ok(None);
+            }
+            Ok(Some(super::FloatingDragAnchor {
                 pointer_x: f64::from(pointer.root_x),
                 pointer_y: f64::from(pointer.root_y),
                 origin_x: f64::from(origin.dst_x),
                 origin_y: f64::from(origin.dst_y),
-            })
+            }))
         })
+        .flatten()
     }
 
     pub(super) fn move_floating_panel(
@@ -528,24 +542,43 @@ mod linux {
         let Ok(handle) = HasWindowHandle::window_handle(window) else {
             return false;
         };
-        let Some(x_window) = xcb_window_id(handle.as_raw()) else {
+        let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
             return false;
         };
-        let Some((x, y)) = with_drag_connection(|connection, screen_num| {
-            let root = connection.setup().roots.get(screen_num)?.root;
-            let pointer = connection.query_pointer(root).ok()?.reply().ok()?;
+        let x_window = handle.window.get();
+        let Some(target) = with_drag_connection(|connection| {
+            let root = connection
+                .get_geometry(x_window)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?
+                .root;
+            let pointer = connection
+                .query_pointer(root)
+                .map_err(|_| ())?
+                .reply()
+                .map_err(|_| ())?;
+            if !pointer.same_screen {
+                // Skip off-screen pointer samples without disconnecting or triggering WM move.
+                return Ok(None);
+            }
             let (x, y) = anchor.next_origin(f64::from(pointer.root_x), f64::from(pointer.root_y));
-            Some((x.round() as i32, y.round() as i32))
+            Ok(Some((x.round() as i32, y.round() as i32)))
         }) else {
             return false;
         };
+        let Some((x, y)) = target else {
+            return true;
+        };
         cx.foreground_executor()
             .spawn(async move {
-                let _ = with_drag_connection(|connection, _| {
+                let _ = with_drag_connection(|connection| {
                     let aux = ConfigureWindowAux::new().x(x).y(y);
-                    connection.configure_window(x_window, &aux).ok()?;
-                    connection.flush().ok()?;
-                    Some(())
+                    connection
+                        .configure_window(x_window, &aux)
+                        .map_err(|_| ())?;
+                    connection.flush().map_err(|_| ())?;
+                    Ok(())
                 });
             })
             .detach();
@@ -763,18 +796,6 @@ mod linux {
     #[cfg(test)]
     mod tests {
         use super::*;
-
-        #[test]
-        fn wayland_floating_drag_delegates_while_xcb_extracts_window_id() {
-            let wayland = RawWindowHandle::Wayland(raw_window_handle::WaylandWindowHandle::new(
-                std::ptr::NonNull::dangling(),
-            ));
-            assert_eq!(xcb_window_id(wayland), None);
-            let xcb = RawWindowHandle::Xcb(raw_window_handle::XcbWindowHandle::new(
-                std::num::NonZeroU32::new(42).unwrap(),
-            ));
-            assert_eq!(xcb_window_id(xcb), Some(42));
-        }
 
         #[test]
         fn closing_a_wayland_window_minimizes_it_instead_of_failing() {
