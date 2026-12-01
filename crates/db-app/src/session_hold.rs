@@ -23,6 +23,7 @@ pub async fn list_local_hold_sessions(
     sources.push("SELECT row_id AS id FROM e2ee_local_state WHERE table_name='sessions'".into());
     sources.push("SELECT substr(id,length('capture_lifecycle_pending:')+1) AS id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*'".into());
     sources.push("SELECT substr(id,length('capture_audio_saved:')+1) AS id FROM app_settings WHERE id GLOB 'capture_audio_saved:*'".into());
+    sources.push("SELECT substr(id,length('session_audio_retention_exempt:')+1) AS id FROM app_settings WHERE id GLOB 'session_audio_retention_exempt:*'".into());
     for prefix in ["capture_stop:", "capture_incomplete:"] {
         sources.push(format!(
             "SELECT substr(rest,1,length(rtrim(rest,replace(rest,':','')))-1) AS id
@@ -112,7 +113,8 @@ pub async fn local_hold_tables(
             format!(
                 "({CAPTURE_USAGE_SESSION_PREDICATE}) OR ({})
                  OR id IN ('capture_lifecycle_pending:'||?1,'capture_audio_saved:'||?1,
-                           'auto_enhance_pending:'||?1,'capture_incomplete:'||?1||':audio-recovery',
+                           'auto_enhance_pending:'||?1,'session_audio_retention_exempt:'||?1,
+                           'capture_incomplete:'||?1||':audio-recovery',
                            'capture_incomplete:'||?1||':audio-cleanup')
                  OR id IN (SELECT 'capture_incomplete:'||?1||':'||id FROM transcripts WHERE session_id=?1)
                  OR ((id GLOB 'capture_stop:*' OR id GLOB 'capture_incomplete:*')

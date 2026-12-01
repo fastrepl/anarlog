@@ -27,11 +27,11 @@ pub use control::{DownloadControl, DownloadOperation, SharedScopeClear, SharedSc
 pub use delete_guard::{
     DELETE_GUARD_ORPHAN_GRACE, DELETE_PREFLIGHT_SELECT, DeleteGuardFileGuard, DeleteGuardReconcile,
     cleanup_delete_guard_path, cleanup_linked_delete_guard, commit_delete_guard,
-    create_delete_guard_root, delete_guard_metadata, delete_guard_path, delete_source_attachment,
-    delete_source_changed, exact_delete_dependency, guarded_file_matches_async,
-    prepare_delete_guard, reconcile_delete_guard_files, reconcile_delete_guards,
-    reconcile_staged_delete_guard, reconcile_staged_delete_guard_once, same_delete_job,
-    seal_delete_guard, stage_delete_guard_restore,
+    create_delete_guard_root, delete_commit_local_disposition, delete_guard_metadata,
+    delete_guard_path, delete_source_attachment, delete_source_changed, exact_delete_dependency,
+    guarded_file_matches_async, prepare_delete_guard, reconcile_delete_guard_files,
+    reconcile_delete_guards, reconcile_staged_delete_guard, reconcile_staged_delete_guard_once,
+    recover_expired_delete_guard, same_delete_job, seal_delete_guard, stage_delete_guard_restore,
 };
 pub use download::{
     DownloadObject, download_to_path, persist_staged_attachment, require_configured_supabase_url,
@@ -43,7 +43,7 @@ pub use gateway::{
     AttachmentBackupUploadGrant, CurrentAttachmentBackup, FinalizedAttachmentBackup,
     GrantAttachmentBackupUploadRequest, PromoteAttachmentBackupRequest, PromotedAttachmentBackup,
     ReserveAttachmentBackupRequest, ReservedAttachmentBackup, ScheduledAttachmentBackupDelete,
-    is_delete_cancelled, is_delete_too_late, is_dependency_appeared,
+    is_backup_not_found, is_delete_cancelled, is_delete_too_late, is_dependency_appeared,
 };
 pub use hydration::{
     claim_next_delete_transfer_job, claim_next_transfer_job, cleanup_transfer_cache,
@@ -59,10 +59,12 @@ pub use hydration::{
 };
 pub use layout::{SHARED_PREVIEW_SCOPE_PREFIX, TransferPaths};
 pub use models::{
-    AttachmentTransferDirection, AttachmentTransferJob, AttachmentTransferPhase,
-    DeleteGuardOutcome, DeleteSourcePreflight, LocalAttachment, PreparedDeleteGuard,
-    PreparedSharedUpload, PreparedUpload, RestoredAttachment, SharedAttachmentCacheResult,
-    SharedUploadVersion, UploadDescriptor,
+    AttachmentLocalPresence, AttachmentTransferDirection, AttachmentTransferJob,
+    AttachmentTransferPhase, ClaimedTransferDecision, CommitDeleteGuardOutcome,
+    DeleteCommitLocalDisposition, DeleteGuardOutcome, DeleteSourcePreflight, LocalAttachment,
+    PreparedDeleteGuard, PreparedSharedUpload, PreparedUpload, ReconcileTransferAction,
+    RestoredAttachment, SharedAttachmentCacheResult, SharedUploadVersion, UploadCommitOutcome,
+    UploadDescriptor, UploadReservationState, UploadStepOutcome,
 };
 pub use private_transfer::seal_attachment_to_cache;
 pub use tus::{

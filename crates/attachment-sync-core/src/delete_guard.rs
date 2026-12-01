@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use anlg_db_app::{ATTACHMENT_LOCAL_PRESENT_SQL, RETENTION_EVICTED_AUDIO_SQL};
 use anlg_e2ee::{
     AttachmentBlobCiphertextMetadata, AttachmentBlobContext, AttachmentBlobMetadata,
     AttachmentBlobPlaintextMetadata, WorkspaceKey,
@@ -19,7 +20,8 @@ use crate::control::DownloadOperation;
 use crate::error::{Error, Result};
 use crate::layout::TransferPaths;
 use crate::models::{
-    DeleteGuardOutcome, DeleteSourcePreflight, LocalAttachment, PreparedDeleteGuard,
+    CommitDeleteGuardOutcome, DeleteCommitLocalDisposition, DeleteGuardOutcome,
+    DeleteSourcePreflight, LocalAttachment, PreparedDeleteGuard,
 };
 use crate::validation::{
     FORMAT_VERSION, MAX_CIPHERTEXT_BYTES, attachment_backup_refs, plaintext_metadata,
@@ -46,7 +48,9 @@ pub const DELETE_PREFLIGHT_SELECT: &str = "SELECT
    attachment.cloud_object_key AS attachment_cloud_object_key,
    attachment.cloud_sync_enabled,
    attachment.deleted_at,
-   COALESCE(local.availability, 'absent') AS local_availability
+   COALESCE(local.availability, 'absent') AS local_availability,
+   COALESCE(local.absent_sha256, '') AS local_absent_sha256,
+   COALESCE(local.pending_unlink, 0) AS local_pending_unlink
  FROM attachment_transfer_jobs AS job
  LEFT JOIN session_attachments AS attachment
    ON attachment.id = job.attachment_id
@@ -54,8 +58,6 @@ pub const DELETE_PREFLIGHT_SELECT: &str = "SELECT
   AND attachment.workspace_id = job.workspace_id
  LEFT JOIN attachment_local_state AS local
    ON local.attachment_id = attachment.id
-  AND local.session_id = attachment.session_id
-  AND local.relative_path = attachment.relative_path
  WHERE job.id = ? AND job.attempt_count = ?
    AND job.direction = 'delete' AND job.phase = 'finalizing'
  LIMIT 1";
@@ -153,11 +155,26 @@ pub fn delete_source_attachment(record: &DeleteSourcePreflight) -> Result<Option
     }))
 }
 
+pub fn delete_commit_local_disposition(
+    record: &DeleteSourcePreflight,
+) -> Result<DeleteCommitLocalDisposition> {
+    let Some(attachment) = delete_source_attachment(record)? else {
+        return Ok(DeleteCommitLocalDisposition::NoLiveReference);
+    };
+    if record.is_retention_evicted() {
+        return Ok(DeleteCommitLocalDisposition::PreserveRetentionAbsence);
+    }
+    Ok(DeleteCommitLocalDisposition::RestoreLocal(attachment))
+}
+
 pub fn exact_delete_dependency(record: &DeleteSourcePreflight) -> Result<bool> {
     if delete_source_attachment(record)?.is_none() {
         return Ok(false);
     }
-    Ok(record.cloud_sync_enabled == Some(1) || record.local_availability != "present")
+    Ok(record.cloud_sync_enabled == Some(1)
+        || record.local_availability != "present"
+        || record.local_pending_unlink != 0
+        || record.is_retention_evicted())
 }
 
 pub fn same_delete_job(left: &DeleteSourcePreflight, right: &DeleteSourcePreflight) -> bool {
@@ -768,6 +785,9 @@ where
         cleanup_linked_delete_guard(paths, &record.cache_id).await;
         return Ok(prepared(DeleteGuardOutcome::DeleteDirectly));
     };
+    if record.is_retention_evicted() || record.local_pending_unlink != 0 {
+        return Ok(prepared(DeleteGuardOutcome::Skip));
+    }
 
     let object_id = private_object_id(&record.object_key)?;
     let context = AttachmentBlobContext::new(
@@ -862,7 +882,7 @@ where
         return Err(Error::CacheUnavailable);
     }
     operation.begin_commit()?;
-    let updated = sqlx::query(
+    let update_guard_sql = format!(
         "UPDATE attachment_transfer_jobs
          SET cache_id = ?, ciphertext_sha256 = ?, ciphertext_size_bytes = ?,
              updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -873,6 +893,8 @@ where
            AND cache_id = ? AND ciphertext_sha256 = ? AND ciphertext_size_bytes = ?
            AND EXISTS (
              SELECT 1 FROM session_attachments AS attachment
+             JOIN attachment_local_state AS local
+               ON local.attachment_id = attachment.id
              WHERE attachment.id = attachment_transfer_jobs.attachment_id
                AND attachment.session_id = attachment_transfer_jobs.session_id
                AND attachment.workspace_id = attachment_transfer_jobs.workspace_id
@@ -881,26 +903,29 @@ where
                AND attachment.cloud_object_key = attachment_transfer_jobs.object_key
                AND attachment.relative_path = ? AND attachment.source_type = ?
                AND attachment.deleted_at IS NULL
-           )",
-    )
-    .bind(&guard_id)
-    .bind(&ciphertext_sha256)
-    .bind(ciphertext_size_bytes)
-    .bind(job_id)
-    .bind(attempt_count)
-    .bind(&record.attachment_id)
-    .bind(&record.session_id)
-    .bind(&record.workspace_id)
-    .bind(&record.expected_sha256)
-    .bind(record.expected_size_bytes)
-    .bind(&record.object_key)
-    .bind(&record.cache_id)
-    .bind(&record.ciphertext_sha256)
-    .bind(record.ciphertext_size_bytes)
-    .bind(&attachment.relative_path)
-    .bind(&attachment.source_type)
-    .execute(&mut *transaction)
-    .await?;
+               AND {ATTACHMENT_LOCAL_PRESENT_SQL}
+               AND NOT {RETENTION_EVICTED_AUDIO_SQL}
+           )"
+    );
+    let updated = sqlx::query(sqlx::AssertSqlSafe(update_guard_sql))
+        .bind(&guard_id)
+        .bind(&ciphertext_sha256)
+        .bind(ciphertext_size_bytes)
+        .bind(job_id)
+        .bind(attempt_count)
+        .bind(&record.attachment_id)
+        .bind(&record.session_id)
+        .bind(&record.workspace_id)
+        .bind(&record.expected_sha256)
+        .bind(record.expected_size_bytes)
+        .bind(&record.object_key)
+        .bind(&record.cache_id)
+        .bind(&record.ciphertext_sha256)
+        .bind(record.ciphertext_size_bytes)
+        .bind(&attachment.relative_path)
+        .bind(&attachment.source_type)
+        .execute(&mut *transaction)
+        .await?;
     if updated.rows_affected() != 1 {
         return Err(Error::DeleteGuardChanged);
     }
@@ -908,6 +933,12 @@ where
     guard.disarm();
     cleanup_linked_delete_guard(paths, &record.cache_id).await;
     Ok(prepared(DeleteGuardOutcome::DeleteWithGuard { guard_id }))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RetentionEvictedDeletePolicy {
+    DeferToCancel,
+    RecoverFromGuard,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -921,7 +952,7 @@ pub async fn commit_delete_guard<F, K, L, LFut, Guard>(
     job_id: &str,
     attempt_count: i64,
     guard_id: Option<&str>,
-) -> Result<()>
+) -> Result<CommitDeleteGuardOutcome>
 where
     F: Fn(&LocalAttachment) -> Result<PathBuf>,
     K: Fn(&str) -> Result<WorkspaceKey>,
@@ -938,9 +969,54 @@ where
         job_id,
         attempt_count,
         guard_id,
+        RetentionEvictedDeletePolicy::DeferToCancel,
         reconcile_staged_delete_guard_once,
     )
     .await
+}
+
+/// Recovers a recording from its linked sealed delete guard and clears the dead cloud reference
+/// after server cancellation reports `attachment_backup_delete_too_late`.
+///
+/// Unlike [`commit_delete_guard`], this recovers matching retention-evicted `session_audio`
+/// recordings because the server has already claimed the cloud backup and the sealed delete guard
+/// is the only remaining copy. The guard stays linked until the playable copy and DB commit succeed.
+#[allow(clippy::too_many_arguments)]
+pub async fn recover_expired_delete_guard<F, K, L, LFut, Guard>(
+    pool: &sqlx::SqlitePool,
+    paths: &TransferPaths,
+    resolve_destination: F,
+    workspace_key: K,
+    acquire_write_lock: L,
+    operation: &DownloadOperation,
+    job_id: &str,
+    attempt_count: i64,
+    guard_id: Option<&str>,
+) -> Result<()>
+where
+    F: Fn(&LocalAttachment) -> Result<PathBuf>,
+    K: Fn(&str) -> Result<WorkspaceKey>,
+    L: Fn() -> LFut,
+    LFut: Future<Output = Guard>,
+{
+    match commit_delete_guard_with_reconcile(
+        pool,
+        paths,
+        resolve_destination,
+        workspace_key,
+        acquire_write_lock,
+        operation,
+        job_id,
+        attempt_count,
+        guard_id,
+        RetentionEvictedDeletePolicy::RecoverFromGuard,
+        reconcile_staged_delete_guard_once,
+    )
+    .await?
+    {
+        CommitDeleteGuardOutcome::Committed => Ok(()),
+        CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel => Err(Error::InvalidTransferState),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -954,8 +1030,9 @@ async fn commit_delete_guard_with_reconcile<F, K, L, LFut, Guard, R>(
     job_id: &str,
     attempt_count: i64,
     guard_id: Option<&str>,
+    retention_policy: RetentionEvictedDeletePolicy,
     mut reconcile: R,
-) -> Result<()>
+) -> Result<CommitDeleteGuardOutcome>
 where
     F: Fn(&LocalAttachment) -> Result<PathBuf>,
     K: Fn(&str) -> Result<WorkspaceKey>,
@@ -991,57 +1068,67 @@ where
     if !valid_sha256(&record.expected_sha256) || record.object_key.is_empty() {
         return Err(Error::InvalidTransferState);
     }
-    let initial_attachment = delete_source_attachment(&record)?;
-    let staged = if let Some(attachment) = initial_attachment.as_ref() {
-        if guard_id.is_empty() {
-            return Err(Error::DeleteGuardChanged);
-        }
-        let expected = plaintext_metadata(&record.expected_sha256, record.expected_size_bytes)?;
-        let remote_workspace_id =
-            anlg_db_app::local_library_remote_workspace(pool, &record.workspace_id).await?;
-        let key = workspace_key(&remote_workspace_id)?;
-        let metadata = delete_guard_metadata(&record, &key, &remote_workspace_id, &expected)?
-            .ok_or(Error::DeleteGuardChanged)?;
-        let context = AttachmentBlobContext::new(
-            remote_workspace_id.clone(),
-            record.attachment_id.clone(),
-            private_object_id(&record.object_key)?,
-        )?;
-        let guard_path = delete_guard_path(&paths.delete_guard_root(), guard_id)?;
-        if !guarded_file_matches_async(
-            guard_path.clone(),
-            metadata.ciphertext.size_bytes,
-            metadata.ciphertext.sha256_hex(),
-            operation.cancellation().clone(),
-        )
-        .await?
-        {
-            return Err(Error::CacheUnavailable);
-        }
-        let destination = resolve_destination(attachment).map_err(|error| match error {
-            Error::InvalidMetadata | Error::LocalAttachmentUnavailable => Error::DeleteGuardChanged,
-            error => error,
-        })?;
-        let destination_parent = destination
-            .parent()
-            .ok_or(Error::LocalAttachmentUnavailable)?
-            .to_path_buf();
-        let operation_cancellation = operation.cancellation().clone();
-        let staged = tokio::task::spawn_blocking(move || {
-            stage_delete_guard_restore(
-                &key,
-                &context,
-                &guard_path,
-                &destination_parent,
-                &metadata,
-                &operation_cancellation,
+    let initial_restore = match delete_commit_local_disposition(&record)? {
+        DeleteCommitLocalDisposition::RestoreLocal(attachment) => Some(attachment),
+        DeleteCommitLocalDisposition::PreserveRetentionAbsence => match retention_policy {
+            RetentionEvictedDeletePolicy::DeferToCancel => None,
+            RetentionEvictedDeletePolicy::RecoverFromGuard => delete_source_attachment(&record)?,
+        },
+        DeleteCommitLocalDisposition::NoLiveReference => None,
+    };
+    let staged = match initial_restore {
+        Some(attachment) => {
+            if guard_id.is_empty() {
+                return Err(Error::DeleteGuardChanged);
+            }
+            let expected = plaintext_metadata(&record.expected_sha256, record.expected_size_bytes)?;
+            let remote_workspace_id =
+                anlg_db_app::local_library_remote_workspace(pool, &record.workspace_id).await?;
+            let key = workspace_key(&remote_workspace_id)?;
+            let metadata = delete_guard_metadata(&record, &key, &remote_workspace_id, &expected)?
+                .ok_or(Error::DeleteGuardChanged)?;
+            let context = AttachmentBlobContext::new(
+                remote_workspace_id.clone(),
+                record.attachment_id.clone(),
+                private_object_id(&record.object_key)?,
+            )?;
+            let guard_path = delete_guard_path(&paths.delete_guard_root(), guard_id)?;
+            if !guarded_file_matches_async(
+                guard_path.clone(),
+                metadata.ciphertext.size_bytes,
+                metadata.ciphertext.sha256_hex(),
+                operation.cancellation().clone(),
             )
-        })
-        .await
-        .map_err(|_| Error::CacheUnavailable)??;
-        Some((staged, destination, attachment.clone()))
-    } else {
-        None
+            .await?
+            {
+                return Err(Error::CacheUnavailable);
+            }
+            let destination = resolve_destination(&attachment).map_err(|error| match error {
+                Error::InvalidMetadata | Error::LocalAttachmentUnavailable => {
+                    Error::DeleteGuardChanged
+                }
+                error => error,
+            })?;
+            let destination_parent = destination
+                .parent()
+                .ok_or(Error::LocalAttachmentUnavailable)?
+                .to_path_buf();
+            let operation_cancellation = operation.cancellation().clone();
+            let staged = tokio::task::spawn_blocking(move || {
+                stage_delete_guard_restore(
+                    &key,
+                    &context,
+                    &guard_path,
+                    &destination_parent,
+                    &metadata,
+                    &operation_cancellation,
+                )
+            })
+            .await
+            .map_err(|_| Error::CacheUnavailable)??;
+            Some((staged, destination, attachment))
+        }
+        None => None,
     };
     operation.ensure_active()?;
 
@@ -1082,13 +1169,45 @@ where
         if !same_delete_job(&record, &current) || current.cache_id != guard_id {
             return Err(Error::DeleteGuardChanged);
         }
-        let current_attachment = delete_source_attachment(&current)?;
-        if current_attachment.is_some()
-            && staged.as_ref().map(|(_, _, attachment, _)| attachment)
-                != current_attachment.as_ref()
-        {
-            return Err(Error::DeleteGuardChanged);
-        }
+        let current_attachment = match delete_commit_local_disposition(&current)? {
+            DeleteCommitLocalDisposition::RestoreLocal(attachment) => {
+                if staged
+                    .as_ref()
+                    .map(|(_, _, staged_attachment, _)| staged_attachment)
+                    != Some(&attachment)
+                {
+                    return Err(Error::DeleteGuardChanged);
+                }
+                Some(attachment)
+            }
+            DeleteCommitLocalDisposition::NoLiveReference => {
+                drop(staged.take());
+                None
+            }
+            DeleteCommitLocalDisposition::PreserveRetentionAbsence => match retention_policy {
+                RetentionEvictedDeletePolicy::DeferToCancel => {
+                    // Live session_audio was retention-evicted while remote deletion was in flight;
+                    // never clear `cloud_object_key`, retire the delete job, or delete the sealed
+                    // guard until the caller cancels the exact server delete request.
+                    drop(staged.take());
+                    transaction.rollback().await?;
+                    drop(write_guard);
+                    return Ok(CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel);
+                }
+                RetentionEvictedDeletePolicy::RecoverFromGuard => {
+                    let attachment =
+                        delete_source_attachment(&current)?.ok_or(Error::DeleteGuardChanged)?;
+                    if staged
+                        .as_ref()
+                        .map(|(_, _, staged_attachment, _)| staged_attachment)
+                        != Some(&attachment)
+                    {
+                        return Err(Error::DeleteGuardChanged);
+                    }
+                    Some(attachment)
+                }
+            },
+        };
 
         // Cross the commit boundary before the first filesystem mutation so
         // cancellation before this point leaves destination untouched, and
@@ -1129,13 +1248,21 @@ where
     };
 
     if let Some(attachment) = current_attachment.as_ref() {
-        let local_state = sqlx::query(
+        let retention_guard_sql = match retention_policy {
+            RetentionEvictedDeletePolicy::DeferToCancel => {
+                format!("AND NOT {RETENTION_EVICTED_AUDIO_SQL}")
+            }
+            RetentionEvictedDeletePolicy::RecoverFromGuard => String::new(),
+        };
+        let local_state_sql = format!(
             "INSERT INTO attachment_local_state (
                attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink, updated_at
              )
              SELECT attachment.id, attachment.session_id, attachment.relative_path,
                     'present', '', 0, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
              FROM session_attachments AS attachment
+             LEFT JOIN attachment_local_state AS local
+               ON local.attachment_id = attachment.id
              JOIN attachment_transfer_jobs AS job
                ON job.id = ? AND job.attempt_count = ?
               AND job.direction = 'delete' AND job.phase = 'finalizing'
@@ -1150,28 +1277,40 @@ where
              WHERE attachment.id = ? AND attachment.session_id = ?
                AND attachment.workspace_id = ? AND attachment.relative_path = ?
                AND attachment.source_type = ? AND attachment.deleted_at IS NULL
+               {retention_guard_sql}
              ON CONFLICT(attachment_id) DO UPDATE SET
                session_id = excluded.session_id,
                relative_path = excluded.relative_path,
                availability = excluded.availability,
                absent_sha256 = '',
                pending_unlink = 0,
-               updated_at = excluded.updated_at",
-        )
-        .bind(job_id)
-        .bind(attempt_count)
-        .bind(&current.cache_id)
-        .bind(&current.ciphertext_sha256)
-        .bind(current.ciphertext_size_bytes)
-        .bind(&current.attachment_id)
-        .bind(&current.session_id)
-        .bind(&current.workspace_id)
-        .bind(&attachment.relative_path)
-        .bind(&attachment.source_type)
-        .execute(&mut *transaction)
-        .await?;
+               updated_at = excluded.updated_at"
+        );
+        let local_state = sqlx::query(sqlx::AssertSqlSafe(local_state_sql))
+            .bind(job_id)
+            .bind(attempt_count)
+            .bind(&current.cache_id)
+            .bind(&current.ciphertext_sha256)
+            .bind(current.ciphertext_size_bytes)
+            .bind(&current.attachment_id)
+            .bind(&current.session_id)
+            .bind(&current.workspace_id)
+            .bind(&attachment.relative_path)
+            .bind(&attachment.source_type)
+            .execute(&mut *transaction)
+            .await?;
         if local_state.rows_affected() != 1 {
             return Err(Error::DeleteGuardChanged);
+        }
+        if retention_policy == RetentionEvictedDeletePolicy::RecoverFromGuard
+            && attachment.source_type == "session_audio"
+        {
+            anlg_db_app::set_session_audio_retention_exempt(
+                &mut transaction,
+                &attachment.session_id,
+                &attachment.sha256,
+            )
+            .await?;
         }
     }
 
@@ -1257,7 +1396,7 @@ where
     .execute(&mut *transaction)
     .await?;
 
-    sqlx::query(
+    let replacement_upload_sql = format!(
         "INSERT OR IGNORE INTO attachment_transfer_jobs (
            id, attachment_id, session_id, workspace_id, direction,
            expected_sha256, expected_size_bytes
@@ -1266,9 +1405,11 @@ where
                 'upload', attachment.sha256, attachment.size_bytes
          FROM session_attachments AS attachment
          JOIN attachment_local_state AS local
-           ON local.attachment_id = attachment.id AND local.availability = 'present'
+           ON local.attachment_id = attachment.id
          WHERE attachment.id = ? AND attachment.cloud_sync_enabled = 1
            AND attachment.cloud_object_key = '' AND attachment.deleted_at IS NULL
+           AND {ATTACHMENT_LOCAL_PRESENT_SQL}
+           AND NOT {RETENTION_EVICTED_AUDIO_SQL}
            AND EXISTS (
              SELECT 1 FROM attachment_transfer_jobs AS job
              WHERE job.id = ? AND job.attempt_count = ?
@@ -1278,23 +1419,24 @@ where
                AND job.expected_size_bytes = ? AND job.object_key = ?
                AND job.cache_id = ? AND job.ciphertext_sha256 = ?
                AND job.ciphertext_size_bytes = ?
-           )",
-    )
-    .bind(Uuid::new_v4().to_string())
-    .bind(&current.attachment_id)
-    .bind(job_id)
-    .bind(attempt_count)
-    .bind(&current.attachment_id)
-    .bind(&current.session_id)
-    .bind(&current.workspace_id)
-    .bind(&current.expected_sha256)
-    .bind(current.expected_size_bytes)
-    .bind(&current.object_key)
-    .bind(&current.cache_id)
-    .bind(&current.ciphertext_sha256)
-    .bind(current.ciphertext_size_bytes)
-    .execute(&mut *transaction)
-    .await?;
+           )"
+    );
+    sqlx::query(sqlx::AssertSqlSafe(replacement_upload_sql))
+        .bind(Uuid::new_v4().to_string())
+        .bind(&current.attachment_id)
+        .bind(job_id)
+        .bind(attempt_count)
+        .bind(&current.attachment_id)
+        .bind(&current.session_id)
+        .bind(&current.workspace_id)
+        .bind(&current.expected_sha256)
+        .bind(current.expected_size_bytes)
+        .bind(&current.object_key)
+        .bind(&current.cache_id)
+        .bind(&current.ciphertext_sha256)
+        .bind(current.ciphertext_size_bytes)
+        .execute(&mut *transaction)
+        .await?;
 
     let completed = sqlx::query(
         "UPDATE attachment_transfer_jobs
@@ -1327,7 +1469,7 @@ where
     transaction.commit().await?;
     drop(_write_guard);
     cleanup_linked_delete_guard(paths, guard_id).await;
-    Ok(())
+    Ok(CommitDeleteGuardOutcome::Committed)
 }
 
 #[cfg(test)]
@@ -1362,6 +1504,8 @@ mod tests {
             cloud_sync_enabled: Some(cloud_sync_enabled),
             deleted_at: None,
             local_availability: "present".to_string(),
+            local_absent_sha256: String::new(),
+            local_pending_unlink: 0,
         }
     }
 
@@ -1725,19 +1869,22 @@ mod tests {
         control.begin(&op_id, None).unwrap();
         let op = control.start(&op_id, None).unwrap();
 
-        commit_delete_guard(
-            fixture.db.pool(),
-            &fixture.paths,
-            |_| Ok(fixture.attachment_path.clone()),
-            |ws| fixture.workspace_key(ws),
-            || async {},
-            &op,
-            "job-del",
-            1,
-            Some(&guard_id),
-        )
-        .await
-        .unwrap();
+        assert_eq!(
+            commit_delete_guard(
+                fixture.db.pool(),
+                &fixture.paths,
+                |_| Ok(fixture.attachment_path.clone()),
+                |ws| fixture.workspace_key(ws),
+                || async {},
+                &op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap(),
+            CommitDeleteGuardOutcome::Committed
+        );
 
         assert_eq!(
             std::fs::read(&fixture.attachment_path).unwrap(),
@@ -1804,19 +1951,22 @@ mod tests {
         control.begin(&op_id, None).unwrap();
         let op = control.start(&op_id, None).unwrap();
 
-        commit_delete_guard(
-            fixture.db.pool(),
-            &fixture.paths,
-            |_| Ok(fixture.attachment_path.clone()),
-            |ws| fixture.workspace_key(ws),
-            || async {},
-            &op,
-            "job-del",
-            1,
-            Some(&guard_id),
-        )
-        .await
-        .unwrap();
+        assert_eq!(
+            commit_delete_guard(
+                fixture.db.pool(),
+                &fixture.paths,
+                |_| Ok(fixture.attachment_path.clone()),
+                |ws| fixture.workspace_key(ws),
+                || async {},
+                &op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap(),
+            CommitDeleteGuardOutcome::Committed
+        );
 
         // Local file is preserved, stale remote key is cleared, delete job is completed,
         // obsolete download is retired, and a fresh replacement upload job is queued.
@@ -1949,6 +2099,7 @@ mod tests {
                 "job-del",
                 1,
                 Some(&guard_id),
+                RetentionEvictedDeletePolicy::DeferToCancel,
                 move |staged, destination, expected_size, expected_sha256, conflicts| {
                     let attempt = reconcile_attempts;
                     reconcile_attempts += 1;
@@ -2016,19 +2167,22 @@ mod tests {
         control.begin(&op_id, None).unwrap();
         let op = control.start(&op_id, None).unwrap();
 
-        commit_delete_guard(
-            fixture.db.pool(),
-            &fixture.paths,
-            |_| Ok(fixture.attachment_path.clone()),
-            |ws| fixture.workspace_key(ws),
-            || async {},
-            &op,
-            "job-del",
-            1,
-            Some(&guard_id),
-        )
-        .await
-        .unwrap();
+        assert_eq!(
+            commit_delete_guard(
+                fixture.db.pool(),
+                &fixture.paths,
+                |_| Ok(fixture.attachment_path.clone()),
+                |ws| fixture.workspace_key(ws),
+                || async {},
+                &op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap(),
+            CommitDeleteGuardOutcome::Committed
+        );
 
         let (dl_phase, dl_cache): (String, String) = sqlx::query_as(
             "SELECT phase, cache_id FROM attachment_transfer_jobs WHERE id = 'job-dl-active'",
@@ -2113,5 +2267,282 @@ mod tests {
         .unwrap();
         assert_eq!(dl_phase, "transferring");
         assert_eq!(dl_cache, "dl-newer-cache");
+    }
+
+    #[tokio::test]
+    async fn commit_delete_guard_requests_cancel_and_preserves_backup_and_guard_for_retention_evicted_audio()
+     {
+        for evict_during_write_lock in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let db = anlg_db_core::Db::connect_memory_plain().await.unwrap();
+            anlg_db_app::prepare_schema(&db).await.unwrap();
+            sqlx::query(
+                "INSERT INTO sessions (id, workspace_id, title) VALUES ('s1', 'ws1', 'Audio')",
+            )
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+            let canonical = b"ID3-evicted-session-audio-bytes";
+            let sha256 = hex_digest(Sha256::digest(canonical).as_slice());
+            let object_key = format!("{}/{}.anb1", Uuid::new_v4(), Uuid::new_v4());
+            let audio_path = dir.path().join("session").join("audio.mp3");
+            std::fs::create_dir_all(audio_path.parent().unwrap()).unwrap();
+            std::fs::write(&audio_path, canonical).unwrap();
+
+            sqlx::query(
+                "INSERT INTO session_attachments (
+                   id, workspace_id, session_id, filename, relative_path, content_type,
+                   size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                   source_type, source_id
+                 ) VALUES (
+                   'session-audio:s1', 'ws1', 's1', 'audio.mp3', 'audio.mp3', 'audio/mpeg',
+                   ?, ?, 'private_cloud', ?, 0, 'session_audio', 'primary'
+                 )",
+            )
+            .bind(canonical.len() as i64)
+            .bind(&sha256)
+            .bind(&object_key)
+            .execute(db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                 VALUES ('session-audio:s1', 's1', 'audio.mp3', 'present')",
+            )
+            .execute(db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO attachment_transfer_jobs (
+                   id, attachment_id, session_id, workspace_id, direction,
+                   expected_sha256, expected_size_bytes, object_key, phase, attempt_count
+                 ) VALUES ('job-del', 'session-audio:s1', 's1', 'ws1', 'delete', ?, ?, ?, 'finalizing', 1)",
+            )
+            .bind(&sha256)
+            .bind(canonical.len() as i64)
+            .bind(&object_key)
+            .execute(db.pool())
+            .await
+            .unwrap();
+
+            let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+            let recovery_key = anlg_e2ee::RecoveryKey::generate().unwrap();
+            let control = crate::control::DownloadControl::default();
+            let prep_id = Uuid::new_v4().to_string();
+            control.begin(&prep_id, None).unwrap();
+            let prep_op = control.start(&prep_id, None).unwrap();
+            let prepared = prepare_delete_guard(
+                db.pool(),
+                &paths,
+                |_| Ok(audio_path.clone()),
+                |ws| {
+                    recovery_key
+                        .workspace_key(ws)
+                        .map_err(|_| Error::WorkspaceKeyUnavailable)
+                },
+                &prep_op,
+                "job-del",
+                1,
+                true,
+            )
+            .await
+            .unwrap();
+            let guard_id = match prepared.outcome {
+                DeleteGuardOutcome::DeleteWithGuard { guard_id } => guard_id,
+                other => panic!("expected DeleteWithGuard, got {other:?}"),
+            };
+            let guard_path = delete_guard_path(&paths.delete_guard_root(), &guard_id).unwrap();
+            assert!(guard_path.is_file());
+
+            if !evict_during_write_lock {
+                // Retention evicts local audio while remote `schedule_delete` is in flight.
+                anlg_db_app::begin_session_audio_unlink(db.pool(), "s1", &sha256)
+                    .await
+                    .unwrap();
+                std::fs::remove_file(&audio_path).unwrap();
+                anlg_db_app::finish_session_audio_unlink(db.pool(), "s1", &sha256)
+                    .await
+                    .unwrap();
+            }
+
+            let commit_id = Uuid::new_v4().to_string();
+            control.begin(&commit_id, None).unwrap();
+            let commit_op = control.start(&commit_id, None).unwrap();
+            let pool_for_lock = db.pool().clone();
+            let sha_for_lock = sha256.clone();
+            let audio_for_lock = audio_path.clone();
+            let evicted_once = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let outcome = commit_delete_guard(
+                db.pool(),
+                &paths,
+                |_| Ok(audio_path.clone()),
+                |ws| {
+                    recovery_key
+                        .workspace_key(ws)
+                        .map_err(|_| Error::WorkspaceKeyUnavailable)
+                },
+                move || {
+                    let pool = pool_for_lock.clone();
+                    let sha = sha_for_lock.clone();
+                    let path = audio_for_lock.clone();
+                    let evicted_once = evicted_once.clone();
+                    async move {
+                        if evict_during_write_lock
+                            && !evicted_once.swap(true, std::sync::atomic::Ordering::SeqCst)
+                        {
+                            // Retention completes between initial guard staging and write-lock
+                            // acquisition.
+                            anlg_db_app::begin_session_audio_unlink(&pool, "s1", &sha)
+                                .await
+                                .unwrap();
+                            std::fs::remove_file(&path).unwrap();
+                            anlg_db_app::finish_session_audio_unlink(&pool, "s1", &sha)
+                                .await
+                                .unwrap();
+                        }
+                    }
+                },
+                &commit_op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                outcome,
+                CommitDeleteGuardOutcome::RetentionEvictedNeedsCancel,
+                "commit_delete_guard must request server cancel instead of dropping the last copy (during_lock={evict_during_write_lock})"
+            );
+
+            assert!(
+                !audio_path.exists(),
+                "commit_delete_guard must not resurrect retention-evicted audio (during_lock={evict_during_write_lock})"
+            );
+            assert!(
+                guard_path.is_file(),
+                "sealed delete guard must remain on disk until server cancel succeeds (during_lock={evict_during_write_lock})"
+            );
+
+            let (storage_kind, cloud_key): (String, String) = sqlx::query_as(
+                "SELECT storage_kind, cloud_object_key
+                 FROM session_attachments WHERE id = 'session-audio:s1'",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(storage_kind, "private_cloud");
+            assert_eq!(cloud_key, object_key);
+
+            let (availability, absent_sha, pending_unlink): (String, String, i64) = sqlx::query_as(
+                "SELECT availability, absent_sha256, pending_unlink
+                 FROM attachment_local_state WHERE attachment_id = 'session-audio:s1'",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(availability, "absent");
+            assert_eq!(absent_sha, sha256);
+            assert_eq!(pending_unlink, 0);
+
+            let (del_phase, del_cache_id): (String, String) = sqlx::query_as(
+                "SELECT phase, cache_id FROM attachment_transfer_jobs WHERE id = 'job-del'",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(del_phase, "finalizing");
+            assert_eq!(del_cache_id, guard_id);
+
+            // If server cancellation returns `attachment_backup_delete_too_late`, a failed recovery
+            // attempt must keep the guard linked and cloud reference intact until recovery commits.
+            let fail_recover_id = Uuid::new_v4().to_string();
+            control.begin(&fail_recover_id, None).unwrap();
+            let fail_recover_op = control.start(&fail_recover_id, None).unwrap();
+            let err = recover_expired_delete_guard(
+                db.pool(),
+                &paths,
+                |_| Ok(audio_path.clone()),
+                |_| Err(Error::WorkspaceKeyUnavailable),
+                || async {},
+                &fail_recover_op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, Error::WorkspaceKeyUnavailable));
+            assert!(guard_path.is_file());
+            assert!(!audio_path.exists());
+            assert_eq!(
+                anlg_db_app::get_session_audio_retention_exempt_sha(db.pool(), "s1")
+                    .await
+                    .unwrap(),
+                None
+            );
+
+            // Once recovery succeeds, the recording is restored from the guard, the dead cloud
+            // reference is cleared, a durable retention exemption is recorded, the delete job
+            // completes, and the guard file is removed.
+            let recover_id = Uuid::new_v4().to_string();
+            control.begin(&recover_id, None).unwrap();
+            let recover_op = control.start(&recover_id, None).unwrap();
+            recover_expired_delete_guard(
+                db.pool(),
+                &paths,
+                |_| Ok(audio_path.clone()),
+                |ws| {
+                    recovery_key
+                        .workspace_key(ws)
+                        .map_err(|_| Error::WorkspaceKeyUnavailable)
+                },
+                || async {},
+                &recover_op,
+                "job-del",
+                1,
+                Some(&guard_id),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(std::fs::read(&audio_path).unwrap(), canonical);
+            assert!(!guard_path.exists());
+            assert_eq!(
+                anlg_db_app::get_session_audio_retention_exempt_sha(db.pool(), "s1")
+                    .await
+                    .unwrap(),
+                Some(sha256.clone())
+            );
+            let (recovered_kind, recovered_key): (String, String) = sqlx::query_as(
+                "SELECT storage_kind, cloud_object_key
+                 FROM session_attachments WHERE id = 'session-audio:s1'",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(recovered_kind, "local_file");
+            assert!(recovered_key.is_empty());
+            let (recovered_avail, recovered_absent, recovered_pending): (String, String, i64) =
+                sqlx::query_as(
+                    "SELECT availability, absent_sha256, pending_unlink
+                     FROM attachment_local_state WHERE attachment_id = 'session-audio:s1'",
+                )
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+            assert_eq!(recovered_avail, "present");
+            assert!(recovered_absent.is_empty());
+            assert_eq!(recovered_pending, 0);
+            let (recovered_phase, recovered_cache_id): (String, String) = sqlx::query_as(
+                "SELECT phase, cache_id FROM attachment_transfer_jobs WHERE id = 'job-del'",
+            )
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(recovered_phase, "completed");
+            assert!(recovered_cache_id.is_empty());
+        }
     }
 }

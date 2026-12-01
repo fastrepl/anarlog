@@ -1039,9 +1039,8 @@ async fn delete_local_audio(
     runtime: &RuntimeHandle,
     directory: PathBuf,
     session: SessionId,
+    target_sha: Option<String>,
 ) -> Result<()> {
-    let target_sha =
-        resolve_session_audio_eviction_sha(runtime, directory.clone(), session.clone()).await?;
     if let Some(ref sha) = target_sha {
         begin_session_audio_unlink(runtime, session.clone(), sha.clone()).await?;
     }
@@ -1084,7 +1083,28 @@ async fn apply_retention(
     if !processed {
         return Ok(false);
     }
-    delete_local_audio(runtime, directory, session).await?;
+    let target_sha =
+        resolve_session_audio_eviction_sha(runtime, directory.clone(), session.clone()).await?;
+    if let Some(ref sha) = target_sha
+        && !sha.is_empty()
+    {
+        let session_for_exempt = session.clone();
+        let exempt_sha = runtime
+            .submit(move |services| async move {
+                anlg_db_app::get_session_audio_retention_exempt_sha(
+                    services.db.pool(),
+                    &session_for_exempt.0,
+                )
+                .await
+                .map_err(failure)
+            })?
+            .receive()
+            .await?;
+        if exempt_sha.as_deref() == Some(sha.as_str()) {
+            return Ok(false);
+        }
+    }
+    delete_local_audio(runtime, directory, session, target_sha).await?;
     Ok(true)
 }
 
@@ -2128,6 +2148,64 @@ mod tests {
             .receive()
             .await
             .unwrap();
+
+        // A durable retention exemption scoped to the current recording SHA-256 blocks
+        // `apply_retention` until cleared.
+        {
+            let s_id = session_id.clone();
+            let att_id = attachment_id.clone();
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    let sha: String =
+                        sqlx::query_scalar("SELECT sha256 FROM session_attachments WHERE id = ?")
+                            .bind(&att_id)
+                            .fetch_one(services.db.pool())
+                            .await
+                            .map_err(failure)?;
+                    let mut tx = services
+                        .db
+                        .pool()
+                        .begin_with("BEGIN IMMEDIATE")
+                        .await
+                        .map_err(failure)?;
+                    anlg_db_app::set_session_audio_retention_exempt(&mut tx, &s_id, &sha)
+                        .await
+                        .map_err(failure)?;
+                    tx.commit().await.map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+        assert!(
+            !apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
+                .await
+                .unwrap()
+        );
+        assert!(directory.join("audio.mp3").exists());
+        {
+            let s_id = session_id.clone();
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    let mut tx = services
+                        .db
+                        .pool()
+                        .begin_with("BEGIN IMMEDIATE")
+                        .await
+                        .map_err(failure)?;
+                    anlg_db_app::clear_session_audio_retention_exempt(&mut tx, &s_id)
+                        .await
+                        .map_err(failure)?;
+                    tx.commit().await.map_err(failure)
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
 
         assert!(
             apply_retention(&fixture.runtime, directory.clone(), fixture.session.clone())
