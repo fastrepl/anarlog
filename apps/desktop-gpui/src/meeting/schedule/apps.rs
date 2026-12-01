@@ -58,6 +58,11 @@ pub trait MeetingApps: Send + Sync {
     fn send_chat(&self, message: String, mic_app_ids: Vec<String>) -> ChatSendReply;
     fn capture_chat(&self) -> Reply<ChatCapture>;
     fn capture_screen(&self, reset: bool) -> Reply<ScreenShare>;
+    /// The floating bar's "Take snapshot": the meeting window right now, whether or not someone
+    /// is sharing a screen, leaving the automatic sampler's state alone.
+    fn capture_window_now(&self) -> Reply<ScreenShare> {
+        ready(Err("Snapshots are not available here.".to_owned())).boxed()
+    }
     fn screen_recording_denied(&self) -> bool;
     fn open_url(&self, url: &str) -> Result<(), String>;
 }
@@ -66,6 +71,21 @@ pub trait MeetingApps: Send + Sync {
 pub struct InstalledMeetingApps(pub Arc<dyn MeetingApps>);
 
 impl Global for InstalledMeetingApps {}
+
+/// The order "Take snapshot" tries the inspected meeting windows in: a shared screen, then a
+/// window in a call, then one whose title accessibility could read.
+fn snapshot_order(inspections: &[Inspection]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..inspections.len()).collect();
+    order.sort_by_key(|&index| {
+        let inspection = &inspections[index];
+        std::cmp::Reverse((
+            inspection.remote_screen_share,
+            inspection.active_call,
+            inspection.window_title.is_some(),
+        ))
+    });
+    order
+}
 
 pub fn installed(cx: &App) -> Option<Arc<dyn MeetingApps>> {
     cx.try_global::<InstalledMeetingApps>()
@@ -366,6 +386,32 @@ impl MeetingApps for DetectMeetingApps {
         })
     }
 
+    fn capture_window_now(&self) -> Reply<ScreenShare> {
+        self.run(|| {
+            let inspections = anlg_detect::inspect_meeting_accessibility();
+            let mut last_error = None;
+            for index in snapshot_order(&inspections) {
+                let inspection = &inspections[index];
+                match anlg_detect::capture_meeting_window(
+                    inspection.pid,
+                    inspection.window_title.as_deref(),
+                ) {
+                    Ok(image) => {
+                        let (jpeg, width, height) = anlg_detect::encode_capture_jpeg(&image)?;
+                        return Ok(ScreenShare {
+                            platform: Some(inspection.platform.clone()),
+                            jpeg: Some(jpeg),
+                            width,
+                            height,
+                        });
+                    }
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            Err(last_error.unwrap_or_else(|| "No meeting window was found.".to_owned()))
+        })
+    }
+
     fn screen_recording_denied(&self) -> bool {
         #[cfg(target_os = "macos")]
         {
@@ -384,5 +430,38 @@ impl MeetingApps for DetectMeetingApps {
 
     fn open_url(&self, url: &str) -> Result<(), String> {
         crate::platform::os::open(url).map_err(|error| error.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inspection(pid: i32, call: bool, sharing: bool, title: Option<&str>) -> Inspection {
+        Inspection {
+            active_call: call,
+            app: MeetingApp {
+                id: "com.example.meeting".into(),
+                name: "Meeting".into(),
+            },
+            pid,
+            platform: MeetingPlatform::Unknown,
+            surface: MeetingSurface::Native,
+            accessibility_trusted: true,
+            window_title: title.map(Into::into),
+            remote_screen_share: sharing,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_snapshot_tries_a_shared_screen_then_a_call_before_idle_windows() {
+        let inspections = [
+            inspection(1, false, false, None),
+            inspection(2, false, false, Some("Docs")),
+            inspection(3, true, false, Some("Zoom Meeting")),
+            inspection(4, false, true, Some("Meet")),
+        ];
+        assert_eq!(snapshot_order(&inspections), [3, 2, 1, 0]);
     }
 }
