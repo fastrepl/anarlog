@@ -114,6 +114,15 @@ impl Controller {
         }
     }
 
+    /// A press of a shortcut bound to one mode. A new run uses that mode; a running hands-free
+    /// dictation finishes on any dictation key, and a hold-to-talk one ignores it.
+    pub fn press_as(&mut self, hands_free: bool) -> Option<Effect> {
+        let default = std::mem::replace(&mut self.hands_free, hands_free);
+        let effect = self.press();
+        self.hands_free = default;
+        effect
+    }
+
     /// The shortcut's release. Hands-free dictation ignores it; `force` is the second press,
     /// the panel's Done button or the time limit.
     pub fn release(&mut self, force: bool) -> Option<Effect> {
@@ -255,6 +264,22 @@ mod tests {
         assert_eq!(controller.press(), None);
         controller.finished();
         assert_eq!(controller.press(), Some(Effect::Start));
+    }
+
+    #[test]
+    fn hold_and_hands_free_shortcuts_armed_together_keep_each_runs_own_mode() {
+        let mut controller = Controller::new(false);
+        assert_eq!(controller.press_as(true), Some(Effect::Start));
+        controller.started(true);
+        // A hands-free run ignores releases, and a hold key also finishes it.
+        assert_eq!(controller.release(false), None);
+        assert_eq!(controller.press_as(false), Some(Effect::Finish));
+        controller.finished();
+        // The default mode is untouched: a hold run started by the main shortcut.
+        assert_eq!(controller.press(), Some(Effect::Start));
+        controller.started(true);
+        assert_eq!(controller.press_as(true), None);
+        assert_eq!(controller.release(false), Some(Effect::Finish));
     }
 
     #[test]

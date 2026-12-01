@@ -180,6 +180,7 @@ fn open_overlay_window(
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Configured {
     shortcut: String,
+    extra: Vec<(String, shortcut::Action)>,
     retry: u64,
 }
 
@@ -576,8 +577,18 @@ impl Dictation {
                 status.last_transcript = SharedString::default()
             });
         }
-        self.controller
-            .set_hands_free(self.flag("dictation_hands_free"));
+        let shortcuts = shortcut::ShortcutSettings::resolve(
+            &self.text(shortcut::HOLD_KEY),
+            &self.text(shortcut::HANDS_FREE_KEY),
+            &self.text(shortcut::PASTE_LAST_KEY),
+            &self.text(shortcut::LEGACY_KEY),
+            self.flag(shortcut::LEGACY_HANDS_FREE_KEY),
+        );
+        let (primary, hands_free) = shortcuts
+            .primary()
+            .map(|(primary, hands_free)| (primary.to_owned(), hands_free))
+            .unwrap_or_default();
+        self.controller.set_hands_free(hands_free);
 
         if !(pro && enabled) {
             self.access.disable();
@@ -587,7 +598,8 @@ impl Dictation {
         self.access.enable();
 
         let desired = Configured {
-            shortcut: self.text("dictation_shortcut"),
+            shortcut: primary,
+            extra: shortcuts.extra(),
             retry: self.retry,
         };
         let suspended = !armed(pro, enabled, meeting, capturing);
@@ -629,6 +641,7 @@ impl Dictation {
             suspension: Suspension::Active,
         };
 
+        self.shortcuts.set_extra(&desired.extra);
         match self.shortcuts.configure(Some(&desired.shortcut), force) {
             Ok(ConfigureOutcome::Ready {
                 assigned,
@@ -900,6 +913,7 @@ impl Dictation {
             status.cancel_shortcut_unavailable = false;
             status.error = None;
         });
+        self.shortcuts.set_extra(&[]);
         if let Err(error) = self
             .shortcuts
             .set_active(false)
@@ -918,8 +932,44 @@ impl Dictation {
             ShortcutEvent::Pressed => self.controller.press(),
             ShortcutEvent::Released => self.controller.release(false),
             ShortcutEvent::Cancelled => return self.cancel(cx),
+            ShortcutEvent::ExtraPressed(shortcut::Action::Hold) => self.controller.press_as(false),
+            ShortcutEvent::ExtraPressed(shortcut::Action::HandsFree) => {
+                self.controller.press_as(true)
+            }
+            ShortcutEvent::ExtraReleased(shortcut::Action::Hold) => self.controller.release(false),
+            // On release, so the shortcut's own keys are up before the text goes in.
+            ShortcutEvent::ExtraReleased(shortcut::Action::PasteLast) => {
+                return self.paste_last(cx);
+            }
+            ShortcutEvent::ExtraPressed(_) | ShortcutEvent::ExtraReleased(_) => None,
         };
         self.after(effect, cx);
+    }
+
+    /// "Paste last dictation": inserts the transcript kept in memory again into the field
+    /// focused now, through the same insertion as a finished dictation.
+    fn paste_last(&mut self, cx: &mut Context<Self>) {
+        if self.controller.phase() != Phase::Idle {
+            return;
+        }
+        let text = self.status.read(cx).last_transcript.to_string();
+        if text.is_empty() {
+            return;
+        }
+        let insertion = self.services.insertion.clone();
+        let task = self.services.runtime.spawn_blocking(move || {
+            let target = insertion.capture()?;
+            insertion.insert(&target, &text)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task
+                .await
+                .unwrap_or_else(|error| Err(failed(error.to_string())));
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| this.fail(&error, cx));
+            }
+        })
+        .detach();
     }
 
     /// Escape or the settings page's Cancel while dictation remains armed.
@@ -2280,6 +2330,132 @@ mod tests {
             cx.run_until_parked();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+    }
+
+    #[gpui::test]
+    fn paste_last_shortcut_is_armed_and_reinserts_the_last_dictation(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::Mutex;
+
+        struct RecordingInsertion(Arc<Mutex<Vec<String>>>);
+
+        impl Insertion for RecordingInsertion {
+            fn capture(&self) -> Result<String> {
+                Ok("field".into())
+            }
+
+            fn insert(&self, _: &str, text: &str) -> Result<()> {
+                self.0.lock().unwrap().push(text.to_owned());
+                Ok(())
+            }
+        }
+
+        #[derive(Clone, Default)]
+        struct ExtraSpy(Arc<Mutex<Vec<(String, shortcut::Action)>>>);
+
+        impl Shortcuts for ExtraSpy {
+            fn configure(&mut self, _: Option<&str>, _: bool) -> Result<ConfigureOutcome> {
+                Ok(ConfigureOutcome::Ready {
+                    assigned: None,
+                    cancel_assigned: None,
+                })
+            }
+
+            fn set_active(&mut self, _: bool) -> Result<()> {
+                Ok(())
+            }
+
+            fn set_extra(&mut self, extra: &[(String, shortcut::Action)]) {
+                *self.0.lock().unwrap() = extra.to_vec();
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
+        save_setting(
+            &runtime,
+            shortcut::HOLD_KEY,
+            serde_json::json!(r#"["Control+Alt+Space"]"#),
+        );
+        save_setting(
+            &runtime,
+            shortcut::PASTE_LAST_KEY,
+            serde_json::json!("Control+Super+KeyV"),
+        );
+
+        let inserted = Arc::new(Mutex::new(Vec::new()));
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion: Arc::new(RecordingInsertion(inserted.clone())),
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe: default_transcribe(),
+        });
+        let status = cx.update(|cx| {
+            crate::product::account::set(pro_account(), cx);
+            cx.set_global(test_providers(runtime.clone()));
+            DictationStatus::install(cx)
+        });
+        let spy = ExtraSpy::default();
+        let dictation = cx.new(|cx| {
+            Dictation::new_with_overlay(
+                runtime.clone(),
+                services,
+                Box::new(spy.clone()),
+                test_overlay_opener(Arc::new(std::sync::atomic::AtomicBool::new(true))),
+                None,
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        settle_until(cx, "dictation did not become ready", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+        assert_eq!(
+            *spy.0.lock().unwrap(),
+            [("Control+Super+KeyV".to_owned(), shortcut::Action::PasteLast)]
+        );
+
+        // Nothing kept yet: the shortcut does nothing.
+        dictation.update(cx, |this, cx| {
+            this.shortcut(
+                ShortcutEvent::ExtraReleased(shortcut::Action::PasteLast),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert!(inserted.lock().unwrap().is_empty());
+
+        status.update(cx, |status, _| {
+            status.last_transcript = "Quarterly roadmap review".into()
+        });
+        dictation.update(cx, |this, cx| {
+            this.shortcut(
+                ShortcutEvent::ExtraReleased(shortcut::Action::PasteLast),
+                cx,
+            )
+        });
+        settle_until(cx, "the last dictation was not inserted", |_| {
+            !inserted.lock().unwrap().is_empty()
+        });
+        assert_eq!(*inserted.lock().unwrap(), ["Quarterly roadmap review"]);
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]
