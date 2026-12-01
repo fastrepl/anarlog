@@ -982,6 +982,10 @@ pub trait FrameWindow {
     fn is_maximized(&self) -> bool;
     fn set_maximized(&self, maximized: bool);
     fn set_frame_animated(&self, frame: Frame);
+    /// Moves and resizes at once, without animation.
+    fn set_frame(&self, frame: Frame) {
+        self.set_frame_animated(frame);
+    }
     fn set_always_on_top(&self, on_top: bool);
 }
 
@@ -1197,6 +1201,24 @@ mod appkit {
                 unsafe {
                     let _: () = msg_send![&*self.0, zoom: std::ptr::null::<AnyObject>()];
                 }
+            }
+        }
+
+        fn set_frame(&self, frame: super::Frame) {
+            let rect = CGRect {
+                origin: CGPoint {
+                    x: f64::from(frame.x),
+                    y: f64::from(frame.y),
+                },
+                size: CGSize {
+                    width: f64::from(frame.width),
+                    height: f64::from(frame.height),
+                },
+            };
+            // SAFETY: NSWindow setter on the main thread, outside any GPUI window update.
+            unsafe {
+                let _: () =
+                    msg_send![&*self.0, setFrame: rect, display: Bool::YES, animate: Bool::NO];
             }
         }
 

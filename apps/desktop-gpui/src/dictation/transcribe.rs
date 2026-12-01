@@ -113,12 +113,14 @@ impl Request {
     }
 }
 
-/// The live preview connection, when the selected provider resolves.
+/// The live preview connection, when the selected provider resolves and can stream (a local
+/// model has no realtime connection here).
 pub async fn preview(services: &ProviderServices, request: &Request) -> Option<PreviewConfig> {
     let connection = services
         .connection(&request.preferences, ProviderKind::Stt, false)
         .await
-        .ok()?;
+        .ok()
+        .filter(|connection| super::preview::streams(&connection.provider, &connection.base_url))?;
     Some(PreviewConfig {
         provider: connection.provider,
         base_url: connection.base_url,

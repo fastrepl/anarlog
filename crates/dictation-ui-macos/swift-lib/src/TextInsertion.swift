@@ -1,3 +1,4 @@
+import Carbon
 import Cocoa
 import SwiftRs
 
@@ -55,19 +56,54 @@ private final class DictationTarget {
   var pastes: [Int: PasteRecord] = [:]
   var nextPaste = 1
 
+  /// Frontmost app when the token was captured paste-only (no recognizable field).
+  var pasteOnlyPid: pid_t?
+
   func focusedElement() -> AXUIElement? {
     guard AXIsProcessTrusted() else { return nil }
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, 1)
+    return copyElement(system, kAXFocusedUIElementAttribute)
+  }
+
+  private func copyElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
     var value: CFTypeRef?
     guard
-      AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value)
-        == .success,
+      AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
       let value, CFGetTypeID(value) == AXUIElementGetTypeID()
     else { return nil }
     let element = unsafeBitCast(value, to: AXUIElement.self)
     AXUIElementSetMessagingTimeout(element, 1)
     return element
+  }
+
+  private func frontmostOtherApp() -> NSRunningApplication? {
+    guard let app = NSWorkspace.shared.frontmostApplication,
+      app.processIdentifier != ProcessInfo.processInfo.processIdentifier
+    else { return nil }
+    return app
+  }
+
+  /// Chromium and Electron build their Accessibility tree only once an assistive app asks;
+  /// `AXManualAccessibility` asks without the side effects of `AXEnhancedUserInterface`
+  /// (which changes window animation and placement in many apps, so it is never set).
+  private func focusedElementWakingTree(_ pid: pid_t) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.5)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    for attempt in 0..<4 {
+      if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
+      if let focused = copyElement(app, kAXFocusedUIElementAttribute) ?? focusedElement(),
+        acceptsText(focused) || isSecure(focused)
+      {
+        return focused
+      }
+    }
+    return nil
+  }
+
+  func isSecure(_ element: AXUIElement) -> Bool {
+    string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
   }
 
   func acceptsText(_ element: AXUIElement) -> Bool {
@@ -86,11 +122,26 @@ private final class DictationTarget {
 
   func capture() -> String {
     element = nil
-    guard let focused = focusedElement(), acceptsText(focused) else {
-      return
-        "Focus an editable text field and enable Anarlog in System Settings > Privacy & Security > Accessibility. Password fields are excluded."
+    pasteOnlyPid = nil
+    let trusted = AXIsProcessTrusted()
+    let other = trusted ? frontmostOtherApp() : nil
+    var focused = trusted ? focusedElement() : nil
+    if trusted, focused.map({ !acceptsText($0) && !isSecure($0) }) ?? true, let other {
+      focused = focusedElementWakingTree(other.processIdentifier) ?? focused
     }
+    let decision = InsertionPolicy.capture(
+      trusted: trusted,
+      fieldRecognized: focused.map(acceptsText) ?? false,
+      fieldSecure: focused.map(isSecure) ?? false,
+      secureInput: IsSecureEventInputEnabled(),
+      frontmostIsOtherApp: other != nil)
+    if let message = InsertionPolicy.message(decision) { return message }
     token = UUID().uuidString
+    if decision == .pasteOnly, let other {
+      pasteOnlyPid = other.processIdentifier
+      return "ok:" + token
+    }
+    guard let focused else { return InsertionPolicy.noFieldMessage }
     element = focused
     recent.insert((token, focused), at: 0)
     if recent.count > 4 { recent.removeLast() }
@@ -105,7 +156,10 @@ private final class DictationTarget {
 
   func release(_ token: String) {
     recent.removeAll { $0.token == token }
-    if token == self.token { element = nil }
+    if token == self.token {
+      element = nil
+      pasteOnlyPid = nil
+    }
   }
 
   /// The captured field itself is still the focused text field: never whatever is focused now.
@@ -311,21 +365,47 @@ private final class DictationTarget {
   }
 
   func insert(token: String, text: String) -> String {
-    guard token == self.token, let target = element, let focused = focusedElement(),
-      CFEqual(target, focused), acceptsText(focused)
-    else {
-      return "The focused text field changed. Copy your last dictation from Settings > Dictation."
+    guard token == self.token else { return Self.changedMessage }
+    if let pid = pasteOnlyPid {
+      pasteOnlyPid = nil
+      // Paste only into the same app, still frontmost, and never into secure entry.
+      guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else {
+        return Self.changedMessage
+      }
+      if IsSecureEventInputEnabled() || focusedElement().map(isSecure) == true {
+        return InsertionPolicy.secureMessage
+      }
+      return pasteResult(text)
     }
+    guard let target = element, let focused = focusedElement(), CFEqual(target, focused),
+      acceptsText(focused)
+    else { return Self.changedMessage }
     element = nil
 
-    switch setSelectedText(target, text) {
-    case .done: return ""
-    // Pasting too could type the text twice.
-    case .unconfirmed:
-      return
-        "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
-    case .refused: break
+    let before = snapshot(target)
+    if !InsertionPolicy.prefersPaste(
+      ancestorRoles: ancestorRoles(target), readable: before != nil), let before
+    {
+      switch setSelectedText(target, text) {
+      case .done:
+        // Several apps answer success and change nothing; only a field that reads back
+        // exactly as before gets the paste, so the text is never typed twice.
+        if verifyWrite(target, before: before) != .unchanged { return "" }
+        NSLog("Dictation: direct write reported success but the field did not change; pasting.")
+      // Pasting too could type the text twice.
+      case .unconfirmed:
+        return
+          "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
+      case .refused: break
+      }
     }
+    return pasteResult(text)
+  }
+
+  static let changedMessage =
+    "The focused text field changed. Copy your last dictation from Settings > Dictation."
+
+  private func pasteResult(_ text: String) -> String {
     switch startPaste(text) {
     case .success: return ""
     case .failure(.keystroke):
@@ -335,6 +415,57 @@ private final class DictationTarget {
         "Could not preserve the clipboard. Copy your last dictation from Settings > Dictation."
     case .failure(.prepare): return "Could not prepare dictation for insertion."
     }
+  }
+
+  /// Length, selection and (when cheap) the value's hash; nil when the field can't be read.
+  private func snapshot(_ element: AXUIElement) -> FieldSnapshot? {
+    guard let range = selectedRange(element), range.location >= 0, range.length >= 0 else {
+      return nil
+    }
+    var count: CFTypeRef?
+    var length: Int?
+    if AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &count)
+      == .success, let count = count as? Int
+    {
+      length = count
+    }
+    var hash: Int?
+    if length.map({ $0 <= 200_000 }) ?? true, let value = string(element, kAXValueAttribute) {
+      length = length ?? value.utf16.count
+      hash = value.hashValue
+    }
+    guard let length else { return nil }
+    return FieldSnapshot(
+      length: length, selectionStart: range.location, selectionLength: range.length,
+      valueHash: hash)
+  }
+
+  /// Polls briefly: some apps apply an Accessibility write a moment after answering.
+  private func verifyWrite(_ element: AXUIElement, before: FieldSnapshot)
+    -> InsertionPolicy.WriteCheck
+  {
+    var result = InsertionPolicy.WriteCheck.unknown
+    for attempt in 0..<6 {
+      if attempt > 0 { Thread.sleep(forTimeInterval: 0.04) }
+      result = InsertionPolicy.check(before: before, after: snapshot(element))
+      if result != .unchanged { return result }
+    }
+    return result
+  }
+
+  /// Roles of the field and its ancestors, field first, within a small budget.
+  private func ancestorRoles(_ element: AXUIElement) -> [String] {
+    var roles: [String] = []
+    var node: AXUIElement? = element
+    let deadline = Date().addingTimeInterval(0.15)
+    while let current = node, roles.count < 64, Date() < deadline {
+      AXUIElementSetMessagingTimeout(current, 0.2)
+      let role = string(current, kAXRoleAttribute) ?? ""
+      roles.append(role)
+      if role == kAXApplicationRole as String || role == "AXWebArea" { break }
+      node = copyElement(current, kAXParentAttribute)
+    }
+    return roles
   }
 
   /// Puts `text` on the clipboard as a promise, sends Command-V, and restores the person's

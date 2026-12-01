@@ -4,6 +4,10 @@ use gpui::{
 
 include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
 
+/// The primary accent (Tailwind blue-500) for non-recording highlights such as the dictation
+/// pill's waveform. Recording indicators keep their own red.
+pub const ACCENT_PRIMARY: u32 = 0x3b82f6;
+
 /// Semantic corner radii calibrated for native desktop chrome (aligned with `--radius: 0.5rem`).
 pub mod radius {
     use gpui::{Background, Bounds, Corners, PaintQuad, Pixels, Size, fill, px};

@@ -19,6 +19,38 @@ pub struct PreviewConfig {
     pub params: ListenParams,
 }
 
+/// Providers `run` can stream to, checked before connecting so a preview that cannot work is
+/// never started and the panel stays the compact pill instead of reporting it unavailable.
+const STREAMING_PROVIDERS: &[&str] = &[
+    "anarlog",
+    "deepgram",
+    "soniox",
+    "assemblyai",
+    "openai",
+    "cartesia",
+    "elevenlabs",
+    "gladia",
+    "meta",
+    "dashscope",
+    "wisprflow",
+    "smallestai",
+    "fireworks",
+    "mistral",
+    "xai",
+    "argmax",
+    "nari",
+    "google_generative_ai",
+];
+
+/// Whether `run` can stream to this provider at this address. Local engines use a pseudo-URL
+/// the realtime clients cannot reach.
+pub fn streams(provider: &str, base_url: &str) -> bool {
+    STREAMING_PROVIDERS.contains(&provider)
+        && url::Url::parse(base_url).is_ok_and(|url| {
+            matches!(url.scheme(), "http" | "https" | "ws" | "wss") && url.host_str().is_some()
+        })
+}
+
 pub struct Preview {
     sender: Option<mpsc::Sender<ListenClientInput>>,
     task: Option<JoinHandle<Result<String, ()>>>,
@@ -349,6 +381,13 @@ mod tests {
         assert_eq!(bytes.as_ref(), &[1, 128, 0, 0, 255, 127]);
         drop(preview);
         assert!(cancellation.is_cancelled());
+    }
+
+    #[test]
+    fn local_engines_are_not_streamed_to() {
+        assert!(streams("deepgram", "https://api.deepgram.com/v1"));
+        assert!(!streams("anarlog", "soniqo://local"));
+        assert!(!streams("unsupported", "https://example.test"));
     }
 
     #[test]
