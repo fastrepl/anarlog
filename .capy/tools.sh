@@ -46,8 +46,33 @@ if [ "$(pwsh --version 2>/dev/null)" != "PowerShell $POWERSHELL_VERSION" ]; then
   ln -sfn "$pwsh_dir/pwsh" "$HOME/.local/bin/pwsh"
 fi
 
-for cli in node pnpm bun rustc dprint supabase stripe task infisical doxxer pwsh; do
+# 6. Service CLIs: Vercel, Cloudflare, Supabase, Sentry, PostHog, Linear and Notion. Each
+#    wrapper in ~/.local/bin runs the real binary under `infisical run` with the agent tokens
+#    in Infisical char dev:/agents, so no token lands on disk or in any other process's env.
+#    PostHog is pointed at the Anarlog project instead of the folder's Char default.
+service_clis="$HOME/.local/opt/service-clis"
+service_cli_names=(vercel wrangler sentry-cli posthog-cli linear ntn)
+for cli in "${service_cli_names[@]}"; do
+  [ -x "$service_clis/bin/$cli" ] && continue
+  npm install --global --prefix "$service_clis" --silent --no-fund --no-audit \
+    vercel wrangler @sentry/cli @posthog/cli @schpet/linear-cli ntn
+  break
+done
+for target in "${service_cli_names[@]/#/$service_clis/bin/}" /usr/local/bin/supabase; do
+  cli="$(basename "$target")"
+  overrides=""
+  [ "$cli" = posthog-cli ] && overrides="POSTHOG_CLI_PROJECT_ID=113410"
+  rm -f "$HOME/.local/bin/$cli"
+  printf '#!/usr/bin/env bash\nexec infisical run --silent --log-level=warn --env=dev --path=/agents --projectId=10fe4b8f-57b2-4cb5-824d-05f15086299c -- env %s %q "$@"\n' \
+    "$overrides" "$target" >"$HOME/.local/bin/$cli"
+  chmod +x "$HOME/.local/bin/$cli"
+done
+
+for cli in node pnpm bun rustc dprint stripe task infisical doxxer pwsh; do
   printf '%-16s %s\n' "$cli" "$("$cli" --version 2>/dev/null | head -n1)"
+done
+for target in "${service_cli_names[@]/#/$service_clis/bin/}" /usr/local/bin/supabase; do
+  printf '%-16s %s\n' "$(basename "$target")" "$("$target" --version 2>/dev/null | head -n1)"
 done
 printf '%-16s %s\n' process-compose "$(process-compose version --short 2>/dev/null | head -n1)"
 printf '%-16s %s\n' dasel "$(dasel version 2>/dev/null | head -n1)"
