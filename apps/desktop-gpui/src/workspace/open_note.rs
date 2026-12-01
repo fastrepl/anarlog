@@ -4479,6 +4479,7 @@ mod tests {
             body_format: "prosemirror_json".into(),
             body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"   \n\t "}]}]}"#.into(),
             updated_at: "t".into(),
+            observed_seq: None,
         };
         assert!(!snapshot_has_content(&whitespace_pm));
         let populated_pm = DocumentSnapshot {
@@ -4487,6 +4488,7 @@ mod tests {
             body_format: "prosemirror_json".into(),
             body: r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Hello"}]}]}"#.into(),
             updated_at: "t".into(),
+            observed_seq: None,
         };
         assert!(snapshot_has_content(&populated_pm));
         let whitespace_md = DocumentSnapshot {
@@ -4495,6 +4497,7 @@ mod tests {
             body_format: "markdown".into(),
             body: "   \n ".into(),
             updated_at: "t".into(),
+            observed_seq: None,
         };
         assert!(!snapshot_has_content(&whitespace_md));
         let populated_md = DocumentSnapshot {
@@ -4503,6 +4506,7 @@ mod tests {
             body_format: "markdown".into(),
             body: "# Notes".into(),
             updated_at: "t".into(),
+            observed_seq: None,
         };
         assert!(snapshot_has_content(&populated_md));
     }

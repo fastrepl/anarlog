@@ -13,9 +13,9 @@ use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 use uuid::Uuid;
 
 use crate::{
-    CancellationToken, DocumentSnapshot, LibraryPage, LibraryQuery, MAX_DOCUMENT_BYTES,
-    OpenSession, RenameSession, Reply, Result, RuntimeHandle, SaveDocument, ServiceError, Services,
-    SessionId, SessionSummary, types::failure,
+    CancellationToken, DocumentId, DocumentSnapshot, DocumentWatchEvent, LibraryPage, LibraryQuery,
+    MAX_DOCUMENT_BYTES, OpenSession, RenameSession, Reply, Result, RuntimeHandle, SaveDocument,
+    ServiceError, Services, SessionId, SessionSummary, types::failure,
 };
 
 const PAGE_STRIDE: u32 = 256;
@@ -348,6 +348,30 @@ impl RuntimeHandle {
         })
     }
 
+    pub fn load_document(
+        &self,
+        id: DocumentId,
+        session_id: Option<SessionId>,
+        cancel: CancellationToken,
+    ) -> Result<Reply<Option<DocumentSnapshot>>> {
+        self.read(cancel, move |services| async move {
+            load_document_observation_inner(&services, id, session_id)
+                .await
+                .map(DocumentWatchEvent::into_snapshot)
+        })
+    }
+
+    pub fn load_document_observation(
+        &self,
+        id: DocumentId,
+        session_id: Option<SessionId>,
+        cancel: CancellationToken,
+    ) -> Result<Reply<DocumentWatchEvent>> {
+        self.read(cancel, move |services| async move {
+            load_document_observation_inner(&services, id, session_id).await
+        })
+    }
+
     pub fn create_note(&self, title: Arc<str>) -> Result<Reply<OpenSession>> {
         self.submit(move |services| async move {
             let id = Uuid::new_v4().to_string();
@@ -421,14 +445,57 @@ impl RuntimeHandle {
                     "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by) SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL) ON CONFLICT(id) DO UPDATE SET kind = 'note', body_format = excluded.body_format, body = excluded.body, updated_by = excluded.updated_by, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), deleted_at = NULL WHERE session_documents.deleted_at IS NOT NULL AND session_documents.session_id = excluded.session_id RETURNING id, session_id, body_format, body, updated_at".into(),
                     vec![json!(input.base.id), json!(input.body), json!(input.base.session_id)],
                 ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
-                return serde_json::from_value(row).map_err(failure);
+                let mut snapshot: DocumentSnapshot =
+                    serde_json::from_value(row).map_err(failure)?;
+                snapshot.observed_seq =
+                    Some(services.observe_document(&snapshot.id, &snapshot.session_id));
+                return Ok(snapshot);
             }
             let row = services.executor.execute(
                 "UPDATE session_documents SET body = ?, body_format = 'prosemirror_json', updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = session_documents.session_id AND deleted_at IS NULL) RETURNING id, session_id, body_format, body, updated_at".into(),
                 vec![json!(input.body), json!(input.base.id), json!(input.base.session_id), json!(input.base.body), json!(input.base.body_format), json!(input.base.updated_at)],
             ).await.map_err(failure)?.into_iter().next().ok_or(ServiceError::Conflict)?;
-            serde_json::from_value(row).map_err(failure)
+            let mut snapshot: DocumentSnapshot = serde_json::from_value(row).map_err(failure)?;
+            snapshot.observed_seq =
+                Some(services.observe_document(&snapshot.id, &snapshot.session_id));
+            Ok(snapshot)
         })
+    }
+}
+
+async fn load_document_observation_inner(
+    services: &Services,
+    id: DocumentId,
+    session_id: Option<SessionId>,
+) -> Result<DocumentWatchEvent> {
+    let rows = match &session_id {
+        Some(session_id) => services
+            .executor
+            .execute(
+                "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ? AND session_id = ? AND deleted_at IS NULL".into(),
+                vec![json!(id), json!(session_id)],
+            )
+            .await
+            .map_err(failure)?,
+        None => services
+            .executor
+            .execute(
+                "SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ? AND deleted_at IS NULL".into(),
+                vec![json!(id)],
+            )
+            .await
+            .map_err(failure)?,
+    };
+    match rows.into_iter().next() {
+        Some(row) => {
+            let mut snapshot: DocumentSnapshot = serde_json::from_value(row).map_err(failure)?;
+            snapshot.observed_seq =
+                Some(services.observe_document(&snapshot.id, &snapshot.session_id));
+            Ok(DocumentWatchEvent::Present(snapshot))
+        }
+        None => Ok(DocumentWatchEvent::Absent {
+            observed_seq: Some(services.observe_document_absence(&id, session_id.as_ref())),
+        }),
     }
 }
 
@@ -444,16 +511,28 @@ async fn load_session(services: &Services, id: SessionId) -> Result<OpenSession>
         .await
         .map_err(failure)?
         .ok_or(ServiceError::Conflict)?;
-    let note = anlg_db_app::get_session_note(services.db.pool(), &id.0)
+    let note = match anlg_db_app::get_session_note(services.db.pool(), &id.0)
         .await
         .map_err(failure)?
-        .map(|row| DocumentSnapshot {
-            id: row.id.into(),
-            session_id: row.session_id.into(),
-            body_format: row.body_format.into(),
-            body: row.body.into(),
-            updated_at: row.updated_at.into(),
-        });
+    {
+        Some(row) => {
+            let doc_id: DocumentId = row.id.into();
+            let session_id: SessionId = row.session_id.into();
+            let observed_seq = Some(services.observe_document(&doc_id, &session_id));
+            Some(DocumentSnapshot {
+                id: doc_id,
+                session_id,
+                body_format: row.body_format.into(),
+                body: row.body.into(),
+                updated_at: row.updated_at.into(),
+                observed_seq,
+            })
+        }
+        None => {
+            services.observe_session_absence(&id);
+            None
+        }
+    };
     let (event_start, event_end) =
         sqlx::query_as::<_, LibraryRow>(sqlx::AssertSqlSafe(library_sql("id = ?1", false)))
             .bind(id.0.as_ref())

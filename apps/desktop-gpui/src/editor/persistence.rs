@@ -26,25 +26,89 @@ pub enum SaveEvent {
     Failed(ServiceError),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RebaseOutcome {
+    Rebased,
+    Stale,
+    Dirty,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplyMergeOutcome {
+    Applied,
+    Busy,
+    StaleBase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum JournalStatus {
+    Clean { acknowledged: u64 },
+    PendingOrSaving,
+    Failed,
+    Conflicted,
+}
+
 #[derive(Clone)]
 struct Draft {
     revision: u64,
     document: Document,
 }
 
+struct QueuedEdit {
+    draft: Draft,
+    last_edit: Instant,
+    immediate: bool,
+}
+
+struct FlushWaiter {
+    revision: u64,
+    min_save_seq: u64,
+    tx: oneshot::Sender<Result<(), ServiceError>>,
+}
+
+enum JournalPhase {
+    /// Clean: no unsaved draft, no in-flight save, no active save error.
+    Clean,
+    /// Unsaved draft waiting for debounce/max-wait or an immediate flush/retry.
+    Pending {
+        draft: Draft,
+        first_dirty: Instant,
+        last_edit: Instant,
+        immediate: bool,
+    },
+    /// A save is currently executing in the background worker; `queued` captures any
+    /// newer edit published while `in_flight` was running.
+    Saving {
+        in_flight: Draft,
+        queued: Option<QueuedEdit>,
+    },
+    /// The last save failed with a non-conflict error (retryable via `retry`/`flush`).
+    Failed { draft: Draft, error: ServiceError },
+    /// The last save failed with a genuine CAS `ServiceError::Conflict`; requires
+    /// explicit `resolve_conflict` (or `apply_merge`) against a newer canonical base.
+    Conflicted { draft: Draft },
+}
+
 struct State {
     base: DocumentSnapshot,
-    pending: Option<Draft>,
+    phase: JournalPhase,
     acknowledged: u64,
     save_seq: u64,
     last_saved: Option<(u64, DocumentSnapshot)>,
-    first_dirty: Option<Instant>,
-    last_edit: Instant,
-    saving: bool,
-    retry: bool,
     stopped: bool,
-    error: Option<ServiceError>,
-    waiters: Vec<(u64, oneshot::Sender<Result<(), ServiceError>>)>,
+    waiters: Vec<FlushWaiter>,
+}
+
+impl State {
+    #[cfg(test)]
+    fn has_unsaved(&self) -> bool {
+        !matches!(self.phase, JournalPhase::Clean)
+    }
+
+    #[cfg(test)]
+    fn is_saving(&self) -> bool {
+        matches!(self.phase, JournalPhase::Saving { .. })
+    }
 }
 
 struct Shared {
@@ -66,16 +130,11 @@ impl SaveJournal {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 base,
-                pending: None,
+                phase: JournalPhase::Clean,
                 acknowledged: 0,
                 save_seq: 0,
                 last_saved: None,
-                first_dirty: None,
-                last_edit: Instant::now(),
-                saving: false,
-                retry: false,
                 stopped: false,
-                error: None,
                 waiters: Vec::new(),
             }),
             wake: Condvar::new(),
@@ -84,10 +143,15 @@ impl SaveJournal {
         runtime.register_owned_flush(&shared, Box::new(move || Box::pin(async move {
             if let Some(shared) = guard.upgrade() {
                 let state = shared.state.lock().map_err(|_| failed("Editor journal lock failed"))?;
-                if state.pending.is_some() || state.saving {
-                    return Err(state.error.clone().unwrap_or_else(|| failed(
-                        "Editor has unsaved changes. Await EditorPane::flush before runtime shutdown."
-                    )));
+                match &state.phase {
+                    JournalPhase::Clean => {}
+                    JournalPhase::Failed { error, .. } => return Err(error.clone()),
+                    JournalPhase::Conflicted { .. } => return Err(ServiceError::Conflict),
+                    JournalPhase::Pending { .. } | JournalPhase::Saving { .. } => {
+                        return Err(failed(
+                            "Editor has unsaved changes. Await EditorPane::flush before runtime shutdown."
+                        ));
+                    }
                 }
             }
             Ok(())
@@ -104,31 +168,171 @@ impl SaveJournal {
     pub fn publish(&self, revision: u64, document: Document) {
         let mut state = self.shared.state.lock().expect("editor journal");
         let now = Instant::now();
-        state.first_dirty.get_or_insert(now);
-        state.last_edit = now;
-        state.pending = Some(Draft { revision, document });
+        let draft = Draft { revision, document };
+        match &mut state.phase {
+            JournalPhase::Clean => {
+                state.phase = JournalPhase::Pending {
+                    draft,
+                    first_dirty: now,
+                    last_edit: now,
+                    immediate: false,
+                };
+            }
+            JournalPhase::Pending {
+                draft: current,
+                last_edit,
+                ..
+            } => {
+                *current = draft;
+                *last_edit = now;
+            }
+            JournalPhase::Saving { queued, .. } => match queued {
+                Some(existing) => {
+                    existing.draft = draft;
+                    existing.last_edit = now;
+                }
+                None => {
+                    *queued = Some(QueuedEdit {
+                        draft,
+                        last_edit: now,
+                        immediate: false,
+                    });
+                }
+            },
+            JournalPhase::Failed { draft: current, .. }
+            | JournalPhase::Conflicted { draft: current } => {
+                *current = draft;
+            }
+        }
         self.shared.wake.notify_one();
     }
 
     pub fn retry(&self) {
         let mut state = self.shared.state.lock().expect("editor journal");
-        state.retry = true;
+        let now = Instant::now();
+        match std::mem::replace(&mut state.phase, JournalPhase::Clean) {
+            JournalPhase::Clean => {}
+            JournalPhase::Pending {
+                draft,
+                first_dirty,
+                last_edit,
+                ..
+            } => {
+                state.phase = JournalPhase::Pending {
+                    draft,
+                    first_dirty,
+                    last_edit,
+                    immediate: true,
+                };
+            }
+            JournalPhase::Saving {
+                in_flight,
+                mut queued,
+            } => {
+                if let Some(queued) = &mut queued {
+                    queued.immediate = true;
+                }
+                state.phase = JournalPhase::Saving { in_flight, queued };
+            }
+            JournalPhase::Failed { draft, .. } => {
+                state.phase = JournalPhase::Pending {
+                    draft,
+                    first_dirty: now,
+                    last_edit: now,
+                    immediate: true,
+                };
+            }
+            JournalPhase::Conflicted { draft } => {
+                state.phase = JournalPhase::Conflicted { draft };
+            }
+        }
         self.shared.wake.notify_one();
     }
 
     pub fn flush(&self, revision: u64) -> Flush {
         let (tx, rx) = oneshot::channel();
         let mut state = self.shared.state.lock().expect("editor journal");
-        if revision <= state.acknowledged {
-            let _ = tx.send(Ok(()));
-        } else if state.waiters.len() >= MAX_FLUSH_WAITERS {
-            let _ = tx.send(Err(ServiceError::Busy));
-        } else {
-            state.waiters.push((revision, tx));
-            state.retry = true;
-            self.shared.wake.notify_one();
+        match &state.phase {
+            JournalPhase::Clean if revision <= state.acknowledged => {
+                let _ = tx.send(Ok(()));
+                return rx;
+            }
+            JournalPhase::Conflicted { .. } => {
+                let _ = tx.send(Err(ServiceError::Conflict));
+                return rx;
+            }
+            _ => {}
         }
+        if state.waiters.len() >= MAX_FLUSH_WAITERS {
+            let _ = tx.send(Err(ServiceError::Busy));
+            return rx;
+        }
+        let now = Instant::now();
+        let mut target_revision = revision;
+        let min_save_seq = match std::mem::replace(&mut state.phase, JournalPhase::Clean) {
+            JournalPhase::Clean => state.save_seq + 1,
+            JournalPhase::Pending {
+                draft,
+                first_dirty,
+                last_edit,
+                ..
+            } => {
+                target_revision = target_revision.max(draft.revision);
+                state.phase = JournalPhase::Pending {
+                    draft,
+                    first_dirty,
+                    last_edit,
+                    immediate: true,
+                };
+                state.save_seq + 1
+            }
+            JournalPhase::Saving {
+                in_flight,
+                mut queued,
+            } => {
+                let needed_seq = if let Some(queued) = &mut queued {
+                    queued.immediate = true;
+                    if revision == 0 || revision >= queued.draft.revision {
+                        target_revision = target_revision.max(queued.draft.revision);
+                        state.save_seq + 2
+                    } else {
+                        state.save_seq + 1
+                    }
+                } else {
+                    state.save_seq + 1
+                };
+                state.phase = JournalPhase::Saving { in_flight, queued };
+                needed_seq
+            }
+            JournalPhase::Failed { draft, .. } => {
+                target_revision = target_revision.max(draft.revision);
+                state.phase = JournalPhase::Pending {
+                    draft,
+                    first_dirty: now,
+                    last_edit: now,
+                    immediate: true,
+                };
+                state.save_seq + 1
+            }
+            JournalPhase::Conflicted { .. } => unreachable!(),
+        };
+        state.waiters.push(FlushWaiter {
+            revision: target_revision,
+            min_save_seq,
+            tx,
+        });
+        self.shared.wake.notify_one();
         rx
+    }
+
+    /// The journal's current canonical base snapshot used for CAS writes and 3-way merge ancestors.
+    pub fn base(&self) -> DocumentSnapshot {
+        self.shared
+            .state
+            .lock()
+            .expect("editor journal")
+            .base
+            .clone()
     }
 
     /// The monotonic local save sequence and the exact snapshot it persisted (`None` before any
@@ -142,14 +346,58 @@ impl SaveJournal {
             .clone()
     }
 
-    pub fn rebase_if_clean(&self, base: DocumentSnapshot) -> bool {
+    pub fn rebase_if_clean(&self, base: DocumentSnapshot) -> RebaseOutcome {
         let mut state = self.shared.state.lock().expect("editor journal");
-        if state.pending.is_some() || state.saving {
+        if !matches!(state.phase, JournalPhase::Clean) {
+            return RebaseOutcome::Dirty;
+        }
+        if state.base.id == base.id && !base.is_newer_than(&state.base) {
+            return RebaseOutcome::Stale;
+        }
+        let same_content = state.base.same_revision_content(&base);
+        state.base = base;
+        if !same_content {
+            state.acknowledged = 0;
+        }
+        RebaseOutcome::Rebased
+    }
+
+    /// Advances `state.base`'s observation sequence when `base` has identical stored fields
+    /// and a strictly newer `observed_seq`, without disturbing pending drafts or `acknowledged`.
+    /// Returns the resulting `state.base` when its stored fields still match `base`, or `None`
+    /// if the journal has already moved to a different revision.
+    pub fn advance_base_observation(&self, base: &DocumentSnapshot) -> Option<DocumentSnapshot> {
+        let mut state = self.shared.state.lock().expect("editor journal");
+        if !state.base.same_revision_content(base) {
+            return None;
+        }
+        if base.is_newer_than(&state.base) {
+            state.base = base.clone();
+        }
+        Some(state.base.clone())
+    }
+
+    /// Converts a first-save conflict on an unsaved document back into a retryable failure
+    /// when conflict resolution finds no competing document in storage, keeping `state.base`
+    /// unsaved so retry preserves the create-only database guard.
+    pub fn reopen_unsaved_conflict_for_retry(&self) -> bool {
+        let mut state = self.shared.state.lock().expect("editor journal");
+        if !state.base.is_unsaved() || state.last_saved.is_some() {
             return false;
         }
-        state.base = base;
-        state.acknowledged = 0;
-        true
+        match std::mem::replace(&mut state.phase, JournalPhase::Clean) {
+            JournalPhase::Conflicted { draft } => {
+                state.phase = JournalPhase::Failed {
+                    draft,
+                    error: ServiceError::Conflict,
+                };
+                true
+            }
+            other => {
+                state.phase = other;
+                false
+            }
+        }
     }
 
     pub fn resolve_conflict(
@@ -159,19 +407,95 @@ impl SaveJournal {
         document: Document,
     ) -> Result<(), ServiceError> {
         let mut state = self.shared.state.lock().expect("editor journal");
-        if state.saving {
-            return Err(ServiceError::Busy);
+        match state.phase {
+            JournalPhase::Clean | JournalPhase::Conflicted { .. } => {
+                let now = Instant::now();
+                state.base = base;
+                state.phase = JournalPhase::Pending {
+                    draft: Draft { revision, document },
+                    first_dirty: now,
+                    last_edit: now,
+                    immediate: true,
+                };
+                self.shared.wake.notify_one();
+                Ok(())
+            }
+            JournalPhase::Pending { .. }
+            | JournalPhase::Saving { .. }
+            | JournalPhase::Failed { .. } => Err(ServiceError::Busy),
         }
-        if !matches!(state.error, Some(ServiceError::Conflict)) && state.pending.is_some() {
-            return Err(ServiceError::Busy);
+    }
+
+    /// Replaces a clean, pending, failed, or conflicted draft with a 3-way merged document
+    /// rebased onto `base`, refusing if a save is currently in flight, a newer edit arrived,
+    /// or the journal's base changed since `expected_base` was captured.
+    pub fn apply_merge(
+        &self,
+        expected_base: &DocumentSnapshot,
+        base: DocumentSnapshot,
+        expected_revision: u64,
+        revision: u64,
+        document: Document,
+    ) -> ApplyMergeOutcome {
+        let mut state = self.shared.state.lock().expect("editor journal");
+        match &state.phase {
+            JournalPhase::Saving { .. } => return ApplyMergeOutcome::Busy,
+            JournalPhase::Pending { draft, .. }
+            | JournalPhase::Failed { draft, .. }
+            | JournalPhase::Conflicted { draft }
+                if draft.revision > expected_revision =>
+            {
+                return ApplyMergeOutcome::Busy;
+            }
+            JournalPhase::Clean
+            | JournalPhase::Pending { .. }
+            | JournalPhase::Failed { .. }
+            | JournalPhase::Conflicted { .. } => {}
         }
+        if !state.base.same_revision_content(expected_base) {
+            return ApplyMergeOutcome::StaleBase;
+        }
+        let now = Instant::now();
         state.base = base;
-        state.pending = Some(Draft { revision, document });
-        state.error = None;
-        state.retry = true;
-        state.first_dirty = Some(Instant::now());
+        state.phase = JournalPhase::Pending {
+            draft: Draft { revision, document },
+            first_dirty: now,
+            last_edit: now,
+            immediate: true,
+        };
         self.shared.wake.notify_one();
-        Ok(())
+        ApplyMergeOutcome::Applied
+    }
+
+    pub(crate) fn status(&self) -> JournalStatus {
+        let state = self.shared.state.lock().expect("editor journal");
+        match state.phase {
+            JournalPhase::Clean => JournalStatus::Clean {
+                acknowledged: state.acknowledged,
+            },
+            JournalPhase::Pending { .. } | JournalPhase::Saving { .. } => {
+                JournalStatus::PendingOrSaving
+            }
+            JournalPhase::Failed { .. } => JournalStatus::Failed,
+            JournalPhase::Conflicted { .. } => JournalStatus::Conflicted,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_clean(&self) -> bool {
+        matches!(
+            self.shared.state.lock().expect("editor journal").phase,
+            JournalPhase::Clean
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_saving(&self) -> bool {
+        self.shared
+            .state
+            .lock()
+            .expect("editor journal")
+            .is_saving()
     }
 }
 
@@ -179,7 +503,6 @@ impl Drop for SaveJournal {
     fn drop(&mut self) {
         if let Ok(mut state) = self.shared.state.lock() {
             state.stopped = true;
-            state.retry = true;
             self.shared.wake.notify_one();
         }
     }
@@ -190,29 +513,46 @@ fn run(runtime: RuntimeHandle, shared: Arc<Shared>, mut events: mpsc::Sender<Sav
         let (draft, base, stopping) = {
             let mut state = shared.state.lock().expect("editor journal");
             loop {
-                if state.stopped && state.pending.is_none() {
-                    return;
-                }
-                if state.pending.is_some() && (state.error.is_none() || state.retry) {
-                    let due = state.first_dirty.unwrap_or_else(Instant::now) + MAX_WAIT;
-                    let due = due.min(state.last_edit + DEBOUNCE);
-                    if state.retry || state.stopped || Instant::now() >= due {
-                        state.saving = true;
-                        state.retry = false;
-                        break (
-                            state.pending.as_ref().expect("pending draft").clone(),
-                            state.base.clone(),
-                            state.stopped,
-                        );
+                match &state.phase {
+                    JournalPhase::Clean
+                    | JournalPhase::Failed { .. }
+                    | JournalPhase::Conflicted { .. } => {
+                        if state.stopped {
+                            return;
+                        }
+                        state = shared.wake.wait(state).expect("editor wake");
                     }
-                    let wait = due.saturating_duration_since(Instant::now());
-                    state = shared
-                        .wake
-                        .wait_timeout(state, wait)
-                        .expect("editor wake")
-                        .0;
-                } else {
-                    state = shared.wake.wait(state).expect("editor wake");
+                    JournalPhase::Pending {
+                        first_dirty,
+                        last_edit,
+                        immediate,
+                        ..
+                    } => {
+                        let due = (*first_dirty + MAX_WAIT).min(*last_edit + DEBOUNCE);
+                        let now = Instant::now();
+                        if *immediate || state.stopped || now >= due {
+                            let JournalPhase::Pending { draft, .. } =
+                                std::mem::replace(&mut state.phase, JournalPhase::Clean)
+                            else {
+                                unreachable!();
+                            };
+                            let saving_draft = draft.clone();
+                            state.phase = JournalPhase::Saving {
+                                in_flight: draft,
+                                queued: None,
+                            };
+                            break (saving_draft, state.base.clone(), state.stopped);
+                        }
+                        let wait = due.saturating_duration_since(now);
+                        state = shared
+                            .wake
+                            .wait_timeout(state, wait)
+                            .expect("editor wake")
+                            .0;
+                    }
+                    JournalPhase::Saving { .. } => {
+                        unreachable!("single worker cannot observe Saving at loop start");
+                    }
                 }
             }
         };
@@ -230,38 +570,55 @@ fn run(runtime: RuntimeHandle, shared: Arc<Shared>, mut events: mpsc::Sender<Sav
         }
         let event = {
             let mut state = shared.state.lock().expect("editor journal");
-            state.saving = false;
+            let JournalPhase::Saving { in_flight, queued } =
+                std::mem::replace(&mut state.phase, JournalPhase::Clean)
+            else {
+                unreachable!("worker must exit Saving");
+            };
             let wait_result = match &result {
                 Ok(snapshot) => {
                     state.base = snapshot.clone();
-                    state.acknowledged = draft.revision;
+                    state.acknowledged = in_flight.revision;
                     state.save_seq += 1;
                     state.last_saved = Some((state.save_seq, snapshot.clone()));
-                    state.error = None;
-                    if state
-                        .pending
-                        .as_ref()
-                        .is_some_and(|pending| pending.revision <= draft.revision)
-                    {
-                        state.pending = None;
-                        state.first_dirty = None;
-                    } else {
-                        state.first_dirty = Some(Instant::now());
+                    if let Some(queued) = queued {
+                        state.phase = JournalPhase::Pending {
+                            draft: queued.draft,
+                            first_dirty: Instant::now(),
+                            last_edit: queued.last_edit,
+                            immediate: queued.immediate,
+                        };
                     }
                     Ok(())
                 }
                 Err(error) => {
-                    state.error = Some(error.clone());
+                    let retained = queued.map_or(in_flight, |queued| queued.draft);
+                    state.phase = if matches!(error, ServiceError::Conflict) {
+                        JournalPhase::Conflicted { draft: retained }
+                    } else {
+                        JournalPhase::Failed {
+                            draft: retained,
+                            error: error.clone(),
+                        }
+                    };
                     Err(error.clone())
                 }
             };
             let waiters = std::mem::take(&mut state.waiters);
-            for (revision, waiter) in waiters {
-                if wait_result.is_err() || revision <= state.acknowledged {
-                    let _ = waiter.send(wait_result.clone());
+            for waiter in waiters {
+                if wait_result.is_err()
+                    || (state.save_seq >= waiter.min_save_seq
+                        && waiter.revision <= state.acknowledged)
+                {
+                    let _ = waiter.tx.send(wait_result.clone());
                 } else {
-                    state.waiters.push((revision, waiter));
+                    state.waiters.push(waiter);
                 }
+            }
+            if !state.waiters.is_empty()
+                && let JournalPhase::Pending { immediate, .. } = &mut state.phase
+            {
+                *immediate = true;
             }
             match result {
                 Ok(snapshot) => SaveEvent::Saved {
@@ -365,7 +722,7 @@ mod tests {
             block_on(journal.flush(1)).unwrap(),
             Err(ServiceError::Conflict)
         ));
-        assert!(journal.shared.state.lock().unwrap().pending.is_some());
+        assert!(journal.shared.state.lock().unwrap().has_unsaved());
         assert!(block_on(runtime.shutdown()).is_err());
     }
 
@@ -423,7 +780,7 @@ mod tests {
         journal.publish(1, first);
         let first_flush = journal.flush(1);
         let start = Instant::now();
-        while !journal.shared.state.lock().unwrap().saving {
+        while !journal.shared.state.lock().unwrap().is_saving() {
             assert!(
                 start.elapsed() < Duration::from_secs(5),
                 "save worker did not start"
@@ -451,7 +808,38 @@ mod tests {
         )
         .unwrap();
         assert!(reopened.note.unwrap().body.contains("newest"));
-        assert!(journal.shared.state.lock().unwrap().pending.is_none());
+        assert!(journal.is_clean());
+        drop(journal);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[test]
+    fn flush_waits_for_pending_revision_zero_draft() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("editor.db"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let session = block_on(runtime.create_note("fixture".into()).unwrap().receive()).unwrap();
+        let (journal, _events) =
+            block_on(SaveJournal::start(runtime.clone(), session.note.unwrap())).unwrap();
+        let draft = Document::parse(
+            r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"rev zero"}]}]}"#
+                .into(),
+        )
+        .unwrap();
+        journal.publish(0, draft);
+        block_on(journal.flush(0)).unwrap().unwrap();
+        assert!(journal.is_clean());
+        let reopened = block_on(
+            runtime
+                .open_session(session.summary.id, CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(reopened.note.unwrap().body.contains("rev zero"));
         drop(journal);
         block_on(runtime.shutdown()).unwrap();
     }
@@ -488,7 +876,7 @@ mod tests {
             reopened.note.unwrap().body.contains("revision"),
             "continuous typing must save before debounce becomes idle"
         );
-        assert!(journal.shared.state.lock().unwrap().pending.is_some());
+        assert!(journal.shared.state.lock().unwrap().has_unsaved());
         assert!(block_on(journal.flush(revision)).unwrap().is_ok());
         drop(journal);
         assert!(block_on(runtime.shutdown()).is_ok());

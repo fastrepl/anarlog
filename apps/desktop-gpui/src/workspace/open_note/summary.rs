@@ -1738,6 +1738,7 @@ mod tests {
             body_format: initial_row["body_format"].as_str().unwrap().into(),
             body: initial_row["body"].as_str().unwrap().into(),
             updated_at: initial_row["updated_at"].as_str().unwrap().into(),
+            observed_seq: None,
         };
 
         let provider_calls = Arc::new(AtomicUsize::new(0));
