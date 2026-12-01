@@ -37,6 +37,10 @@ mod timeline;
 mod undo_delete;
 
 pub use contacts::facehash;
+pub use open_note::RecordControl;
 pub use open_note::meeting_records::MeetingRecords;
-pub(crate) use open_note::{NoteEvent, NoteView, SummaryEvent, SummaryJobs, summary_has_content};
+pub(crate) use open_note::{
+    NoteEvent, NoteView, RECORD_RED, SummaryEvent, SummaryJobs, record_dot, record_mark,
+    summary_has_content,
+};
 pub use shell::{WorkspaceAction, WorkspaceView};

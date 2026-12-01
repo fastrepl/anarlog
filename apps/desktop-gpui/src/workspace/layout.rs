@@ -364,7 +364,14 @@ impl Render for WorkspaceView {
                         ))),
                     }),
             )
-            .children(crate::chat::overlay(&self.chat, &route, window, cx));
+            // The chat reads the note's record state from here: the workspace is mid-render.
+            .children(crate::chat::overlay(
+                &self.chat,
+                &route,
+                self.record_control(cx),
+                window,
+                cx,
+            ));
         div()
             .id("workspace")
             .size_full()

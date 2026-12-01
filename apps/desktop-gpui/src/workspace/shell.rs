@@ -615,6 +615,14 @@ impl WorkspaceView {
         &self.note
     }
 
+    /// The open note's Record / Resume / Stop state for the control beside the chat bar.
+    pub(crate) fn record_control(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<(SessionId, super::RecordControl)> {
+        self.note.read(cx).record_control()
+    }
+
     /// Whether the open note shows a summary with content, for chat's rewrite suggestions.
     pub fn editable_summary_shown(&self, cx: &gpui::App) -> bool {
         self.note.read(cx).editable_summary_shown()

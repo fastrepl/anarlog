@@ -80,7 +80,18 @@ use export_modal::{ExportEvent, ExportModal};
 use meeting_info::{MeetingInfo, MeetingInfoEvent};
 
 /// Shipping's `red-500`, used by the record mark and the stop square.
-const RECORD_RED: u32 = 0xef4444;
+pub(crate) const RECORD_RED: u32 = 0xef4444;
+
+/// What the record control beside the chat bar offers for the open note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecordControl {
+    /// Nothing recorded yet.
+    Record,
+    /// Stopped with audio or a transcript: recording again appends to it.
+    Resume,
+    /// Live: Stop, after a confirmation.
+    Recording,
+}
 
 pub struct NoteView {
     runtime: RuntimeHandle,
@@ -1824,6 +1835,24 @@ impl NoteView {
             .is_some_and(|summary| summary_has_content(&summary.body, &session.summary.title))
     }
 
+    /// The open note and what the record control beside the chat bar offers for it; nothing
+    /// while the note loads or its transcript finalizes.
+    pub(crate) fn record_control(&self) -> Option<(SessionId, RecordControl)> {
+        if self.loading {
+            return None;
+        }
+        let session = self.current.as_ref()?.summary.id.clone();
+        let control = match self.mode {
+            SessionMode::Active => RecordControl::Recording,
+            SessionMode::Finalizing => return None,
+            SessionMode::Inactive if self.details.has_transcript || self.audio.is_some() => {
+                RecordControl::Resume
+            }
+            SessionMode::Inactive => RecordControl::Record,
+        };
+        Some((session, control))
+    }
+
     fn meeting_over(&self) -> bool {
         self.mode != SessionMode::Active
             && (self.details.event_ended || self.details.has_transcript || self.audio.is_some())
@@ -3172,8 +3201,8 @@ impl NoteView {
         )
     }
 
-    /// Shipping's `HeaderMeetingControl`: Record, Stop while live, Share once the meeting is
-    /// over, and nothing while the transcript finalizes.
+    /// Shipping's `HeaderMeetingControl`: Share once the meeting is over, and nothing while the
+    /// transcript finalizes. Recording is controlled beside the chat bar.
     fn meeting_control(&self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         (self.mode != SessionMode::Finalizing).then(|| self.meeting_button(colors, cx))
     }
@@ -3226,40 +3255,8 @@ impl NoteView {
                 })
                 .into_any_element();
         }
-        let recording = self.mode == SessionMode::Active;
-        let control = crate::i18n::t_resolved(if recording { "Stop" } else { "Record" }, cx);
-        div()
-            .id("record-note")
-            .mx_1()
-            .h(px(28.))
-            .pl(px(6.))
-            .pr(px(10.))
-            .rounded(radius::MD)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(6.))
-            .border_1()
-            .border_color(colors.border)
-            .when(recording, |view| view.bg(colors.card))
-            .hover(|view| view.bg(colors.accent))
-            .text_sm()
-            .line_height(px(20.))
-            .font_weight(crate::ui::theme::MEDIUM)
-            .text_color(colors.foreground)
-            .cursor_pointer()
-            .a11y_button(control.text)
-            .a11y_language(control.locale)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)))
-            .map(|view| {
-                if recording {
-                    view.child(icon("editor/SquareIcon.svg", 12., rgb(RECORD_RED).into()))
-                        .child(control.text)
-                } else {
-                    view.child(record_mark()).child(control.text)
-                }
-            })
-            .into_any_element()
+        // Record, Resume and Stop sit beside the chat bar (`chat::overlay`).
+        div().into_any_element()
     }
 
     fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3711,9 +3708,14 @@ impl NoteView {
     }
 }
 
+/// The record dot without the pulsing halo, for Resume.
+pub(crate) fn record_dot() -> impl IntoElement {
+    icon("meeting/RecordIcon.svg", 14., rgb(RECORD_RED).into())
+}
+
 /// Shipping's `RecordingIcon`: a red squircle dot over a halo running Tailwind's
 /// `animate-ping` (scale to 2x and fade out over the first 75% of each second).
-fn record_mark() -> impl IntoElement {
+pub(crate) fn record_mark() -> impl IntoElement {
     let red = gpui::Hsla::from(rgb(RECORD_RED));
     div()
         .size(px(12.))
