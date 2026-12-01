@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use crate::{
-    FinalizedWord, IdentityAssignment, SegmentKey, SegmentWord, SpeakerLabelContext,
-    SpeakerLabeler, WordState, build_segments, render_speaker_label,
+    ChannelProfile, FinalizedWord, IdentityAssignment, SegmentKey, SegmentWord,
+    SpeakerLabelContext, SpeakerLabeler, WordState, build_segments, render_speaker_label,
 };
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -81,6 +81,11 @@ pub(crate) fn render_transcript_segments_ungrouped(
     } = request;
 
     let base_started_at = earliest_started_at(&transcripts);
+    let call_self_human_id = call_self_human_id(
+        &transcripts,
+        speaker_context.is_none(),
+        self_human_id.as_deref(),
+    );
     let transcript_starts: Vec<i64> = transcripts
         .iter()
         .filter_map(|transcript| transcript.started_at)
@@ -180,8 +185,10 @@ pub(crate) fn render_transcript_segments_ungrouped(
 
     all_segments.sort_by_key(|seg| seg.words.first().map(|w| w.start_ms).unwrap_or(i64::MAX));
 
+    // In a call the microphone carries only the local user, so its unassigned speech is
+    // labeled as them. Keys stay unassigned, so speaker assignment works as before.
     let ctx = SpeakerLabelContext {
-        self_human_id: None,
+        self_human_id: call_self_human_id,
         human_name_by_id: humans
             .iter()
             .cloned()
@@ -228,6 +235,29 @@ pub(crate) fn render_transcript_segments_ungrouped(
         ),
         None => segments,
     }
+}
+
+/// A recording with both a microphone and a system-audio channel is a call, where the
+/// microphone carries only the local user. A microphone-only recording can hold several people
+/// in one room and keeps its diarized "Speaker N" labels; recordings with capture context are
+/// labeled by `SpeakerContext` instead.
+fn call_self_human_id(
+    transcripts: &[RenderTranscriptInput],
+    without_capture_context: bool,
+    self_human_id: Option<&str>,
+) -> Option<String> {
+    let self_human_id = self_human_id.filter(|id| !id.trim().is_empty())?;
+    if !without_capture_context {
+        return None;
+    }
+    let has_channel = |profile: ChannelProfile| {
+        transcripts
+            .iter()
+            .flat_map(|transcript| &transcript.words)
+            .any(|word| ChannelProfile::from(word.channel) == profile)
+    };
+    (has_channel(ChannelProfile::DirectMic) && has_channel(ChannelProfile::RemoteParty))
+        .then(|| self_human_id.to_owned())
 }
 
 fn offset_transcript_data(
@@ -564,7 +594,7 @@ mod tests {
         });
 
         assert_eq!(segments.len(), 2);
-        assert_eq!(segments[0].speaker_label, "Speaker 1");
+        assert_eq!(segments[0].speaker_label, "Me");
         assert_eq!(segments[1].speaker_label, "Pinned");
     }
 
@@ -730,7 +760,7 @@ mod tests {
         });
 
         assert_eq!(segments.len(), 2);
-        assert_eq!(segments[0].speaker_label, "Speaker 1");
+        assert_eq!(segments[0].speaker_label, "Me");
         assert_eq!(segments[1].speaker_label, "Remote");
         assert_eq!(segments[1].text, "remote more");
     }
@@ -765,5 +795,78 @@ mod tests {
         assert_eq!(segments[0].start_ms, 0);
         assert_eq!(segments[1].text, "later");
         assert_eq!(segments[1].start_ms, 100);
+    }
+
+    fn call_request(
+        assignments: Vec<IdentityAssignment>,
+        humans: &[(&str, &str)],
+        mic_only: bool,
+    ) -> RenderTranscriptRequest {
+        let mut words = vec![
+            word_si("r1", " Remote", 0, 400, 1, 0),
+            word_si("r2", " first.", 400, 800, 1, 0),
+            word_si("m1", " Mic", 2_000, 2_400, 0, 0),
+            word_si("m2", " reply.", 2_400, 2_800, 0, 0),
+            word_si("r3", " Other", 4_000, 4_400, 1, 1),
+            word_si("r4", " guest.", 4_400, 4_800, 1, 1),
+            word_si("m3", " Second", 6_000, 6_400, 0, 1),
+            word_si("m4", " voice.", 6_400, 6_800, 0, 1),
+        ];
+        if mic_only {
+            words.retain(|word| word.channel == 0);
+        }
+        RenderTranscriptRequest {
+            speaker_context: None,
+            preview: None,
+            transcripts: vec![RenderTranscriptInput {
+                started_at: Some(0),
+                words,
+                assignments,
+            }],
+            participant_human_ids: vec![],
+            self_human_id: Some("self".to_string()),
+            humans: humans
+                .iter()
+                .map(|(human_id, name)| RenderTranscriptHuman {
+                    human_id: human_id.to_string(),
+                    name: name.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    fn labels(segments: &[RenderedTranscriptSegment]) -> Vec<&str> {
+        segments
+            .iter()
+            .map(|segment| segment.speaker_label.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn call_microphone_speech_is_labeled_with_the_users_name() {
+        let segments =
+            render_transcript_segments(call_request(vec![], &[("self", "Alex Rivera")], false));
+        assert_eq!(
+            labels(&segments),
+            ["Speaker 1", "Alex Rivera", "Speaker 2", "Alex Rivera"]
+        );
+
+        let unnamed = render_transcript_segments(call_request(vec![], &[], false));
+        assert_eq!(labels(&unnamed), ["Speaker 1", "You", "Speaker 2", "You"]);
+
+        // One microphone in a room can hear several people, so it keeps diarized labels.
+        let in_person =
+            render_transcript_segments(call_request(vec![], &[("self", "Alex Rivera")], true));
+        assert_eq!(labels(&in_person), ["Speaker 1", "Speaker 2"]);
+
+        let assigned = render_transcript_segments(call_request(
+            vec![speaker_assignment("guest", ChannelProfile::DirectMic, 1)],
+            &[("self", "Alex Rivera"), ("guest", "Jordan Lee")],
+            false,
+        ));
+        assert_eq!(
+            labels(&assigned),
+            ["Speaker 1", "Alex Rivera", "Speaker 2", "Jordan Lee"]
+        );
     }
 }
