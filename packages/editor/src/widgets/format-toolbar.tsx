@@ -224,7 +224,7 @@ export function FormatToolbar({
       role="toolbar"
       aria-label="Format selection"
       className={cn([
-        "bg-popover ring-border fixed z-50 flex items-center gap-0.5 rounded-xl p-1 ring-1",
+        "bg-popover ring-border fixed z-50 flex items-center gap-0.5 rounded-full p-1 ring-1",
         "shadow-lg",
       ])}
       style={{ top: 0, left: 0 }}
@@ -238,7 +238,7 @@ export function FormatToolbar({
               key={button.id}
               aria-pressed={active}
               className={cn([
-                "flex size-7 items-center justify-center rounded-md",
+                "flex size-7 items-center justify-center rounded-full",
                 "cursor-pointer border-none transition-colors",
                 active
                   ? "bg-primary text-primary-foreground"
@@ -258,7 +258,7 @@ export function FormatToolbar({
           type="button"
           aria-label="Comment"
           className={cn([
-            "text-muted-foreground flex size-7 items-center justify-center rounded-md",
+            "text-muted-foreground flex size-7 items-center justify-center rounded-full",
             "hover:bg-accent hover:text-accent-foreground cursor-pointer border-none bg-transparent transition-colors",
           ])}
           onClick={onComment}

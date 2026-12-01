@@ -429,7 +429,7 @@ function DownloadButton() {
                     key={download.url}
                     role="menuitem"
                     aria-disabled="true"
-                    className="text-color-muted flex cursor-not-allowed items-center gap-3 rounded-xl px-3 py-2.5 opacity-60"
+                    className="text-color-muted flex cursor-not-allowed items-center gap-3 rounded-full px-3.5 py-2.5 opacity-60"
                   >
                     {getPlatformIcon(section.platform, 20)}
                     <span>{section.name}</span>
@@ -457,7 +457,7 @@ function DownloadButton() {
                     );
                     setOpen(false);
                   }}
-                  className="text-color hover:surface-subtle flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors"
+                  className="text-color hover:surface-subtle flex items-center gap-3 rounded-full px-3.5 py-2.5 transition-colors"
                 >
                   {getPlatformIcon(section.platform, 20)}
                   <span>
@@ -471,7 +471,7 @@ function DownloadButton() {
             to="/download/"
             role="menuitem"
             onClick={() => setOpen(false)}
-            className="text-color-muted hover:surface-subtle mt-1 flex items-center justify-between rounded-xl px-3 py-2.5 transition-colors"
+            className="text-color-muted hover:surface-subtle mt-1 flex items-center justify-between rounded-full px-3.5 py-2.5 transition-colors"
           >
             <span>View all downloads</span>
             <ArrowRight size={15} weight="bold" aria-hidden="true" />

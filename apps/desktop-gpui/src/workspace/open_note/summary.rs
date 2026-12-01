@@ -388,7 +388,7 @@ fn button(
 ) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
-        .rounded(radius::MD)
+        .rounded(radius::FULL)
         .flex()
         .flex_shrink_0()
         .items_center()
@@ -399,7 +399,7 @@ fn button(
         .a11y_button(label)
         .map(|button| {
             if small {
-                button.h_7().px_2().text_xs().line_height(px(16.))
+                button.h_7().px_3().text_xs().line_height(px(16.))
             } else {
                 button.h_9().px_4().text_sm().line_height(px(20.))
             }
@@ -1164,8 +1164,8 @@ impl NoteView {
                 .h_8()
                 .flex_shrink_0()
                 .w_full()
-                .px(px(10.))
-                .rounded(radius::MD)
+                .px_3()
+                .rounded(radius::FULL)
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -1199,9 +1199,9 @@ impl NoteView {
                             .flex()
                             .items_center()
                             .gap_1()
-                            .px(px(6.))
+                            .px_2()
                             .py(px(2.))
-                            .rounded(radius::SM)
+                            .rounded(radius::FULL)
                             .text_size(px(11.))
                             .line_height(px(16.5))
                             .font_weight(crate::ui::theme::MEDIUM)
@@ -1258,8 +1258,8 @@ impl NoteView {
                     .h_8()
                     .flex_shrink_0()
                     .w_full()
-                    .px(px(10.))
-                    .rounded(radius::MD)
+                    .px_3()
+                    .rounded(radius::FULL)
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -1368,7 +1368,7 @@ impl NoteView {
                                                 .a11y_button(clear_search.text)
                                                 .a11y_language(clear_search.locale)
                                                 .p(px(2.))
-                                                .rounded(radius::SM)
+                                                .rounded(radius::FULL)
                                                 .cursor_pointer()
                                                 .hover(move |style| style.bg(colors.accent))
                                                 .on_click(cx.listener(|this, _, _, cx| {

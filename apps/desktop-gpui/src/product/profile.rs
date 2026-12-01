@@ -351,7 +351,7 @@ impl Render for ProfileCard {
                 .when(multiline, |view| view.min_h(px(78.)).py_2().items_start())
                 .px_3()
                 .flex()
-                .rounded(radius::MD)
+                .rounded(if multiline { radius::MD } else { radius::FULL })
                 .border_1()
                 .border_color(colors.input)
                 .text_sm()

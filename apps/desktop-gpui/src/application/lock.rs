@@ -740,7 +740,7 @@ fn screen_for_locale(
                         .mt_6()
                         .h(px(36.))
                         .px_4()
-                        .rounded(radius::MD)
+                        .rounded(radius::FULL)
                         .flex()
                         .items_center()
                         .justify_center()

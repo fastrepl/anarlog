@@ -101,7 +101,7 @@ Six typefaces are loaded; the first three carry distinct roles. The rest are spe
 
 Shape and motion:
 
-- Corners are square everywhere: buttons, inputs, cards, modals, tags and avatars. A base rule in `src/styles.css` forces `border-radius: 0`, so don't add `rounded-*` classes.
+- Interactive controls and single-line rows (buttons, icon buttons, inputs, selects, segmented tabs, chips/badges, avatars, and single-line menu/nav rows) use pill or circle shapes (`rounded-full`, paired with `corner-shape: round` in `packages/ui/src/styles/corners.css`). Multi-line containers (cards, popovers, dialogs, textareas, code blocks, and callouts) stay rounded rectangles.
 - Motion is near-instant. Transitions default to 70ms; use `duration-75` when a duration is needed, and no decorative easing or slow reveals. Continuous illustration loops (marquees, audio bars, spinners) keep their timing.
 
 ---
@@ -174,12 +174,12 @@ All patterns use 24px spacing (23px gap + 1px line) and reference border color t
 
 ### Primary CTA button
 
-Warm stone gradient, square corners, scales on hover. Used in header, hero, and CTA sections.
+Warm stone gradient, pill shape (`rounded-full`), scales on hover. Used in header, hero, and CTA sections.
 
 ```tsx
 <button
   className={cn([
-    "flex h-8 items-center px-4 text-sm text-white",
+    "flex h-8 items-center rounded-full px-4 text-sm text-white",
     "bg-linear-to-t from-stone-600 to-stone-500",
     "shadow-md hover:scale-[102%] hover:shadow-lg active:scale-[98%]",
     "transition-all",

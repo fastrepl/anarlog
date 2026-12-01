@@ -2659,11 +2659,11 @@ impl Render for SharedNoteView {
                                                     .a11y_button("Comments")
                                                     .aria_expanded(comments_open)
                                                     .h(px(28.))
-                                                    .px_2()
+                                                    .px(px(10.))
                                                     .flex()
                                                     .items_center()
                                                     .gap(px(4.))
-                                                    .rounded(radius::MD)
+                                                    .rounded(radius::FULL)
                                                     .cursor_pointer()
                                                     .text_xs()
                                                     .text_color(if comments_open {

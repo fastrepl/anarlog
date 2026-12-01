@@ -146,11 +146,11 @@ impl NoteView {
             div()
                 .id(id)
                 .a11y_button(title.clone())
-                .ml(px(-8.))
+                .ml(px(-12.))
                 .h_8()
                 .max_w_full()
-                .px_2()
-                .rounded(radius::MD)
+                .px_3()
+                .rounded(radius::FULL)
                 .flex()
                 .items_center()
                 .gap_2()
@@ -176,7 +176,7 @@ impl NoteView {
             let untitled = crate::i18n::t_shared("Untitled", cx);
             (!templates.is_empty()).then(|| {
                 // Full width, like shipping's fragment: a fit-content section would size itself to
-                // its rows' margin boxes, and each row's `max_w_full` would then cut 8px (its
+                // its rows' margin boxes, and each row's `max_w_full` would then cut 12px (its
                 // negative margin) off the widest title.
                 div()
                     .id(label_msgid)

@@ -592,7 +592,7 @@ impl ProductPane {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded(radius::MD)
+                    .rounded(radius::FULL)
                     .cursor_pointer()
                     .hover(|style| style.bg(colors.accent))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -615,7 +615,7 @@ impl ProductPane {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(radius::MD)
+                .rounded(radius::FULL)
                 .border_1()
                 .border_color(colors.border)
                 .bg(if focused {
@@ -727,7 +727,7 @@ impl ProductPane {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .rounded(radius::MD)
+                            .rounded(radius::FULL)
                             .text_sm()
                             .line_height(px(20.))
                             .cursor_pointer()
