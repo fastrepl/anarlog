@@ -93,6 +93,8 @@ pub struct PreferencesView {
     pub(super) authenticating: bool,
     pub(super) microphones: Vec<String>,
     pub(super) recording_shortcut: bool,
+    /// The Dictation page row the shortcut recorder adds to.
+    pub(super) shortcut_row: crate::dictation::shortcut::Action,
     pub(super) shortcut_error: Option<String>,
     pub(super) shortcut_focus: gpui::FocusHandle,
     pub(super) dictation_try: Entity<TextInput>,
@@ -199,6 +201,7 @@ impl PreferencesView {
             authenticating: false,
             microphones: Vec::new(),
             recording_shortcut: false,
+            shortcut_row: crate::dictation::shortcut::Action::Hold,
             shortcut_error: None,
             shortcut_focus: cx.focus_handle(),
             dictation_try,
