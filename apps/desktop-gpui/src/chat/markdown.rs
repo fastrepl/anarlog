@@ -346,6 +346,18 @@ impl Interaction {
     pub fn selected_text(&self) -> Option<String> {
         self.active_selection().selected_text()
     }
+
+    /// The messages' selected text when both of its ends lie in elements keyed under `prefix`
+    /// (one message's text).
+    pub fn selected_text_in(&self, prefix: &str) -> Option<String> {
+        let (anchor, head) = self.selection.endpoints()?;
+        if anchor == head || !anchor.key.starts_with(prefix) || !head.key.starts_with(prefix) {
+            return None;
+        }
+        self.selection
+            .selected_text()
+            .filter(|text| !text.trim().is_empty())
+    }
 }
 
 pub fn render(blocks: &[Block], style: &Style, id: &str) -> AnyElement {

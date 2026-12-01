@@ -22,6 +22,10 @@ pub struct AiContext {
 pub enum ContextPurpose {
     Preview,
     Summarize,
+    /// A preview of a note still being recorded. The live stream's segments (partial words
+    /// included) join the stored transcript, which only holds journaled final words and can
+    /// still be empty, and the transcript is marked "now".
+    Live(Arc<[Arc<anlg_listener_core::LiveTranscriptSegment>]>),
 }
 
 pub type ContextResolver =

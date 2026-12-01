@@ -617,6 +617,32 @@ fn row_transcript(
         .cloned()
 }
 
+/// The transcript as the note shows it while recording (stored words merged with the live
+/// stream, partial words included) as `(speaker, start ms, text)` lines, so chat can answer
+/// questions about a meeting that is still being recorded.
+pub(crate) fn live_lines(
+    stored: &[RenderedTranscriptSegment],
+    live: &[Arc<LiveTranscriptSegment>],
+) -> Vec<(String, i64, String)> {
+    merge(stored, live, &HashMap::new(), None)
+        .into_iter()
+        .filter_map(|row| {
+            let text = if row.words.is_empty() {
+                normalize(&row.text)
+            } else {
+                normalize(
+                    &row.words
+                        .iter()
+                        .map(|word| word.text.trim())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+            };
+            (!text.is_empty()).then(|| (row.label.to_string(), row.start_ms, text))
+        })
+        .collect()
+}
+
 /// Shipping's `mergeRenderedAndLiveSegments` then `mergeAdjacentSpeakerSegments`: stored words
 /// the live stream still carries come from the live side (inheriting persisted speaker
 /// assignments so live edits show immediately), and consecutive segments from one speaker within
@@ -2669,6 +2695,11 @@ mod tests {
         assert_eq!(text, "Hello there frie");
         assert_eq!(highlights.len(), 1);
         assert_eq!(&text[highlights[0].0.clone()], "frie");
+        // Chat sees the same merged line while the meeting records.
+        assert_eq!(
+            live_lines(&stored, &live),
+            vec![("Speaker 1".to_owned(), 0, "Hello there frie".to_owned())]
+        );
     }
 
     #[test]

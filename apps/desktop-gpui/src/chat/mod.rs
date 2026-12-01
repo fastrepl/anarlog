@@ -5,6 +5,7 @@
 pub mod assets;
 pub mod composer;
 pub mod markdown;
+mod memo;
 pub mod search;
 pub mod state;
 pub mod store;
@@ -77,6 +78,8 @@ struct Queued {
     id: u64,
     text: String,
     refs: Vec<ContextRef>,
+    /// Instructions sent with this message only (see `ChatView::directives`).
+    directive: Option<String>,
 }
 
 /// Unsent drafts per chat, like shipping's `DraftCache`: the 50 most recent are kept.
@@ -150,6 +153,11 @@ pub struct ChatView {
     /// The first visible result of each search card's carousel.
     carousels: std::collections::HashMap<String, usize>,
     copied: Option<String>,
+    /// The reply just added to the note's memo, shown with a check like copy.
+    added_to_memo: Option<String>,
+    /// The text selected in a reply when its "Add to Memos" button was pressed; the press
+    /// itself clears the selection before the click lands.
+    memo_selection: Option<(String, String)>,
     pub(crate) markdown: markdown::Interaction,
     right_fraction: f32,
     restore_sidebar: bool,
@@ -168,6 +176,13 @@ pub struct ChatView {
     /// dropped like shipping's.
     voice_generation: u64,
     toast: Option<(voice::Tone, &'static str, u64)>,
+    /// The conversation each note (and the general chat) showed last.
+    threads: state::Threads,
+    /// When "What did I miss?" last covered each note, this app session.
+    missed: std::collections::HashMap<SessionId, chrono::DateTime<Utc>>,
+    /// Per user message, instructions added to that turn's system prompt, so the chat shows
+    /// the short question while the model gets the details.
+    directives: std::collections::HashMap<String, String>,
     focus: FocusHandle,
     scroll: BottomAnchor,
     load: CancellationToken,
@@ -240,6 +255,8 @@ impl ChatView {
             expanded: HashSet::new(),
             carousels: Default::default(),
             copied: None,
+            added_to_memo: None,
+            memo_selection: None,
             markdown: markdown::Interaction::default(),
             right_fraction: 0.3,
             restore_sidebar: false,
@@ -251,6 +268,9 @@ impl ChatView {
             recording: None,
             voice_generation: 0,
             toast: None,
+            threads: Default::default(),
+            missed: Default::default(),
+            directives: Default::default(),
             focus: cx.focus_handle(),
             scroll: BottomAnchor::new(true),
             load: CancellationToken::new(),
@@ -342,10 +362,73 @@ impl ChatView {
     /// Called after each workspace navigation.
     pub fn set_route(&mut self, route: Route, cx: &mut Context<Self>) {
         let mode = self.mode.after_navigation(&self.route, &route);
-        self.context = state::context_session(self.context.take(), &route);
+        let previous = self.context.take();
+        self.context = state::context_session(previous.clone(), &route);
         self.route = route;
         self.set_mode(mode, cx);
+        if self.context != previous {
+            self.threads
+                .remember(previous, self.group.clone(), &self.draft_key);
+            self.show_context_thread(cx);
+        }
         cx.notify();
+    }
+
+    /// Shows the attached note's own conversation (or the general chat's), so a new note
+    /// starts a new chat instead of continuing the previous note's.
+    fn show_context_thread(&mut self, cx: &mut Context<Self>) {
+        match self.threads.resolve(&self.context) {
+            state::Thread::Group(group) => {
+                if self.group.as_ref() != Some(&group) {
+                    self.select_group(group, cx);
+                }
+            }
+            state::Thread::New(key) => {
+                if self.group.is_some() || self.draft_key != key {
+                    self.open_new(key, cx);
+                }
+            }
+            state::Thread::Lookup => {
+                self.open_new(uuid::Uuid::new_v4().to_string(), cx);
+                if let Some(session) = self.context.clone() {
+                    self.lookup_thread(session, cx);
+                }
+            }
+        }
+    }
+
+    /// Opens the note's most recent saved conversation. Messages sent meanwhile wait for it
+    /// (like a loading history), so they join that conversation instead of starting another.
+    fn lookup_thread(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        self.load.cancel();
+        self.load = CancellationToken::new();
+        self.loading = true;
+        let load = self.load.clone();
+        let reply = store::session_thread(&self.runtime, session.clone(), load.clone());
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
+                if load.is_cancelled() || this.context.as_ref() != Some(&session) {
+                    return;
+                }
+                this.loading = false;
+                match result {
+                    Ok(Some(group)) if this.group.is_none() && this.entries.is_empty() => {
+                        this.group = Some(group.clone());
+                        if this.composer.read(cx).has_content() {
+                            this.draft_key = group.to_string();
+                        } else {
+                            this.switch_draft(group.to_string(), cx);
+                        }
+                        this.scroll.pin();
+                        this.load_history(group, cx);
+                    }
+                    _ => this.send_queued(cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Keeps the current draft for this chat and shows the draft saved for `key`.
@@ -389,6 +472,10 @@ impl ChatView {
     }
 
     pub fn new_chat(&mut self, cx: &mut Context<Self>) {
+        self.open_new(uuid::Uuid::new_v4().to_string(), cx);
+    }
+
+    fn open_new(&mut self, key: String, cx: &mut Context<Self>) {
         self.dropped.clear();
         self.detach_run();
         self.cancel_voice(cx);
@@ -398,7 +485,7 @@ impl ChatView {
         self.entries.clear();
         self.history_open = false;
         self.scroll.pin();
-        self.switch_draft(uuid::Uuid::new_v4().to_string(), cx);
+        self.switch_draft(key, cx);
         cx.notify();
     }
 
@@ -522,6 +609,90 @@ impl ChatView {
         })
     }
 
+    /// The attached note's live transcript while it is being recorded. Only journaled final
+    /// words reach the database during capture, so without it a question asked mid-meeting
+    /// sees an empty or stale transcript.
+    fn live_transcript(
+        &self,
+        cx: &gpui::App,
+    ) -> Option<Arc<[Arc<anlg_listener_core::LiveTranscriptSegment>]>> {
+        let session = self.context.as_ref()?;
+        crate::meeting::live::LiveState::global(cx)?
+            .read(cx)
+            .session(session)
+            .filter(|live| live.live())
+            .map(|live| live.segments.clone())
+    }
+
+    /// "What did I miss?" recaps the meeting since this note last asked, or the last few
+    /// minutes the first time. Without new speech in that window it answers locally instead
+    /// of calling the model.
+    fn what_did_i_miss(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.context.clone() else {
+            return;
+        };
+        if self.model_ready(cx) != Some(true) {
+            return;
+        }
+        let now = Utc::now();
+        let previous = self.missed.insert(session.clone(), now);
+        let since = previous.unwrap_or(now - chrono::Duration::minutes(MISSED_DEFAULT_MINUTES));
+        let refs = self.pending_refs(cx);
+        let live = self.live_transcript(cx);
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let span = crate::meeting::context::speech_span(&runtime, session.clone(), live).await;
+            let _ = this.update(cx, |this, cx| {
+                let window = MissedWindow {
+                    since,
+                    now,
+                    span: span.ok().flatten(),
+                };
+                let question = crate::i18n::t("What did I miss?", cx).to_owned();
+                if window.nothing_new() {
+                    // An ask that found nothing new leaves the window open for the next one.
+                    match previous {
+                        Some(previous) => this.missed.insert(session, previous),
+                        None => this.missed.remove(&session),
+                    };
+                    let answer = match previous {
+                        Some(_) => crate::i18n::tf(
+                            "Nothing new since {time}.",
+                            &[("time", &MissedWindow::clock(since))],
+                            cx,
+                        ),
+                        None => crate::i18n::tf(
+                            "Nothing was said in the last {minutes} minutes.",
+                            &[("minutes", &MISSED_DEFAULT_MINUTES.to_string())],
+                            cx,
+                        ),
+                    };
+                    this.answer_locally(question, answer, cx);
+                } else {
+                    this.submit_with(question, refs, Some(window.directive()), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A question and its answer shown without the model; neither is saved.
+    fn answer_locally(&mut self, question: String, answer: String, cx: &mut Context<Self>) {
+        for (user, text) in [(true, question), (false, answer)] {
+            let mut entry = Entry::new(ChatMessage {
+                id: uuid::Uuid::new_v4().to_string(),
+                user,
+                parts: vec![Display::Text(text)],
+                created_at: Some(Utc::now()),
+                refs: Vec::new(),
+            });
+            entry.persisted = false;
+            self.entries.push(entry);
+        }
+        self.scroll.scroll_to_bottom();
+        cx.notify();
+    }
+
     /// Shipping offers summary rewrites only while the shown note view is a summary.
     fn summary_shown(&self, cx: &gpui::App) -> bool {
         self.context.is_some()
@@ -549,6 +720,16 @@ impl ChatView {
     }
 
     fn submit(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
+        self.submit_with(text, refs, None, cx)
+    }
+
+    fn submit_with(
+        &mut self,
+        text: String,
+        refs: Vec<ContextRef>,
+        directive: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         // Sending waits for the reply in progress and for the chat's history.
         if self.busy() || self.loading {
             self.next_queued += 1;
@@ -556,14 +737,21 @@ impl ChatView {
                 id: self.next_queued,
                 text,
                 refs,
+                directive,
             });
             cx.notify();
             return;
         }
-        self.send(text, refs, cx);
+        self.send(text, refs, directive, cx);
     }
 
-    fn send(&mut self, text: String, refs: Vec<ContextRef>, cx: &mut Context<Self>) {
+    fn send(
+        &mut self,
+        text: String,
+        refs: Vec<ContextRef>,
+        directive: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         if text.len() > MAX_TEXT {
             self.phase = Phase::Failed("Message exceeds the size limit.".into());
             cx.notify();
@@ -576,6 +764,9 @@ impl ChatView {
             created_at: Some(Utc::now()),
             refs,
         };
+        if let Some(directive) = directive {
+            self.directives.insert(user.id.clone(), directive);
+        }
         self.entries.push(Entry::new(user.clone()));
         crate::telemetry::track("message_sent", &[]);
         self.start(user, None, cx);
@@ -662,6 +853,9 @@ impl ChatView {
         );
         let runtime = self.runtime.clone();
         let context = self.context.clone();
+        let note = context.clone();
+        let live = self.live_transcript(cx);
+        let directive = self.directives.get(&user.id).cloned();
         let refs = self.chat_refs();
         let observer = self.observer();
         let tool_context = self.tool_context(&user, cx);
@@ -671,7 +865,7 @@ impl ChatView {
             let mut saved = !created;
             let result = async {
                 if created {
-                    store::create_group(&runtime, group.clone(), title)?
+                    store::create_group(&runtime, group.clone(), title, context.clone())?
                         .receive()
                         .await?;
                     saved = true;
@@ -680,7 +874,9 @@ impl ChatView {
                     services.clone(),
                     runtime.clone(),
                     context,
+                    live,
                     refs,
+                    directive,
                 ))?;
                 let system = cancel
                     .run_until_cancelled(prompt)
@@ -698,7 +894,9 @@ impl ChatView {
                 // The user row exists once the session starts streaming; its metadata keeps
                 // the mentions for later turns and reloads.
                 let reply = sent.await.map_err(failure)?;
-                if let Ok(metadata) = store::set_metadata(&runtime, user.id.clone(), &user.refs) {
+                if let Ok(metadata) =
+                    store::set_metadata(&runtime, user.id.clone(), &user.refs, note.as_ref())
+                {
                     let _ = metadata.receive().await;
                 }
                 reply
@@ -752,6 +950,9 @@ impl ChatView {
         result: Result<Message>,
         cx: &mut Context<Self>,
     ) {
+        if !saved {
+            self.threads.unsaved(&group);
+        }
         if run != self.run {
             // A reply left running in the background was saved to the chat shown again since.
             if result.is_ok() && self.group.as_ref() == Some(&group) {
@@ -832,7 +1033,7 @@ impl ChatView {
     fn send_queued(&mut self, cx: &mut Context<Self>) {
         if self.phase == Phase::Ready && !self.loading && !self.queue.is_empty() {
             let next = self.queue.remove(0);
-            self.send(next.text, next.refs, cx);
+            self.send(next.text, next.refs, next.directive, cx);
         }
     }
 
@@ -967,6 +1168,81 @@ impl ChatView {
             let _ = this.update(cx, |this, cx| {
                 if this.copied.as_deref() == Some(id.as_str()) {
                     this.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Replies offer "Add to Memos" only in a note's chat.
+    fn memo_available(&self) -> bool {
+        self.context.is_some()
+    }
+
+    /// Remembers the reply's selected text as its "Add to Memos" button is pressed, before the
+    /// chat's own press handler clears the selection.
+    fn press_add_to_memo(&mut self, id: &str) {
+        self.memo_selection = self
+            .markdown
+            .selected_text_in(&format!("chat-md-{id}"))
+            .map(|text| (id.to_owned(), text));
+    }
+
+    /// Appends a reply (or the text selected in it) to the attached note's memo. The open memo
+    /// editor takes it as one undoable edit; otherwise the stored memo is saved against the
+    /// revision read.
+    fn add_to_memo(&mut self, id: String, text: String, cx: &mut Context<Self>) {
+        let Some(session) = self.context.clone() else {
+            return;
+        };
+        let (text, markdown) = match self.memo_selection.take() {
+            Some((selected, text)) if selected == id => (text, false),
+            _ => (text, true),
+        };
+        let Ok(fragment) = memo::fragment(&text, markdown) else {
+            crate::application::toasts::error(crate::i18n::t("Nothing to add to Memos", cx), cx);
+            return;
+        };
+        let editor = match &self.note {
+            Some(note) => note
+                .read_with(cx, |note, _| note.memo_editor_for(&session))
+                .ok()
+                .flatten(),
+            None => self
+                .workspace
+                .read_with(cx, |workspace, cx| workspace.memo_editor_for(&session, cx))
+                .ok()
+                .flatten(),
+        };
+        if let Some(editor) = editor {
+            let body = fragment.to_string();
+            match editor.update(cx, |editor, cx| editor.append_content(&body, cx)) {
+                Ok(()) => self.added_to_memo(id, cx),
+                Err(error) => memo_failed(&error, cx),
+            }
+            return;
+        }
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result = memo::append_stored(runtime, session, fragment).await;
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => this.added_to_memo(id, cx),
+                Err(error) => memo_failed(&error.to_string(), cx),
+            });
+        })
+        .detach();
+    }
+
+    fn added_to_memo(&mut self, id: String, cx: &mut Context<Self>) {
+        crate::application::toasts::success(crate::i18n::t("Added to Memos", cx), cx);
+        self.added_to_memo = Some(id.clone());
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.added_to_memo.as_deref() == Some(id.as_str()) {
+                    this.added_to_memo = None;
                     cx.notify();
                 }
             });
@@ -1227,13 +1503,67 @@ fn message_text(message: &Message) -> String {
         .collect()
 }
 
+fn memo_failed(error: &str, cx: &mut gpui::App) {
+    let message = crate::i18n::tf("Could not add to Memos: {error}", &[("error", error)], cx);
+    crate::application::toasts::error(message, cx);
+}
+
+/// The window the first "What did I miss?" in a note covers.
+const MISSED_DEFAULT_MINUTES: i64 = 3;
+
+/// The span "What did I miss?" covers: from the note's last ask (or a few minutes ago) to now.
+struct MissedWindow {
+    since: chrono::DateTime<Utc>,
+    now: chrono::DateTime<Utc>,
+    /// The transcript's wall-clock start and its latest speech, in ms from that start.
+    span: Option<(i64, i64)>,
+}
+
+impl MissedWindow {
+    fn clock(at: chrono::DateTime<Utc>) -> String {
+        at.with_timezone(&chrono::Local).format("%H:%M").to_string()
+    }
+
+    /// `[MM:SS]` from the transcript's start, as the context marks its lines.
+    fn offset(&self, at: chrono::DateTime<Utc>) -> Option<String> {
+        let (started, _) = self.span?;
+        let ms = (at.timestamp_millis() - started).max(0);
+        Some(format!("[{:02}:{:02}]", ms / 60000, ms / 1000 % 60))
+    }
+
+    /// No transcript at all, or none of it ends after the window opens.
+    fn nothing_new(&self) -> bool {
+        let Some((started, latest)) = self.span else {
+            return true;
+        };
+        started.saturating_add(latest) <= self.since.timestamp_millis()
+    }
+
+    /// The instructions sent with the question; the reply follows the chat's AI language.
+    fn directive(&self) -> String {
+        let (since, until) = (Self::clock(self.since), Self::clock(self.now));
+        let range = match self.offset(self.since).zip(self.offset(self.now)) {
+            Some((from, to)) => {
+                format!(" In the transcript above, that is the lines from {from} up to {to}.")
+            }
+            None => String::new(),
+        };
+        format!(
+            "## Current request: \"What did I miss?\"\n\nThe user looked away during the meeting and wants to catch up. Summarize in short bullet points what was said between {since} and now ({until}).{range} Use the rest of the transcript only as context for references; do not summarize anything said before {since}. Highlight decisions, questions addressed to the user, and action items, if any. If almost nothing relevant was said in this window, say so in one sentence."
+        )
+    }
+}
+
 /// The chat system prompt with shipping's context: the mentioned notes, then the current
-/// note, then the mentioned people, organizations and folders.
+/// note (with its live transcript while recording), then the mentioned people, organizations
+/// and folders, then this turn's `directive`.
 fn system_prompt(
     services: AiViewServices,
     runtime: RuntimeHandle,
     current: Option<SessionId>,
+    live: Option<Arc<[Arc<anlg_listener_core::LiveTranscriptSegment>]>>,
     refs: Vec<ContextRef>,
+    directive: Option<String>,
 ) -> futures::future::BoxFuture<'static, Result<Message>> {
     Box::pin(async move {
         let settings = crate::meeting::config::preferences(&services.ai.runtime).await?;
@@ -1242,16 +1572,25 @@ fn system_prompt(
             anlg_template_app::ChatSystem { language },
         ))
         .map_err(failure)?;
-        let mut sessions = refs
+        let current = current.map(|session| {
+            let purpose = match live {
+                Some(live) => ContextPurpose::Live(live),
+                None => ContextPurpose::Preview,
+            };
+            (session, purpose)
+        });
+        let sessions = refs
             .iter()
             .filter(|reference| reference.kind == MentionKind::Session)
             .map(|reference| SessionId(reference.id.as_str().into()))
-            .filter(|session| Some(session) != current.as_ref())
-            .collect::<Vec<_>>();
-        sessions.extend(current);
+            .filter(|session| Some(session) != current.as_ref().map(|(current, _)| current))
+            .map(|session| (session, ContextPurpose::Preview))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .chain(current);
         let mut blocks = vec![system.clone()];
-        for session in sessions {
-            let Ok(context) = (services.context)(session, ContextPurpose::Preview).await else {
+        for (session, purpose) in sessions {
+            let Ok(context) = (services.context)(session, purpose).await else {
                 continue;
             };
             if let Some(Part::Text { text }) = context
@@ -1275,6 +1614,7 @@ fn system_prompt(
                 blocks.push(text);
             }
         }
+        blocks.extend(directive);
         let text = blocks.join("\n\n");
         if text.len() > MAX_TEXT {
             return Err(failure("Meeting context exceeds the provider input limit."));

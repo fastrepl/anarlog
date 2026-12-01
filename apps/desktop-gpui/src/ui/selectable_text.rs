@@ -642,6 +642,11 @@ impl TextSelection {
         true
     }
 
+    /// The selection's anchor and head, while there is one.
+    pub fn endpoints(&self) -> Option<(&Caret, &Caret)> {
+        self.state.endpoints()
+    }
+
     /// Returns the currently selected text joined in document order, omitting synthetic pad ranges
     /// while preserving literal characters.
     pub fn selected_text(&self) -> Option<String> {

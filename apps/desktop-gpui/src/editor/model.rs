@@ -1113,6 +1113,49 @@ impl EditorModel {
         })
     }
 
+    /// Adds `fragment`'s blocks after the document's last top-level block, one blank paragraph
+    /// apart, as one undoable step. Unlike a paste at the end caret, it never lands inside a
+    /// trailing list or quote.
+    pub fn append_blocks(&mut self, fragment: Document) -> EditResult<()> {
+        if fragment.root.children.len() == 0 {
+            return Err("Nothing to add".into());
+        }
+        let mut pasted = HashSet::new();
+        fragment
+            .root
+            .children
+            .visit(&mut |node| task_nodes(node, &mut pasted));
+        self.transaction(|model| {
+            if model.composing() {
+                return Err("Finish composition before adding content".into());
+            }
+            let before = model.checkpoint();
+            let blank = |node: &NodeRef| node.kind() == "paragraph" && node.children.len() == 0;
+            let children = model.document.root.children.clone();
+            let count = children.len();
+            let ends_blank = count > 0 && children.get(count - 1).is_some_and(blank);
+            let blocks = if count == 0 || (count == 1 && ends_blank) {
+                fragment.root.children.clone()
+            } else if ends_blank {
+                children.concat(&fragment.root.children)
+            } else {
+                children
+                    .concat(&Sequence::one(Node::fresh(
+                        "paragraph",
+                        Sequence::default(),
+                    )))
+                    .concat(&fragment.root.children)
+            };
+            model.document.root = model.document.root.with_children(blocks);
+            model.selection = Selection::caret(model.document.edge_caret(true));
+            model.record(before, fragment.original.len() + 8192);
+            if !pasted.is_empty() {
+                model.distinct_tasks(&pasted);
+            }
+            Ok(())
+        })
+    }
+
     /// Shipping's task identity sweep for inserted tasks: one whose `taskId` or `taskItemId`
     /// is missing or repeats another task's gets a new one, so a pasted copy is its own task
     /// instead of being dropped from the note's task list.

@@ -615,6 +615,15 @@ impl WorkspaceView {
         &self.note
     }
 
+    /// The open note's memo editor when the note is `session`, for chat's "Add to Memos".
+    pub fn memo_editor_for(
+        &self,
+        session: &SessionId,
+        cx: &gpui::App,
+    ) -> Option<Entity<crate::editor::EditorPane>> {
+        self.note.read(cx).memo_editor_for(session)
+    }
+
     /// Whether the open note shows a summary with content, for chat's rewrite suggestions.
     pub fn editable_summary_shown(&self, cx: &gpui::App) -> bool {
         self.note.read(cx).editable_summary_shown()

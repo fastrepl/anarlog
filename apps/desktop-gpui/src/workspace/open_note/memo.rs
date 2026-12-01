@@ -113,6 +113,14 @@ impl NoteView {
         self.content.clone()?.downcast::<EditorPane>().ok()
     }
 
+    /// The memo editor of `session` when this view shows that note's memo, for chat's
+    /// "Add to Memos".
+    pub fn memo_editor_for(&self, session: &SessionId) -> Option<Entity<EditorPane>> {
+        (self.session_id() == Some(session))
+            .then(|| self.memo_editor())
+            .flatten()
+    }
+
     /// Shipping's `TemplateEmptyState`, over a pristine memo of a note without a transcript.
     pub(super) fn memo_templates_overlay(
         &self,

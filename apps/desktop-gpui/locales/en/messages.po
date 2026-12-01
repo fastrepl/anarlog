@@ -494,9 +494,17 @@ msgstr "Add step"
 msgid "Add to folder"
 msgstr "Add to folder"
 
+#: apps/desktop-gpui/src/chat
+msgid "Add to Memos"
+msgstr "Add to Memos"
+
 #: src/settings/developers/webhooks.tsx
 msgid "Add webhook"
 msgstr "Add webhook"
+
+#: apps/desktop-gpui/src/chat
+msgid "Added to Memos"
+msgstr "Added to Memos"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Adding…"
@@ -1762,6 +1770,10 @@ msgstr "Copy this key now — it is only shown once."
 #: src/settings/developers/webhooks.tsx
 msgid "Copy this signing secret now — it is only shown once."
 msgstr "Copy this signing secret now — it is only shown once."
+
+#: apps/desktop-gpui/src/chat
+msgid "Could not add to Memos: {error}"
+msgstr "Could not add to Memos: {error}"
 
 #. placeholder {0}: error.message
 #: src/settings/developers/cli.tsx
@@ -4167,6 +4179,18 @@ msgstr "Notes list"
 #: src/sidebar/folder-materials.tsx
 msgid "Notes stay in All notes. Materials in this folder will be deleted."
 msgstr "Notes stay in All notes. This folder, its nested folders, and all their materials will be deleted."
+
+#: apps/desktop-gpui/src/chat
+msgid "Nothing new since {time}."
+msgstr "Nothing new since {time}."
+
+#: apps/desktop-gpui/src/chat
+msgid "Nothing to add to Memos"
+msgstr "Nothing to add to Memos"
+
+#: apps/desktop-gpui/src/chat
+msgid "Nothing was said in the last {minutes} minutes."
+msgstr "Nothing was said in the last {minutes} minutes."
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -6776,6 +6800,10 @@ msgstr "What are my action items from this meeting?"
 #: src/chat/components/body/empty.tsx
 msgid "What are my outstanding action items across my meetings?"
 msgstr "What are my outstanding action items across my meetings?"
+
+#: apps/desktop-gpui/src/chat
+msgid "What did I miss?"
+msgstr "What did I miss?"
 
 #: src/chat/components/body/empty.tsx
 msgid "What key decisions were made in my recent meetings?"
