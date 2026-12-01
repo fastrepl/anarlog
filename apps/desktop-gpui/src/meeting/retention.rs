@@ -56,6 +56,18 @@ impl Activities {
         self.audio_locks.lock(session_id).await
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_session_audio_waiter(&self, session_id: &str) -> bool {
+        let locks = self
+            .audio_locks
+            .0
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        locks
+            .get(session_id)
+            .is_some_and(|lock| Arc::strong_count(lock) > 2)
+    }
+
     pub fn acquire(&self, session: SessionId) -> Result<Activity> {
         let mut state = self.state.lock().map_err(failure)?;
         if state.frozen || !state.sessions.insert(session.clone()) {

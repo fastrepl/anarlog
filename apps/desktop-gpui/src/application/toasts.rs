@@ -887,4 +887,80 @@ mod tests {
         assert!(toasts.dismiss("c", start + Duration::from_secs(10)));
         assert!(!toasts.dismiss("c", start + Duration::from_secs(10)));
     }
+
+    #[test]
+    fn interrupted_recovery_toast_only_exposes_discard_action_and_closes_when_activated() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        };
+
+        use gpui::{Entity, Role, size};
+
+        struct ToastHost {
+            toasts: Entity<Toasts>,
+        }
+
+        impl Render for ToastHost {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().size_full().child(self.toasts.clone())
+            }
+        }
+
+        let discarded = Arc::new(AtomicBool::new(false));
+        let capture = crate::meeting::recovery::InterruptedCapture {
+            session: desktop_runtime::SessionId("session-1".into()),
+            transcript: "transcript-1".into(),
+            title: "".into(),
+            retained: true,
+            result: Err(desktop_runtime::ServiceError::Failed(
+                "Transcription timed out".into(),
+            )),
+        };
+        let discarded_for_action = discarded.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            size(px(800.), px(600.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::default()),
+            move |_, cx| {
+                let toasts = install(cx);
+                let toast = super::super::interrupted_recovery_toast(
+                    &capture,
+                    move |_, _| {
+                        discarded_for_action.store(true, Ordering::SeqCst);
+                    },
+                    cx,
+                );
+                show(toast, cx);
+                ToastHost { toasts }
+            },
+        );
+
+        let tree = window.draw_tree();
+        assert!(
+            tree.try_find(Role::Button, "Dismiss").is_none(),
+            "recovery toast must not offer a Dismiss action"
+        );
+        assert!(
+            tree.try_find(Role::Button, "Pause timer").is_none(),
+            "recovery toast must stay sticky without an auto-dismiss timer"
+        );
+        let discard = tree.find(Role::Button, "Discard");
+        assert!(discard.clickable());
+
+        window.press(discard.id);
+        assert!(
+            discarded.load(Ordering::SeqCst),
+            "activating Discard must run the discard handler"
+        );
+
+        // Once the exit animation finishes, the toast disappears from the rendered tree.
+        std::thread::sleep(EXIT + Duration::from_millis(50));
+        window
+            .platform
+            .dispatcher
+            .advance_clock(Duration::from_millis(200));
+        window.platform.dispatcher.run_until_parked();
+        let after = window.draw_tree();
+        assert!(after.try_find(Role::Button, "Discard").is_none());
+    }
 }
