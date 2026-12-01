@@ -17,7 +17,7 @@ use futures::{
     FutureExt, StreamExt,
     future::{Either, select},
 };
-use gpui::{Context, Task};
+use gpui::{App, Context, Task};
 use serde_json::{Value, json};
 
 use super::ApplicationView;
@@ -996,35 +996,12 @@ impl ApplicationView {
                         _ if !on => reset = true,
                         Err(error) => tracing::warn!(%error, "failed to capture shared screen"),
                         Ok(share) => {
-                            if let Some(jpeg) = share.jpeg {
-                                let captured_at = now_iso();
-                                let name = format!(
-                                    "shared-screen-{}.jpg",
-                                    captured_at.replace([':', '.'], "-")
-                                );
-                                let saved =
-                                    attachments.import_bytes(session.clone(), name, jpeg).await;
-                                let statement = saved.map(|saved| {
-                                    records::screen_statement(
-                                        &session.0,
-                                        &saved.id,
-                                        share.platform.as_ref(),
-                                        share.width,
-                                        share.height,
-                                        &captured_at,
-                                        now_ms(),
-                                    )
-                                });
-                                let result = match statement {
-                                    Ok(statement) => transact(&runtime, vec![statement])
-                                        .await
-                                        .map_err(|error| error.to_string()),
-                                    Err(error) => Err(error),
-                                };
-                                if let Err(error) = result {
-                                    reset = true;
-                                    tracing::warn!(%error, "failed to persist shared screen");
-                                }
+                            if share.jpeg.is_some()
+                                && let Err(error) =
+                                    persist_screen(&runtime, &attachments, &session, share).await
+                            {
+                                reset = true;
+                                tracing::warn!(%error, "failed to persist shared screen");
                             }
                         }
                     }
@@ -1034,6 +1011,37 @@ impl ApplicationView {
                     .await;
             }
         })
+    }
+
+    /// The floating bar's "Take snapshot": the meeting window now, shared screen or not, saved
+    /// like an automatic snapshot. The bar hears back whether it worked.
+    pub(super) fn take_snapshot_now(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let finish = |this: &mut Self, result: std::result::Result<(), String>, cx: &mut App| {
+            this.meeting_host
+                .update_floating(cx, |bar, cx| bar.snapshot_finished(result, cx));
+        };
+        let Some(apps) = self.meeting_apps(cx) else {
+            finish(self, Err("Snapshots are not available here.".into()), cx);
+            return;
+        };
+        if apps.screen_recording_denied() {
+            finish(self, Err(capture::SCREEN_PERMISSION.into()), cx);
+            return;
+        }
+        let runtime = self.runtime.clone();
+        let attachments =
+            crate::editor::AttachmentService::new(runtime.clone(), self.editor_vault.clone());
+        cx.spawn(async move |this, cx| {
+            let result = match apps.capture_window_now().await {
+                Ok(share) => persist_screen(&runtime, &attachments, &session, share).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = &result {
+                tracing::warn!(%error, "failed to take a meeting snapshot");
+            }
+            let _ = this.update(cx, |this, cx| finish(this, result, cx));
+        })
+        .detach();
     }
 
     /// Shipping's `sendMeetingRecordingDisclosure`: up to 30 attempts a second apart while
@@ -1372,6 +1380,35 @@ async fn transact(
         })?
         .receive()
         .await
+}
+
+/// Saves a captured meeting window into the note's attachments and its shared screens.
+async fn persist_screen(
+    runtime: &RuntimeHandle,
+    attachments: &crate::editor::AttachmentService,
+    session: &SessionId,
+    share: apps::ScreenShare,
+) -> std::result::Result<(), String> {
+    let Some(jpeg) = share.jpeg else {
+        return Err("No image was captured.".into());
+    };
+    let captured_at = now_iso();
+    let name = format!("shared-screen-{}.jpg", captured_at.replace([':', '.'], "-"));
+    let saved = attachments
+        .import_bytes(session.clone(), name, jpeg)
+        .await?;
+    let statement = records::screen_statement(
+        &session.0,
+        &saved.id,
+        share.platform.as_ref(),
+        share.width,
+        share.height,
+        &captured_at,
+        now_ms(),
+    );
+    transact(runtime, vec![statement])
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Stores new chat and the consent replies among it; true when someone declined.

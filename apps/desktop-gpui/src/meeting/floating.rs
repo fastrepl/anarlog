@@ -13,7 +13,7 @@ use gpui::{
 };
 
 use super::live::{CaptureMode, LiveMeeting, LiveState};
-use super::widgets::dancing_bars;
+use super::widgets::{dancing_bars, spinner};
 use crate::ui::{
     a11y::Accessible,
     scroll::BottomAnchor,
@@ -38,8 +38,72 @@ const OVERLAP_MS: i64 = 300;
 /// The macOS bar's default `floating_bar_opacity`.
 const OPACITY: f32 = 0.78;
 
+#[derive(Clone, Debug)]
 pub enum FloatingEvent {
     Stop,
+    /// The Anarlog mark: open the meeting's note.
+    OpenNote(SessionId),
+    TakeSnapshot(SessionId),
+}
+
+/// The `floating_bar_size` setting: the default meeting bar or a smaller one. The live
+/// transcript keeps its size either way.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum BarSize {
+    #[default]
+    Default,
+    Compact,
+}
+
+impl BarSize {
+    pub fn for_setting(value: &str) -> Self {
+        match value {
+            "compact" => Self::Compact,
+            _ => Self::Default,
+        }
+    }
+
+    fn scale(self) -> f32 {
+        match self {
+            Self::Default => 1.,
+            Self::Compact => 0.8,
+        }
+    }
+}
+
+/// Meeting-window snapshots exist where windows can be captured.
+const SNAPSHOTS: bool = cfg!(any(target_os = "macos", target_os = "windows"));
+
+/// The meeting bar's controls: the note button, the stop control, the snapshot button where
+/// snapshots exist, and the expand control when captions exist.
+fn meeting_controls_width(shows_expand: bool) -> f32 {
+    let buttons = if SNAPSHOTS { 2. } else { 1. };
+    ICON_SIZE * buttons + controls_width(shows_expand)
+}
+
+/// The meeting bar's window size; the compact bar scales with `bar`.
+pub fn meeting_container_size(
+    expanded: bool,
+    shows_expand: bool,
+    bar: BarSize,
+) -> Size<gpui::Pixels> {
+    if expanded {
+        return container_size(true, shows_expand);
+    }
+    let scale = bar.scale();
+    size(
+        px((meeting_controls_width(shows_expand) + HORIZONTAL_PADDING * 2.) * scale + INSET * 2.),
+        px(COMPACT_HEIGHT * scale + HANDLE_RESERVED + INSET * 2.),
+    )
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Snapshot {
+    #[default]
+    Idle,
+    Taking,
+    Saved,
+    Failed(SharedString),
 }
 
 pub(crate) fn controls_width(shows_expand: bool) -> f32 {
@@ -214,6 +278,9 @@ fn mark_overlaps(bubbles: &mut [Bubble]) {
 pub struct FloatingBar {
     live: Entity<LiveState>,
     session: Option<SessionId>,
+    bar_size: BarSize,
+    snapshot: Snapshot,
+    snapshot_reset: Option<gpui::Task<()>>,
     expanded: bool,
     hovered: bool,
     stop_hovered: bool,
@@ -236,6 +303,9 @@ impl FloatingBar {
         let mut bar = Self {
             live,
             session: None,
+            bar_size: BarSize::default(),
+            snapshot: Snapshot::Idle,
+            snapshot_reset: None,
             expanded: false,
             hovered: false,
             stop_hovered: false,
@@ -249,6 +319,43 @@ impl FloatingBar {
         };
         bar.refresh(cx);
         bar
+    }
+
+    pub fn set_size(&mut self, bar_size: BarSize, cx: &mut Context<Self>) {
+        if self.bar_size != bar_size {
+            self.bar_size = bar_size;
+            cx.notify();
+        }
+    }
+
+    fn take_snapshot(&mut self, cx: &mut Context<Self>) {
+        if self.snapshot == Snapshot::Taking {
+            return;
+        }
+        if let Some(session) = self.session.clone() {
+            self.snapshot = Snapshot::Taking;
+            self.snapshot_reset = None;
+            cx.emit(FloatingEvent::TakeSnapshot(session));
+            cx.notify();
+        }
+    }
+
+    /// Shows whether "Take snapshot" saved the meeting window, for a few seconds.
+    pub fn snapshot_finished(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+        self.snapshot = match result {
+            Ok(()) => Snapshot::Saved,
+            Err(error) => Snapshot::Failed(error.into()),
+        };
+        self.snapshot_reset = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_secs(3))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.snapshot = Snapshot::Idle;
+                cx.notify();
+            });
+        }));
+        cx.notify();
     }
 
     /// Whether the live transcript drawer is currently expanded.
@@ -274,6 +381,8 @@ impl FloatingBar {
         if self.session.as_ref() != Some(&live.session) {
             // Each meeting starts with captions minimized (`LiveCaptionDefaultVisibilitySync`).
             self.session = Some(live.session.clone());
+            self.snapshot = Snapshot::Idle;
+            self.snapshot_reset = None;
             self.labeler = SpeakerLabeler::new();
             self.expanded = false;
             self.scroll.pin();
@@ -566,7 +675,10 @@ impl Render for FloatingBar {
         let palette = palette(theme(window).background.l < 0.5);
         let shows_expand = shows_expand(&live);
         let expanded = self.expanded && shows_expand;
-        let container = container_size(expanded, shows_expand);
+        let container = meeting_container_size(expanded, shows_expand, self.bar_size);
+        let scale = self.bar_size.scale();
+        let compact_height = COMPACT_HEIGHT * scale;
+        let icon_size = ICON_SIZE * scale;
         // The bar owns its window's size: compact, or tall enough for the live transcript.
         if window.viewport_size() != container {
             window.defer(cx, move |window, _| window.resize(container));
@@ -588,8 +700,8 @@ impl Render for FloatingBar {
             .id("floating-stop")
             .a11y_button(stop_listening.text)
             .a11y_language(stop_listening.locale)
-            .w(px(stop_width))
-            .h(px(ICON_SIZE))
+            .w(px(stop_width * scale))
+            .h(px(icon_size))
             .rounded(radius::FULL)
             .flex()
             .items_center()
@@ -636,15 +748,83 @@ impl Render for FloatingBar {
                     stop.child(dancing_bars("floating-bars", live.amplitude, accent))
                 }
             });
+        let round_button = |id: &'static str| {
+            div()
+                .id(id)
+                .size(px(icon_size))
+                .flex_shrink_0()
+                .rounded(radius::FULL)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .hover(|style| style.bg(palette.control))
+        };
+        let open_note = crate::i18n::t_resolved("Open meeting note", cx);
+        let note = round_button("floating-open-note")
+            .a11y_button(open_note.text)
+            .a11y_language(open_note.locale)
+            .child(icon(
+                "meeting/AnarlogMarkIcon.svg",
+                15. * scale,
+                palette.content,
+            ))
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(session) = this.session.clone() {
+                    cx.emit(FloatingEvent::OpenNote(session));
+                }
+            }));
+        let snapshot_label = crate::i18n::t_resolved(
+            match self.snapshot {
+                Snapshot::Idle => "Take snapshot",
+                Snapshot::Taking => "Taking snapshot…",
+                Snapshot::Saved => "Snapshot saved",
+                Snapshot::Failed(_) => "Snapshot failed",
+            },
+            cx,
+        );
+        let snapshot_a11y = match &self.snapshot {
+            Snapshot::Failed(error) => format!("{}: {error}", snapshot_label.text),
+            _ => snapshot_label.text.to_owned(),
+        };
+        let snapshot = round_button("floating-snapshot")
+            .a11y_button(snapshot_a11y)
+            .a11y_language(snapshot_label.locale)
+            .a11y_disabled(self.snapshot == Snapshot::Taking)
+            .map(|button| match &self.snapshot {
+                Snapshot::Idle => button.child(icon(
+                    "meeting/SnapshotFrameIcon.svg",
+                    15. * scale,
+                    palette.content,
+                )),
+                Snapshot::Taking => button.child(spinner(
+                    "floating-snapshot-busy",
+                    13. * scale,
+                    palette.content,
+                )),
+                Snapshot::Saved => {
+                    button.child(icon("meeting/Tick02Icon.svg", 15. * scale, palette.content))
+                }
+                Snapshot::Failed(_) => button.child(icon(
+                    "meeting/AlertCircleIcon.svg",
+                    15. * scale,
+                    rgb(ERROR_ACCENT).into(),
+                )),
+            })
+            .on_click(cx.listener(|this, _, _, cx| this.take_snapshot(cx)));
+        let controls_width = meeting_controls_width(shows_expand) * scale;
         let controls = div()
             .absolute()
-            .left((width - px(controls_width(shows_expand))) / 2.)
-            .top(body - px(COMPACT_HEIGHT))
-            .w(px(controls_width(shows_expand)))
-            .h(px(COMPACT_HEIGHT))
+            .left((width - px(controls_width)) / 2.)
+            .top(body - px(compact_height))
+            .w(px(controls_width))
+            .h(px(compact_height))
             .flex()
             .items_center()
+            .child(note)
             .child(stop)
+            .when(SNAPSHOTS, |controls| controls.child(snapshot))
             .when(shows_expand, |controls| {
                 controls.child(
                     div()
@@ -652,7 +832,7 @@ impl Render for FloatingBar {
                         .a11y_button(if expanded { "Collapse" } else { "Expand" })
                         .a11y_language(crate::i18n::SOURCE_LOCALE)
                         .aria_expanded(expanded)
-                        .size(px(ICON_SIZE))
+                        .size(px(icon_size))
                         .rounded(radius::FULL)
                         .flex()
                         .items_center()
@@ -666,7 +846,7 @@ impl Render for FloatingBar {
                             } else {
                                 "meeting/ArrowExpandIcon.svg"
                             },
-                            14.,
+                            14. * scale,
                             palette.content,
                         ))
                         .on_click(
@@ -678,7 +858,7 @@ impl Render for FloatingBar {
         let bar_radius = if expanded || handle {
             radius::XL
         } else {
-            px(COMPACT_HEIGHT / 2.)
+            px(compact_height / 2.)
         };
         let meeting_label = crate::i18n::t_resolved("Meeting", cx);
         crate::i18n::locale_scope(
@@ -737,7 +917,7 @@ impl Render for FloatingBar {
                                             .top_0()
                                             .left_0()
                                             .w(width)
-                                            .h(body - px(COMPACT_HEIGHT))
+                                            .h(body - px(compact_height))
                                             .child(self.expanded_panel(&palette, notice, cx)),
                                     )
                                 })

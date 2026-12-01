@@ -437,6 +437,17 @@ impl Notifications {
             .and_then(|setting| setting.value.as_bool())
             .unwrap_or(true)
     }
+
+    /// The `floating_bar_size` setting: the default bar or a smaller one.
+    pub(super) fn floating_bar_size(&self) -> crate::meeting::floating::BarSize {
+        crate::meeting::floating::BarSize::for_setting(
+            self.preferences
+                .as_ref()
+                .and_then(|snapshot| snapshot.get("floating_bar_size"))
+                .and_then(|setting| setting.value.as_str())
+                .unwrap_or_default(),
+        )
+    }
 }
 
 fn choice<'a>(snapshot: &'a Snapshot, key: &str) -> &'a str {
