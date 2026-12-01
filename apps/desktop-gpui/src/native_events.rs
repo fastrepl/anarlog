@@ -694,7 +694,7 @@ impl NativeEvents {
         )
     }
 
-    fn install_menu_actions(&self, cx: &mut App) {
+    pub(crate) fn install_menu_actions(&self, cx: &mut App) {
         let events = self.clone();
         cx.on_action(move |_: &About, _| events.send(NativeEvent::About));
         let events = self.clone();
@@ -826,10 +826,14 @@ mod quit_monitor {
     const COMMAND: usize = 1 << 20;
     const DEVICE_INDEPENDENT: usize = 0xffff_0000;
 
+    /// Matches Command-modified characters (not `charactersIgnoringModifiers`) so layouts like
+    /// Dvorak–QWERTY ⌘—which switch to QWERTY while Command is held—treat ⌘X as Cut rather than
+    /// Dvorak's un-modified `'q'`. Control and Option are excluded before calling this.
+    ///
     /// SAFETY: `event` is a live NSEvent of a key type.
     unsafe fn is_q(event: *mut AnyObject) -> bool {
         unsafe {
-            let characters: *mut AnyObject = msg_send![event, charactersIgnoringModifiers];
+            let characters: *mut AnyObject = msg_send![event, characters];
             if characters.is_null() {
                 return false;
             }
@@ -838,34 +842,35 @@ mod quit_monitor {
         }
     }
 
+    /// SAFETY: `event` is either null or a live `NSEvent`.
+    unsafe fn handle_event(event: *mut AnyObject, events: &NativeEvents) -> *mut AnyObject {
+        if event.is_null() {
+            return event;
+        }
+        unsafe {
+            let kind: usize = msg_send![event, type];
+            let flags: usize = msg_send![event, modifierFlags];
+            let flags = flags & DEVICE_INDEPENDENT;
+            match kind {
+                KEY_DOWN
+                    if flags & COMMAND != 0 && flags & (CONTROL | OPTION) == 0 && is_q(event) =>
+                {
+                    let repeat: Bool = msg_send![event, isARepeat];
+                    let mut keys = QuitKeys;
+                    if keys.press(flags & SHIFT != 0, repeat.as_bool()) == Some(QuitSignal::Quit) {
+                        events.send(NativeEvent::Quit);
+                    }
+                    std::ptr::null_mut()
+                }
+                _ => event,
+            }
+        }
+    }
+
     pub fn install(events: NativeEvents) {
         let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
-            if event.is_null() {
-                return event;
-            }
             // SAFETY: AppKit passes a live NSEvent matching the monitor's mask.
-            unsafe {
-                let kind: usize = msg_send![event, type];
-                let flags: usize = msg_send![event, modifierFlags];
-                let flags = flags & DEVICE_INDEPENDENT;
-                match kind {
-                    KEY_DOWN
-                        if flags & COMMAND != 0
-                            && flags & (CONTROL | OPTION) == 0
-                            && is_q(event) =>
-                    {
-                        let repeat: Bool = msg_send![event, isARepeat];
-                        let mut keys = QuitKeys;
-                        if keys.press(flags & SHIFT != 0, repeat.as_bool())
-                            == Some(QuitSignal::Quit)
-                        {
-                            events.send(NativeEvent::Quit);
-                        }
-                        std::ptr::null_mut()
-                    }
-                    _ => event,
-                }
-            }
+            unsafe { handle_event(event, &events) }
         });
         let mask: u64 = 1 << KEY_DOWN;
         // SAFETY: AppKit copies the block and keeps the monitor for the process lifetime.
@@ -874,6 +879,112 @@ mod quit_monitor {
         };
         if monitor.is_null() {
             tracing::warn!("⌘Q monitor is unavailable; the app menu handles Quit");
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::ffi::CStr;
+
+        use objc2::{
+            class,
+            encode::{Encode, Encoding},
+            msg_send,
+            rc::autoreleasepool,
+            runtime::{AnyObject, Bool},
+        };
+
+        use super::*;
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        struct NSPoint {
+            x: f64,
+            y: f64,
+        }
+
+        // SAFETY: matches AppKit's 64-bit `NSPoint` / `CGPoint` ABI layout and encoding.
+        unsafe impl Encode for NSPoint {
+            const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+        }
+
+        unsafe fn key_down_event(
+            flags: usize,
+            characters: &CStr,
+            unmodified: &CStr,
+            repeat: bool,
+        ) -> *mut AnyObject {
+            unsafe {
+                let chars: *mut AnyObject =
+                    msg_send![class!(NSString), stringWithUTF8String: characters.as_ptr()];
+                let raw_chars: *mut AnyObject =
+                    msg_send![class!(NSString), stringWithUTF8String: unmodified.as_ptr()];
+                let event: *mut AnyObject = msg_send![
+                    class!(NSEvent),
+                    keyEventWithType: KEY_DOWN,
+                    location: NSPoint { x: 0.0, y: 0.0 },
+                    modifierFlags: flags,
+                    timestamp: 0.0f64,
+                    windowNumber: 0isize,
+                    context: std::ptr::null_mut::<AnyObject>(),
+                    characters: chars,
+                    charactersIgnoringModifiers: raw_chars,
+                    isARepeat: Bool::new(repeat),
+                    keyCode: 0u16,
+                ];
+                assert!(!event.is_null(), "NSEvent factory must construct key event");
+                event
+            }
+        }
+
+        #[test]
+        fn dvorak_qwerty_cmd_x_passes_through_while_cmd_q_quits_and_swallows_repeats() {
+            autoreleasepool(|_| {
+                let events = NativeEvents::default();
+
+                // Dvorak–QWERTY ⌘X produces QWERTY 'x' with Command held and Dvorak 'q' without it.
+                let cmd_x = unsafe { key_down_event(COMMAND, c"x", c"q", false) };
+                assert_eq!(
+                    unsafe { handle_event(cmd_x, &events) },
+                    cmd_x,
+                    "Dvorak–QWERTY ⌘X must pass through to Cut"
+                );
+                assert!(events.next().is_none());
+
+                // Dvorak–QWERTY ⌘Q produces QWERTY 'q' with Command held and Dvorak '\'' without it.
+                let cmd_q = unsafe { key_down_event(COMMAND, c"q", c"'", false) };
+                assert!(
+                    unsafe { handle_event(cmd_q, &events) }.is_null(),
+                    "fresh ⌘Q must be swallowed by quit_monitor"
+                );
+                assert!(matches!(events.next(), Some(NativeEvent::Quit)));
+                assert!(events.next().is_none());
+
+                // Shifted ⌘⇧Q produces uppercase 'Q' and quits on a fresh press.
+                let cmd_shift_q = unsafe { key_down_event(COMMAND | SHIFT, c"Q", c"\"", false) };
+                assert!(unsafe { handle_event(cmd_shift_q, &events) }.is_null());
+                assert!(matches!(events.next(), Some(NativeEvent::Quit)));
+                assert!(events.next().is_none());
+
+                // Held repeats of ⌘Q and ⌘⇧Q are swallowed without emitting Quit.
+                for (flags, chars, unmodified) in
+                    [(COMMAND, c"q", c"'"), (COMMAND | SHIFT, c"Q", c"\"")]
+                {
+                    let repeat = unsafe { key_down_event(flags, chars, unmodified, true) };
+                    assert!(
+                        unsafe { handle_event(repeat, &events) }.is_null(),
+                        "held quit repeat must be swallowed"
+                    );
+                    assert!(events.next().is_none());
+                }
+
+                // Control and Option modifiers exclude the shortcut from quit_monitor.
+                for flags in [COMMAND | OPTION, COMMAND | CONTROL] {
+                    let event = unsafe { key_down_event(flags, c"q", c"q", false) };
+                    assert_eq!(unsafe { handle_event(event, &events) }, event);
+                    assert!(events.next().is_none());
+                }
+            });
         }
     }
 }

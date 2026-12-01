@@ -32,28 +32,12 @@ mod tests {
         assert_eq!(
             keys.press(false, false),
             Some(QuitSignal::Quit),
-            "first fresh ⌘Q quits immediately"
+            "fresh ⌘Q quits immediately"
         );
         assert_eq!(
             keys.press(false, true),
             None,
-            "held ⌘Q repeats never emit a second quit"
-        );
-        assert_eq!(
-            keys.press(false, false),
-            Some(QuitSignal::Quit),
-            "a fresh second ⌘Q emits Quit so timed-out drains can force-quit"
-        );
-        assert_eq!(keys.press(true, true), None, "held ⌘⇧Q repeats never quit");
-        assert_eq!(
-            keys.press(true, false),
-            Some(QuitSignal::Quit),
-            "⌘⇧Q quits at once"
-        );
-        assert_eq!(
-            keys.press(true, true),
-            None,
-            "held ⌘⇧Q repeats after immediate quit never emit a second quit"
+            "held ⌘Q repeats never emit a quit"
         );
     }
 }

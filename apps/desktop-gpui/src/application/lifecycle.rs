@@ -4226,6 +4226,9 @@ mod tests {
             }
         }
 
+        let native_events = crate::native_events::NativeEvents::default();
+        cx.update(|cx| native_events.install_menu_actions(cx));
+
         let quit_key = if cfg!(target_os = "macos") {
             "cmd-q"
         } else {
@@ -4384,6 +4387,10 @@ mod tests {
                             !held.propagate,
                             "held quit shortcut repeat after drain deadline must be swallowed"
                         );
+                        assert!(
+                            native_events.next().is_none(),
+                            "held quit shortcut repeat must not fire the Quit keybinding during timed-out drain"
+                        );
                         cx.run_until_parked();
                         cx.read(|cx| {
                             let app = fixture.app_entity.read(cx);
@@ -4401,6 +4408,10 @@ mod tests {
                     assert!(
                         !fresh.propagate,
                         "fresh quit shortcut force-quit after drain deadline must stop propagation"
+                    );
+                    assert!(
+                        native_events.next().is_none(),
+                        "fresh quit shortcut must hand off to the repeat-aware handler during timed-out drain"
                     );
                 }
             }
