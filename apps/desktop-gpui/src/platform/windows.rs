@@ -249,8 +249,9 @@ const FLOATING_PANEL_STYLE_MASK: usize = 1 << 7;
 #[cfg(target_os = "macos")]
 const FLOATING_PANEL_COLLECTION_BEHAVIOR: usize = (1 << 0) | (1 << 4) | (1 << 8);
 
-/// Removes native titled panel chrome, backdrop, and shadow on macOS (`FloatingBarManager.swift`)
-/// and excludes the window from Windows screen capture (`WDA_EXCLUDEFROMCAPTURE`).
+/// Removes native titled panel chrome, backdrop, and shadow on macOS (`FloatingBarManager.swift`),
+/// and on Windows excludes the window from screen capture (`WDA_EXCLUDEFROMCAPTURE`) and prevents
+/// clicks or drags from taking focus from the active app (`WS_EX_NOACTIVATE` + `MA_NOACTIVATE`).
 ///
 /// Apple deprecated `NSWindowSharingNone` and ScreenCaptureKit does not honor an AppKit window
 /// exclusion flag on modern macOS, so macOS screen shares can still capture floating panels.
@@ -258,9 +259,17 @@ pub fn configure_floating_panel(window: &Window) {
     #[cfg(target_os = "macos")]
     macos::configure_floating_panel(window);
     #[cfg(target_os = "windows")]
-    win32::exclude_from_capture(window);
+    win32::configure_floating_panel(window);
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = window;
+}
+
+/// Action returned by the floating-drag controller on each Windows global pointer poll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingDragPoll {
+    Wait,
+    Move(i32, i32),
+    Stop,
 }
 
 /// Screen-coordinate anchor captured when a left-button press starts on a floating panel.
@@ -273,8 +282,21 @@ pub struct FloatingDragAnchor {
 }
 
 impl FloatingDragAnchor {
-    #[cfg(any(target_os = "macos", target_os = "windows", test))]
-    fn next_origin(self, pointer_x: f64, pointer_y: f64) -> (f64, f64) {
+    #[cfg(test)]
+    pub(crate) fn new(pointer_x: f64, pointer_y: f64, origin_x: f64, origin_y: f64) -> Self {
+        Self {
+            pointer_x,
+            pointer_y,
+            origin_x,
+            origin_y,
+        }
+    }
+
+    pub(crate) fn pointer(self) -> (f64, f64) {
+        (self.pointer_x, self.pointer_y)
+    }
+
+    pub(crate) fn next_origin(self, pointer_x: f64, pointer_y: f64) -> (f64, f64) {
         (
             self.origin_x + (pointer_x - self.pointer_x),
             self.origin_y + (pointer_y - self.pointer_y),
@@ -292,7 +314,11 @@ pub fn floating_drag_anchor(window: &Window) -> Option<FloatingDragAnchor> {
     {
         win32::floating_drag_anchor(window)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::floating_drag_anchor(window)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = window;
         None
@@ -301,7 +327,7 @@ pub fn floating_drag_anchor(window: &Window) -> Option<FloatingDragAnchor> {
 
 /// Repositions a floating panel relative to its drag anchor using current global pointer
 /// coordinates, matching shipping's `FloatingBarView` drag behavior without activating the app.
-/// Returns `false` on platforms that delegate dragging to `window.start_window_move()`.
+/// Returns `false` on platforms that delegate dragging to `window.start_window_move()` (Wayland).
 pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App) -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -311,10 +337,31 @@ pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App
     {
         win32::move_floating_panel(window, anchor, cx)
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::move_floating_panel(window, anchor, cx)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (window, anchor, cx);
         false
+    }
+}
+
+/// Polls global pointer state while dragging a `WS_EX_NOACTIVATE` floating panel on Windows so
+/// drags keep moving smoothly even after the cursor leaves the panel bounds.
+pub fn start_floating_drag_poll<F>(window: &Window, cx: &App, on_tick: F) -> Option<gpui::Task<()>>
+where
+    F: FnMut(Option<(f64, f64)>) -> FloatingDragPoll + 'static,
+{
+    #[cfg(target_os = "windows")]
+    {
+        win32::start_floating_drag_poll(window, cx, on_tick)
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (window, cx, on_tick);
+        None
     }
 }
 
@@ -404,20 +451,106 @@ pub(crate) fn apply_dark_mode(hwnd: windows::Win32::Foundation::HWND, dark: bool
 
 #[cfg(target_os = "linux")]
 mod linux {
+    use std::cell::RefCell;
+
     use desktop_runtime::{Result, ServiceError};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use x11rb::{
         connection::Connection,
         properties::WmSizeHints,
         protocol::xproto::{
-            AtomEnum, ConnectionExt, EventMask, MapState, PropMode, UNMAP_NOTIFY_EVENT,
-            UnmapNotifyEvent,
+            AtomEnum, ConfigureWindowAux, ConnectionExt, EventMask, MapState, PropMode,
+            UNMAP_NOTIFY_EVENT, UnmapNotifyEvent,
         },
+        rust_connection::RustConnection,
         wrapper::ConnectionExt as _,
     };
 
     /// ICCCM §4.1.3.1 `WM_STATE` value for a minimized/iconified window.
     const ICONIC_STATE: u32 = 3;
+
+    thread_local! {
+        static DRAG_CONNECTION: RefCell<Option<(RustConnection, usize)>> = const { RefCell::new(None) };
+    }
+
+    fn with_drag_connection<T>(f: impl FnOnce(&RustConnection, usize) -> Option<T>) -> Option<T> {
+        DRAG_CONNECTION.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.is_none() {
+                *slot = x11rb::connect(None).ok();
+            }
+            let (connection, screen_num) = slot.as_ref()?;
+            match f(connection, *screen_num) {
+                Some(value) => Some(value),
+                None => {
+                    *slot = None;
+                    None
+                }
+            }
+        })
+    }
+
+    fn xcb_window_id(handle: RawWindowHandle) -> Option<u32> {
+        match handle {
+            RawWindowHandle::Xcb(handle) => Some(handle.window.get()),
+            // Wayland panels delegate dragging to `window.start_window_move()`.
+            _ => None,
+        }
+    }
+
+    /// X11 `WindowKind::PopUp` windows set `override_redirect`, so window managers ignore
+    /// `_NET_WM_MOVERESIZE` from `window.start_window_move()`. Move them directly via X11.
+    pub(super) fn floating_drag_anchor(window: &gpui::Window) -> Option<super::FloatingDragAnchor> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let x_window = xcb_window_id(handle.as_raw())?;
+        with_drag_connection(|connection, screen_num| {
+            let root = connection.setup().roots.get(screen_num)?.root;
+            let pointer = connection.query_pointer(root).ok()?.reply().ok()?;
+            let origin = connection
+                .translate_coordinates(x_window, root, 0, 0)
+                .ok()?
+                .reply()
+                .ok()?;
+            Some(super::FloatingDragAnchor {
+                pointer_x: f64::from(pointer.root_x),
+                pointer_y: f64::from(pointer.root_y),
+                origin_x: f64::from(origin.dst_x),
+                origin_y: f64::from(origin.dst_y),
+            })
+        })
+    }
+
+    pub(super) fn move_floating_panel(
+        window: &gpui::Window,
+        anchor: super::FloatingDragAnchor,
+        cx: &gpui::App,
+    ) -> bool {
+        let Ok(handle) = HasWindowHandle::window_handle(window) else {
+            return false;
+        };
+        let Some(x_window) = xcb_window_id(handle.as_raw()) else {
+            return false;
+        };
+        let Some((x, y)) = with_drag_connection(|connection, screen_num| {
+            let root = connection.setup().roots.get(screen_num)?.root;
+            let pointer = connection.query_pointer(root).ok()?.reply().ok()?;
+            let (x, y) = anchor.next_origin(f64::from(pointer.root_x), f64::from(pointer.root_y));
+            Some((x.round() as i32, y.round() as i32))
+        }) else {
+            return false;
+        };
+        cx.foreground_executor()
+            .spawn(async move {
+                let _ = with_drag_connection(|connection, _| {
+                    let aux = ConfigureWindowAux::new().x(x).y(y);
+                    connection.configure_window(x_window, &aux).ok()?;
+                    connection.flush().ok()?;
+                    Some(())
+                });
+            })
+            .detach();
+        true
+    }
 
     /// What GPUI still has to do after the native visibility change.
     #[derive(Debug, PartialEq)]
@@ -632,6 +765,18 @@ mod linux {
         use super::*;
 
         #[test]
+        fn wayland_floating_drag_delegates_while_xcb_extracts_window_id() {
+            let wayland = RawWindowHandle::Wayland(raw_window_handle::WaylandWindowHandle::new(
+                std::ptr::NonNull::dangling(),
+            ));
+            assert_eq!(xcb_window_id(wayland), None);
+            let xcb = RawWindowHandle::Xcb(raw_window_handle::XcbWindowHandle::new(
+                std::num::NonZeroU32::new(42).unwrap(),
+            ));
+            assert_eq!(xcb_window_id(xcb), Some(42));
+        }
+
+        #[test]
         fn closing_a_wayland_window_minimizes_it_instead_of_failing() {
             let handle = RawWindowHandle::Wayland(raw_window_handle::WaylandWindowHandle::new(
                 std::ptr::NonNull::dangling(),
@@ -734,6 +879,7 @@ mod win32 {
     use std::{
         collections::HashMap,
         sync::{Mutex, OnceLock},
+        time::Duration,
     };
 
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -743,22 +889,26 @@ mod win32 {
             Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
             UI::{
                 HiDpi::GetDpiForWindow,
+                Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
                 Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
                 WindowsAndMessaging::{
-                    GetClientRect, GetCursorPos, GetWindowRect, IsIconic, IsWindow,
-                    IsWindowVisible, IsZoomed, MINMAXINFO, SHOW_WINDOW_CMD, SW_HIDE, SW_MAXIMIZE,
-                    SW_RESTORE, SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-                    SetWindowDisplayAffinity, SetWindowPos, ShowWindow, ShowWindowAsync,
-                    WDA_EXCLUDEFROMCAPTURE, WM_GETMINMAXINFO, WM_NCDESTROY,
+                    GWL_EXSTYLE, GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW,
+                    GetWindowRect, IsIconic, IsWindow, IsWindowVisible, IsZoomed, MA_NOACTIVATE,
+                    MINMAXINFO, SHOW_WINDOW_CMD, SM_SWAPBUTTON, SW_HIDE, SW_MAXIMIZE, SW_RESTORE,
+                    SW_SHOW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SetWindowDisplayAffinity,
+                    SetWindowLongPtrW, SetWindowPos, ShowWindow, ShowWindowAsync,
+                    WDA_EXCLUDEFROMCAPTURE, WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCDESTROY,
+                    WS_EX_NOACTIVATE,
                 },
             },
         },
         core::BOOL,
     };
 
-    use super::{App, FloatingDragAnchor, Pixels, Result, ServiceError, Window};
+    use super::{App, FloatingDragAnchor, FloatingDragPoll, Pixels, Result, ServiceError, Window};
 
     const MIN_SIZE_SUBCLASS_ID: usize = 0x414E_4C47;
+    const FLOATING_NOACTIVATE_SUBCLASS_ID: usize = 0x414E_4C48;
 
     fn min_sizes() -> &'static Mutex<HashMap<isize, (f32, f32)>> {
         static MIN_SIZES: OnceLock<Mutex<HashMap<isize, (f32, f32)>>> = OnceLock::new();
@@ -774,6 +924,11 @@ mod win32 {
         Ok(HWND(handle.hwnd.get() as *mut _))
     }
 
+    pub fn configure_floating_panel(window: &Window) {
+        exclude_from_capture(window);
+        keep_focus_elsewhere(window);
+    }
+
     pub fn exclude_from_capture(window: &Window) {
         let Ok(native) = hwnd(window) else {
             return;
@@ -781,6 +936,50 @@ mod win32 {
         // SAFETY: GPUI owns this open HWND on its UI thread.
         if let Err(error) = unsafe { SetWindowDisplayAffinity(native, WDA_EXCLUDEFROMCAPTURE) } {
             tracing::warn!(%error, "Could not exclude floating panel from screen capture");
+        }
+    }
+
+    pub fn keep_focus_elsewhere(window: &Window) {
+        let Ok(native) = hwnd(window) else {
+            return;
+        };
+        // SAFETY: GPUI owns this live HWND on its UI thread. Preserve existing extended styles
+        // and install an idempotent subclass so clicks and drags do not steal focus.
+        unsafe {
+            let style = GetWindowLongPtrW(native, GWL_EXSTYLE);
+            SetWindowLongPtrW(native, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
+            if !SetWindowSubclass(
+                native,
+                Some(floating_noactivate_subclass_proc),
+                FLOATING_NOACTIVATE_SUBCLASS_ID,
+                0,
+            )
+            .as_bool()
+            {
+                tracing::warn!("Could not prevent floating panel clicks from taking focus");
+            }
+        }
+    }
+
+    unsafe extern "system" fn floating_noactivate_subclass_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        // GPUI otherwise returns MA_ACTIVATE even on a WS_EX_NOACTIVATE window.
+        // MA_NOACTIVATE preserves the external app's focus while delivering pointer events.
+        if message == WM_MOUSEACTIVATE {
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
+        // SAFETY: comctl32 invokes this subclass proc on the window's UI thread.
+        unsafe {
+            if message == WM_NCDESTROY {
+                let _ = RemoveWindowSubclass(hwnd, Some(floating_noactivate_subclass_proc), id);
+            }
+            DefSubclassProc(hwnd, message, wparam, lparam)
         }
     }
 
@@ -832,6 +1031,63 @@ mod win32 {
             })
             .detach();
         true
+    }
+
+    pub fn start_floating_drag_poll<F>(
+        window: &Window,
+        cx: &App,
+        mut on_tick: F,
+    ) -> Option<gpui::Task<()>>
+    where
+        F: FnMut(Option<(f64, f64)>) -> FloatingDragPoll + 'static,
+    {
+        let native = hwnd(window).ok()?;
+        let background = cx.background_executor().clone();
+        Some(cx.foreground_executor().spawn(async move {
+            let mut last_origin: Option<(i32, i32)> = None;
+            loop {
+                background.timer(Duration::from_millis(8)).await;
+                if !unsafe { IsWindow(Some(native)) }.as_bool() {
+                    on_tick(None);
+                    break;
+                }
+                // `GetAsyncKeyState` reads physical buttons, so honor Windows' button-swap setting.
+                let primary = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
+                    VK_RBUTTON
+                } else {
+                    VK_LBUTTON
+                };
+                let pressed = unsafe { GetAsyncKeyState(i32::from(primary.0)) } < 0;
+                if !pressed {
+                    on_tick(None);
+                    break;
+                }
+                let mut pointer = POINT::default();
+                if unsafe { GetCursorPos(&mut pointer) }.is_err() {
+                    continue;
+                }
+                match on_tick(Some((f64::from(pointer.x), f64::from(pointer.y)))) {
+                    FloatingDragPoll::Wait => {}
+                    FloatingDragPoll::Move(x, y) => {
+                        if last_origin != Some((x, y)) {
+                            last_origin = Some((x, y));
+                            let _ = unsafe {
+                                SetWindowPos(
+                                    native,
+                                    None,
+                                    x,
+                                    y,
+                                    0,
+                                    0,
+                                    SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                                )
+                            };
+                        }
+                    }
+                    FloatingDragPoll::Stop => break,
+                }
+            }
+        }))
     }
 
     pub fn hide_main(window: &Window, cx: &App) -> Result<()> {

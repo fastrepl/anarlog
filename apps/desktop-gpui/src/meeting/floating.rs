@@ -46,30 +46,109 @@ const DRAG_CLICK_THRESHOLD: f32 = 4.;
 #[derive(Default)]
 pub(crate) struct FloatingDrag {
     press: Option<DragPress>,
+    next_press_id: u64,
     suppress_click: bool,
     #[cfg(test)]
-    drag_moves: usize,
+    test_anchor: Option<crate::platform::windows::FloatingDragAnchor>,
+    #[cfg(test)]
+    moved_origins: Vec<(f64, f64)>,
 }
 
 struct DragPress {
+    id: u64,
     start: gpui::Point<gpui::Pixels>,
     anchor: Option<crate::platform::windows::FloatingDragAnchor>,
     dragging: bool,
+    _poll: Option<gpui::Task<()>>,
 }
 
 impl FloatingDrag {
-    fn begin(&mut self, position: gpui::Point<gpui::Pixels>, window: &Window) {
-        self.suppress_click = false;
-        self.press = Some(DragPress {
-            start: position,
-            anchor: crate::platform::windows::floating_drag_anchor(window),
-            dragging: false,
-        });
+    fn begin(
+        drag: &Rc<RefCell<Self>>,
+        position: gpui::Point<gpui::Pixels>,
+        window: &Window,
+        cx: &gpui::App,
+    ) {
+        let anchor = {
+            #[cfg(test)]
+            {
+                drag.borrow()
+                    .test_anchor
+                    .or_else(|| crate::platform::windows::floating_drag_anchor(window))
+            }
+            #[cfg(not(test))]
+            {
+                crate::platform::windows::floating_drag_anchor(window)
+            }
+        };
+        let threshold_px =
+            f64::from(DRAG_CLICK_THRESHOLD) * f64::from(window.scale_factor()).max(1.0);
+        let id = {
+            let mut this = drag.borrow_mut();
+            this.suppress_click = false;
+            this.next_press_id = this.next_press_id.wrapping_add(1);
+            let id = this.next_press_id;
+            this.press = Some(DragPress {
+                id,
+                start: position,
+                anchor,
+                dragging: false,
+                _poll: None,
+            });
+            id
+        };
+        if anchor.is_some() {
+            let weak = Rc::downgrade(drag);
+            let poll = crate::platform::windows::start_floating_drag_poll(window, cx, move |ptr| {
+                let Some(drag) = weak.upgrade() else {
+                    return crate::platform::windows::FloatingDragPoll::Stop;
+                };
+                drag.borrow_mut().poll_pointer(id, ptr, threshold_px)
+            });
+            if let Some(press) = drag.borrow_mut().press.as_mut()
+                && press.id == id
+            {
+                press._poll = poll;
+            }
+        }
+    }
+
+    fn poll_pointer(
+        &mut self,
+        press_id: u64,
+        pointer: Option<(f64, f64)>,
+        threshold_px: f64,
+    ) -> crate::platform::windows::FloatingDragPoll {
+        let Some(press) = self.press.as_mut() else {
+            return crate::platform::windows::FloatingDragPoll::Stop;
+        };
+        if press.id != press_id {
+            return crate::platform::windows::FloatingDragPoll::Stop;
+        }
+        let Some((pointer_x, pointer_y)) = pointer else {
+            self.finish();
+            return crate::platform::windows::FloatingDragPoll::Stop;
+        };
+        let Some(anchor) = press.anchor else {
+            return crate::platform::windows::FloatingDragPoll::Stop;
+        };
+        if !press.dragging {
+            let (start_x, start_y) = anchor.pointer();
+            if (pointer_x - start_x).hypot(pointer_y - start_y) < threshold_px {
+                return crate::platform::windows::FloatingDragPoll::Wait;
+            }
+            press.dragging = true;
+            self.suppress_click = true;
+        }
+        let (x, y) = anchor.next_origin(pointer_x, pointer_y);
+        #[cfg(test)]
+        self.moved_origins.push((x, y));
+        crate::platform::windows::FloatingDragPoll::Move(x.round() as i32, y.round() as i32)
     }
 
     fn update(&mut self, event: &MouseMoveEvent, window: &Window, cx: &gpui::App) {
         if event.pressed_button != Some(MouseButton::Left) {
-            self.press = None;
+            self.finish();
             return;
         }
         let Some(press) = self.press.as_mut() else {
@@ -85,11 +164,16 @@ impl FloatingDrag {
             press.dragging = true;
             self.suppress_click = true;
         }
-        #[cfg(test)]
-        {
-            self.drag_moves += 1;
-        }
         if let Some(anchor) = press.anchor {
+            #[cfg(test)]
+            if self.test_anchor.is_some() {
+                let (start_x, start_y) = anchor.pointer();
+                let dx = f64::from(f32::from(event.position.x - press.start.x));
+                let dy = f64::from(f32::from(event.position.y - press.start.y));
+                self.moved_origins
+                    .push(anchor.next_origin(start_x + dx, start_y + dy));
+                return;
+            }
             if !crate::platform::windows::move_floating_panel(window, anchor, cx) && !was_dragging {
                 #[cfg(not(test))]
                 window.start_window_move();
@@ -126,9 +210,9 @@ pub(crate) fn floating_drag_canvas(drag: Rc<RefCell<FloatingDrag>>) -> impl Into
         |_, _, _| {},
         move |_, _, window, _| {
             let down = drag.clone();
-            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, _| {
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
                 if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
-                    down.borrow_mut().begin(event.position, window);
+                    FloatingDrag::begin(&down, event.position, window, cx);
                 }
             });
             let moved = drag.clone();
@@ -1079,11 +1163,16 @@ mod tests {
 
         let stop_bounds = cx.debug_bounds("floating-stop").expect("stop bounds");
         let expand_bounds = cx.debug_bounds("floating-expand").expect("expand bounds");
-        let drag_moves = |cx: &mut gpui::VisualTestContext| {
-            bar.read_with(cx, |bar, _| bar.drag.borrow().drag_moves)
+        bar.read_with(cx, |bar, _| {
+            bar.drag.borrow_mut().test_anchor = Some(
+                crate::platform::windows::FloatingDragAnchor::new(500., 300., 450., 280.),
+            );
+        });
+        let moved_origins = |cx: &mut gpui::VisualTestContext| {
+            bar.read_with(cx, |bar, _| bar.drag.borrow().moved_origins.clone())
         };
 
-        // Dragging from the Stop button moves the panel and suppresses Stop on release.
+        // Dragging from the Stop button moves the panel to the expected origins and suppresses Stop.
         let start = stop_bounds.center();
         let dragged = point(start.x + px(20.), start.y + px(10.));
         cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::none());
@@ -1091,7 +1180,7 @@ mod tests {
         cx.simulate_mouse_move(start, Some(MouseButton::Left), gpui::Modifiers::none());
         cx.simulate_mouse_up(start, MouseButton::Left, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(drag_moves(cx), 2);
+        assert_eq!(moved_origins(cx), vec![(470., 290.), (450., 280.)]);
         assert_eq!(stops.load(std::sync::atomic::Ordering::SeqCst), 0);
 
         // A normal click on Stop (< 4px movement) still stops listening.
@@ -1109,7 +1198,10 @@ mod tests {
         );
         cx.simulate_mouse_up(expand_start, MouseButton::Left, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(drag_moves(cx), 3);
+        assert_eq!(
+            moved_origins(cx),
+            vec![(470., 290.), (450., 280.), (466., 280.)]
+        );
         assert!(!bar.read_with(cx, |bar, _| bar.expanded()));
 
         cx.simulate_click(expand_start, gpui::Modifiers::none());
@@ -1132,6 +1224,55 @@ mod tests {
         );
         cx.simulate_mouse_up(transcript, MouseButton::Left, gpui::Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(drag_moves(cx), 4);
+        assert_eq!(
+            moved_origins(cx),
+            vec![(470., 290.), (450., 280.), (466., 280.), (474., 268.)]
+        );
+    }
+
+    #[test]
+    fn pointer_poll_continues_drag_past_panel_bounds_and_finishes_on_release() {
+        use crate::platform::windows::{FloatingDragAnchor, FloatingDragPoll};
+
+        let mut drag = FloatingDrag {
+            press: Some(DragPress {
+                id: 7,
+                start: point(px(10.), px(10.)),
+                anchor: Some(FloatingDragAnchor::new(500., 300., 450., 280.)),
+                dragging: false,
+                _poll: None,
+            }),
+            next_press_id: 7,
+            suppress_click: false,
+            test_anchor: None,
+            moved_origins: Vec::new(),
+        };
+
+        // Small jitter below threshold keeps waiting and does not suppress clicks.
+        assert_eq!(
+            drag.poll_pointer(7, Some((502., 301.)), 4.0),
+            FloatingDragPoll::Wait
+        );
+        assert!(!drag.suppressing_click());
+
+        // Stale poll IDs from an earlier press stop without disturbing the active press.
+        assert_eq!(
+            drag.poll_pointer(6, Some((560., 320.)), 4.0),
+            FloatingDragPoll::Stop
+        );
+        assert!(!drag.suppressing_click());
+
+        // Moving past the threshold outside the panel drives native repositioning.
+        assert_eq!(
+            drag.poll_pointer(7, Some((560., 255.)), 4.0),
+            FloatingDragPoll::Move(510, 235)
+        );
+        assert!(drag.suppressing_click());
+
+        // Releasing the button finishes the press while keeping click suppression for mouse-up.
+        assert_eq!(drag.poll_pointer(7, None, 4.0), FloatingDragPoll::Stop);
+        assert!(drag.suppressing_click());
+        drag.clear_suppressed_click();
+        assert!(!drag.suppressing_click());
     }
 }
