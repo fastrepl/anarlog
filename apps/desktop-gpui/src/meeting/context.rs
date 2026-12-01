@@ -282,9 +282,12 @@ async fn snapshot(
                     vec![json!(kind), json!(template_id), json!(summary_title), json!(id), json!(session)], Some(1)),
                 ]).await.map_err(failure)?;
                 let rows = services.executor.execute("SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ?".into(), vec![json!(id)]).await.map_err(failure)?;
-                Some(document_snapshot(rows.first().ok_or(ServiceError::Conflict)?)?)
+                Some(document_snapshot(
+                    rows.first().ok_or(ServiceError::Conflict)?,
+                    &services,
+                )?)
             }
-            (Some(document), _) => Some(document_snapshot(document)?),
+            (Some(document), _) => Some(document_snapshot(document, &services)?),
             (None, true) => {
                 let id = uuid::Uuid::new_v4().to_string();
                 let body = json!({"type": "doc", "content": []}).to_string();
@@ -293,7 +296,10 @@ async fn snapshot(
                     vec![json!(id), json!(kind), json!(template_id), json!(summary_title), json!(body), json!(session), super::access::param()], Some(1)),
                 ]).await.map_err(failure)?;
                 let rows = services.executor.execute("SELECT id, session_id, body_format, body, updated_at FROM session_documents WHERE id = ?".into(), vec![json!(id)]).await.map_err(failure)?;
-                Some(document_snapshot(rows.first().ok_or(ServiceError::Conflict)?)?)
+                Some(document_snapshot(
+                    rows.first().ok_or(ServiceError::Conflict)?,
+                    &services,
+                )?)
             }
             (None, false) => None,
         };
@@ -350,13 +356,20 @@ fn history_parts(encoded: &str) -> Result<Vec<Part>> {
     }).collect()
 }
 
-pub(super) fn document_snapshot(row: &Value) -> Result<DocumentSnapshot> {
+pub(super) fn document_snapshot(
+    row: &Value,
+    services: &desktop_runtime::Services,
+) -> Result<DocumentSnapshot> {
+    let id: DocumentId = string(row, "id")?.to_owned().into();
+    let session_id: SessionId = string(row, "session_id")?.to_owned().into();
+    let observed_seq = Some(services.observe_document(&id, &session_id));
     Ok(DocumentSnapshot {
-        id: string(row, "id")?.to_owned().into(),
-        session_id: string(row, "session_id")?.to_owned().into(),
+        id,
+        session_id,
         body_format: string(row, "body_format")?.into(),
         body: string(row, "body")?.into(),
         updated_at: string(row, "updated_at")?.into(),
+        observed_seq,
     })
 }
 

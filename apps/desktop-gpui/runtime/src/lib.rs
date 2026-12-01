@@ -13,6 +13,7 @@ pub mod updater;
 mod watch;
 
 use std::{
+    collections::HashMap,
     future::Future,
     panic::AssertUnwindSafe,
     path::PathBuf,
@@ -23,6 +24,7 @@ use std::{
 use anlg_db_core::Db;
 use anlg_db_execute::DbExecutor;
 use futures::{FutureExt, future::BoxFuture};
+use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch as state};
 pub use tokio_util::sync::CancellationToken;
 
@@ -33,7 +35,7 @@ pub use anlg_search_core::{
 pub use metrics::RuntimeMetrics;
 pub use shutdown::ShutdownPhase;
 pub use types::*;
-pub use watch::{DocumentWatch, MAX_WATCH_ROWS, QueryWatch, WatchSnapshot};
+pub use watch::{DocumentWatch, DocumentWatchEvent, MAX_WATCH_ROWS, QueryWatch, WatchSnapshot};
 
 pub const QUEUE_CAPACITY: usize = 64;
 pub const DATABASE_POOL_SIZE: u32 = 1;
@@ -102,6 +104,72 @@ pub enum RuntimeState {
     Closed(Result<()>),
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum WatchTarget {
+    Document(DocumentId),
+    Session(SessionId),
+}
+
+#[derive(Default)]
+struct DocumentObservationTracker {
+    next_seq: u64,
+    unscoped_seq: u64,
+    watched_documents: HashMap<DocumentId, (usize, u64)>,
+    watched_sessions: HashMap<SessionId, (usize, u64)>,
+}
+
+impl DocumentObservationTracker {
+    fn next_seq(&mut self) -> u64 {
+        self.next_seq = self
+            .next_seq
+            .checked_add(1)
+            .expect("document observation sequence exhausted");
+        self.next_seq
+    }
+
+    fn record_document(&mut self, document_id: &DocumentId, seq: u64) {
+        if let Some((_, latest)) = self.watched_documents.get_mut(document_id) {
+            *latest = (*latest).max(seq);
+        }
+    }
+
+    fn record_session(&mut self, session_id: &SessionId, seq: u64) {
+        if let Some((_, latest)) = self.watched_sessions.get_mut(session_id) {
+            *latest = (*latest).max(seq);
+        }
+    }
+}
+
+pub(crate) struct WatchInterestGuard {
+    tracker: Arc<Mutex<DocumentObservationTracker>>,
+    target: WatchTarget,
+}
+
+impl Drop for WatchInterestGuard {
+    fn drop(&mut self) {
+        if let Ok(mut tracker) = self.tracker.lock() {
+            match &self.target {
+                WatchTarget::Document(id) => {
+                    if let Some((refs, _)) = tracker.watched_documents.get_mut(id) {
+                        *refs = refs.saturating_sub(1);
+                        if *refs == 0 {
+                            tracker.watched_documents.remove(id);
+                        }
+                    }
+                }
+                WatchTarget::Session(id) => {
+                    if let Some((refs, _)) = tracker.watched_sessions.get_mut(id) {
+                        *refs = refs.saturating_sub(1);
+                        if *refs == 0 {
+                            tracker.watched_sessions.remove(id);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Services {
     pub db: Arc<Db>,
@@ -122,6 +190,7 @@ pub struct Services {
     metrics: Arc<metrics::Metrics>,
     library: Arc<tokio::sync::Mutex<library::Cache>>,
     search: Arc<search::SearchService>,
+    document_observations: Arc<Mutex<DocumentObservationTracker>>,
 }
 
 type Work = Box<dyn FnOnce(Services) -> BoxFuture<'static, ()> + Send>;
@@ -133,6 +202,130 @@ enum Command {
 }
 
 impl Services {
+    /// Assigns a strictly increasing observation sequence number for a `DocumentSnapshot`
+    /// read or written inside the serialized database worker.
+    pub fn next_document_observation_seq(&self) -> u64 {
+        let mut tracker = self
+            .document_observations
+            .lock()
+            .expect("document observations lock");
+        let seq = tracker.next_seq();
+        tracker.unscoped_seq = seq;
+        seq
+    }
+
+    /// Assigns a strictly increasing observation sequence number scoped to a document and its
+    /// owning session so unrelated document writes do not trigger unchanged-row watch publishes.
+    pub fn observe_document(&self, document_id: &DocumentId, session_id: &SessionId) -> u64 {
+        let mut tracker = self
+            .document_observations
+            .lock()
+            .expect("document observations lock");
+        let seq = tracker.next_seq();
+        tracker.record_document(document_id, seq);
+        tracker.record_session(session_id, seq);
+        seq
+    }
+
+    pub(crate) fn observe_document_absence(
+        &self,
+        document_id: &DocumentId,
+        session_id: Option<&SessionId>,
+    ) -> u64 {
+        let mut tracker = self
+            .document_observations
+            .lock()
+            .expect("document observations lock");
+        let seq = tracker.next_seq();
+        tracker.record_document(document_id, seq);
+        if let Some(session_id) = session_id {
+            tracker.record_session(session_id, seq);
+        }
+        seq
+    }
+
+    pub(crate) fn observe_session_absence(&self, session_id: &SessionId) -> u64 {
+        let mut tracker = self
+            .document_observations
+            .lock()
+            .expect("document observations lock");
+        let seq = tracker.next_seq();
+        tracker.record_session(session_id, seq);
+        let default_note_id = DocumentId(session_id.0.clone());
+        tracker.record_document(&default_note_id, seq);
+        seq
+    }
+
+    pub(crate) fn register_watch_target(&self, target: WatchTarget) -> WatchInterestGuard {
+        let mut tracker = self
+            .document_observations
+            .lock()
+            .expect("document observations lock");
+        match &target {
+            WatchTarget::Document(id) => {
+                let entry = tracker
+                    .watched_documents
+                    .entry(id.clone())
+                    .or_insert((0, 0));
+                entry.0 += 1;
+            }
+            WatchTarget::Session(id) => {
+                let entry = tracker.watched_sessions.entry(id.clone()).or_insert((0, 0));
+                entry.0 += 1;
+            }
+        }
+        WatchInterestGuard {
+            tracker: self.document_observations.clone(),
+            target,
+        }
+    }
+
+    pub(crate) fn latest_observation_for(&self, target: &WatchTarget) -> u64 {
+        let tracker = self
+            .document_observations
+            .lock()
+            .expect("document observations lock");
+        let target_seq = match target {
+            WatchTarget::Document(id) => tracker
+                .watched_documents
+                .get(id)
+                .map_or(0, |(_, latest)| *latest),
+            WatchTarget::Session(id) => tracker
+                .watched_sessions
+                .get(id)
+                .map_or(0, |(_, latest)| *latest),
+        };
+        target_seq.max(tracker.unscoped_seq)
+    }
+
+    pub(crate) fn stamp_watch_observation(
+        &self,
+        target: &WatchTarget,
+        rows: &[Value],
+        record_external: bool,
+    ) -> u64 {
+        let mut tracker = self
+            .document_observations
+            .lock()
+            .expect("document observations lock");
+        let seq = tracker.next_seq();
+        if record_external {
+            match target {
+                WatchTarget::Document(id) => tracker.record_document(id, seq),
+                WatchTarget::Session(id) => tracker.record_session(id, seq),
+            }
+            if let Some(row) = rows.first() {
+                if let Some(id) = row.get("id").and_then(Value::as_str) {
+                    tracker.record_document(&DocumentId(id.into()), seq);
+                }
+                if let Some(session_id) = row.get("session_id").and_then(Value::as_str) {
+                    tracker.record_session(&SessionId(session_id.into()), seq);
+                }
+            }
+        }
+        seq
+    }
+
     /// Database work for an accepted service job. Unlike `RuntimeHandle::submit`, it is still
     /// accepted while shutdown drains service jobs, so a job that finishes then can record its
     /// outcome; the database queue closes once every service job has ended. A database job
@@ -309,6 +502,9 @@ impl RuntimeHandle {
                                     library::Cache::new(&profile.database).await?,
                                 )),
                                 search,
+                                document_observations: Arc::new(Mutex::new(
+                                    DocumentObservationTracker::default(),
+                                )),
                                 db,
                                 database,
                                 background_database,
