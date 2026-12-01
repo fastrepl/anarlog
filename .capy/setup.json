@@ -33,7 +33,7 @@
     },
     {
       "name": "cargo-check",
-      "command": "cargo check --locked"
+      "command": "cargo check --locked -p api -p anarlog-cli"
     },
     {
       "name": "desktop-check",
@@ -58,7 +58,7 @@
     },
     {
       "name": "dev-api",
-      "command": "infisical run --env=dev --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/supabase -- env PC_DISABLE_TUI=1 pnpm dev:api",
+      "command": "infisical export --env=dev --secret-overriding=false --format=dotenv --output-file=apps/api/.env --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/anarlog/ai && infisical run --env=dev --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path=/supabase -- env PC_DISABLE_TUI=1 pnpm dev:api",
       "port": 3001
     },
     {
