@@ -972,10 +972,11 @@ impl Platform for NativePlatform {
             .ok()
             .map(|path| path.to_string_lossy().into_owned());
         let convert = move |apps: Vec<anlg_detect::InstalledApp>| -> Vec<MicApp> {
-            apps.into_iter()
-                .filter(|app| app.id != own_pid && Some(&app.id) != own_exe.as_ref())
-                .map(|app| MicApp::new(app.id, app.name))
-                .collect()
+            apps::canonical_apps(
+                apps.into_iter()
+                    .filter(|app| app.id != own_pid && Some(&app.id) != own_exe.as_ref())
+                    .map(|app| MicApp::new(app.id, app.name)),
+            )
         };
         let mut detector = anlg_detect::Detector::default();
         detector.start(anlg_detect::new_callback(move |event| {
