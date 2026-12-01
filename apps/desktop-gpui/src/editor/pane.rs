@@ -28,7 +28,7 @@ use super::{
         Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label, image_width,
     },
     find::FindOptions,
-    holds::NoteHolds,
+    holds::{EditorRevisions, NoteHolds},
     menu::{
         BlockCommand, EditorRequest, MentionCandidate, MentionMenu, MentionResults, MentionTarget,
         SlashMenu,
@@ -1839,6 +1839,7 @@ impl EditorPane {
             self.dirty = true;
             match self.backend {
                 EditorBackend::LocalJournal => {
+                    EditorRevisions::record_edit(&self.init.session_id, cx);
                     if !model.composing()
                         && let Some(journal) = &self.journal
                     {

@@ -3557,7 +3557,7 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
         cloud
             .core
             .sync
-            .workspace_key(Some(ACCOUNT), ACCOUNT)
+            .workspace_key(Some(ACCOUNT), ACCOUNT_B)
             .is_none()
     );
     runtime.shutdown().await.unwrap();
@@ -4211,4 +4211,720 @@ async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
     }
 
     runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arrive_during_lock_wait()
+ {
+    use std::{
+        sync::atomic::{AtomicU64, Ordering},
+        time::Duration,
+    };
+
+    use tokio::sync::oneshot;
+
+    use crate::product::sharing::comments::AutoPublishOutcome;
+
+    struct EpochFlushHost {
+        epoch: Arc<AtomicU64>,
+        flush_done: Arc<std::sync::Mutex<Option<oneshot::Sender<()>>>>,
+    }
+
+    impl CloudHost for EpochFlushHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let flush_done = self.flush_done.clone();
+            Box::pin(async move {
+                if let Some(tx) = flush_done.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                Ok(())
+            })
+        }
+        fn editor_edit_epoch(&self, _: &SessionId) -> u64 {
+            self.epoch.load(Ordering::SeqCst)
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("reconcile-stale-flush.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let epoch = Arc::new(AtomicU64::new(1));
+    let (flush_done_tx, flush_done_rx) = oneshot::channel();
+    let host = Arc::new(EpochFlushHost {
+        epoch: epoch.clone(),
+        flush_done: Arc::new(std::sync::Mutex::new(Some(flush_done_tx))),
+    });
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let cloud = CloudServices::new(runtime.clone(), config(&server, "fixture"), store, host)
+        .await
+        .unwrap();
+
+    let base_body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Base body"}]}]});
+    let web_body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Web edited body"}]}]});
+    let scope = seed_summary(&runtime, base_body.clone()).await;
+    let session_id = scope.session_id.clone().unwrap();
+    let sid = session_id.0.to_string();
+    let base_str = base_body.to_string();
+    let web_str = web_body.to_string();
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO shared_session_cache
+                  (share_id, viewer_user_id, workspace_id, session_id, schema_version, content_revision,
+                   title, body_json, attachments_json, capability, manage_access, access_version, web_editable,
+                   published_at, web_edit_base_content_revision, web_edit_base_title, web_edit_base_body_json)
+                 VALUES (?, ?, ?, ?, 1, 2, 'Web Title', ?, '[]', 'editor', 1, 1, 1,
+                         '2026-07-21T12:00:00Z', 1, '日本語 😀', ?)",
+            )
+            .bind(SHARE)
+            .bind(ACCOUNT)
+            .bind(ACCOUNT)
+            .bind(&sid)
+            .bind(web_str)
+            .bind(base_str)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // Hold `Core::mutations` so auto-publish flushes at epoch 1, then waits on the lock while
+    // a new unsaved desktop edit advances the epoch to 2.
+    let no_ack = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let no_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+
+    let mutations_guard = cloud.core.mutations.lock().await;
+    cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_millis(1));
+    tokio::time::timeout(Duration::from_secs(5), flush_done_rx)
+        .await
+        .expect("auto-publish should complete editor flush before waiting on Core::mutations")
+        .unwrap();
+    epoch.store(2, Ordering::SeqCst);
+    drop(mutations_guard);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while super::sharing::has_active_auto_publish(&cloud.core) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "auto-publish worker did not settle"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(no_ack);
+    drop(no_put);
+
+    // Local body and pending web_edit_base must remain intact (no remote import over unsaved edit).
+    let sid = session_id.0.to_string();
+    let (title, body, pending_base): (String, String, Option<i64>) = runtime
+        .service(move |services| async move {
+            let title: String = sqlx::query_scalar("SELECT title FROM sessions WHERE id = ?")
+                .bind(&sid)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+            let body: String = sqlx::query_scalar(
+                "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'summary'",
+            )
+            .bind(&sid)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let pending_base: Option<i64> = sqlx::query_scalar(
+                "SELECT web_edit_base_content_revision FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            Ok((title, body, pending_base))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(title, "日本語 😀");
+    assert_eq!(body, base_body.to_string());
+    assert_eq!(pending_base, Some(1));
+
+    // When the editor remains unchanged across flush and lock acquisition, import still succeeds.
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"was_pending": true}])))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let outcome = cloud
+        .publish_managed_share_if_changed(session_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(outcome, AutoPublishOutcome::Unchanged);
+
+    let sid = session_id.0.to_string();
+    let (title, body, pending_base): (String, String, Option<i64>) = runtime
+        .service(move |services| async move {
+            let title: String = sqlx::query_scalar("SELECT title FROM sessions WHERE id = ?")
+                .bind(&sid)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+            let body: String = sqlx::query_scalar(
+                "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'summary'",
+            )
+            .bind(&sid)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            let pending_base: Option<i64> = sqlx::query_scalar(
+                "SELECT web_edit_base_content_revision FROM shared_session_cache
+                 WHERE viewer_user_id = ? AND share_id = ?",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            Ok((title, body, pending_base))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(title, "Web Title");
+    assert!(body.contains("Web edited body"));
+    assert_eq!(pending_base, None);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn publish_share_retry_flushes_editor_outside_mutations_before_follow_up_snapshot() {
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+    struct RetryFlushHost {
+        runtime: RuntimeHandle,
+        session_id: Arc<std::sync::Mutex<Option<SessionId>>>,
+        cloud: Arc<std::sync::Mutex<Option<CloudServices>>>,
+        epoch: Arc<AtomicU64>,
+        flush_calls: Arc<AtomicUsize>,
+        write_v2_on_next_flush: Arc<AtomicBool>,
+        unlocked_on_second_flush: Arc<AtomicBool>,
+        body_v2: Value,
+    }
+
+    impl CloudHost for RetryFlushHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let call = self.flush_calls.fetch_add(1, Ordering::SeqCst);
+            let cloud = self.cloud.lock().unwrap().clone();
+            let session_id = self.session_id.lock().unwrap().clone();
+            let runtime = self.runtime.clone();
+            let write_v2 = self.write_v2_on_next_flush.swap(false, Ordering::SeqCst);
+            let unlocked_flag = self.unlocked_on_second_flush.clone();
+            let body_v2 = self.body_v2.to_string();
+            Box::pin(async move {
+                if call == 1 {
+                    if let Some(cloud) = cloud {
+                        unlocked_flag
+                            .store(cloud.core.mutations.try_lock().is_ok(), Ordering::SeqCst);
+                    }
+                    if write_v2 && let Some(sid) = session_id {
+                        let sid = sid.0.to_string();
+                        runtime
+                            .service(move |services| async move {
+                                sqlx::query(
+                                    "UPDATE session_documents SET body = ? WHERE session_id = ? AND kind = 'summary'",
+                                )
+                                .bind(body_v2)
+                                .bind(sid)
+                                .execute(services.db.pool())
+                                .await
+                                .unwrap();
+                                Ok(())
+                            })
+                            .unwrap()
+                            .receive()
+                            .await
+                            .unwrap();
+                    }
+                }
+                Ok(())
+            })
+        }
+        fn editor_edit_epoch(&self, _: &SessionId) -> u64 {
+            self.epoch.load(Ordering::SeqCst)
+        }
+    }
+
+    struct RetryPutResponder {
+        sent_bodies: Arc<std::sync::Mutex<Vec<(u64, Value)>>>,
+        epoch: Arc<AtomicU64>,
+        write_v2_on_next_flush: Arc<AtomicBool>,
+    }
+
+    impl wiremock::Respond for RetryPutResponder {
+        fn respond(&self, request: &wiremock::Request) -> ResponseTemplate {
+            let req: Value = request.body_json().unwrap();
+            let base_rev = req["baseRevision"].as_u64().unwrap();
+            let body = req["body"].clone();
+            let mut sent = self.sent_bodies.lock().unwrap();
+            let next_rev = base_rev + 1;
+            sent.push((base_rev, body.clone()));
+            if sent.len() == 1 {
+                // Simulate an unsaved desktop edit arriving while the retried pending PUT is in flight.
+                self.epoch.fetch_add(1, Ordering::SeqCst);
+                self.write_v2_on_next_flush.store(true, Ordering::SeqCst);
+            }
+            ResponseTemplate::new(200).set_body_json(json!({
+                "shareId": SHARE,
+                "schemaVersion": 1,
+                "contentRevision": next_rev,
+                "accessVersion": 1,
+                "publishedAt": "2026-01-01T00:00:00Z",
+                "title": req["title"],
+                "body": body,
+                "attachments": [],
+                "webEditable": false
+            }))
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("publish-retry-reflush.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let body_v1 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Pending v1 body"}]}]});
+    let body_v2 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Edited during retry PUT"}]}]});
+    let epoch = Arc::new(AtomicU64::new(1));
+    let flush_calls = Arc::new(AtomicUsize::new(0));
+    let write_v2_on_next_flush = Arc::new(AtomicBool::new(false));
+    let unlocked_on_second_flush = Arc::new(AtomicBool::new(false));
+    let host_session = Arc::new(std::sync::Mutex::new(None));
+    let host_cloud = Arc::new(std::sync::Mutex::new(None));
+    let host = Arc::new(RetryFlushHost {
+        runtime: runtime.clone(),
+        session_id: host_session.clone(),
+        cloud: host_cloud.clone(),
+        epoch: epoch.clone(),
+        flush_calls: flush_calls.clone(),
+        write_v2_on_next_flush: write_v2_on_next_flush.clone(),
+        unlocked_on_second_flush: unlocked_on_second_flush.clone(),
+        body_v2: body_v2.clone(),
+    });
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let cloud = CloudServices::new(runtime.clone(), config(&server, "fixture"), store, host)
+        .await
+        .unwrap();
+    *host_cloud.lock().unwrap() = Some(cloud.clone());
+
+    let scope = seed_summary(&runtime, body_v1.clone()).await;
+    let session_id = scope.session_id.clone().unwrap();
+    *host_session.lock().unwrap() = Some(session_id.clone());
+    let sid = session_id.0.to_string();
+    let meeting_at: String = runtime
+        .service(move |services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT CASE WHEN datetime(started_at) IS NOT NULL THEN started_at ELSE created_at END
+                 FROM sessions WHERE id = ?",
+            )
+            .bind(&sid)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let pending_v1 = json!({
+        "baseRevision": 1,
+        "mutationId": uuid::Uuid::new_v4().to_string(),
+        "title": "日本語 😀",
+        "body": body_v1,
+        "attachmentIds": [],
+        "participants": [],
+        "meetingAt": meeting_at,
+    });
+    let sid = session_id.0.to_string();
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": pending_v1,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let sent_bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+    Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(RetryPutResponder {
+            sent_bodies: sent_bodies.clone(),
+            epoch,
+            write_v2_on_next_flush,
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+
+    cloud
+        .perform(
+            Surface::Sharing,
+            RequestGate::default().next(scope),
+            Mutation {
+                operation: super::panels::operation(Action::PublishShare, "Publish"),
+                fields: Arc::from([]),
+            },
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(flush_calls.load(Ordering::SeqCst), 2);
+    assert!(
+        unlocked_on_second_flush.load(Ordering::SeqCst),
+        "post-replay editor flush must run outside Core::mutations"
+    );
+    let sent = sent_bodies.lock().unwrap().clone();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0], (1, body_v1));
+    assert_eq!(sent[1], (2, body_v2));
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_on_restart_and_resume()
+ {
+    use std::time::Duration;
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let db_path = directory.path().join("auto-publish-pause-replay.sqlite");
+
+    // 1. Seed a shared summary with a newer local edit and queue a debounced auto-publish, then
+    //    interrupt it with `cloud.shutdown()` (as `pause_writers` does before an app update).
+    let (runtime_1, ready) = RuntimeHandle::start(Profile {
+        database: db_path.clone(),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store_1 = Arc::new(MemoryStore::default());
+    let cloud_1 = fixture_cloud(&runtime_1, &server, store_1).await;
+
+    let body_v1 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Published v1"}]}]});
+    let body_v2 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Edited before pause"}]}]});
+    let scope = seed_summary(&runtime_1, body_v2.clone()).await;
+    let session_id = scope.session_id.clone().unwrap();
+    let sid = session_id.0.to_string();
+    let baseline_v1 =
+        crate::product::sharing::comments::hash_share_projection("日本語 😀", &body_v1);
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime_1
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES ('cloud_sync_enabled', 'false') ON CONFLICT(id) DO UPDATE SET value_json = 'false'")
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO session_share_sync_state
+                  (viewer_user_id, share_id, session_id, acknowledged_content_revision,
+                   baseline_source_hash, status)
+                 VALUES (?, ?, ?, 1, ?, 'clean')",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .bind(&sid)
+            .bind(baseline_v1)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let no_put_during_pause = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    cloud_1.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_secs(60));
+    cloud_1.shutdown().await.unwrap();
+    drop(no_put_during_pause);
+    runtime_1.shutdown().await.unwrap();
+
+    // 2. Simulate an app restart on the same SQLite database: `refresh(false)` must replay the
+    //    persisted auto-publish and publish the saved edit cleanly.
+    let (runtime_2, ready) = RuntimeHandle::start(Profile {
+        database: db_path.clone(),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store_2 = Arc::new(MemoryStore::default());
+    let cloud_2 = fixture_cloud(&runtime_2, &server, store_2).await;
+
+    let publish_v2 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 1,
+            "body": body_v2,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(2, body_v2.clone())))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    cloud_2.refresh(false).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (rev, pending_rows): (i64, i64) = runtime_2
+            .service(|services| async move {
+                let rev: i64 = sqlx::query_scalar(
+                    "SELECT acknowledged_content_revision FROM session_share_sync_state
+                     WHERE viewer_user_id = ? AND share_id = ?",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                let pending_rows: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM app_settings WHERE id LIKE 'gpui.share_auto_publish.pending.%'",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                Ok((rev, pending_rows))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        if rev == 2 && pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud_2.core)
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "restarted app did not replay persisted auto-publish (rev={rev}, pending={pending_rows})"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(publish_v2);
+
+    // 3. Queue another edit, interrupt with `shutdown()`, and resume while the server already has
+    //    a newer web edit at rev 3: replay must record a conflict instead of overwriting rev 3.
+    let body_v3_local = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Edited before second pause"}]}]});
+    let body_v3_web = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Newer web edit rev 3"}]}]});
+    let sid = session_id.0.to_string();
+    let local_str = body_v3_local.to_string();
+    runtime_2
+        .service(move |services| async move {
+            sqlx::query(
+                "UPDATE session_documents SET body = ? WHERE session_id = ? AND kind = 'summary'",
+            )
+            .bind(local_str)
+            .bind(sid)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    cloud_2.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_secs(60));
+    cloud_2.shutdown().await.unwrap();
+
+    let conflict_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 2,
+            "body": body_v3_local,
+        })))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({
+            "code": "snapshot_conflict",
+            "snapshot": snapshot(3, body_v3_web),
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    cloud_2.refresh(false).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let (status, pending_rows): (String, i64) = runtime_2
+            .service(|services| async move {
+                let status: String = sqlx::query_scalar(
+                    "SELECT status FROM session_share_sync_state
+                     WHERE viewer_user_id = ? AND share_id = ?",
+                )
+                .bind(ACCOUNT)
+                .bind(SHARE)
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                let pending_rows: i64 = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM app_settings WHERE id LIKE 'gpui.share_auto_publish.pending.%'",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap();
+                Ok((status, pending_rows))
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        if status == "conflict"
+            && pending_rows == 0
+            && !super::sharing::has_active_auto_publish(&cloud_2.core)
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "resumed replay did not record conflict (status={status}, pending={pending_rows})"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(conflict_put);
+
+    let sid = session_id.0.to_string();
+    let local_body: String = runtime_2
+        .service(move |services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT body FROM session_documents WHERE session_id = ? AND kind = 'summary'",
+            )
+            .bind(sid)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(local_body, body_v3_local.to_string());
+
+    runtime_2.shutdown().await.unwrap();
 }

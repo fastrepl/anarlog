@@ -52,12 +52,18 @@ pub trait CloudHost: Send + Sync {
     fn copy_text(&self, text: Zeroizing<String>) -> BoxFuture<'static, Result<()>>;
     fn export_recovery(&self, code: Zeroizing<String>) -> BoxFuture<'static, Result<()>>;
     fn flush_editor(&self, session: SessionId) -> BoxFuture<'static, Result<()>>;
+    /// Monotonic per-session edit epoch bumped synchronously whenever a local editor records an
+    /// edit. Reading it must never block on the host dispatcher.
+    fn editor_edit_epoch(&self, _session: &SessionId) -> u64 {
+        0
+    }
 }
 
 struct Core {
     auth: Arc<Auth>,
     host: Arc<dyn CloudHost>,
     sync: sync::Sync,
+    db: sqlx::SqlitePool,
     vault: Arc<PathBuf>,
     download_control: DownloadControl,
     share_reconciliation: sharing::ShareReconciliationCoordinator,
@@ -103,6 +109,7 @@ impl CloudServices {
                     auth,
                     host,
                     sync,
+                    db: services.db.pool().clone(),
                     vault: services.vault.clone(),
                     download_control: DownloadControl::default(),
                     share_reconciliation: sharing::ShareReconciliationCoordinator::default(),
@@ -118,10 +125,11 @@ impl CloudServices {
                 desktop_runtime::ShutdownPhase::ApplicationState,
                 Box::new(move || {
                     Box::pin(async move {
+                        sharing::pause_pending_auto_publishes(&shutdown);
                         shutdown.sync.begin_teardown_request();
-                        sharing::cancel_pending_auto_publishes(&shutdown);
                         let _guard = shutdown.mutations.lock().await;
                         shutdown.sync.stop().await;
+                        sharing::persist_interrupted_auto_publishes(&shutdown, &shutdown.db).await;
                         let paths = attachments::default_transfer_paths(&shutdown.vault);
                         let _ = shared_attachments::clear_preview_attachment_scopes(
                             &shutdown.download_control,
@@ -260,7 +268,8 @@ impl CloudServices {
         let this = self.clone();
         Box::pin(async move {
             let ticket = this.core.sync.begin_ticket();
-            this.runtime
+            let runtime = this.runtime.clone();
+            runtime
                 .service(move |services| async move {
                     let shutdown = services.shutdown_requested.clone();
                     let work = async move {
@@ -290,10 +299,32 @@ impl CloudServices {
                                     return Err(ServiceError::Cancelled);
                                 }
                                 ticket.check(&this.core.sync)?;
-                                this.core
+                                let result = this
+                                    .core
                                     .sync
                                     .resume(&this.core, &services, &lease, force, &ticket)
+                                    .await;
+                                let replay = if !services.shutdown_requested.is_cancelled()
+                                    && ticket.check(&this.core.sync).is_ok()
+                                    && this.core.auth.identity().account_id.as_deref()
+                                        == Some(account.as_ref())
+                                {
+                                    sharing::load_persisted_auto_publishes(
+                                        services.db.pool(),
+                                        &account,
+                                    )
                                     .await
+                                } else {
+                                    Vec::new()
+                                };
+                                drop(_guard);
+                                for session_id in replay {
+                                    this.schedule_managed_share_auto_publish(
+                                        session_id,
+                                        std::time::Duration::ZERO,
+                                    );
+                                }
+                                result
                             }
                             Err(error) => {
                                 this.core.sync.stop().await;
@@ -315,12 +346,13 @@ impl CloudServices {
     pub fn shutdown(&self) -> BoxFuture<'static, Result<()>> {
         let this = self.clone();
         Box::pin(async move {
+            sharing::pause_pending_auto_publishes(&this.core);
             this.core.sync.begin_teardown_request();
-            sharing::cancel_pending_auto_publishes(&this.core);
             let core = this.core.clone();
             match this.runtime.service(move |_| async move {
                 let _guard = core.mutations.lock().await;
                 core.sync.stop().await;
+                sharing::persist_interrupted_auto_publishes(&core, &core.db).await;
                 let paths = attachments::default_transfer_paths(&core.vault);
                 let _ = shared_attachments::clear_preview_attachment_scopes(
                     &core.download_control,
@@ -334,12 +366,15 @@ impl CloudServices {
                     Err(error) => {
                         let _guard = this.core.mutations.lock().await;
                         this.core.sync.stop().await;
+                        sharing::persist_interrupted_auto_publishes(&this.core, &this.core.db)
+                            .await;
                         Err(error)
                     }
                 },
                 Err(_) => {
                     let _guard = this.core.mutations.lock().await;
                     this.core.sync.stop().await;
+                    sharing::persist_interrupted_auto_publishes(&this.core, &this.core.db).await;
                     let paths = attachments::default_transfer_paths(&this.core.vault);
                     let _ = shared_attachments::clear_preview_attachment_scopes(
                         &this.core.download_control,
@@ -408,6 +443,7 @@ impl CloudServices {
             let shutdown = services.shutdown_requested.clone();
             let work = async move {
                 let _guard = this.core.mutations.lock().await;
+                let ticket = this.core.sync.begin_ticket();
                 if services.shutdown_requested.is_cancelled()
                     || this.core.sync.teardown_requests() != teardown_seq
                     || this.core.auth.identity().account_id.as_deref()
@@ -416,7 +452,6 @@ impl CloudServices {
                 {
                     return Ok(());
                 }
-                let ticket = this.core.sync.begin_ticket();
                 let lease = tokio::select! {
                     biased;
                     _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
@@ -468,7 +503,7 @@ impl ProductServices for CloudServices {
                         Action::SignOut | Action::LogoutLibrary
                     ) && panels::allowed(surface, &mutation.operation.action)
                         && request.scope.account_id == this.core.auth.identity().account_id;
-                    let (mut flush, _guard) = if is_sign_out {
+                    let (mut flush, ticket, guard) = if is_sign_out {
                         if request.cancel.is_cancelled()
                             || services.shutdown_requested.is_cancelled()
                         {
@@ -488,7 +523,7 @@ impl ProductServices for CloudServices {
                                 if !request.cancel.is_cancelled()
                                     && !services.shutdown_requested.is_cancelled() =>
                             {
-                                (sharing::EditorFlush::ok(), guard)
+                                (sharing::EditorFlush::ok(), None, guard)
                             }
                             guard => {
                                 drop(guard);
@@ -517,6 +552,7 @@ impl ProductServices for CloudServices {
                         if this.core.mutations.try_lock().is_err() {
                             return Err(ServiceError::Busy);
                         }
+                        let ticket = this.core.sync.begin_ticket();
                         let needs_flush = surface == Surface::Sharing
                             && matches!(
                                 mutation.operation.action,
@@ -535,6 +571,9 @@ impl ProductServices for CloudServices {
                                 _ = services.shutdown_requested.cancelled() => {
                                     return Err(ServiceError::Cancelled);
                                 }
+                                _ = ticket.cancelled() => {
+                                    return Err(ServiceError::Cancelled);
+                                }
                                 flush = sharing::EditorFlush::run(
                                     this.core.host.as_ref(),
                                     session,
@@ -550,13 +589,31 @@ impl ProductServices for CloudServices {
                             .map_err(|_| ServiceError::Busy)?;
                         if request.cancel.is_cancelled()
                             || services.shutdown_requested.is_cancelled()
+                            || ticket.check(&this.core.sync).is_err()
                         {
                             return Err(ServiceError::Cancelled);
                         }
-                        (flush, guard)
+                        (flush, Some(ticket), guard)
+                    };
+                    let mut mutation_session = if is_sign_out {
+                        sharing::MutationSession::locked(guard)
+                    } else {
+                        sharing::MutationSession::interactive(
+                            guard,
+                            Some(&request.cancel),
+                            ticket.as_ref(),
+                            request.scope.account_id.clone(),
+                        )
                     };
                     this.core
-                        .perform(surface, &request, mutation, &services, &mut flush)
+                        .perform(
+                            surface,
+                            &request,
+                            mutation,
+                            &services,
+                            &mut flush,
+                            &mut mutation_session,
+                        )
                         .await
                 })?
                 .receive()
@@ -680,13 +737,14 @@ impl Core {
         Transport::checked(response)
     }
 
-    async fn perform(
-        &self,
+    async fn perform<'a>(
+        &'a self,
         surface: Surface,
         request: &Request,
         mutation: Mutation,
         services: &Services,
         flush: &mut sharing::EditorFlush,
+        mutation_session: &mut sharing::MutationSession<'a>,
     ) -> Result<Outcome> {
         *self.notice.lock().await = None;
         if !panels::allowed(surface, &mutation.operation.action) {
@@ -770,8 +828,15 @@ impl Core {
             Surface::Teams => self.team_action(&lease, &request.scope, &mutation).await?,
             Surface::CloudSync => self.sync.action(self, services, &lease, &mutation).await?,
             Surface::Sharing => {
-                self.share_action(services, &lease, &request.scope, &mutation, flush)
-                    .await?
+                self.share_action(
+                    services,
+                    &lease,
+                    &request.scope,
+                    &mutation,
+                    flush,
+                    mutation_session,
+                )
+                .await?
             }
             _ => return Err(failure("Route this surface to its product service")),
         }

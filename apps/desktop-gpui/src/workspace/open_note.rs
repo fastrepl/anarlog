@@ -42,7 +42,7 @@ use crate::{
     editor::{
         EditorPane,
         find::{FindBar, FindTarget},
-        holds::NoteHolds,
+        holds::{EditorRevisions, NoteHolds},
         menu::EditorRequest,
         persistence::Flush,
         title::first_line_title,
@@ -585,7 +585,11 @@ impl NoteView {
                 InputEvent::Rejected => {
                     this.message = "Title input is limited to 4096 bytes.".into()
                 }
-                InputEvent::Changed => {}
+                InputEvent::Changed => {
+                    if let Some(session_id) = this.current.as_ref().map(|s| s.summary.id.clone()) {
+                        EditorRevisions::record_edit(&session_id, cx);
+                    }
+                }
             }
             cx.notify();
         });
@@ -1217,6 +1221,7 @@ impl NoteView {
                             crate::telemetry::track("note_edited", &[("has_content", json!(true))]);
                         }
                         this.memo_saved(&session, cx);
+                        this.retry_deferred_share_reconciliation(&session, cx);
                     }
                 })
             });

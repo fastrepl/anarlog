@@ -960,6 +960,17 @@ impl ApplicationView {
         for window in self.note_windows.values() {
             let _ = window.update(cx, |view, _, cx| view.resume(cx));
         }
+        if let Some(cloud) = self.native.as_ref().and_then(|n| n.cloud.service.clone()) {
+            cx.spawn(async move |this, cx| {
+                let paused = this
+                    .update(cx, |this, _| this.writers_paused || this.closing)
+                    .unwrap_or(true);
+                if !paused {
+                    let _ = cloud.refresh(false).await;
+                }
+            })
+            .detach();
+        }
         cx.notify();
     }
 

@@ -33,6 +33,7 @@ impl EditorPane {
                 self.init.document = remote;
                 self.external = None;
                 self.message.clear();
+                crate::editor::holds::EditorRevisions::record_edit(&self.init.session_id, cx);
             }
             Err(error) => self.message = error.to_string(),
         }
@@ -141,6 +142,7 @@ impl EditorPane {
         self.init.document = remote;
         self.external = None;
         self.projection.clear();
+        crate::editor::holds::EditorRevisions::record_edit(&self.init.session_id, cx);
         Ok(())
     }
 }
