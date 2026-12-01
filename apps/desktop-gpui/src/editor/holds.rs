@@ -10,9 +10,11 @@ use std::{
 use desktop_runtime::SessionId;
 use gpui::{App, Global};
 
-/// Monotonic per-session edit epoch bumped synchronously on the UI thread whenever a local editor
-/// or title input records an edit. Background cloud workers read it through `CloudHost` without
-/// blocking on the host dispatcher so unsaved edits arriving after a flush are never clobbered.
+/// Monotonic per-session publication-source edit epoch bumped synchronously on the UI thread
+/// whenever a note's title input or summary editor records an edit. Memo edits do not advance this
+/// epoch because shared snapshots publish only the note title and summary. Background cloud
+/// workers read it through `CloudHost` without blocking on the host dispatcher so unsaved summary
+/// or title edits arriving after a flush are never clobbered.
 #[derive(Clone, Default)]
 pub struct EditorRevisions {
     per_session: Arc<Mutex<HashMap<SessionId, u64>>>,
@@ -21,7 +23,11 @@ pub struct EditorRevisions {
 impl Global for EditorRevisions {}
 
 impl EditorRevisions {
-    pub fn record_edit(session: &SessionId, cx: &mut App) {
+    pub fn record_summary_edit(session: &SessionId, cx: &mut App) {
+        cx.default_global::<Self>().bump(session);
+    }
+
+    pub fn record_title_edit(session: &SessionId, cx: &mut App) {
         cx.default_global::<Self>().bump(session);
     }
 

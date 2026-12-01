@@ -4217,7 +4217,7 @@ async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
 async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arrive_during_lock_wait()
  {
     use std::{
-        sync::atomic::{AtomicU64, Ordering},
+        sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         time::Duration,
     };
 
@@ -4227,6 +4227,8 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
 
     struct EpochFlushHost {
         epoch: Arc<AtomicU64>,
+        flush_busy: Arc<AtomicBool>,
+        flush_calls: Arc<AtomicUsize>,
         flush_done: Arc<std::sync::Mutex<Option<oneshot::Sender<()>>>>,
     }
 
@@ -4247,12 +4249,18 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
             Box::pin(async { Ok(()) })
         }
         fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.flush_calls.fetch_add(1, Ordering::SeqCst);
             let flush_done = self.flush_done.clone();
+            let busy = self.flush_busy.load(Ordering::SeqCst);
             Box::pin(async move {
                 if let Some(tx) = flush_done.lock().unwrap().take() {
                     let _ = tx.send(());
                 }
-                Ok(())
+                if busy {
+                    Err(ServiceError::Busy)
+                } else {
+                    Ok(())
+                }
             })
         }
         fn editor_edit_epoch(&self, _: &SessionId) -> u64 {
@@ -4269,9 +4277,13 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
     ready.receive().await.unwrap();
 
     let epoch = Arc::new(AtomicU64::new(1));
+    let flush_busy = Arc::new(AtomicBool::new(false));
+    let flush_calls = Arc::new(AtomicUsize::new(0));
     let (flush_done_tx, flush_done_rx) = oneshot::channel();
     let host = Arc::new(EpochFlushHost {
         epoch: epoch.clone(),
+        flush_busy: flush_busy.clone(),
+        flush_calls: flush_calls.clone(),
         flush_done: Arc::new(std::sync::Mutex::new(Some(flush_done_tx))),
     });
     let store = Arc::new(MemoryStore::default());
@@ -4357,6 +4369,9 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
         .expect("auto-publish should complete editor flush before waiting on Core::mutations")
         .unwrap();
     epoch.store(2, Ordering::SeqCst);
+    // Keep the newly started edit unflushable (as during IME composition or unsaved title) so the
+    // coalesced replacement flush also sees the edit is still in progress.
+    flush_busy.store(true, Ordering::SeqCst);
     drop(mutations_guard);
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
@@ -4367,6 +4382,7 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
+    assert_eq!(flush_calls.load(Ordering::SeqCst), 2);
     drop(no_ack);
     drop(no_put);
 
@@ -4406,6 +4422,7 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
     assert_eq!(pending_base, Some(1));
 
     // When the editor remains unchanged across flush and lock acquisition, import still succeeds.
+    flush_busy.store(false, Ordering::SeqCst);
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([{"was_pending": true}])))
@@ -4927,4 +4944,1174 @@ async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_
     assert_eq!(local_body, body_v3_local.to_string());
 
     runtime_2.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn shutdown_propagates_auto_publish_persistence_error_retains_entry_and_cleans_preview_attachments()
+ {
+    use std::time::Duration;
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("shutdown-persist-error.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store).await;
+
+    let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Needs persistence"}]}]});
+    let scope = seed_summary(&runtime, body).await;
+    let session_id = scope.session_id.clone().unwrap();
+    let sid = session_id.0.to_string();
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "CREATE TRIGGER reject_pending_auto_publish
+                 BEFORE INSERT ON app_settings
+                 WHEN NEW.id LIKE 'gpui.share_auto_publish.pending.%'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'simulated persistence failure');
+                 END;",
+            )
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let preview_root =
+        super::attachments::default_transfer_paths(&cloud.core.vault).shared_preview_cache_root();
+    let preview_file_a = preview_root.join("lease-a/preview.png");
+    std::fs::create_dir_all(preview_file_a.parent().unwrap()).unwrap();
+    std::fs::write(&preview_file_a, b"png").unwrap();
+
+    cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_secs(60));
+    let err = cloud
+        .shutdown()
+        .await
+        .expect_err("cloud.shutdown() must propagate pending auto-publish persistence failure");
+    assert!(
+        err.to_string().contains("persist"),
+        "unexpected shutdown error: {err}"
+    );
+    assert!(
+        !preview_file_a.exists(),
+        "preview attachment cleanup must still run when pending persistence fails"
+    );
+
+    // Dropping the trigger and retrying shutdown must persist the entry retained in memory.
+    let persisted_rows: i64 = runtime
+        .service(|services| async move {
+            let before: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM app_settings WHERE id LIKE 'gpui.share_auto_publish.pending.%'",
+            )
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            assert_eq!(before, 0);
+            sqlx::query("DROP TRIGGER reject_pending_auto_publish")
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(before)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(persisted_rows, 0);
+    cloud.shutdown().await.unwrap();
+
+    let after_retry: i64 = runtime
+        .service(|services| async move {
+            let count: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM app_settings WHERE id LIKE 'gpui.share_auto_publish.pending.%'",
+            )
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "DELETE FROM app_settings WHERE id LIKE 'gpui.share_auto_publish.pending.%'",
+            )
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            sqlx::query(
+                "CREATE TRIGGER reject_pending_auto_publish
+                 BEFORE INSERT ON app_settings
+                 WHEN NEW.id LIKE 'gpui.share_auto_publish.pending.%'
+                 BEGIN
+                     SELECT RAISE(ABORT, 'simulated persistence failure');
+                 END;",
+            )
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(count)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        after_retry, 1,
+        "failed auto-publish key must be retained in memory for retry"
+    );
+
+    // Runtime quit hook (`register_shutdown`) must also propagate persistence failure while still
+    // running preview attachment cleanup independently.
+    let preview_file_b = preview_root.join("lease-b/preview.png");
+    std::fs::create_dir_all(preview_file_b.parent().unwrap()).unwrap();
+    std::fs::write(&preview_file_b, b"png").unwrap();
+
+    cloud.schedule_managed_share_auto_publish(session_id, Duration::from_secs(60));
+    let runtime_err = runtime
+        .shutdown()
+        .await
+        .expect_err("runtime.shutdown() must propagate pending auto-publish persistence failure");
+    assert!(
+        runtime_err.to_string().contains("persist"),
+        "unexpected runtime shutdown error: {runtime_err}"
+    );
+    assert!(
+        !preview_file_b.exists(),
+        "preview attachment cleanup must still run in runtime shutdown hook when persistence fails"
+    );
+}
+
+#[tokio::test]
+async fn auto_publish_survives_memo_edits_and_coalesces_concurrent_summary_edit_to_publish_latest()
+{
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    use tokio::sync::oneshot;
+
+    struct RevisionsFlushHost {
+        runtime: RuntimeHandle,
+        session_id: Arc<std::sync::Mutex<Option<SessionId>>>,
+        revisions: crate::editor::holds::EditorRevisions,
+        flush_calls: Arc<AtomicUsize>,
+        flush_done: Arc<std::sync::Mutex<Option<oneshot::Sender<()>>>>,
+        next_flush_summary_body: Arc<std::sync::Mutex<Option<String>>>,
+    }
+
+    impl CloudHost for RevisionsFlushHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(
+            &self,
+            session: SessionId,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.flush_calls.fetch_add(1, Ordering::SeqCst);
+            let flush_done = self.flush_done.clone();
+            let pending_body = self.next_flush_summary_body.lock().unwrap().take();
+            let runtime = self.runtime.clone();
+            let sid = self
+                .session_id
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or(session)
+                .0
+                .to_string();
+            Box::pin(async move {
+                if let Some(body) = pending_body {
+                    runtime
+                        .service(move |services| async move {
+                            sqlx::query(
+                                "UPDATE session_documents SET body = ? WHERE session_id = ? AND kind = 'summary'",
+                            )
+                            .bind(body)
+                            .bind(sid)
+                            .execute(services.db.pool())
+                            .await
+                            .unwrap();
+                            Ok(())
+                        })
+                        .unwrap()
+                        .receive()
+                        .await
+                        .unwrap();
+                }
+                if let Some(tx) = flush_done.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                Ok(())
+            })
+        }
+        fn editor_edit_epoch(&self, session: &SessionId) -> u64 {
+            self.revisions.current(session)
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("memo-vs-summary-auto-publish.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let revisions = crate::editor::holds::EditorRevisions::default();
+    let flush_calls = Arc::new(AtomicUsize::new(0));
+    let flush_done: Arc<std::sync::Mutex<Option<oneshot::Sender<()>>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let next_flush_summary_body: Arc<std::sync::Mutex<Option<String>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let host_session = Arc::new(std::sync::Mutex::new(None));
+    let host = Arc::new(RevisionsFlushHost {
+        runtime: runtime.clone(),
+        session_id: host_session.clone(),
+        revisions: revisions.clone(),
+        flush_calls: flush_calls.clone(),
+        flush_done: flush_done.clone(),
+        next_flush_summary_body: next_flush_summary_body.clone(),
+    });
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let cloud = CloudServices::new(runtime.clone(), config(&server, "fixture"), store, host)
+        .await
+        .unwrap();
+
+    let body_v1 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Published v1"}]}]});
+    let body_v2 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Summary v2 during memo typing"}]}]});
+    let body_v3 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Summary v3 superseded"}]}]});
+    let body_v4 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Summary v4 latest"}]}]});
+    let scope = seed_summary(&runtime, body_v2.clone()).await;
+    let session_id = scope.session_id.clone().unwrap();
+    *host_session.lock().unwrap() = Some(session_id.clone());
+    let sid = session_id.0.to_string();
+    let baseline_v1 =
+        crate::product::sharing::comments::hash_share_projection("日本語 😀", &body_v1);
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO session_share_sync_state
+                  (viewer_user_id, share_id, session_id, acknowledged_content_revision,
+                   baseline_source_hash, status)
+                 VALUES (?, ?, ?, 1, ?, 'clean')",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .bind(&sid)
+            .bind(baseline_v1)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // 1. Typing in the memo during an auto-publish lock wait does not bump share-source
+    //    `EditorRevisions`, so the queued summary update publishes on the first attempt.
+    let publish_v2 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 1,
+            "body": body_v2,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(2, body_v2.clone())))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let (done_tx, done_rx) = oneshot::channel();
+    *flush_done.lock().unwrap() = Some(done_tx);
+    let mutations_guard = cloud.core.mutations.lock().await;
+    cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_millis(1));
+    tokio::time::timeout(Duration::from_secs(5), done_rx)
+        .await
+        .expect("memo-typing test flush did not complete")
+        .unwrap();
+    // Memo typing writes to the memo document without bumping `EditorRevisions`.
+    assert_eq!(revisions.current(&session_id), 0);
+    drop(mutations_guard);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while super::sharing::has_active_auto_publish(&cloud.core) {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(publish_v2);
+    assert_eq!(flush_calls.load(Ordering::SeqCst), 1);
+
+    // 2. A concurrent summary/title edit advances `EditorRevisions` during the lock wait: the
+    //    stale v3 flush defers safely without publishing v3, coalesces a replacement attempt,
+    //    flushes v4, and publishes v4.
+    let sid = session_id.0.to_string();
+    let v3_str = body_v3.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "UPDATE session_documents SET body = ? WHERE session_id = ? AND kind = 'summary'",
+            )
+            .bind(v3_str)
+            .bind(sid)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let publish_v4 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 2,
+            "body": body_v4,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(3, body_v4.clone())))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let (done_tx, done_rx) = oneshot::channel();
+    *flush_done.lock().unwrap() = Some(done_tx);
+    let mutations_guard = cloud.core.mutations.lock().await;
+    cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_millis(1));
+    tokio::time::timeout(Duration::from_secs(5), done_rx)
+        .await
+        .expect("summary-edit test flush did not complete")
+        .unwrap();
+    revisions.bump(&session_id);
+    *next_flush_summary_body.lock().unwrap() = Some(body_v4.to_string());
+    drop(mutations_guard);
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while super::sharing::has_active_auto_publish(&cloud.core) {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(publish_v4);
+    assert_eq!(flush_calls.load(Ordering::SeqCst), 3);
+
+    // 3. When a newer save is already queued while a stale flush finishes, coalescing must not
+    //    overwrite the newer save's debounce deadline with an earlier retry.
+    let body_v5 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Summary v5"}]}]});
+    let sid = session_id.0.to_string();
+    let v5_str = body_v5.to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query(
+                "UPDATE session_documents SET body = ? WHERE session_id = ? AND kind = 'summary'",
+            )
+            .bind(v5_str)
+            .bind(sid)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let no_early_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let (done_tx, done_rx) = oneshot::channel();
+    *flush_done.lock().unwrap() = Some(done_tx);
+    let mutations_guard = cloud.core.mutations.lock().await;
+    cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_millis(1));
+    tokio::time::timeout(Duration::from_secs(5), done_rx)
+        .await
+        .expect("coalesce test flush did not complete")
+        .unwrap();
+    revisions.bump(&session_id);
+    cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_secs(60));
+    drop(mutations_guard);
+
+    // Wait longer than `AUTO_PUBLISH_STALE_RETRY_DELAY` (250ms) to prove the 60s newer save was
+    // preserved rather than overwritten.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    drop(no_early_put);
+    assert!(super::sharing::has_active_auto_publish(&cloud.core));
+
+    cloud.shutdown().await.unwrap();
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn invite_reads_summary_title_before_invitation_rpc_so_concurrent_edit_does_not_abort_delivery()
+ {
+    use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+
+    struct InviteEpochHost {
+        epoch: Arc<AtomicU64>,
+        bump_during_flush: Arc<AtomicBool>,
+    }
+
+    impl CloudHost for InviteEpochHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let epoch = self.epoch.clone();
+            let bump = self.bump_during_flush.swap(false, Ordering::SeqCst);
+            Box::pin(async move {
+                if bump {
+                    epoch.fetch_add(1, Ordering::SeqCst);
+                }
+                Ok(())
+            })
+        }
+        fn editor_edit_epoch(&self, _: &SessionId) -> u64 {
+            self.epoch.load(Ordering::SeqCst)
+        }
+    }
+
+    struct InviteRpcResponder {
+        epoch: Arc<AtomicU64>,
+        invitations: Vec<String>,
+        calls: Arc<AtomicUsize>,
+    }
+
+    impl wiremock::Respond for InviteRpcResponder {
+        fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+            let idx = self.calls.fetch_add(1, Ordering::SeqCst);
+            // Simulate a concurrent summary/title edit arriving while the invitation RPC is in flight.
+            self.epoch.fetch_add(1, Ordering::SeqCst);
+            ResponseTemplate::new(200).set_body_json(json!([{
+                "invitation_id": self.invitations[idx],
+                "invite_token": "b".repeat(43),
+            }]))
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("invite-title-before-rpc.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let epoch = Arc::new(AtomicU64::new(1));
+    let bump_during_flush = Arc::new(AtomicBool::new(false));
+    let host = Arc::new(InviteEpochHost {
+        epoch: epoch.clone(),
+        bump_during_flush: bump_during_flush.clone(),
+    });
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let cloud = CloudServices::new(runtime.clone(), config(&server, "fixture"), store, host)
+        .await
+        .unwrap();
+
+    let body = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Shared summary"}]}]});
+    let scope = seed_summary(&runtime, body.clone()).await;
+    let session_id = scope.session_id.clone().unwrap();
+    let sid = session_id.0.to_string();
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // 1. If the editor epoch advances during the invitation RPC, the pre-read title is reused and
+    //    both invitation emails in a multi-recipient ShareCommand::Invite still deliver cleanly.
+    let inv_1 = uuid::Uuid::new_v4().to_string();
+    let inv_2 = uuid::Uuid::new_v4().to_string();
+    let put_mock = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(2, body)))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let invite_rpc_mock = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(InviteRpcResponder {
+            epoch: epoch.clone(),
+            invitations: vec![inv_1.clone(), inv_2.clone()],
+            calls: Arc::new(AtomicUsize::new(0)),
+        })
+        .expect(2)
+        .mount_as_scoped(&server)
+        .await;
+    let email_1 = Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/invitations/{inv_1}/email")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "noteTitle": "日本語 😀"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sent": true})))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let email_2 = Mock::given(method("POST"))
+        .and(path(format!("/shared-notes/invitations/{inv_2}/email")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "noteTitle": "日本語 😀"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sent": true})))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let _ = cloud
+        .share_command(
+            scope.clone(),
+            super::ShareCommand::Invite(vec![
+                "first@northwind.example".into(),
+                "second@northwind.example".into(),
+            ]),
+        )
+        .await
+        .expect("multi-recipient invite must not fail with Busy after invitation RPC succeeds");
+    drop(put_mock);
+    drop(invite_rpc_mock);
+    drop(email_1);
+    drop(email_2);
+
+    // 2. If the flush is already stale BEFORE the invitation RPC runs, `invite_to_share` fails
+    //    with Busy before creating any invitation on the server.
+    let no_invite_rpc = Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/create_session_access_invitation"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    bump_during_flush.store(true, Ordering::SeqCst);
+    let err = cloud
+        .perform(
+            Surface::Sharing,
+            RequestGate::default().next(scope),
+            Mutation {
+                operation: super::panels::operation(Action::InviteToShare, "Invite"),
+                fields: Arc::from([
+                    (Arc::from("email"), Arc::from("third@northwind.example")),
+                    (Arc::from("role"), Arc::from("viewer")),
+                ]),
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, ServiceError::Busy));
+    drop(no_invite_rpc);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn publish_retry_reflush_lock_contention_preserves_committed_publish_without_reporting_busy()
+{
+    use std::{
+        sync::atomic::{AtomicUsize, Ordering},
+        time::Duration,
+    };
+
+    use tokio::sync::oneshot;
+
+    use crate::product::sharing::comments::AutoPublishOutcome;
+
+    struct ContendingReflushHost {
+        cloud: Arc<std::sync::Mutex<Option<CloudServices>>>,
+        flush_calls: Arc<AtomicUsize>,
+        lock_held_tx: Arc<std::sync::Mutex<Option<oneshot::Sender<()>>>>,
+        release_lock_rx: Arc<tokio::sync::Mutex<Option<oneshot::Receiver<()>>>>,
+    }
+
+    impl CloudHost for ContendingReflushHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let call = self.flush_calls.fetch_add(1, Ordering::SeqCst);
+            let cloud = self.cloud.lock().unwrap().clone();
+            let lock_held_tx = self.lock_held_tx.clone();
+            let release_lock_rx = self.release_lock_rx.clone();
+            Box::pin(async move {
+                if call == 1
+                    && let Some(cloud) = cloud
+                {
+                    // Take `Core::mutations` while `reflush_editor` is flushing outside the lock,
+                    // simulating a competing worker winning the FIFO mutex during reflush.
+                    let (acquired_tx, acquired_rx) = oneshot::channel();
+                    let release_rx = release_lock_rx.lock().await.take();
+                    tokio::spawn(async move {
+                        let _guard = cloud.core.mutations.lock().await;
+                        let _ = acquired_tx.send(());
+                        if let Some(tx) = lock_held_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        if let Some(rx) = release_rx {
+                            let _ = rx.await;
+                        }
+                    });
+                    let _ = acquired_rx.await;
+                }
+                Ok(())
+            })
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("reflush-contention.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let host_cloud = Arc::new(std::sync::Mutex::new(None));
+    let flush_calls = Arc::new(AtomicUsize::new(0));
+    let (lock_held_tx, lock_held_rx) = oneshot::channel();
+    let (release_lock_tx, release_lock_rx) = oneshot::channel();
+    let host = Arc::new(ContendingReflushHost {
+        cloud: host_cloud.clone(),
+        flush_calls: flush_calls.clone(),
+        lock_held_tx: Arc::new(std::sync::Mutex::new(Some(lock_held_tx))),
+        release_lock_rx: Arc::new(tokio::sync::Mutex::new(Some(release_lock_rx))),
+    });
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let cloud = CloudServices::new(runtime.clone(), config(&server, "fixture"), store, host)
+        .await
+        .unwrap();
+    *host_cloud.lock().unwrap() = Some(cloud.clone());
+
+    let body_v1 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Pending snapshot v1"}]}]});
+    let scope = seed_summary(&runtime, body_v1.clone()).await;
+    let session_id = scope.session_id.clone().unwrap();
+    let sid = session_id.0.to_string();
+    let meeting_at: String = runtime
+        .service(move |services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT CASE WHEN datetime(started_at) IS NOT NULL THEN started_at ELSE created_at END
+                 FROM sessions WHERE id = ?",
+            )
+            .bind(&sid)
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let pending_v1 = json!({
+        "baseRevision": 1,
+        "mutationId": uuid::Uuid::new_v4().to_string(),
+        "title": "日本語 😀",
+        "body": body_v1,
+        "attachmentIds": [],
+        "participants": [],
+        "meetingAt": meeting_at,
+    });
+    let sid = session_id.0.to_string();
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": pending_v1,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    let persisted_pending = json!({
+        "account_id": ACCOUNT,
+        "session_id": sid,
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share_auto_publish.pending.{ACCOUNT}.{sid}"))
+                .bind(persisted_pending)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let put_mock = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(2, body_v1)))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(5),
+        cloud.publish_managed_share_if_changed(session_id),
+    )
+    .await
+    .expect("contended reflush should return promptly without hanging")
+    .expect("contended reflush after committed PUT must not report Busy");
+    assert_eq!(outcome, AutoPublishOutcome::Published);
+    assert_eq!(flush_calls.load(Ordering::SeqCst), 2);
+    lock_held_rx.await.unwrap();
+    let _ = release_lock_tx.send(());
+    drop(put_mock);
+
+    let pending_rows: i64 = runtime
+        .service(|services| async move {
+            Ok(sqlx::query_scalar(
+                "SELECT COUNT(*) FROM app_settings WHERE id LIKE 'gpui.share_auto_publish.pending.%'",
+            )
+            .fetch_one(services.db.pool())
+            .await
+            .unwrap())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(
+        pending_rows, 0,
+        "persisted auto-publish row must be cleared once the retried PUT commits"
+    );
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn refresh_skips_auto_publish_replay_when_teardown_invalidates_ticket_before_scheduling() {
+    use std::time::Duration;
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("refresh-ticket-replay.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    let cloud = fixture_cloud(&runtime, &server, store).await;
+
+    let body_v1 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Published v1"}]}]});
+    let body_v2 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Edited awaiting replay"}]}]});
+    let scope = seed_summary(&runtime, body_v2.clone()).await;
+    let session_id = scope.session_id.clone().unwrap();
+    let sid = session_id.0.to_string();
+    let baseline_v1 =
+        crate::product::sharing::comments::hash_share_projection("日本語 😀", &body_v1);
+    let journal = json!({
+        "share_id": SHARE,
+        "workspace_id": ACCOUNT,
+        "revision": 1,
+        "pending": null,
+        "conflict": null,
+        "attachments": [],
+        "source": null
+    })
+    .to_string();
+    let persisted = json!({
+        "account_id": ACCOUNT,
+        "session_id": sid,
+    })
+    .to_string();
+    runtime
+        .service(move |services| async move {
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES ('cloud_sync_enabled', 'false') ON CONFLICT(id) DO UPDATE SET value_json = 'false'")
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share.{ACCOUNT}.{sid}"))
+                .bind(journal)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
+                .bind(format!("gpui.share_auto_publish.pending.{ACCOUNT}.{sid}"))
+                .bind(persisted)
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO session_share_sync_state
+                  (viewer_user_id, share_id, session_id, acknowledged_content_revision,
+                   baseline_source_hash, status)
+                 VALUES (?, ?, ?, 1, ?, 'clean')",
+            )
+            .bind(ACCOUNT)
+            .bind(SHARE)
+            .bind(&sid)
+            .bind(baseline_v1)
+            .execute(services.db.pool())
+            .await
+            .unwrap();
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    // Invalidated ticket or mismatched account must not enqueue replay and must keep the persisted row.
+    let no_put = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let ticket = cloud.core.sync.begin_ticket();
+    cloud.core.sync.begin_teardown_request();
+    cloud.schedule_replayed_managed_share_auto_publish(ACCOUNT, session_id.clone(), &ticket);
+    const OTHER_ACCOUNT: &str = "280dc97e-633a-4766-9184-799f89db530b";
+    let fresh_ticket = cloud.core.sync.begin_ticket();
+    cloud.schedule_replayed_managed_share_auto_publish(
+        OTHER_ACCOUNT,
+        session_id.clone(),
+        &fresh_ticket,
+    );
+    assert!(!super::sharing::has_active_auto_publish(&cloud.core));
+    drop(no_put);
+
+    // Persisted row remains intact and replays cleanly on a later valid `refresh(false)`.
+    let publish_v2 = Mock::given(method("PUT"))
+        .and(path(format!("/sync/shares/{SHARE}/snapshot")))
+        .and(wiremock::matchers::body_partial_json(json!({
+            "baseRevision": 1,
+            "body": body_v2,
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(snapshot(2, body_v2)))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud.refresh(false).await.unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let pending_rows: i64 = runtime
+            .service(|services| async move {
+                Ok(sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM app_settings WHERE id LIKE 'gpui.share_auto_publish.pending.%'",
+                )
+                .fetch_one(services.db.pool())
+                .await
+                .unwrap())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        if pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud.core) {
+            break;
+        }
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    drop(publish_v2);
+
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_busy() {
+    use std::time::Duration;
+
+    use super::calls::CloudCalls;
+    use tokio::sync::oneshot;
+
+    struct HoldCopyHost {
+        entered: Arc<std::sync::Mutex<Option<oneshot::Sender<()>>>>,
+        release: Arc<tokio::sync::Mutex<Option<oneshot::Receiver<()>>>>,
+    }
+
+    impl CloudHost for HoldCopyHost {
+        fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let entered = self.entered.clone();
+            let release = self.release.clone();
+            Box::pin(async move {
+                if let Some(tx) = entered.lock().unwrap().take() {
+                    let _ = tx.send(());
+                }
+                let gate = release.lock().await.take();
+                if let Some(rx) = gate {
+                    let _ = rx.await;
+                }
+                Ok(())
+            })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory
+            .path()
+            .join("withdrawn-sign-out-busy-retry.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+
+    let (copy_entered_tx, copy_entered_rx) = oneshot::channel::<()>();
+    let (release_copy_tx, release_copy_rx) = oneshot::channel::<()>();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let recovery = anlg_e2ee::RecoveryKey::generate().unwrap();
+    store
+        .write(
+            format!("fixture:{ACCOUNT}:recovery"),
+            recovery.expose_code(),
+        )
+        .await
+        .unwrap();
+    let host = Arc::new(HoldCopyHost {
+        entered: Arc::new(std::sync::Mutex::new(Some(copy_entered_tx))),
+        release: Arc::new(tokio::sync::Mutex::new(Some(release_copy_rx))),
+    });
+    let cloud = CloudServices::new(runtime.clone(), config(&server, "fixture"), store, host)
+        .await
+        .unwrap();
+
+    mount_empty_witness(&server, ACCOUNT).await;
+    let creds = replica_credentials_for(ACCOUNT, &recovery, None);
+    let _mock_creds = Mock::given(method("POST"))
+        .and(path("/sync/replica/credentials"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(creds))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+
+    let copy_task = tokio::spawn({
+        let cloud = cloud.clone();
+        async move {
+            cloud
+                .perform(
+                    Surface::CloudSync,
+                    RequestGate::default().next(cloud.scope()),
+                    Mutation {
+                        operation: super::panels::operation(
+                            Action::CopyRecoveryKey,
+                            "Copy recovery key",
+                        ),
+                        fields: Arc::from([]),
+                    },
+                )
+                .await
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(5), copy_entered_rx)
+        .await
+        .expect("CopyRecoveryKey should hold Core::mutations")
+        .unwrap();
+
+    let mut sign_out_gate = RequestGate::default();
+    let sign_out_request = sign_out_gate.next(cloud.scope());
+    let sign_out_cancel = sign_out_request.cancel.clone();
+    let initial_teardown = cloud.core.sync.teardown_requests();
+    let sign_out_task = tokio::spawn({
+        let cloud = cloud.clone();
+        async move {
+            cloud
+                .perform(
+                    Surface::Account,
+                    sign_out_request,
+                    Mutation {
+                        operation: super::panels::operation(Action::SignOut, "Sign out"),
+                        fields: Arc::from([]),
+                    },
+                )
+                .await
+        }
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while cloud.core.sync.teardown_requests() == initial_teardown {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    // Saturate the remaining runtime service slots + bounded channel so the immediate recovery
+    // admission inside withdrawn `SignOut` receives `ServiceError::Busy`.
+    let release_fillers = desktop_runtime::CancellationToken::new();
+    let mut filler_replies = Vec::new();
+    loop {
+        let token = release_fillers.clone();
+        match runtime.service(move |_| async move {
+            token.cancelled().await;
+            Ok(())
+        }) {
+            Ok(reply) => filler_replies.push(reply),
+            Err(ServiceError::Busy) => break,
+            Err(other) => panic!("unexpected service queue saturation error: {other:?}"),
+        }
+    }
+
+    sign_out_cancel.cancel();
+    let sign_out_result = tokio::time::timeout(Duration::from_secs(2), sign_out_task)
+        .await
+        .expect("withdrawn SignOut should return Cancelled")
+        .unwrap();
+    assert!(matches!(sign_out_result, Err(ServiceError::Cancelled)));
+
+    // Free capacity and release `Core::mutations`; the bounded retry must admit recovery and
+    // restart CloudSync automatically.
+    release_fillers.cancel();
+    let _ = release_copy_tx.send(());
+    copy_task.await.unwrap().unwrap();
+    for reply in filler_replies {
+        let _ = reply.receive().await;
+    }
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        if cloud.sync_state().await.unwrap().status.running {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "sync did not recover after transient service queue Busy on withdrawn sign-out"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
+    runtime.shutdown().await.unwrap();
 }

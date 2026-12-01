@@ -52,11 +52,28 @@ pub trait CloudHost: Send + Sync {
     fn copy_text(&self, text: Zeroizing<String>) -> BoxFuture<'static, Result<()>>;
     fn export_recovery(&self, code: Zeroizing<String>) -> BoxFuture<'static, Result<()>>;
     fn flush_editor(&self, session: SessionId) -> BoxFuture<'static, Result<()>>;
-    /// Monotonic per-session edit epoch bumped synchronously whenever a local editor records an
-    /// edit. Reading it must never block on the host dispatcher.
+    /// Monotonic per-session publication-source edit epoch bumped synchronously whenever the
+    /// note's title or summary editor records an edit (memo edits do not advance it). Reading it
+    /// must never block on the host dispatcher.
     fn editor_edit_epoch(&self, _session: &SessionId) -> u64 {
         0
     }
+}
+
+const WITHDRAWN_SIGN_OUT_RECOVERY_MAX_RETRIES: usize = 5;
+const WITHDRAWN_SIGN_OUT_RECOVERY_INITIAL_DELAY: std::time::Duration =
+    std::time::Duration::from_millis(50);
+const WITHDRAWN_SIGN_OUT_RECOVERY_MAX_DELAY: std::time::Duration =
+    std::time::Duration::from_millis(400);
+
+async fn stop_and_cleanup_for_shutdown(core: &Arc<Core>) -> Result<()> {
+    let _guard = core.mutations.lock().await;
+    core.sync.stop().await;
+    let persist = sharing::persist_interrupted_auto_publishes(core, &core.db).await;
+    let paths = attachments::default_transfer_paths(&core.vault);
+    let _ =
+        shared_attachments::clear_preview_attachment_scopes(&core.download_control, &paths).await;
+    persist
 }
 
 struct Core {
@@ -127,16 +144,7 @@ impl CloudServices {
                     Box::pin(async move {
                         sharing::pause_pending_auto_publishes(&shutdown);
                         shutdown.sync.begin_teardown_request();
-                        let _guard = shutdown.mutations.lock().await;
-                        shutdown.sync.stop().await;
-                        sharing::persist_interrupted_auto_publishes(&shutdown, &shutdown.db).await;
-                        let paths = attachments::default_transfer_paths(&shutdown.vault);
-                        let _ = shared_attachments::clear_preview_attachment_scopes(
-                            &shutdown.download_control,
-                            &paths,
-                        )
-                        .await;
-                        Ok(())
+                        stop_and_cleanup_for_shutdown(&shutdown).await
                     })
                 }),
             )?
@@ -242,10 +250,13 @@ impl CloudServices {
     pub fn handle_deep_link(&self, url: Url) -> BoxFuture<'static, Result<Identity>> {
         let this = self.clone();
         Box::pin(async move {
-            this.core.sync.begin_teardown_request();
             this.runtime
                 .service(move |services| async move {
                     let shutdown = services.shutdown_requested.clone();
+                    if shutdown.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    this.core.sync.begin_teardown_request();
                     let _guard = tokio::select! {
                         biased;
                         _ = shutdown.cancelled() => return Err(ServiceError::Cancelled),
@@ -318,10 +329,25 @@ impl CloudServices {
                                     Vec::new()
                                 };
                                 drop(_guard);
+                                if services.shutdown_requested.is_cancelled()
+                                    || ticket.check(&this.core.sync).is_err()
+                                    || this.core.auth.identity().account_id.as_deref()
+                                        != Some(account.as_ref())
+                                {
+                                    return result;
+                                }
                                 for session_id in replay {
-                                    this.schedule_managed_share_auto_publish(
+                                    if services.shutdown_requested.is_cancelled()
+                                        || ticket.check(&this.core.sync).is_err()
+                                        || this.core.auth.identity().account_id.as_deref()
+                                            != Some(account.as_ref())
+                                    {
+                                        break;
+                                    }
+                                    this.schedule_replayed_managed_share_auto_publish(
+                                        account.as_ref(),
                                         session_id,
-                                        std::time::Duration::ZERO,
+                                        &ticket,
                                     );
                                 }
                                 result
@@ -349,40 +375,18 @@ impl CloudServices {
             sharing::pause_pending_auto_publishes(&this.core);
             this.core.sync.begin_teardown_request();
             let core = this.core.clone();
-            match this.runtime.service(move |_| async move {
-                let _guard = core.mutations.lock().await;
-                core.sync.stop().await;
-                sharing::persist_interrupted_auto_publishes(&core, &core.db).await;
-                let paths = attachments::default_transfer_paths(&core.vault);
-                let _ = shared_attachments::clear_preview_attachment_scopes(
-                    &core.download_control,
-                    &paths,
-                )
-                .await;
-                Ok(())
-            }) {
+            match this
+                .runtime
+                .service(move |_| async move { Ok(stop_and_cleanup_for_shutdown(&core).await) })
+            {
                 Ok(reply) => match reply.receive().await {
-                    Ok(()) => Ok(()),
+                    Ok(persist) => persist,
                     Err(error) => {
-                        let _guard = this.core.mutations.lock().await;
-                        this.core.sync.stop().await;
-                        sharing::persist_interrupted_auto_publishes(&this.core, &this.core.db)
-                            .await;
-                        Err(error)
+                        let persist = stop_and_cleanup_for_shutdown(&this.core).await;
+                        persist.and(Err(error))
                     }
                 },
-                Err(_) => {
-                    let _guard = this.core.mutations.lock().await;
-                    this.core.sync.stop().await;
-                    sharing::persist_interrupted_auto_publishes(&this.core, &this.core.db).await;
-                    let paths = attachments::default_transfer_paths(&this.core.vault);
-                    let _ = shared_attachments::clear_preview_attachment_scopes(
-                        &this.core.download_control,
-                        &paths,
-                    )
-                    .await;
-                    Ok(())
-                }
+                Err(_) => stop_and_cleanup_for_shutdown(&this.core).await,
             }
         })
     }
@@ -437,9 +441,13 @@ impl CloudServices {
                 .await
         })
     }
-    fn restart_sync_after_withdrawn_sign_out(&self, expected_account: Arc<str>, teardown_seq: u64) {
+    fn try_admit_withdrawn_sign_out_sync_recovery(
+        &self,
+        expected_account: Arc<str>,
+        teardown_seq: u64,
+    ) -> Result<desktop_runtime::Reply<()>> {
         let this = self.clone();
-        let _ = self.runtime.service(move |services| async move {
+        self.runtime.service(move |services| async move {
             let shutdown = services.shutdown_requested.clone();
             let work = async move {
                 let _guard = this.core.mutations.lock().await;
@@ -479,7 +487,53 @@ impl CloudServices {
                 _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
                 result = work => result,
             }
-        });
+        })
+    }
+
+    fn restart_sync_after_withdrawn_sign_out(
+        &self,
+        expected_account: Arc<str>,
+        teardown_seq: u64,
+        shutdown: desktop_runtime::CancellationToken,
+    ) {
+        match self
+            .try_admit_withdrawn_sign_out_sync_recovery(expected_account.clone(), teardown_seq)
+        {
+            Ok(_) => {}
+            Err(ServiceError::Busy) => {
+                let this = self.clone();
+                if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                    handle.spawn(async move {
+                        let mut delay = WITHDRAWN_SIGN_OUT_RECOVERY_INITIAL_DELAY;
+                        for _ in 0..WITHDRAWN_SIGN_OUT_RECOVERY_MAX_RETRIES {
+                            tokio::select! {
+                                biased;
+                                _ = shutdown.cancelled() => return,
+                                _ = tokio::time::sleep(delay) => {}
+                            }
+                            if shutdown.is_cancelled()
+                                || this.core.sync.teardown_requests() != teardown_seq
+                                || this.core.auth.identity().account_id.as_deref()
+                                    != Some(expected_account.as_ref())
+                            {
+                                return;
+                            }
+                            match this.try_admit_withdrawn_sign_out_sync_recovery(
+                                expected_account.clone(),
+                                teardown_seq,
+                            ) {
+                                Ok(_) => return,
+                                Err(ServiceError::Busy) => {
+                                    delay = (delay * 2).min(WITHDRAWN_SIGN_OUT_RECOVERY_MAX_DELAY);
+                                }
+                                Err(_) => return,
+                            }
+                        }
+                    });
+                }
+            }
+            Err(_) => {}
+        }
     }
 }
 
@@ -538,6 +592,7 @@ impl ProductServices for CloudServices {
                                     this.restart_sync_after_withdrawn_sign_out(
                                         account_id,
                                         teardown_seq,
+                                        services.shutdown_requested.clone(),
                                     );
                                 }
                                 return Err(ServiceError::Cancelled);

@@ -103,6 +103,30 @@ impl EditorFlush {
     }
 }
 
+const INTERACTIVE_REFLUSH_REACQUIRE_TIMEOUT: Duration = Duration::from_millis(250);
+const AUTO_PUBLISH_STALE_RETRY_DELAY: Duration = Duration::from_millis(250);
+const MAX_AUTO_PUBLISH_STALE_RETRIES: u8 = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReflushOutcome {
+    Acquired,
+    Contended,
+}
+
+async fn cancelled_or_pending(cancel: Option<&CancellationToken>) {
+    match cancel {
+        Some(cancel) => cancel.cancelled().await,
+        None => std::future::pending().await,
+    }
+}
+
+async fn ticket_cancelled_or_pending(ticket: Option<&SyncTicket>) {
+    match ticket {
+        Some(ticket) => ticket.cancelled().await,
+        None => std::future::pending().await,
+    }
+}
+
 /// Holds the active `Core::mutations` guard alongside the cancellation/account context needed to
 /// temporarily drop `Core::mutations` for a fresh host editor flush (such as after replaying a
 /// pending share snapshot) without risking host-dispatcher lock cycles.
@@ -154,16 +178,24 @@ impl<'a> MutationSession<'a> {
         }
     }
 
+    fn is_locked(&self) -> bool {
+        self.guard.is_some()
+    }
+
     /// Releases `Core::mutations`, performs a fresh `EditorFlush::run` outside all cloud locks,
     /// re-acquires `Core::mutations`, and revalidates shutdown, cancellation, teardown ticket, and
     /// signed-in account before returning. Callers must drop any `ShareReconciliationGuard` first.
+    ///
+    /// Interactive callers use a bounded blocking reacquire and return `ReflushOutcome::Contended`
+    /// if another mutation keeps `Core::mutations` busy, so an already-committed retried snapshot
+    /// is never reported to the user as `ServiceError::Busy`.
     async fn reflush_editor(
         &mut self,
         core: &'a Core,
         services: &Services,
         session: &SessionId,
         flush: &mut EditorFlush,
-    ) -> Result<()> {
+    ) -> Result<ReflushOutcome> {
         drop(self.guard.take());
 
         if services.shutdown_requested.is_cancelled()
@@ -173,62 +205,31 @@ impl<'a> MutationSession<'a> {
             return Err(ServiceError::Cancelled);
         }
 
-        let next_flush = match (self.cancel, self.ticket) {
-            (Some(cancel), Some(ticket)) => tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
-                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
-                _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
-                res = EditorFlush::run(core.host.as_ref(), session) => res,
-            },
-            (Some(cancel), None) => tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
-                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
-                res = EditorFlush::run(core.host.as_ref(), session) => res,
-            },
-            (None, Some(ticket)) => tokio::select! {
-                biased;
-                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
-                _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
-                res = EditorFlush::run(core.host.as_ref(), session) => res,
-            },
-            (None, None) => tokio::select! {
-                biased;
-                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
-                res = EditorFlush::run(core.host.as_ref(), session) => res,
-            },
+        let next_flush = tokio::select! {
+            biased;
+            _ = cancelled_or_pending(self.cancel) => return Err(ServiceError::Cancelled),
+            _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
+            _ = ticket_cancelled_or_pending(self.ticket) => return Err(ServiceError::Cancelled),
+            res = EditorFlush::run(core.host.as_ref(), session) => res,
         };
 
         let guard = if self.blocking {
-            match (self.cancel, self.ticket) {
-                (Some(cancel), Some(ticket)) => tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
-                    _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
-                    _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
-                    guard = core.mutations.lock() => guard,
-                },
-                (Some(cancel), None) => tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
-                    _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
-                    guard = core.mutations.lock() => guard,
-                },
-                (None, Some(ticket)) => tokio::select! {
-                    biased;
-                    _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
-                    _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
-                    guard = core.mutations.lock() => guard,
-                },
-                (None, None) => tokio::select! {
-                    biased;
-                    _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
-                    guard = core.mutations.lock() => guard,
-                },
+            tokio::select! {
+                biased;
+                _ = cancelled_or_pending(self.cancel) => return Err(ServiceError::Cancelled),
+                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
+                _ = ticket_cancelled_or_pending(self.ticket) => return Err(ServiceError::Cancelled),
+                guard = core.mutations.lock() => Some(guard),
             }
         } else {
-            core.mutations.try_lock().map_err(|_| ServiceError::Busy)?
+            tokio::select! {
+                biased;
+                _ = cancelled_or_pending(self.cancel) => return Err(ServiceError::Cancelled),
+                _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
+                _ = ticket_cancelled_or_pending(self.ticket) => return Err(ServiceError::Cancelled),
+                guard = core.mutations.lock() => Some(guard),
+                _ = tokio::time::sleep(INTERACTIVE_REFLUSH_REACQUIRE_TIMEOUT) => None,
+            }
         };
 
         if services.shutdown_requested.is_cancelled()
@@ -241,9 +242,13 @@ impl<'a> MutationSession<'a> {
             return Err(ServiceError::Cancelled);
         }
 
+        let Some(guard) = guard else {
+            return Ok(ReflushOutcome::Contended);
+        };
+
         self.guard = Some(guard);
         *flush = next_flush;
-        Ok(())
+        Ok(ReflushOutcome::Acquired)
     }
 }
 
@@ -863,6 +868,7 @@ impl Core {
                         scope,
                         share,
                         publication.summary_id.as_deref(),
+                        None,
                         mutation,
                         flush,
                     )
@@ -883,10 +889,19 @@ impl Core {
         scope: &Scope,
         share: &str,
         summary_id: Option<&str>,
+        preloaded_title: Option<&str>,
         mutation: &Mutation,
         flush: &mut EditorFlush,
     ) -> Result<&'static str> {
         let id = || uuid(target(mutation)?);
+        let title = match preloaded_title {
+            Some(title) => title.to_owned(),
+            None => {
+                self.share_source_for_summary(services, lease, scope, summary_id, flush)
+                    .await?
+                    .title
+            }
+        };
         let mut response = if mutation.operation.action == Action::InviteToShare {
             self.rpc(
                 lease,
@@ -916,10 +931,6 @@ impl Core {
         }
         let token = text(first(&response)?, "invite_token")?;
         let url = self.capability_url(&format!("/share/invite/{invitation}/"), token)?;
-        let title = self
-            .share_source_for_summary(services, lease, scope, summary_id, flush)
-            .await?
-            .title;
         let sent = self.api(lease, Method::POST, &format!("/shared-notes/invitations/{invitation}/email"),
             Some(&json!({"shareId":share,"inviteToken":token,"noteTitle":title,"fromName":lease.identity.email.as_deref().unwrap_or_default()}))).await;
         if sent.is_err() {
@@ -1119,9 +1130,13 @@ impl Core {
             }
             let expected_share_id = state.share_id.clone();
             drop(share_guard.take());
-            mutation_session
+            if mutation_session
                 .reflush_editor(self, services, session, flush)
-                .await?;
+                .await?
+                == ReflushOutcome::Contended
+            {
+                return Ok(PublishTrackOutcome::Published);
+            }
             lease.check()?;
             let viewer = account(lease)?;
             *share_guard = Some(
@@ -1186,9 +1201,13 @@ impl Core {
         if retried {
             let expected_share_id = state.share_id.clone();
             drop(guard.take());
-            mutation_session
+            if mutation_session
                 .reflush_editor(self, services, session, flush)
-                .await?;
+                .await?
+                == ReflushOutcome::Contended
+            {
+                return Ok(());
+            }
             lease.check()?;
             let viewer = account(lease)?;
             *guard = Some(
@@ -2057,6 +2076,9 @@ impl Core {
             )
             .await?;
             drop(share_guard);
+            if !mutation_session.is_locked() {
+                return Err(ServiceError::Busy);
+            }
             publication = self
                 .share_state(services, lease, session)
                 .await?
@@ -2068,6 +2090,16 @@ impl Core {
                 if emails.is_empty() || emails.len() > 32 {
                     return Err(failure("Invite between 1 and 32 people at a time"));
                 }
+                let title = self
+                    .share_source_for_summary(
+                        services,
+                        lease,
+                        scope,
+                        publication.summary_id.as_deref(),
+                        flush,
+                    )
+                    .await?
+                    .title;
                 for email in emails {
                     let delivery_method = self
                         .invite_to_share(
@@ -2076,6 +2108,7 @@ impl Core {
                             scope,
                             share,
                             publication.summary_id.as_deref(),
+                            Some(&title),
                             &run(
                                 Action::InviteToShare,
                                 None,
@@ -2736,6 +2769,8 @@ struct PersistedAutoPublish {
 #[derive(Default)]
 struct AutoPublishState {
     pending: HashMap<(String, String), Instant>,
+    /// Consecutive stale-flush reschedules per key; reset on any fresh schedule or completed run.
+    stale_retries: HashMap<(String, String), u8>,
     /// Key currently being processed by the background worker, cleared once finished or moved to
     /// `interrupted` on shutdown/teardown so in-flight work is never dropped silently.
     in_flight: Option<(String, String)>,
@@ -2776,6 +2811,7 @@ pub(super) fn pause_pending_auto_publishes(core: &Arc<Core>) {
         let mut state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
         let drained: Vec<_> = state.pending.drain().map(|(key, _)| key).collect();
         state.interrupted.extend(drained);
+        state.stale_retries.clear();
         if let Some(key) = state.in_flight.clone() {
             state.interrupted.insert(key);
         }
@@ -2787,15 +2823,14 @@ async fn has_managed_share_for_account(
     pool: &SqlitePool,
     account_id: &str,
     session_id: &str,
-) -> bool {
+) -> std::result::Result<bool, sqlx::Error> {
     let journal_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM app_settings WHERE id = ?)")
             .bind(journal_id(account_id, &SessionId(session_id.into())))
             .fetch_one(pool)
-            .await
-            .unwrap_or(false);
+            .await?;
     if journal_exists {
-        return true;
+        return Ok(true);
     }
     sqlx::query_scalar(
         "SELECT EXISTS(
@@ -2808,12 +2843,16 @@ async fn has_managed_share_for_account(
     .bind(session_id)
     .fetch_one(pool)
     .await
-    .unwrap_or(false)
 }
 
 /// Persists any queued or interrupted auto-publish entries that belong to a managed share into
-/// `app_settings` before storage pauses or the process exits.
-pub(super) async fn persist_interrupted_auto_publishes(core: &Arc<Core>, pool: &SqlitePool) {
+/// `app_settings` before storage pauses or the process exits. Failed entries are retained in
+/// memory for retry and surfaced as an error so shutdown never reports success after losing a
+/// pending publication.
+pub(super) async fn persist_interrupted_auto_publishes(
+    core: &Arc<Core>,
+    pool: &SqlitePool,
+) -> Result<()> {
     let coordinator = auto_publish_coordinator(core);
     let keys: Vec<(String, String)> = {
         let mut state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -2826,14 +2865,19 @@ pub(super) async fn persist_interrupted_auto_publishes(core: &Arc<Core>, pool: &
     };
     let mut failed = Vec::new();
     for (account_id, session_id) in keys {
-        if !has_managed_share_for_account(pool, &account_id, &session_id).await {
-            continue;
+        match has_managed_share_for_account(pool, &account_id, &session_id).await {
+            Ok(false) => continue,
+            Ok(true) => {}
+            Err(_) => {
+                failed.push((account_id, session_id));
+                continue;
+            }
         }
-        let payload = serde_json::to_string(&PersistedAutoPublish {
+        let Ok(payload) = serde_json::to_string(&PersistedAutoPublish {
             account_id: account_id.clone(),
             session_id: session_id.clone(),
-        });
-        let Ok(payload) = payload else {
+        }) else {
+            failed.push((account_id, session_id));
             continue;
         };
         if sqlx::query(
@@ -2852,7 +2896,9 @@ pub(super) async fn persist_interrupted_auto_publishes(core: &Arc<Core>, pool: &
     if !failed.is_empty() {
         let mut state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
         state.interrupted.extend(failed);
+        return Err(failure("Cannot persist pending share auto-publish"));
     }
+    Ok(())
 }
 
 pub(super) async fn load_persisted_auto_publishes(
@@ -3469,12 +3515,55 @@ impl CloudServices {
         let Some(account_id) = self.scope().account_id else {
             return;
         };
+        self.schedule_managed_share_auto_publish_for_account(
+            account_id.to_string(),
+            session_id,
+            delay,
+            None,
+        );
+    }
+
+    /// Replays a persisted auto-publish strictly bound to the account that persisted it,
+    /// skipping enqueue if the account or teardown ticket is no longer current.
+    pub(super) fn schedule_replayed_managed_share_auto_publish(
+        &self,
+        account_id: &str,
+        session_id: SessionId,
+        ticket: &SyncTicket,
+    ) {
+        if ticket.check(&self.core.sync).is_err()
+            || self.core.auth.identity().account_id.as_deref() != Some(account_id)
+        {
+            return;
+        }
+        self.schedule_managed_share_auto_publish_for_account(
+            account_id.to_owned(),
+            session_id,
+            Duration::ZERO,
+            Some(ticket),
+        );
+    }
+
+    fn schedule_managed_share_auto_publish_for_account(
+        &self,
+        account_id: String,
+        session_id: SessionId,
+        delay: Duration,
+        ticket: Option<&SyncTicket>,
+    ) {
         let coordinator = auto_publish_coordinator(&self.core);
         let deadline = Instant::now() + delay;
-        let key = (account_id.to_string(), session_id.0.to_string());
+        let key = (account_id.clone(), session_id.0.to_string());
         let should_spawn = {
             let mut state = coordinator.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(ticket) = ticket
+                && (ticket.check(&self.core.sync).is_err()
+                    || self.core.auth.identity().account_id.as_deref() != Some(account_id.as_str()))
+            {
+                return;
+            }
             state.interrupted.remove(&key);
+            state.stale_retries.remove(&key);
             state.pending.insert(key, deadline);
             if state.running {
                 false
@@ -3498,6 +3587,7 @@ impl CloudServices {
                         .unwrap_or_else(|e| e.into_inner());
                     let drained: Vec<_> = state.pending.drain().map(|(key, _)| key).collect();
                     state.interrupted.extend(drained);
+                    state.stale_retries.clear();
                     state.running = false;
                     return Ok(());
                 }
@@ -3536,6 +3626,7 @@ impl CloudServices {
                                 if state.in_flight.as_ref() == Some(&key) {
                                     state.in_flight = None;
                                 }
+                                state.stale_retries.remove(&key);
                                 if preserve_interrupted {
                                     state.interrupted.insert(key.clone());
                                 } else if clear_interrupted {
@@ -3555,6 +3646,42 @@ impl CloudServices {
                         }
                         let session_id = SessionId(session_raw.into());
                         let ticket = this.core.sync.begin_ticket();
+                        let reschedule_stale_flush = || {
+                            let mut state = worker_coordinator
+                                .state
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner());
+                            if state.in_flight.as_ref() == Some(&key) {
+                                state.in_flight = None;
+                            }
+                            if services.shutdown_requested.is_cancelled() {
+                                state.interrupted.insert(key.clone());
+                                state.stale_retries.remove(&key);
+                                return;
+                            }
+                            if ticket.check(&this.core.sync).is_err()
+                                || this.core.auth.identity().account_id.as_deref()
+                                    != Some(account_id.as_str())
+                            {
+                                state.stale_retries.remove(&key);
+                                return;
+                            }
+                            // Coalesce with any newer queued save rather than overwriting its deadline.
+                            if state.pending.contains_key(&key) {
+                                state.stale_retries.remove(&key);
+                                return;
+                            }
+                            let attempts = state.stale_retries.entry(key.clone()).or_insert(0);
+                            if *attempts < MAX_AUTO_PUBLISH_STALE_RETRIES {
+                                *attempts += 1;
+                                state.pending.insert(
+                                    key.clone(),
+                                    Instant::now() + AUTO_PUBLISH_STALE_RETRY_DELAY,
+                                );
+                            } else {
+                                state.stale_retries.remove(&key);
+                            }
+                        };
                         match this
                             .core
                             .auto_publish_precheck(&services, &account_id, &session_id)
@@ -3624,7 +3751,8 @@ impl CloudServices {
                             continue;
                         }
                         if !flush.is_current(this.core.host.as_ref(), &session_id) {
-                            finish_in_flight(false, false);
+                            drop(guard);
+                            reschedule_stale_flush();
                             continue;
                         }
                         let scope = Scope {
@@ -3687,13 +3815,18 @@ impl CloudServices {
                                     finish_in_flight(false, true);
                                 }
                                 Ok(AutoPublishOutcome::Skipped) => {
-                                    if !has_managed_share_for_account(
-                                        services.db.pool(),
-                                        &account_id,
-                                        session_id.0.as_ref(),
-                                    )
-                                    .await
-                                    {
+                                    if !flush.is_current(this.core.host.as_ref(), &session_id) {
+                                        drop(mutation_session);
+                                        reschedule_stale_flush();
+                                    } else if matches!(
+                                        has_managed_share_for_account(
+                                            services.db.pool(),
+                                            &account_id,
+                                            session_id.0.as_ref(),
+                                        )
+                                        .await,
+                                        Ok(false)
+                                    ) {
                                         clear_persisted_auto_publish(
                                             services.db.pool(),
                                             &account_id,
@@ -3704,6 +3837,12 @@ impl CloudServices {
                                     } else {
                                         finish_in_flight(false, false);
                                     }
+                                }
+                                Err(ServiceError::Busy)
+                                    if !flush.is_current(this.core.host.as_ref(), &session_id) =>
+                                {
+                                    drop(mutation_session);
+                                    reschedule_stale_flush();
                                 }
                                 Err(ServiceError::Cancelled) => {
                                     finish_in_flight(
@@ -3730,6 +3869,7 @@ impl CloudServices {
                                 let drained: Vec<_> =
                                     state.pending.drain().map(|(key, _)| key).collect();
                                 state.interrupted.extend(drained);
+                                state.stale_retries.clear();
                                 state.running = false;
                                 return Ok(());
                             }

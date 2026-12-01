@@ -3439,3 +3439,146 @@ fn external_editor_resolves_cached_shared_image_without_mutating_shared_id(
     drop(editor);
     block_on(runtime.shutdown()).unwrap();
 }
+
+#[gpui::test]
+fn memo_edits_do_not_advance_share_revisions_while_summary_edits_do(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    cx.update(crate::ui::theme::UiFonts::init);
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("share-revisions.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let open = block_on(runtime.create_note("Shared Note".into()).unwrap().receive()).unwrap();
+    let session = open.summary.id.clone();
+    let memo_doc: DocumentSnapshot = open.note.unwrap();
+
+    let summary_id = desktop_runtime::DocumentId("summary-doc-1".into());
+    let initial_summary_body =
+        json!({"type": "doc", "content": [paragraph("Initial summary")]}).to_string();
+    let summary_ts = "2026-01-01T00:00:00Z";
+    block_on(
+        runtime
+            .service({
+                let sid = session.0.to_string();
+                let doc_id = summary_id.0.to_string();
+                let body = initial_summary_body.clone();
+                move |services| async move {
+                    sqlx::query(
+                        "INSERT INTO session_documents
+                           (id, session_id, kind, title, body, body_format, sort_order, created_at, updated_at)
+                         VALUES (?, ?, 'summary', '', ?, 'prosemirror_json', 0, ?, ?)",
+                    )
+                    .bind(doc_id)
+                    .bind(sid)
+                    .bind(body)
+                    .bind(summary_ts)
+                    .bind(summary_ts)
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    Ok(())
+                }
+            })
+            .unwrap()
+            .receive(),
+    )
+    .unwrap();
+    let summary_doc = DocumentSnapshot {
+        id: summary_id,
+        session_id: session.clone(),
+        body_format: "prosemirror_json".into(),
+        body: initial_summary_body.into(),
+        updated_at: summary_ts.into(),
+    };
+
+    let (memo, cx) = cx.add_window_view(|window, cx| {
+        EditorPane::new(
+            LaneContext {
+                runtime: runtime.clone(),
+            },
+            EditorInit {
+                session_id: session.clone(),
+                document: memo_doc,
+                return_focus: cx.focus_handle(),
+            },
+            window,
+            cx,
+        )
+    });
+    let summary = cx.update(|window, cx| {
+        cx.new(|cx| {
+            EditorPane::titled(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                EditorInit {
+                    session_id: session.clone(),
+                    document: summary_doc,
+                    return_focus: cx.focus_handle(),
+                },
+                "Shared Note".into(),
+                window,
+                cx,
+            )
+        })
+    });
+    settle(cx, |cx| {
+        memo.read_with(cx, |editor, _| editor.model.is_some())
+            && summary.read_with(cx, |editor, _| editor.model.is_some())
+    });
+
+    let revisions = cx.update(|_, cx| cx.default_global::<super::holds::EditorRevisions>().clone());
+    assert_eq!(revisions.current(&session), 0);
+
+    // Typing in the memo editor must NOT advance share-source revisions.
+    let memo_edit = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Memo note")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let memo_flush = memo.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(memo_edit);
+        editor.edited(before, result, cx);
+        editor.flush()
+    });
+    assert_eq!(
+        revisions.current(&session),
+        0,
+        "memo edits must not advance publication-source EditorRevisions"
+    );
+
+    // Editing the summary editor MUST advance share-source revisions.
+    let summary_edit = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Edited summary")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let summary_flush = summary.update(cx, |editor, cx| {
+        let model = editor.model.as_mut().unwrap();
+        let before = model.revision;
+        let result = model.replace_all(summary_edit);
+        editor.edited(before, result, cx);
+        editor.flush()
+    });
+    assert_eq!(
+        revisions.current(&session),
+        1,
+        "summary edits must advance publication-source EditorRevisions"
+    );
+
+    // Title edits MUST also advance share-source revisions.
+    cx.update(|_, cx| super::holds::EditorRevisions::record_title_edit(&session, cx));
+    assert_eq!(revisions.current(&session), 2);
+
+    block_on(memo_flush).unwrap().unwrap();
+    block_on(summary_flush).unwrap().unwrap();
+    drop(memo);
+    drop(summary);
+    block_on(runtime.shutdown()).unwrap();
+}

@@ -587,7 +587,7 @@ impl NoteView {
                 }
                 InputEvent::Changed => {
                     if let Some(session_id) = this.current.as_ref().map(|s| s.summary.id.clone()) {
-                        EditorRevisions::record_edit(&session_id, cx);
+                        EditorRevisions::record_title_edit(&session_id, cx);
                     }
                 }
             }
@@ -1752,11 +1752,13 @@ impl NoteView {
             }
         }
         if let Some(title) = next_title
-            && self
+            && let Some(session_id) = self
                 .current
                 .as_ref()
-                .is_some_and(|session| session.summary.title.as_ref() != title)
+                .filter(|session| session.summary.title.as_ref() != title)
+                .map(|session| session.summary.id.clone())
         {
+            EditorRevisions::record_title_edit(&session_id, cx);
             self.title.update(cx, |input, cx| input.set_text(title, cx));
             self.rename(cx);
         }
