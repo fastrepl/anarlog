@@ -3236,6 +3236,10 @@ msgstr "Keep notes current automatically."
 msgid "Keep notes encrypted and synced across your devices."
 msgstr "Keep notes encrypted and synced across your devices."
 
+#: apps/desktop-gpui/src/chat
+msgid "Keep recording"
+msgstr "Keep recording"
+
 #: src/session/components/note-conflict-banner.tsx
 msgid "Keep this version"
 msgstr "Keep this version"
@@ -4728,6 +4732,10 @@ msgstr "Reconnect your calendar account to resume syncing."
 msgid "Record"
 msgstr "Record"
 
+#: apps/desktop-gpui/src/chat
+msgid "Recording ends and the transcript is finalized."
+msgstr "Recording ends and the transcript is finalized."
+
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
@@ -5913,6 +5921,10 @@ msgstr "Stop auto-add"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Stop listening"
+
+#: apps/desktop-gpui/src/chat
+msgid "Stop recording?"
+msgstr "Stop recording?"
 
 #: src/chat/components/input/index.tsx
 msgid "Stop response"

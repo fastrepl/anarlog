@@ -119,6 +119,7 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
 pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
+    workspace_record: Option<(desktop_runtime::SessionId, crate::workspace::RecordControl)>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -139,6 +140,11 @@ pub fn overlay(
             } else {
                 crate::i18n::t_resolved("Ask anything", cx)
             };
+            let state = chat.read(cx);
+            let record = state
+                .record_control_with(workspace_record, cx)
+                .map(|control| record_button(chat, control, window, cx));
+            let dialog = state.confirm_stop.then(|| stop_dialog(chat, window, cx));
             Some(
                 div()
                     .absolute()
@@ -149,34 +155,50 @@ pub fn overlay(
                     .items_center()
                     .px_4()
                     .pb(px(12.) + lift)
+                    .children(dialog)
                     .child(
                         div()
-                            .id("chat-cta")
-                            .a11y_button(cta.text)
-                            .a11y_language(cta.locale)
                             .w_full()
                             .max_w(px(CTA_MAX_WIDTH))
-                            .h(px(40.))
                             .flex()
                             .items_center()
-                            .px_4()
-                            .rounded(radius::XL)
-                            .border_1()
-                            .border_color(colors.border.opacity(0.7))
-                            .bg(if dark(window) {
-                                colors.card
-                            } else {
-                                gpui::white()
-                            })
-                            .shadow(vec![shadow(6., 20., if dark(window) { 0.32 } else { 0.1 })])
-                            .cursor_text()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .text_color(colors.muted_foreground)
-                            .on_click(move |_, window, cx| {
-                                open.update(cx, |chat, cx| chat.event(ChatEvent::Open, window, cx))
-                            })
-                            .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            .gap_2()
+                            .children(record)
+                            .child(
+                                div()
+                                    .id("chat-cta")
+                                    .a11y_button(cta.text)
+                                    .a11y_language(cta.locale)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(40.))
+                                    .flex()
+                                    .items_center()
+                                    .px_4()
+                                    .rounded(radius::XL)
+                                    .border_1()
+                                    .border_color(colors.border.opacity(0.7))
+                                    .bg(if dark(window) {
+                                        colors.card
+                                    } else {
+                                        gpui::white()
+                                    })
+                                    .shadow(vec![shadow(
+                                        6.,
+                                        20.,
+                                        if dark(window) { 0.32 } else { 0.1 },
+                                    )])
+                                    .cursor_text()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .text_color(colors.muted_foreground)
+                                    .on_click(move |_, window, cx| {
+                                        open.update(cx, |chat, cx| {
+                                            chat.event(ChatEvent::Open, window, cx)
+                                        })
+                                    })
+                                    .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            ),
                     )
                     .into_any_element(),
             )
@@ -271,6 +293,137 @@ pub fn overlay(
         }
         _ => None,
     }
+}
+
+/// Record, Resume or Stop for the shown note, left of the "Ask anything" bar.
+fn record_button(
+    chat: &Entity<ChatView>,
+    control: crate::workspace::RecordControl,
+    window: &Window,
+    cx: &App,
+) -> AnyElement {
+    use crate::workspace::RecordControl;
+    let colors = theme(window);
+    let red: Hsla = rgb(crate::workspace::RECORD_RED).into();
+    let recording = control == RecordControl::Recording;
+    let label = crate::i18n::t_resolved(
+        match control {
+            RecordControl::Record => "Record",
+            RecordControl::Resume => "Resume",
+            RecordControl::Recording => "Stop",
+        },
+        cx,
+    );
+    let toggle = chat.clone();
+    div()
+        .id("chat-record")
+        .a11y_button(label.text)
+        .a11y_language(label.locale)
+        .h(px(40.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .px_4()
+        .rounded(radius::XL)
+        .border_1()
+        .border_color(if recording {
+            red.opacity(0.45)
+        } else {
+            colors.border.opacity(0.7)
+        })
+        .bg(if dark(window) {
+            colors.card
+        } else {
+            gpui::white()
+        })
+        .shadow(vec![shadow(6., 20., if dark(window) { 0.32 } else { 0.1 })])
+        .text_sm()
+        .line_height(px(20.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(colors.foreground)
+        .cursor_pointer()
+        .hover(|style| style.bg(colors.accent))
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            toggle.update(cx, |chat, cx| chat.toggle_record(cx))
+        })
+        .map(|view| match control {
+            RecordControl::Recording => view.child(icon("chat/SquareIcon.svg", 12., red)),
+            RecordControl::Resume => view.child(crate::workspace::record_dot()),
+            RecordControl::Record => view.child(crate::workspace::record_mark()),
+        })
+        .child(label.text)
+        .into_any_element()
+}
+
+/// "Stop recording?" before the control beside the bar stops a meeting.
+fn stop_dialog(chat: &Entity<ChatView>, window: &Window, cx: &App) -> AnyElement {
+    use crate::workspace::resource_list::{dialog_button, glass_dialog, modal};
+    let colors = theme(window);
+    let title = crate::i18n::t_resolved("Stop recording?", cx);
+    let description =
+        crate::i18n::t_resolved("Recording ends and the transcript is finalized.", cx);
+    let keep_label = crate::i18n::t_resolved("Keep recording", cx);
+    let stop_label = crate::i18n::t_resolved("Stop", cx);
+    let (outside, keep, stop) = (chat.clone(), chat.clone(), chat.clone());
+    modal(
+        window,
+        crate::i18n::locale_scope(
+            "stop-recording-locale",
+            title.locale,
+            glass_dialog(colors)
+                .a11y_dialog(title.text)
+                .on_mouse_down_out(move |_, _, cx| {
+                    outside.update(cx, |chat, cx| chat.close_stop_confirmation(cx))
+                })
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_2()
+                        .text_center()
+                        .text_size(px(13.))
+                        .child(
+                            div()
+                                .line_height(px(20.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title.text),
+                        )
+                        .child(
+                            div()
+                                .id("stop-recording-description")
+                                .a11y_text(description.text)
+                                .a11y_language(description.locale)
+                                .w_full()
+                                .line_height(px(17.7))
+                                .child(description.text),
+                        ),
+                )
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(2)
+                        .gap_2()
+                        .child(
+                            dialog_button("dialog-cancel", keep_label.text, false, colors)
+                                .a11y_language(keep_label.locale)
+                                .on_click(move |_, _, cx| {
+                                    keep.update(cx, |chat, cx| chat.close_stop_confirmation(cx))
+                                }),
+                        )
+                        .child(
+                            dialog_button("dialog-confirm", stop_label.text, true, colors)
+                                .a11y_language(stop_label.locale)
+                                .on_click(move |_, _, cx| {
+                                    stop.update(cx, |chat, cx| chat.confirm_stop_recording(cx))
+                                }),
+                        ),
+                ),
+        )
+        .into_any_element(),
+    )
 }
 
 /// Shipping's `isContextLengthError`.

@@ -168,6 +168,8 @@ pub struct ChatView {
     /// dropped like shipping's.
     voice_generation: u64,
     toast: Option<(voice::Tone, &'static str, u64)>,
+    /// The "Stop recording?" confirmation from the record control beside the bar.
+    confirm_stop: bool,
     focus: FocusHandle,
     scroll: BottomAnchor,
     load: CancellationToken,
@@ -251,6 +253,7 @@ impl ChatView {
             recording: None,
             voice_generation: 0,
             toast: None,
+            confirm_stop: false,
             focus: cx.focus_handle(),
             scroll: BottomAnchor::new(true),
             load: CancellationToken::new(),
@@ -520,6 +523,80 @@ impl ChatView {
             crate::meeting::live::LiveState::mode(cx, session)
                 == crate::meeting::live::SessionMode::Active
         })
+    }
+
+    /// What the record control beside the bar offers for the shown note; `None` off a note.
+    fn record_control(&self, cx: &gpui::App) -> Option<crate::workspace::RecordControl> {
+        let workspace = match &self.note {
+            Some(_) => None,
+            None => self
+                .workspace
+                .read_with(cx, |workspace, cx| workspace.record_control(cx))
+                .ok()
+                .flatten(),
+        };
+        self.record_control_with(workspace, cx)
+    }
+
+    /// A rendering workspace cannot be read again, so it hands its note's state in; a note
+    /// window's chat reads its own note.
+    pub(crate) fn record_control_with(
+        &self,
+        workspace: Option<(SessionId, crate::workspace::RecordControl)>,
+        cx: &gpui::App,
+    ) -> Option<crate::workspace::RecordControl> {
+        let Route::Session(route) = &self.route else {
+            return None;
+        };
+        let (session, control) = match &self.note {
+            Some(note) => note.read_with(cx, |note, _| note.record_control()).ok()?,
+            None => workspace,
+        }?;
+        (&session == route).then_some(control)
+    }
+
+    /// Record and Resume start at once (Resume appends to the note's recording); Stop asks
+    /// first.
+    fn toggle_record(&mut self, cx: &mut Context<Self>) {
+        use crate::workspace::RecordControl;
+        match self.record_control(cx) {
+            Some(RecordControl::Recording) => {
+                self.confirm_stop = true;
+                cx.notify();
+            }
+            Some(RecordControl::Record | RecordControl::Resume) => {
+                if let Route::Session(session) = self.route.clone() {
+                    self.meeting(
+                        crate::contracts::MeetingIntent::Start {
+                            session_id: session,
+                        },
+                        cx,
+                    );
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn close_stop_confirmation(&mut self, cx: &mut Context<Self>) {
+        self.confirm_stop = false;
+        cx.notify();
+    }
+
+    fn confirm_stop_recording(&mut self, cx: &mut Context<Self>) {
+        self.confirm_stop = false;
+        self.meeting(crate::contracts::MeetingIntent::Stop, cx);
+        cx.notify();
+    }
+
+    /// The main window runs recording; it handles the workspace's meeting events.
+    fn meeting(&self, intent: crate::contracts::MeetingIntent, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |_, cx| {
+                cx.emit(crate::contracts::WorkspaceEvent::Meeting(intent))
+            });
+        });
     }
 
     /// Shipping offers summary rewrites only while the shown note view is a summary.
