@@ -300,6 +300,14 @@ pub const PAGES: &[Page] = &[
         ],
         false,
     ),
+    page_entry(
+        "changelog",
+        "Advanced",
+        "Release notes",
+        "workspace/FileTextIcon.svg",
+        &[],
+        false,
+    ),
 ];
 
 /// Pages that open a workspace view instead of a settings page.

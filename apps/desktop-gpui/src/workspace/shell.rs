@@ -1271,6 +1271,8 @@ impl WorkspaceView {
                                         && a.tag_line == b.tag_line
                                         && a.event_start == b.event_start
                                         && a.event_end == b.event_end
+                                        && a.has_event == b.has_event
+                                        && a.has_content == b.has_content
                                 })
                         }) {
                             return;
@@ -1342,8 +1344,12 @@ impl WorkspaceView {
         // Shipping centers it on the app shell's first panel, which starts after the 4px left
         // padding the shell has while the sidebar is open.
         let offset = gpui::px(if self.sidebar.expanded { 2. } else { 0. });
+        let active = match self.current_route() {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
         self.picker
-            .update(cx, |picker, cx| picker.open(offset, window, cx));
+            .update(cx, |picker, cx| picker.open(offset, active, window, cx));
         cx.notify();
     }
 
