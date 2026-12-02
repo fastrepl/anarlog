@@ -254,9 +254,9 @@ export function NoteScreen({
     }
   };
 
-  const handleListeningAction = () => {
-    if (active) void handleStop();
-    else if (
+  const handleStartListening = () => {
+    if (
+      !active &&
       !audio.isLoading &&
       !transcriptState.isLoading &&
       !transcriptState.error
@@ -410,7 +410,7 @@ export function NoteScreen({
       )}
 
       {showEmptyNoteCta && (
-        <StartListeningButton onPress={handleListeningAction} />
+        <StartListeningButton onPress={handleStartListening} />
       )}
 
       <NoteActionsSheet
@@ -421,7 +421,8 @@ export function NoteScreen({
         onExport={() => void handleExport()}
         onSelectFolder={() => setSheet("folders")}
         onImportRecording={audio.importRecording}
-        onToggleListening={handleListeningAction}
+        onStartListening={handleStartListening}
+        onStopListening={() => void handleStop()}
         onVersionHistory={() => setSheet("versions")}
         visible={sheet === "actions"}
       />

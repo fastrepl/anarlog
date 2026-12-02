@@ -22,7 +22,8 @@ export type NoteActionsSheetProps = {
   onExport: () => void;
   onImportRecording: () => void;
   onSelectFolder: () => void;
-  onToggleListening: () => void;
+  onStartListening: () => void;
+  onStopListening: () => void;
   onVersionHistory: () => void;
   visible: boolean;
 };
@@ -35,7 +36,8 @@ export function NoteActionsSheet({
   onExport,
   onImportRecording,
   onSelectFolder,
-  onToggleListening,
+  onStartListening,
+  onStopListening,
   onVersionHistory,
   visible,
 }: NoteActionsSheetProps) {
@@ -53,7 +55,8 @@ export function NoteActionsSheet({
     export: onExport,
     versionHistory: onVersionHistory,
     importRecording: onImportRecording,
-    toggleListening: onToggleListening,
+    startListening: onStartListening,
+    stopListening: onStopListening,
     delete: onDelete,
   };
   const mountedRef = useRef(true);
@@ -205,7 +208,9 @@ export function NoteActionsSheet({
           )}
           <Pressable
             accessibilityRole="button"
-            onPress={() => select("toggleListening")}
+            onPress={() =>
+              select(listening ? "stopListening" : "startListening")
+            }
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,

@@ -34,7 +34,8 @@ export function NoteActionsSheet({
   onExport,
   onImportRecording,
   onSelectFolder,
-  onToggleListening,
+  onStartListening,
+  onStopListening,
   onVersionHistory,
   visible,
 }: NoteActionsSheetProps) {
@@ -45,7 +46,8 @@ export function NoteActionsSheet({
     export: onExport,
     versionHistory: onVersionHistory,
     importRecording: onImportRecording,
-    toggleListening: onToggleListening,
+    startListening: onStartListening,
+    stopListening: onStopListening,
     delete: onDelete,
   };
   const mountedRef = useRef(true);
@@ -91,7 +93,7 @@ export function NoteActionsSheet({
           ? "Resume listening"
           : "Start listening",
       icon: listening ? ("mic.slash" as const) : ("mic" as const),
-      key: "toggleListening" as const,
+      key: listening ? ("stopListening" as const) : ("startListening" as const),
     },
     {
       label: "Delete",

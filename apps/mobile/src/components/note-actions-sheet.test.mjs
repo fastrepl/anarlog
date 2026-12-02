@@ -16,6 +16,11 @@ const fixture = (globalThis.noteActionsSheetFixture = {
 });
 
 const mocks = {
+  "@expo/ui": `export const Host = 'Host';`,
+  "@expo/ui/swift-ui": `export const BottomSheet = 'BottomSheet', Button = 'Button', Divider = 'Divider', HStack = 'HStack', Image = 'Image', Text = 'Text', VStack = 'VStack';`,
+  "@expo/ui/swift-ui/modifiers": `const modifier = (...args) => args;
+    export const buttonStyle = modifier, contentShape = modifier, font = modifier, foregroundStyle = modifier, frame = modifier, padding = modifier, presentationDragIndicator = modifier;
+    export const shapes = { rectangle: modifier };`,
   "@expo/vector-icons": `export const Ionicons = 'Ionicons';`,
   react: `export function useRef(initial) {
       const f = globalThis.noteActionsSheetFixture;
@@ -36,7 +41,7 @@ const mocks = {
     }`,
   "@/constants/theme": `export const CornerCurve = { squircle: 'continuous' };
     export const Radius = { sheet: 16, control: 8 };
-    export const Spacing = { xs: 4, md: 16 };
+    export const Spacing = { xs: 4, sm: 8, md: 16, lg: 24 };
     export const Typography = { bodyStrong: {} };`,
   "@/lib/use-mount-effect": `export function useMountEffect(effect) {
       const f = globalThis.noteActionsSheetFixture;
@@ -57,12 +62,16 @@ const mocks = {
         muted: '#666',
       });
     }
+    export function useAppColorScheme() {
+      return 'light';
+    }
     export function useColors() {
       return { ink: '#000', muted: '#666', destructive: '#f00' };
     }`,
 };
 
 const component = new URL("./note-actions-sheet.tsx", import.meta.url);
+const iosComponent = new URL("./note-actions-sheet.ios.tsx", import.meta.url);
 registerHooks({
   resolve(specifier, context, next) {
     if (mocks[specifier])
@@ -73,11 +82,11 @@ registerHooks({
     return next(specifier, context);
   },
   load(url, context, next) {
-    if (url === component.href)
+    if (url === component.href || url === iosComponent.href)
       return {
         format: "module",
         shortCircuit: true,
-        source: ts.transpileModule(readFileSync(component, "utf8"), {
+        source: ts.transpileModule(readFileSync(new URL(url), "utf8"), {
           compilerOptions: {
             jsx: ts.JsxEmit.ReactJSX,
             module: ts.ModuleKind.ESNext,
@@ -90,10 +99,13 @@ registerHooks({
 });
 
 const { NoteActionsSheet } = await import(component.href);
+const { NoteActionsSheet: IosNoteActionsSheet } = await import(
+  iosComponent.href
+);
 
-function renderSheet(props) {
+function renderSheet(props, Component = NoteActionsSheet) {
   fixture.refIndex = 0;
-  return NoteActionsSheet({
+  return Component({
     hasRecordingHistory: true,
     listening: false,
     onClose() {},
@@ -101,7 +113,8 @@ function renderSheet(props) {
     onExport() {},
     onImportRecording() {},
     onSelectFolder() {},
-    onToggleListening() {},
+    onStartListening() {},
+    onStopListening() {},
     onVersionHistory() {},
     visible: true,
     ...props,
@@ -112,6 +125,15 @@ function unmountSheet() {
   fixture.cleanup?.();
   fixture.cleanup = null;
   fixture.mounted = false;
+}
+
+function resetInstance(os = "ios") {
+  unmountSheet();
+  fixture.os = os;
+  fixture.refs = [];
+  fixture.refIndex = 0;
+  fixture.frames.clear();
+  fixture.cancelledFrames = [];
 }
 
 function findNodes(node, predicate, out = []) {
@@ -127,7 +149,7 @@ function findNodes(node, predicate, out = []) {
 
 function findButtonByLabel(tree, label) {
   return findNodes(tree, (node) => {
-    if (node.type !== "Pressable") return false;
+    if (node.type !== "Pressable" && node.type !== "Button") return false;
     return (
       findNodes(
         node,
@@ -171,7 +193,7 @@ beforeEach((t) => {
 
 test("waits for Modal.onDismiss on iOS before running Resume listening and never wedges on cancel, reopen, or unmount", () => {
   let visible = true;
-  let toggleCalls = 0;
+  let startCalls = 0;
   let closeCalls = 0;
   const props = () => ({
     visible,
@@ -179,8 +201,8 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
       closeCalls += 1;
       visible = false;
     },
-    onToggleListening() {
-      toggleCalls += 1;
+    onStartListening() {
+      startCalls += 1;
     },
   });
 
@@ -191,12 +213,12 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
   // Must not schedule requestAnimationFrame on iOS; UIKit has not dismissed the modal yet.
   assert.equal(fixture.frames.size, 0);
   flushFrames();
-  assert.equal(toggleCalls, 0);
+  assert.equal(startCalls, 0);
 
   tree = renderSheet(props());
   assert.equal(typeof tree.props.onDismiss, "function");
   tree.props.onDismiss();
-  assert.equal(toggleCalls, 1);
+  assert.equal(startCalls, 1);
 
   // Explicit cancel before onDismiss clears the pending callback without wedging future taps.
   visible = true;
@@ -205,7 +227,7 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
   tree.props.onRequestClose();
   tree = renderSheet(props());
   tree.props.onDismiss();
-  assert.equal(toggleCalls, 1);
+  assert.equal(startCalls, 1);
 
   // Re-opening before a stale onDismiss cancels the prior action and ignores the stale dismiss.
   visible = true;
@@ -215,13 +237,13 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
   visible = true;
   tree = renderSheet(props());
   tree.props.onDismiss();
-  assert.equal(toggleCalls, 1);
+  assert.equal(startCalls, 1);
 
   // Subsequent normal selection still works after cancellation and reopen.
   findButtonByLabel(tree, "Resume listening").props.onPress();
   tree = renderSheet(props());
   tree.props.onDismiss();
-  assert.equal(toggleCalls, 2);
+  assert.equal(startCalls, 2);
 
   // Unmounting while dismissing drops the pending callback.
   visible = true;
@@ -230,21 +252,21 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
   tree = renderSheet(props());
   unmountSheet();
   tree.props.onDismiss();
-  assert.equal(toggleCalls, 2);
+  assert.equal(startCalls, 2);
 });
 
 test("defers actions via requestAnimationFrame on Android and cancels pending frames on unmount", () => {
   fixture.os = "android";
   let visible = true;
-  let toggleCalls = 0;
+  let startCalls = 0;
   let folderCalls = 0;
   const props = () => ({
     visible,
     onClose() {
       visible = false;
     },
-    onToggleListening() {
-      toggleCalls += 1;
+    onStartListening() {
+      startCalls += 1;
     },
     onSelectFolder() {
       folderCalls += 1;
@@ -255,11 +277,11 @@ test("defers actions via requestAnimationFrame on Android and cancels pending fr
   assert.equal(tree.props.onDismiss, undefined);
   findButtonByLabel(tree, "Resume listening").props.onPress();
   assert.equal(visible, false);
-  assert.equal(toggleCalls, 0);
+  assert.equal(startCalls, 0);
   assert.equal(fixture.frames.size, 1);
 
   flushFrames();
-  assert.equal(toggleCalls, 1);
+  assert.equal(startCalls, 1);
 
   // Unmounting before the animation frame runs cancels the pending action.
   visible = true;
@@ -270,4 +292,75 @@ test("defers actions via requestAnimationFrame on Android and cancels pending fr
   assert.equal(fixture.cancelledFrames.length, 1);
   flushFrames();
   assert.equal(folderCalls, 0);
+});
+
+test("preserves Stop listening across dismissal even if listening flips to false before dismiss completes", () => {
+  // Fallback Modal sheet on iOS (Modal.onDismiss)
+  let visible = true;
+  let listening = true;
+  let startCalls = 0;
+  let stopCalls = 0;
+  const props = () => ({
+    visible,
+    listening,
+    onClose() {
+      visible = false;
+    },
+    onStartListening() {
+      startCalls += 1;
+    },
+    onStopListening() {
+      stopCalls += 1;
+    },
+  });
+
+  let tree = renderSheet(props());
+  findButtonByLabel(tree, "Stop listening").props.onPress();
+  assert.equal(visible, false);
+  assert.equal(startCalls, 0);
+  assert.equal(stopCalls, 0);
+
+  listening = false;
+  tree = renderSheet(props());
+  tree.props.onDismiss();
+  assert.equal(stopCalls, 1);
+  assert.equal(startCalls, 0);
+
+  // Fallback Modal sheet on Android (requestAnimationFrame)
+  resetInstance("android");
+  visible = true;
+  listening = true;
+  startCalls = 0;
+  stopCalls = 0;
+
+  tree = renderSheet(props());
+  findButtonByLabel(tree, "Stop listening").props.onPress();
+  assert.equal(visible, false);
+  assert.equal(fixture.frames.size, 1);
+
+  listening = false;
+  renderSheet(props());
+  flushFrames();
+  assert.equal(stopCalls, 1);
+  assert.equal(startCalls, 0);
+
+  // Native iOS SwiftUI BottomSheet (note-actions-sheet.ios.tsx)
+  resetInstance("ios");
+  visible = true;
+  listening = true;
+  startCalls = 0;
+  stopCalls = 0;
+
+  tree = renderSheet(props(), IosNoteActionsSheet);
+  findButtonByLabel(tree, "Stop listening").props.onPress();
+  assert.equal(visible, false);
+  assert.equal(startCalls, 0);
+  assert.equal(stopCalls, 0);
+
+  listening = false;
+  tree = renderSheet(props(), IosNoteActionsSheet);
+  const bottomSheet = findNodes(tree, (node) => node.type === "BottomSheet")[0];
+  bottomSheet.props.onDismiss();
+  assert.equal(stopCalls, 1);
+  assert.equal(startCalls, 0);
 });
