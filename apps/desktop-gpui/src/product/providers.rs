@@ -876,7 +876,7 @@ impl ProviderView {
             })
             .cloned()
             .unwrap_or_default();
-        let cloud_paid = super::account::is_paid(cx);
+        let cloud_paid = provider == "anarlog" && super::account::is_paid(cx);
         let secret_rev = self
             .secret_revisions
             .get(&(self.kind, provider.to_owned()))
@@ -3263,6 +3263,19 @@ mod tests {
             view.save_choice(cx);
         });
         fixture.settle(cx);
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "custom");
+        assert_eq!(
+            fixture.setting("current_llm_model").unwrap(),
+            "anthropic/claude-sonnet-4"
+        );
+
+        // Changing the Anarlog account plan must not invalidate an inactive custom gateway's
+        // discovered catalog or block reselecting its remembered catalog model.
+        fixture.pick("google_vertex_ai", cx);
+        set_paid(cx);
+        fixture.view.update(cx, |view, cx| view.refresh(cx));
+        fixture.settle(cx);
+        fixture.pick("custom", cx);
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "custom");
         assert_eq!(
             fixture.setting("current_llm_model").unwrap(),
