@@ -55,18 +55,20 @@ impl TranscriptStore {
     ) -> Result<Reply<SessionTranscript>> {
         self.0.read(cancel, move |services| async move {
             let rows = services.executor.execute(
-                "SELECT id, source FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = transcripts.session_id AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))) ORDER BY started_at_ms, created_at, id".into(),
+                "SELECT id, source, metadata_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = transcripts.session_id AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))) ORDER BY started_at_ms, created_at, id".into(),
                 vec![json!(session), super::access::param()],
             ).await.map_err(failure)?;
             let mut transcripts = Vec::new();
-            let mut all_imported = !rows.is_empty();
+            let mut entries_meta = Vec::with_capacity(rows.len());
             for row in rows {
                 let id = string(&row, "id")?;
-                all_imported &= super::speaker::is_imported_source(row["source"].as_str());
+                entries_meta.push((
+                    super::speaker::parse_metadata_self_human_id(row["metadata_json"].as_str()),
+                    !super::speaker::is_imported_source(row["source"].as_str()),
+                ));
                 transcripts.push(load(&services, id.into()).await?);
             }
-            let self_identity =
-                super::speaker::load_session_self_identity_by_id(&services, &session.0).await?;
+            let self_identity = super::speaker::load_self_identity(&services).await?;
             let speaker_context =
                 super::speaker::load_session_speaker_context(&services, &session.0).await?;
             let participant_rows = services.executor.execute(
@@ -78,8 +80,8 @@ impl TranscriptStore {
                 .filter_map(|row| row["human_id"].as_str().map(str::to_owned))
                 .collect();
             let humans = services.executor.execute(
-                "SELECT DISTINCT h.id AS human_id, h.name FROM humans h WHERE h.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(j.value) AND json_valid(json_extract(j.value, '$.value')) AND json_extract(json_extract(j.value, '$.value'), '$.human_id') = h.id))".into(),
-                vec![json!(session), json!(session)],
+                "SELECT DISTINCT h.id AS human_id, h.name FROM humans h WHERE h.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(t.metadata_json) AND json_extract(t.metadata_json, '$.self_human_id') = h.id) OR EXISTS (SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(j.value) AND json_valid(json_extract(j.value, '$.value')) AND json_extract(json_extract(j.value, '$.value'), '$.human_id') = h.id))".into(),
+                vec![json!(session), json!(session), json!(session)],
             ).await.map_err(failure)?;
             let mut humans = humans.into_iter().map(|row| serde_json::from_value::<RenderTranscriptHuman>(row).map_err(failure)).collect::<Result<Vec<_>>>()?;
             if let Some(self_human) = self_identity.render_human()
@@ -87,17 +89,23 @@ impl TranscriptStore {
             {
                 humans.push(self_human);
             }
-            let inputs = transcripts.iter().map(Transcript::render_input).collect::<Result<Vec<_>>>()?;
-            let segments = super::speaker::render_transcript_segments(
-                RenderTranscriptRequest {
-                    speaker_context,
-                    preview: None,
-                    transcripts: inputs,
-                    participant_human_ids,
-                    self_human_id: self_identity.human_id.clone(),
-                    humans,
-                },
-                !all_imported,
+            let entries = transcripts
+                .iter()
+                .zip(entries_meta)
+                .map(|(transcript, (self_human_id, default_direct_mic_self))| {
+                    Ok(super::speaker::RenderTranscriptEntry {
+                        input: transcript.render_input()?,
+                        self_human_id,
+                        default_direct_mic_self,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let segments = super::speaker::render_session_transcript_segments(
+                entries,
+                speaker_context,
+                participant_human_ids,
+                self_identity.human_id.clone(),
+                humans,
             )
             .into_iter()
             .map(Arc::new)
@@ -317,7 +325,7 @@ impl TranscriptStore {
                 return Err(ServiceError::Conflict);
             }
             let rows = services.executor.execute(
-                "SELECT id, source FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY started_at_ms, created_at, id".into(),
+                "SELECT id, source, metadata_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY started_at_ms, created_at, id".into(),
                 vec![json!(session)],
             ).await.map_err(failure)?;
             if !assignments.iter().all(|assignment| rows.iter().any(|row| row["id"].as_str() == Some(&assignment.transcript_id))) {
@@ -336,13 +344,8 @@ impl TranscriptStore {
             let has_unnumbered_all = assignments
                 .iter()
                 .any(|assignment| matches!(assignment.scope, SpeakerScope::AllUnnumbered { .. }));
-            let all_imported = !rows.is_empty()
-                && rows
-                    .iter()
-                    .all(|row| super::speaker::is_imported_source(row["source"].as_str()));
-            let default_direct_mic_self = !all_imported;
             let self_identity = if has_unnumbered_all || previous_human.is_some() {
-                super::speaker::load_session_self_identity_by_id(&services, &session.0).await?
+                super::speaker::load_self_identity(&services).await?
             } else {
                 super::speaker::SelfIdentity::default()
             };
@@ -352,8 +355,13 @@ impl TranscriptStore {
                 None
             };
             let mut snapshots = Vec::with_capacity(rows.len());
+            let mut transcript_meta = Vec::with_capacity(rows.len());
             for row in rows {
                 let id: Arc<str> = string(&row, "id")?.into();
+                transcript_meta.push((
+                    super::speaker::parse_metadata_self_human_id(row["metadata_json"].as_str()),
+                    !super::speaker::is_imported_source(row["source"].as_str()),
+                ));
                 snapshots.push(load(&services, id).await?);
             }
             // Render the complete current session transcripts (including all replayed live deltas)
@@ -361,7 +369,10 @@ impl TranscriptStore {
             let rendered_session = if has_unnumbered_all {
                 let mut hint_human_ids: std::collections::BTreeSet<String> =
                     std::collections::BTreeSet::new();
-                for snapshot in &snapshots {
+                for (snapshot, (transcript_self_id, _)) in snapshots.iter().zip(&transcript_meta) {
+                    if let Some(id) = transcript_self_id {
+                        hint_human_ids.insert(id.clone());
+                    }
                     for hint in &snapshot.hints {
                         if let Ok(value) = super::model::hint_value(hint)
                             && let Some(id) = value["human_id"].as_str().filter(|id| !id.is_empty())
@@ -386,25 +397,30 @@ impl TranscriptStore {
                 {
                     humans.push(self_human);
                 }
-                let inputs = snapshots
+                let entries = snapshots
                     .iter()
-                    .map(Transcript::render_input)
+                    .zip(&transcript_meta)
+                    .map(|(snapshot, (transcript_self_id, default_direct_mic_self))| {
+                        Ok(super::speaker::RenderTranscriptEntry {
+                            input: snapshot.render_input()?,
+                            self_human_id: transcript_self_id.clone(),
+                            default_direct_mic_self: *default_direct_mic_self,
+                        })
+                    })
                     .collect::<Result<Vec<_>>>()?;
-                Some(super::speaker::render_transcript_segments(
-                    RenderTranscriptRequest {
-                        speaker_context: speaker_context.clone(),
-                        preview: None,
-                        transcripts: inputs,
-                        participant_human_ids: Vec::new(),
-                        self_human_id: self_identity.human_id.clone(),
-                        humans,
-                    },
-                    default_direct_mic_self,
+                Some(super::speaker::render_session_transcript_segments(
+                    entries,
+                    speaker_context.clone(),
+                    Vec::new(),
+                    self_identity.human_id.clone(),
+                    humans,
                 ))
             } else {
                 None
             };
-            for snapshot in &mut snapshots {
+            for (snapshot, (transcript_self_id, default_direct_mic_self)) in
+                snapshots.iter_mut().zip(&transcript_meta)
+            {
                 let id = snapshot.id.clone();
                 let own: Vec<&SpeakerAssignment> = assignments.iter().filter(|assignment| assignment.transcript_id == id).collect();
                 if !own.is_empty() {
@@ -445,20 +461,20 @@ impl TranscriptStore {
                             assignment,
                             speaker_context.clone(),
                             &self_identity,
-                            default_direct_mic_self,
+                            *default_direct_mic_self,
                         )?;
                     }
                 } else if let Some(previous) = &previous_human {
-                    let rendered = super::speaker::render_transcript_segments(
-                        RenderTranscriptRequest {
-                            transcripts: vec![snapshot.render_input()?],
-                            speaker_context: speaker_context.clone(),
-                            preview: None,
-                            participant_human_ids: Vec::new(),
-                            self_human_id: self_identity.human_id.clone(),
-                            humans: self_identity.render_human().into_iter().collect(),
-                        },
-                        default_direct_mic_self,
+                    let rendered = super::speaker::render_session_transcript_segments(
+                        vec![super::speaker::RenderTranscriptEntry {
+                            input: snapshot.render_input()?,
+                            self_human_id: transcript_self_id.clone(),
+                            default_direct_mic_self: *default_direct_mic_self,
+                        }],
+                        speaker_context.clone(),
+                        Vec::new(),
+                        self_identity.human_id.clone(),
+                        self_identity.render_human().into_iter().collect(),
                     );
                     let ids: Vec<String> = rendered.into_iter()
                         .filter(|segment| segment.key.speaker_human_id.as_ref() == Some(previous))
@@ -474,7 +490,7 @@ impl TranscriptStore {
                         },
                         speaker_context.clone(),
                         &self_identity,
-                        default_direct_mic_self,
+                        *default_direct_mic_self,
                     )?;
                 } else if let Some(rendered) = rendered_session.as_deref() {
                     let snapshot_words: std::collections::HashSet<&str> = snapshot
@@ -487,12 +503,13 @@ impl TranscriptStore {
                     for assignment in &assignments {
                         if let SpeakerScope::AllUnnumbered { key, speaker_label } = &assignment.scope
                         {
-                            let (target_key, target_label) = resolved_speaker_target(
-                                rendered,
-                                &assignment.anchor,
-                                key,
-                                speaker_label,
-                            );
+                            let (target_key, target_label, target_provisional_human_id) =
+                                resolved_speaker_target(
+                                    rendered,
+                                    &assignment.anchor,
+                                    key,
+                                    speaker_label,
+                                );
                             if !can_expand_unnumbered_across_transcripts(target_key) {
                                 continue;
                             }
@@ -501,6 +518,7 @@ impl TranscriptStore {
                                 &snapshot_words,
                                 target_key,
                                 target_label,
+                                target_provisional_human_id,
                             ) {
                                 if seen.insert(word_id.clone()) {
                                     word_ids.push(word_id);
@@ -521,7 +539,7 @@ impl TranscriptStore {
                         },
                         speaker_context.clone(),
                         &self_identity,
-                        default_direct_mic_self,
+                        *default_direct_mic_self,
                     )?;
                 } else { continue; }
                 statements.extend(save_statements(snapshot)?);
@@ -733,7 +751,11 @@ fn resolved_speaker_target<'a>(
     anchor: &str,
     fallback_key: &'a anlg_transcript::SegmentKey,
     fallback_label: &'a str,
-) -> (&'a anlg_transcript::SegmentKey, &'a str) {
+) -> (
+    &'a anlg_transcript::SegmentKey,
+    &'a str,
+    Option<Option<&'a str>>,
+) {
     rendered
         .iter()
         .find(|segment| {
@@ -742,8 +764,19 @@ fn resolved_speaker_target<'a>(
                 .iter()
                 .any(|word| word.id.as_deref() == Some(anchor))
         })
-        .map(|segment| (&segment.key, segment.speaker_label.as_str()))
-        .unwrap_or((fallback_key, fallback_label))
+        .map(|segment| {
+            (
+                &segment.key,
+                segment.speaker_label.as_str(),
+                Some(
+                    segment
+                        .provisional_speaker
+                        .as_ref()
+                        .and_then(|provisional| provisional.human_id.as_deref()),
+                ),
+            )
+        })
+        .unwrap_or((fallback_key, fallback_label, None))
 }
 
 fn matching_speaker_word_ids(
@@ -751,11 +784,21 @@ fn matching_speaker_word_ids(
     transcript_words: &std::collections::HashSet<&str>,
     target_key: &anlg_transcript::SegmentKey,
     target_label: &str,
+    target_provisional_human_id: Option<Option<&str>>,
 ) -> Vec<String> {
     let mut word_ids = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for segment in rendered {
-        if &segment.key != target_key || segment.speaker_label != target_label {
+        if &segment.key != target_key
+            || segment.speaker_label != target_label
+            || target_provisional_human_id.is_some_and(|expected| {
+                segment
+                    .provisional_speaker
+                    .as_ref()
+                    .and_then(|provisional| provisional.human_id.as_deref())
+                    != expected
+            })
+        {
             continue;
         }
         for word in &segment.words {
@@ -781,7 +824,8 @@ fn can_expand_unnumbered_across_transcripts(target_key: &anlg_transcript::Segmen
 }
 
 /// Collects the word IDs in `transcript_words` belonging to every rendered segment
-/// that shares both the target segment's `SegmentKey` and its rendered `speaker_label`.
+/// that shares the target segment's `SegmentKey`, rendered `speaker_label`, and provisional
+/// speaker identity.
 pub(crate) fn same_speaker_word_ids_in_transcript(
     rendered: &[RenderedTranscriptSegment],
     transcript_words: &std::collections::HashSet<&str>,
@@ -789,9 +833,15 @@ pub(crate) fn same_speaker_word_ids_in_transcript(
     fallback_key: &anlg_transcript::SegmentKey,
     fallback_label: &str,
 ) -> Vec<String> {
-    let (target_key, target_label) =
+    let (target_key, target_label, target_provisional_human_id) =
         resolved_speaker_target(rendered, anchor, fallback_key, fallback_label);
-    matching_speaker_word_ids(rendered, transcript_words, target_key, target_label)
+    matching_speaker_word_ids(
+        rendered,
+        transcript_words,
+        target_key,
+        target_label,
+        target_provisional_human_id,
+    )
 }
 
 async fn load_transcript_render_context(
@@ -805,7 +855,7 @@ async fn load_transcript_render_context(
     let rows = services
         .executor
         .execute(
-            "SELECT t.source, s.metadata_json FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL LIMIT 1".into(),
+            "SELECT t.source, t.metadata_json AS transcript_metadata_json, s.metadata_json AS session_metadata_json FROM transcripts t JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL LIMIT 1".into(),
             vec![json!(transcript_id)],
         )
         .await
@@ -814,9 +864,13 @@ async fn load_transcript_render_context(
         let self_identity = super::speaker::load_self_identity(services).await?;
         return Ok((None, self_identity, true));
     };
-    let metadata_json = row["metadata_json"].as_str();
-    let speaker_context = super::speaker::parse_speaker_context(metadata_json);
-    let self_identity = super::speaker::load_session_self_identity(services, metadata_json).await?;
+    let speaker_context =
+        super::speaker::parse_speaker_context(row["session_metadata_json"].as_str());
+    let self_identity = super::speaker::load_transcript_self_identity(
+        services,
+        row["transcript_metadata_json"].as_str(),
+    )
+    .await?;
     let default_direct_mic_self = !super::speaker::is_imported_source(row["source"].as_str());
     Ok((speaker_context, self_identity, default_direct_mic_self))
 }

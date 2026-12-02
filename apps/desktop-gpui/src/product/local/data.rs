@@ -92,16 +92,47 @@ pub async fn snapshot(runtime: &RuntimeHandle, id: SessionId) -> Result<Canonica
             "SELECT * FROM transcripts WHERE session_id=? AND deleted_at IS NULL ORDER BY started_at_ms,id".into(), vec![json!(id)]
         ).await.map_err(failure)?;
         let participants = services.executor.execute("SELECT * FROM session_participants WHERE session_id=? AND deleted_at IS NULL ORDER BY created_at,id".into(),vec![json!(id)]).await.map_err(failure)?;
-        let self_human_id = crate::meeting::speaker::load_session_self_identity(
-            &services,
-            session["metadata_json"].as_str(),
-        )
-        .await?
-        .human_id;
+        let has_local_transcript = transcripts.is_empty()
+            || transcripts.iter().any(|transcript| {
+                !crate::meeting::speaker::is_imported_source(transcript["source"].as_str())
+                    && crate::meeting::speaker::parse_metadata_self_human_id(
+                        transcript["metadata_json"].as_str(),
+                    )
+                    .is_none()
+            });
+        let self_human_id = if has_local_transcript {
+            crate::meeting::speaker::load_self_identity(&services)
+                .await?
+                .human_id
+        } else {
+            let mut transcript_self_ids = transcripts.iter().filter_map(|transcript| {
+                (!crate::meeting::speaker::is_imported_source(transcript["source"].as_str()))
+                    .then(|| {
+                        crate::meeting::speaker::parse_metadata_self_human_id(
+                            transcript["metadata_json"].as_str(),
+                        )
+                    })
+                    .flatten()
+            });
+            match transcript_self_ids.next() {
+                Some(first) if transcript_self_ids.all(|other| other == first) => {
+                    crate::meeting::speaker::load_human_identity(&services, first)
+                        .await?
+                        .human_id
+                }
+                _ => None,
+            }
+        };
         let humans = services.executor.execute(
             "SELECT * FROM humans WHERE deleted_at IS NULL AND (
                 id IN (SELECT human_id FROM session_participants WHERE session_id=? AND deleted_at IS NULL)
                 OR (? IS NOT NULL AND id = ?)
+                OR EXISTS (
+                    SELECT 1 FROM transcripts t
+                    WHERE t.session_id = ? AND t.deleted_at IS NULL
+                      AND json_valid(t.metadata_json)
+                      AND json_extract(t.metadata_json, '$.self_human_id') = humans.id
+                )
                 OR EXISTS (
                     SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j
                     WHERE t.session_id = ? AND t.deleted_at IS NULL
@@ -113,7 +144,7 @@ pub async fn snapshot(runtime: &RuntimeHandle, id: SessionId) -> Result<Canonica
                       END = humans.id
                 )
             ) ORDER BY id".into(),
-            vec![json!(id), json!(self_human_id), json!(self_human_id), json!(id)],
+            vec![json!(id), json!(self_human_id), json!(self_human_id), json!(id), json!(id)],
         ).await.map_err(failure)?;
         Ok(CanonicalMeeting { version: 1, session, documents, transcripts, participants, humans, self_human_id })
     })?.receive().await
@@ -206,19 +237,24 @@ pub async fn import_meetings(
                     .ok_or_else(|| failure("Missing session id"))?
                     .to_owned();
                 let mut session_row = meeting.session;
-                if let Some(self_id) = meeting
+                let imported_self_id = meeting
                     .self_human_id
                     .as_deref()
                     .map(str::trim)
                     .filter(|id| !id.is_empty())
-                {
-                    let updated_metadata = crate::meeting::speaker::with_session_self_human_id(
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        crate::meeting::speaker::parse_metadata_self_human_id(
+                            session_row["metadata_json"].as_str(),
+                        )
+                    });
+                if let Some(cleaned_metadata) =
+                    crate::meeting::speaker::without_metadata_self_human_id(
                         session_row["metadata_json"].as_str(),
-                        self_id,
-                    )?;
-                    if let Some(obj) = session_row.as_object_mut() {
-                        obj.insert("metadata_json".into(), json!(updated_metadata));
-                    }
+                    )?
+                    && let Some(obj) = session_row.as_object_mut()
+                {
+                    obj.insert("metadata_json".into(), json!(cleaned_metadata));
                 }
                 statements
                     .push(insert_row(&services, "sessions", session_row, Some(&library)).await?);
@@ -241,9 +277,27 @@ pub async fn import_meetings(
                         insert_row(&services, "session_documents", doc, Some(&library)).await?,
                     );
                 }
-                for transcript in meeting.transcripts {
+                for mut transcript in meeting.transcripts {
                     if transcript["session_id"].as_str() != Some(&id) {
                         return Err(failure("Mismatched transcript session"));
+                    }
+                    if let Some(self_id) = imported_self_id.as_deref()
+                        && !crate::meeting::speaker::is_imported_source(
+                            transcript["source"].as_str(),
+                        )
+                        && crate::meeting::speaker::parse_metadata_self_human_id(
+                            transcript["metadata_json"].as_str(),
+                        )
+                        .is_none()
+                    {
+                        let updated_metadata =
+                            crate::meeting::speaker::with_metadata_self_human_id(
+                                transcript["metadata_json"].as_str(),
+                                self_id,
+                            )?;
+                        if let Some(obj) = transcript.as_object_mut() {
+                            obj.insert("metadata_json".into(), json!(updated_metadata));
+                        }
                     }
                     statements.push(
                         insert_row(&services, "transcripts", transcript, Some(&library)).await?,

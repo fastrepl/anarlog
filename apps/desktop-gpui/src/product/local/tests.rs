@@ -1177,3 +1177,400 @@ async fn transcript_exports_name_own_mic_from_self_contact_and_fall_back_to_you_
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn resuming_listening_on_canonical_import_uses_local_self_without_overwriting_imported_mic_speaker()
+ {
+    use crate::meeting::store::{SpeakerAssignment, SpeakerScope, TranscriptStore};
+    use crate::workspace::contacts::ops::{self, Write};
+
+    // Source profile (Jane) exports a meeting with unassigned DirectMic words.
+    let jane_dir = tempfile::tempdir().unwrap();
+    let jane_runtime = runtime(jane_dir.path()).await;
+    jane_runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s', 'Imported Resume')",
+                "INSERT INTO humans (id, name) VALUES ('h-jane', 'Jane Doe')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-jane', 's', 0, 1000, '[{"id":"w1","text":"Jane update.","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote question.","start_ms":300,"end_ms":500,"channel":1}]')"#,
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&jane_runtime, Write::SetSelfHuman(Some("h-jane".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let jane_snap = data::snapshot(&jane_runtime, desktop_runtime::SessionId("s".into()))
+        .await
+        .unwrap();
+    let export_path = jane_dir.path().join("jane.json");
+    export::export(
+        &jane_snap,
+        &ExportOptions {
+            format: Format::Canonical,
+            transcript: true,
+            ..Default::default()
+        },
+        &export_path,
+    )
+    .unwrap();
+    jane_runtime.shutdown().await.unwrap();
+
+    // Destination profile (Bob) imports Jane's export and resumes listening with a new transcript.
+    let bob_dir = tempfile::tempdir().unwrap();
+    let bob_runtime = runtime(bob_dir.path()).await;
+    bob_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO humans (id, name) VALUES ('h-bob', 'Bob Smith'), ('h-charlie', 'Charlie')"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&bob_runtime, Write::SetSelfHuman(Some("h-bob".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    data::import_files(&bob_runtime, vec![export_path], CancellationToken::new())
+        .await
+        .unwrap();
+
+    // Resuming listening inserts a fresh live_capture transcript without a per-transcript override.
+    bob_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    r#"INSERT INTO transcripts (id, session_id, source, started_at_ms, ended_at_ms, words_json)
+                       VALUES ('t-bob', 's', 'live_capture', 2000, 3000, '[{"id":"w3","text":"Bob follow-up.","start_ms":0,"end_ms":200,"channel":0},{"id":"w4","text":"Remote follow-up.","start_ms":300,"end_ms":500,"channel":1}]')"#
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let store = TranscriptStore(bob_runtime.clone());
+    let loaded = store
+        .load(
+            desktop_runtime::SessionId("s".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(loaded.self_identity.human_id.as_deref(), Some("h-bob"));
+    let loaded_speakers: Vec<&str> = loaded
+        .segments
+        .iter()
+        .map(|segment| segment.speaker_label.as_str())
+        .collect();
+    assert_eq!(
+        loaded_speakers,
+        ["Jane Doe", "Speaker 1", "Bob Smith", "Speaker 1"]
+    );
+
+    // Export renders Jane's imported turn as Jane and Bob's resumed turn as Bob.
+    let bob_snap = data::snapshot(&bob_runtime, desktop_runtime::SessionId("s".into()))
+        .await
+        .unwrap();
+    assert_eq!(bob_snap.self_human_id.as_deref(), Some("h-bob"));
+    let bob_md_path = bob_dir.path().join("resumed.md");
+    export::export(
+        &bob_snap,
+        &ExportOptions {
+            format: Format::Markdown,
+            transcript: true,
+            ..Default::default()
+        },
+        &bob_md_path,
+    )
+    .unwrap();
+    let bob_md = fs::read_to_string(&bob_md_path).unwrap();
+    assert!(bob_md.contains("Jane Doe: Jane update."), "{bob_md}");
+    assert!(bob_md.contains("Bob Smith: Bob follow-up."), "{bob_md}");
+
+    // Re-exporting canonical JSON and importing into a third profile preserves both speakers.
+    let bob_json_path = bob_dir.path().join("bob.json");
+    export::export(
+        &bob_snap,
+        &ExportOptions {
+            format: Format::Canonical,
+            transcript: true,
+            ..Default::default()
+        },
+        &bob_json_path,
+    )
+    .unwrap();
+    let third_dir = tempfile::tempdir().unwrap();
+    let third_runtime = runtime(third_dir.path()).await;
+    data::import_files(
+        &third_runtime,
+        vec![bob_json_path],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let third_loaded = TranscriptStore(third_runtime.clone())
+        .load(
+            desktop_runtime::SessionId("s".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let third_speakers: Vec<&str> = third_loaded
+        .segments
+        .iter()
+        .map(|segment| segment.speaker_label.as_str())
+        .collect();
+    assert_eq!(
+        third_speakers,
+        ["Jane Doe", "Speaker 1", "Bob Smith", "Speaker 1"]
+    );
+    third_runtime.shutdown().await.unwrap();
+
+    // Clearing Bob's "This is me" switches Bob's resumed mic turn to "You" while keeping Jane.
+    ops::submit(&bob_runtime, Write::SetSelfHuman(None))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let unnamed_loaded = store
+        .load(
+            desktop_runtime::SessionId("s".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let unnamed_speakers: Vec<&str> = unnamed_loaded
+        .segments
+        .iter()
+        .map(|segment| segment.speaker_label.as_str())
+        .collect();
+    assert_eq!(
+        unnamed_speakers,
+        ["Jane Doe", "Speaker 1", "You", "Speaker 1"]
+    );
+
+    // Apply-to-all speaker assignment on Bob's resumed turn does not overwrite Jane's imported turn.
+    ops::submit(&bob_runtime, Write::SetSelfHuman(Some("h-bob".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    store
+        .assign_participants(
+            desktop_runtime::SessionId("s".into()),
+            vec![SpeakerAssignment {
+                transcript_id: "t-bob".into(),
+                anchor: "w3".into(),
+                human_id: "h-charlie".into(),
+                scope: SpeakerScope::AllUnnumbered {
+                    key: anlg_transcript::SegmentKey {
+                        channel: anlg_transcript::ChannelProfile::DirectMic,
+                        speaker_index: None,
+                        speaker_human_id: None,
+                    },
+                    speaker_label: "Bob Smith".into(),
+                },
+            }],
+            None,
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let reassigned = store
+        .load(
+            desktop_runtime::SessionId("s".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let reassigned_speakers: Vec<&str> = reassigned
+        .segments
+        .iter()
+        .map(|segment| segment.speaker_label.as_str())
+        .collect();
+    assert_eq!(
+        reassigned_speakers,
+        ["Jane Doe", "Speaker 1", "Charlie", "Speaker 1"]
+    );
+
+    bob_runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn merging_imported_mic_contact_preserves_attribution_in_transcript_and_export_without_speaker_context()
+ {
+    use crate::meeting::store::TranscriptStore;
+    use crate::workspace::contacts::ops::{self, Write};
+
+    // Export a meeting with Jane as self and no speaker_context intervals.
+    let jane_dir = tempfile::tempdir().unwrap();
+    let jane_runtime = runtime(jane_dir.path()).await;
+    jane_runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s', 'Merge Test')",
+                "INSERT INTO humans (id, name) VALUES ('h-jane', 'Jane Doe')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t-jane', 's', 0, 1000, '[{"id":"w1","text":"My update.","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote reply.","start_ms":300,"end_ms":500,"channel":1}]')"#,
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&jane_runtime, Write::SetSelfHuman(Some("h-jane".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let jane_snap = data::snapshot(&jane_runtime, desktop_runtime::SessionId("s".into()))
+        .await
+        .unwrap();
+    let export_path = jane_dir.path().join("jane.json");
+    export::export(
+        &jane_snap,
+        &ExportOptions {
+            format: Format::Canonical,
+            transcript: true,
+            ..Default::default()
+        },
+        &export_path,
+    )
+    .unwrap();
+    jane_runtime.shutdown().await.unwrap();
+
+    // Import into Bob's profile and merge Jane's imported contact into an existing local contact.
+    let bob_dir = tempfile::tempdir().unwrap();
+    let bob_runtime = runtime(bob_dir.path()).await;
+    bob_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO humans (id, name) VALUES ('h-bob', 'Bob Smith'), ('h-jane-local', 'Jane Local')"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&bob_runtime, Write::SetSelfHuman(Some("h-bob".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    data::import_files(&bob_runtime, vec![export_path], CancellationToken::new())
+        .await
+        .unwrap();
+
+    ops::submit(
+        &bob_runtime,
+        Write::Merge {
+            selected: "h-jane-local".into(),
+            duplicate: "h-jane".into(),
+        },
+    )
+    .unwrap()
+    .receive()
+    .await
+    .unwrap();
+
+    let loaded = TranscriptStore(bob_runtime.clone())
+        .load(
+            desktop_runtime::SessionId("s".into()),
+            CancellationToken::new(),
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let loaded_speakers: Vec<&str> = loaded
+        .segments
+        .iter()
+        .map(|segment| segment.speaker_label.as_str())
+        .collect();
+    assert_eq!(loaded_speakers, ["Jane Local", "Speaker 1"]);
+
+    let merged_snap = data::snapshot(&bob_runtime, desktop_runtime::SessionId("s".into()))
+        .await
+        .unwrap();
+    assert_eq!(merged_snap.self_human_id.as_deref(), Some("h-jane-local"));
+    assert!(
+        merged_snap
+            .humans
+            .iter()
+            .any(|human| human["id"] == "h-jane-local" && human["name"] == "Jane Local")
+    );
+    let md_path = bob_dir.path().join("merged.md");
+    export::export(
+        &merged_snap,
+        &ExportOptions {
+            format: Format::Markdown,
+            transcript: true,
+            ..Default::default()
+        },
+        &md_path,
+    )
+    .unwrap();
+    let md = fs::read_to_string(&md_path).unwrap();
+    assert!(
+        md.contains("Jane Local: My update.")
+            && !md.contains("Jane Doe")
+            && !md.contains("Bob Smith")
+            && !md.contains("You:"),
+        "{md}"
+    );
+
+    bob_runtime.shutdown().await.unwrap();
+}

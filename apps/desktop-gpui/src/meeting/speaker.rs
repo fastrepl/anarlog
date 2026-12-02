@@ -1,10 +1,10 @@
 //! Local user ("This is me") speaker identity and GPUI transcript rendering helper.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anlg_transcript::{
-    ChannelProfile, ProvisionalSpeakerLabel, RenderTranscriptHuman, RenderTranscriptRequest,
-    RenderedTranscriptSegment, SpeakerContext, SpeakerResolutionReason,
+    ChannelProfile, ProvisionalSpeakerLabel, RenderTranscriptHuman, RenderTranscriptInput,
+    RenderTranscriptRequest, RenderedTranscriptSegment, SpeakerContext, SpeakerResolutionReason,
 };
 use desktop_runtime::{Result, Services};
 use serde_json::{Value, json};
@@ -73,7 +73,7 @@ pub fn parse_speaker_context(metadata_json: Option<&str>) -> Option<SpeakerConte
     (!context.is_empty()).then_some(context)
 }
 
-pub fn parse_session_self_human_id(metadata_json: Option<&str>) -> Option<String> {
+pub fn parse_metadata_self_human_id(metadata_json: Option<&str>) -> Option<String> {
     let metadata = metadata_json.filter(|raw| !raw.trim().is_empty())?;
     let value = serde_json::from_str::<Value>(metadata).ok()?;
     value
@@ -84,7 +84,7 @@ pub fn parse_session_self_human_id(metadata_json: Option<&str>) -> Option<String
         .map(str::to_owned)
 }
 
-pub fn with_session_self_human_id(
+pub fn with_metadata_self_human_id(
     metadata_json: Option<&str>,
     self_human_id: &str,
 ) -> Result<String> {
@@ -102,11 +102,48 @@ pub fn with_session_self_human_id(
     serde_json::to_string(&Value::Object(object)).map_err(failure)
 }
 
+pub fn without_metadata_self_human_id(metadata_json: Option<&str>) -> Result<Option<String>> {
+    let Some(raw) = metadata_json.filter(|raw| !raw.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(raw) else {
+        return Ok(None);
+    };
+    if object.remove(SELF_HUMAN_ID_SETTING_KEY).is_none() {
+        return Ok(None);
+    }
+    serde_json::to_string(&Value::Object(object))
+        .map(Some)
+        .map_err(failure)
+}
+
+pub fn remap_metadata_self_human_id(
+    metadata_json: &str,
+    from_id: &str,
+    to_id: &str,
+) -> Result<Option<String>> {
+    let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(metadata_json) else {
+        return Ok(None);
+    };
+    if object
+        .get(SELF_HUMAN_ID_SETTING_KEY)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        != Some(from_id)
+    {
+        return Ok(None);
+    }
+    object.insert(SELF_HUMAN_ID_SETTING_KEY.to_owned(), json!(to_id));
+    serde_json::to_string(&Value::Object(object))
+        .map(Some)
+        .map_err(failure)
+}
+
 pub fn is_imported_source(source: Option<&str>) -> bool {
     matches!(source, Some("import" | "subtitle_import"))
 }
 
-async fn load_human_identity(services: &Services, human_id: String) -> Result<SelfIdentity> {
+pub async fn load_human_identity(services: &Services, human_id: String) -> Result<SelfIdentity> {
     let humans = services
         .executor
         .execute(
@@ -143,33 +180,18 @@ pub async fn load_self_identity(services: &Services) -> Result<SelfIdentity> {
     load_human_identity(services, human_id).await
 }
 
-/// Resolves the microphone speaker identity for a specific session: if the session recorded a
-/// meeting-scoped `self_human_id` in `metadata_json` (for example from a canonical import),
-/// prefer that identity instead of substituting the local profile's global `"This is me"` setting.
-pub async fn load_session_self_identity(
+/// Resolves the microphone speaker identity for a single transcript row: if the transcript
+/// recorded a per-transcript `self_human_id` in `metadata_json` (for example from a canonical
+/// import), preserve that identity instead of substituting the local profile's global
+/// `"This is me"` setting.
+pub async fn load_transcript_self_identity(
     services: &Services,
     metadata_json: Option<&str>,
 ) -> Result<SelfIdentity> {
-    if let Some(human_id) = parse_session_self_human_id(metadata_json) {
+    if let Some(human_id) = parse_metadata_self_human_id(metadata_json) {
         return load_human_identity(services, human_id).await;
     }
     load_self_identity(services).await
-}
-
-pub async fn load_session_self_identity_by_id(
-    services: &Services,
-    session_id: &str,
-) -> Result<SelfIdentity> {
-    let rows = services
-        .executor
-        .execute(
-            "SELECT metadata_json FROM sessions WHERE id = ? AND deleted_at IS NULL LIMIT 1".into(),
-            vec![json!(session_id)],
-        )
-        .await
-        .map_err(failure)?;
-    let metadata_json = rows.first().and_then(|row| row["metadata_json"].as_str());
-    load_session_self_identity(services, metadata_json).await
 }
 
 pub async fn load_session_speaker_context(
@@ -260,16 +282,35 @@ pub async fn remap_self_human_id_if_matches(
     Ok(())
 }
 
-/// Renders transcript segments for desktop GPUI surfaces and exports.
-///
-/// Desktop recordings split the user's own microphone (`DirectMic`) from remote audio, so
-/// unassigned `DirectMic` turns default to the chosen "This is me" contact (or `"You"`)
-/// unless capture `speaker_context` explicitly marks a shared microphone or the transcript
-/// came from an external import.
-pub fn render_transcript_segments(
+#[derive(Clone, Debug)]
+pub struct RenderTranscriptEntry {
+    pub input: RenderTranscriptInput,
+    /// Optional per-transcript microphone identity override (e.g., from a canonical import).
+    /// `None` resolves using the session/profile default `self_human_id`.
+    pub self_human_id: Option<String>,
+    /// Whether unassigned `DirectMic` turns in this transcript default to self when capture
+    /// `speaker_context` has no intervals (`false` for external subtitle/text imports).
+    pub default_direct_mic_self: bool,
+}
+
+fn renumber_unknown_speakers(segments: &mut [RenderedTranscriptSegment]) {
+    let mut unknown = HashMap::new();
+    for segment in segments {
+        if segment.key.speaker_human_id.is_none() && segment.provisional_speaker.is_none() {
+            let next = unknown.len() + 1;
+            let number = unknown
+                .entry((segment.key.channel, segment.key.speaker_index))
+                .or_insert(next);
+            segment.speaker_label = format!("Speaker {number}");
+        }
+    }
+}
+
+fn render_group_segments(
     request: RenderTranscriptRequest,
+    default_direct_mic_word_ids: Option<&HashSet<String>>,
     default_direct_mic_self: bool,
-) -> Vec<RenderedTranscriptSegment> {
+) -> (Vec<RenderedTranscriptSegment>, bool) {
     let base_started_at = request
         .transcripts
         .iter()
@@ -298,8 +339,19 @@ pub fn render_transcript_segments(
 
     let mut segments = anlg_transcript::render_transcript_segments(request);
     if !default_direct_mic_self {
-        return segments;
+        return (segments, false);
     }
+
+    let allows_default = |segment: &RenderedTranscriptSegment| -> bool {
+        match default_direct_mic_word_ids {
+            Some(allowed) => segment
+                .words
+                .iter()
+                .filter_map(|word| word.id.as_deref())
+                .any(|id| allowed.contains(id)),
+            None => true,
+        }
+    };
 
     let has_intervals = speaker_context
         .as_ref()
@@ -308,7 +360,8 @@ pub fn render_transcript_segments(
 
     if !has_intervals {
         for segment in &mut segments {
-            if segment.key.channel == ChannelProfile::DirectMic
+            if allows_default(segment)
+                && segment.key.channel == ChannelProfile::DirectMic
                 && segment.key.speaker_human_id.is_none()
                 && segment.provisional_speaker.is_none()
             {
@@ -327,7 +380,8 @@ pub fn render_transcript_segments(
         // When `self_human_id` is unset, `anlg_transcript::SpeakerContext::label_segments`
         // skips DirectMic resolution even inside non-shared personal/call intervals.
         for segment in &mut segments {
-            if segment.key.channel != ChannelProfile::DirectMic
+            if !allows_default(segment)
+                || segment.key.channel != ChannelProfile::DirectMic
                 || segment.key.speaker_human_id.is_some()
                 || segment.provisional_speaker.is_some()
             {
@@ -368,19 +422,140 @@ pub fn render_transcript_segments(
         }
     }
 
-    if labeled_any {
-        let mut unknown = HashMap::new();
-        for segment in &mut segments {
-            if segment.key.speaker_human_id.is_none() && segment.provisional_speaker.is_none() {
-                let next = unknown.len() + 1;
-                let number = unknown
-                    .entry((segment.key.channel, segment.key.speaker_index))
-                    .or_insert(next);
-                segment.speaker_label = format!("Speaker {number}");
-            }
+    (segments, labeled_any)
+}
+
+/// Renders transcript segments across a session whose transcripts may carry distinct per-transcript
+/// microphone identities (for example, an imported recording followed by a resumed local recording).
+pub fn render_session_transcript_segments(
+    entries: Vec<RenderTranscriptEntry>,
+    speaker_context: Option<SpeakerContext>,
+    participant_human_ids: Vec<String>,
+    default_self_human_id: Option<String>,
+    humans: Vec<RenderTranscriptHuman>,
+) -> Vec<RenderedTranscriptSegment> {
+    if entries.is_empty() {
+        return Vec::new();
+    }
+    let default_self = default_self_human_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
+    let effective_selves: Vec<Option<String>> = entries
+        .iter()
+        .map(|entry| {
+            entry
+                .self_human_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .or_else(|| default_self.clone())
+        })
+        .collect();
+
+    let mut distinct_selves: Vec<Option<String>> = Vec::new();
+    for self_id in &effective_selves {
+        if !distinct_selves.contains(self_id) {
+            distinct_selves.push(self_id.clone());
         }
     }
 
+    if distinct_selves.len() == 1 {
+        let any_default = entries.iter().any(|entry| entry.default_direct_mic_self);
+        let all_default = entries.iter().all(|entry| entry.default_direct_mic_self);
+        let allowed_word_ids = (any_default && !all_default).then(|| {
+            entries
+                .iter()
+                .filter(|entry| entry.default_direct_mic_self)
+                .flat_map(|entry| entry.input.words.iter().map(|word| word.id.clone()))
+                .collect::<HashSet<_>>()
+        });
+        let transcripts = entries.into_iter().map(|entry| entry.input).collect();
+        let (mut segments, labeled_any) = render_group_segments(
+            RenderTranscriptRequest {
+                speaker_context,
+                preview: None,
+                transcripts,
+                participant_human_ids,
+                self_human_id: distinct_selves.into_iter().next().flatten(),
+                humans,
+            },
+            allowed_word_ids.as_ref(),
+            any_default,
+        );
+        if labeled_any {
+            renumber_unknown_speakers(&mut segments);
+        }
+        return segments;
+    }
+
+    let mut combined = Vec::new();
+    for group_self in distinct_selves {
+        let mut group_transcripts = Vec::with_capacity(entries.len());
+        let mut any_default = false;
+        let mut all_default = true;
+        let mut allowed_word_ids = HashSet::new();
+        for (entry, effective) in entries.iter().zip(&effective_selves) {
+            if *effective == group_self {
+                any_default |= entry.default_direct_mic_self;
+                all_default &= entry.default_direct_mic_self;
+                if entry.default_direct_mic_self {
+                    allowed_word_ids.extend(entry.input.words.iter().map(|word| word.id.clone()));
+                }
+                group_transcripts.push(entry.input.clone());
+            } else {
+                // Keep empty timestamp anchors so `base_started_at` and `transcript_starts`
+                // match the full session across groups.
+                group_transcripts.push(RenderTranscriptInput {
+                    started_at: entry.input.started_at,
+                    words: Vec::new(),
+                    assignments: Vec::new(),
+                });
+            }
+        }
+        let filter = (any_default && !all_default).then_some(&allowed_word_ids);
+        let (segments, _) = render_group_segments(
+            RenderTranscriptRequest {
+                speaker_context: speaker_context.clone(),
+                preview: None,
+                transcripts: group_transcripts,
+                participant_human_ids: participant_human_ids.clone(),
+                self_human_id: group_self,
+                humans: humans.clone(),
+            },
+            filter,
+            any_default,
+        );
+        combined.extend(segments);
+    }
+
+    combined.sort_by_key(|segment| {
+        segment
+            .words
+            .first()
+            .map(|word| word.start_ms)
+            .unwrap_or(segment.start_ms)
+    });
+    renumber_unknown_speakers(&mut combined);
+    combined
+}
+
+/// Renders transcript segments for desktop GPUI surfaces and exports.
+///
+/// Desktop recordings split the user's own microphone (`DirectMic`) from remote audio, so
+/// unassigned `DirectMic` turns default to the chosen "This is me" contact (or `"You"`)
+/// unless capture `speaker_context` explicitly marks a shared microphone or the transcript
+/// came from an external import.
+pub fn render_transcript_segments(
+    request: RenderTranscriptRequest,
+    default_direct_mic_self: bool,
+) -> Vec<RenderedTranscriptSegment> {
+    let (mut segments, labeled_any) = render_group_segments(request, None, default_direct_mic_self);
+    if labeled_any {
+        renumber_unknown_speakers(&mut segments);
+    }
     segments
 }
 
@@ -547,5 +722,69 @@ mod tests {
         assert_eq!(parse_self_human_id("null"), None);
         assert_eq!(parse_self_human_id("   "), None);
         assert_eq!(parse_self_human_id("plain-id").as_deref(), Some("plain-id"));
+    }
+
+    #[test]
+    fn per_transcript_self_identity_keeps_imported_and_resumed_mic_speakers_distinct() {
+        let entries = || {
+            vec![
+                RenderTranscriptEntry {
+                    input: RenderTranscriptInput {
+                        started_at: Some(1_000),
+                        words: vec![
+                            word("w1", "Imported mic.", 0, 0),
+                            word("w2", "Imported remote.", 200, 1),
+                        ],
+                        assignments: vec![],
+                    },
+                    self_human_id: Some("h-jane".into()),
+                    default_direct_mic_self: true,
+                },
+                RenderTranscriptEntry {
+                    input: RenderTranscriptInput {
+                        started_at: Some(5_000),
+                        words: vec![
+                            word("w3", "Resumed mic.", 0, 0),
+                            word("w4", "Resumed remote.", 200, 1),
+                        ],
+                        assignments: vec![],
+                    },
+                    self_human_id: None,
+                    default_direct_mic_self: true,
+                },
+            ]
+        };
+        let humans = vec![
+            RenderTranscriptHuman {
+                human_id: "h-jane".into(),
+                name: "Jane Doe".into(),
+            },
+            RenderTranscriptHuman {
+                human_id: "h-bob".into(),
+                name: "Bob Smith".into(),
+            },
+        ];
+
+        let named = render_session_transcript_segments(
+            entries(),
+            None,
+            vec![],
+            Some("h-bob".into()),
+            humans.clone(),
+        );
+        let named_labels: Vec<&str> = named.iter().map(|s| s.speaker_label.as_str()).collect();
+        let named_starts: Vec<i64> = named.iter().map(|s| s.start_ms).collect();
+        assert_eq!(
+            named_labels,
+            ["Jane Doe", "Speaker 1", "Bob Smith", "Speaker 1"]
+        );
+        assert_eq!(named_starts, [0, 200, 4_000, 4_200]);
+
+        let unnamed = render_session_transcript_segments(entries(), None, vec![], None, humans);
+        let unnamed_labels: Vec<&str> = unnamed.iter().map(|s| s.speaker_label.as_str()).collect();
+        assert_eq!(
+            unnamed_labels,
+            ["Jane Doe", "Speaker 1", "You", "Speaker 1"]
+        );
     }
 }

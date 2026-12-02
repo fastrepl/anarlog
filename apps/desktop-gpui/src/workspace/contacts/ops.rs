@@ -427,6 +427,26 @@ async fn reassign_speakers(
             .map_err(failure)?;
         }
     }
+    let transcript_metadata: Vec<(String, String)> = sqlx::query_as(
+        "SELECT id, metadata_json FROM transcripts WHERE instr(metadata_json, ?) > 0",
+    )
+    .bind(duplicate)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(failure)?;
+    for (id, json) in transcript_metadata {
+        if let Some(updated) =
+            crate::meeting::speaker::remap_metadata_self_human_id(&json, duplicate, primary)?
+        {
+            sqlx::query("UPDATE transcripts SET metadata_json = ?, updated_at = ? WHERE id = ?")
+                .bind(updated)
+                .bind(now)
+                .bind(id)
+                .execute(&mut *conn)
+                .await
+                .map_err(failure)?;
+        }
+    }
     let sessions: Vec<(String, String)> =
         sqlx::query_as("SELECT id, metadata_json FROM sessions WHERE instr(metadata_json, ?) > 0")
             .bind(duplicate)
@@ -437,25 +457,37 @@ async fn reassign_speakers(
         let Ok(mut metadata) = serde_json::from_str::<Value>(&json) else {
             continue;
         };
-        let Some(intervals) = metadata
+        let mut changed = false;
+        if let Some(object) = metadata.as_object_mut()
+            && object
+                .get(crate::meeting::speaker::SELF_HUMAN_ID_SETTING_KEY)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                == Some(duplicate)
+        {
+            object.insert(
+                crate::meeting::speaker::SELF_HUMAN_ID_SETTING_KEY.to_owned(),
+                Value::String(primary.to_owned()),
+            );
+            changed = true;
+        }
+        if let Some(intervals) = metadata
             .pointer_mut("/speaker_context/intervals")
             .and_then(Value::as_array_mut)
-        else {
-            continue;
-        };
-        let mut changed = false;
-        for participant in intervals
-            .iter_mut()
-            .filter_map(|interval| interval.get_mut("participants")?.as_array_mut())
-            .flatten()
         {
-            changed |= reassign(participant, primary, duplicate);
-            if !primary_name.trim().is_empty()
-                && participant.get("human_id").and_then(Value::as_str) == Some(primary)
-                && participant.get("name").and_then(Value::as_str) != Some(primary_name)
+            for participant in intervals
+                .iter_mut()
+                .filter_map(|interval| interval.get_mut("participants")?.as_array_mut())
+                .flatten()
             {
-                participant["name"] = Value::String(primary_name.to_owned());
-                changed = true;
+                changed |= reassign(participant, primary, duplicate);
+                if !primary_name.trim().is_empty()
+                    && participant.get("human_id").and_then(Value::as_str) == Some(primary)
+                    && participant.get("name").and_then(Value::as_str) != Some(primary_name)
+                {
+                    participant["name"] = Value::String(primary_name.to_owned());
+                    changed = true;
+                }
             }
         }
         if changed {
@@ -700,7 +732,23 @@ mod tests {
             apply(&runtime, Write::Delete(Kind::Human, "a".into())).await;
             assert_eq!(self_setting().await, Value::Null);
 
-            // Merging the marked duplicate into a surviving contact remaps self_human_id.
+            // Merging the marked duplicate into a surviving contact remaps self_human_id,
+            // plus per-transcript and session self_human_id metadata even without speaker_context intervals.
+            runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO sessions (id, metadata_json) VALUES ('s-meta', '{\"self_human_id\":\"b\"}');
+                         INSERT INTO transcripts (id, session_id, metadata_json) VALUES ('t-meta', 's-meta', '{\"self_human_id\":\"b\"}');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)
+                    .map(|_| ())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
             apply(&runtime, Write::SetSelfHuman(Some("b".into()))).await;
             apply(
                 &runtime,
@@ -711,6 +759,22 @@ mod tests {
             )
             .await;
             assert_eq!(self_setting().await, r#""c""#);
+            assert_eq!(
+                sql(
+                    &runtime,
+                    "SELECT json_extract(metadata_json, '$.self_human_id') AS value FROM transcripts WHERE id = 't-meta'",
+                )
+                .await,
+                "c"
+            );
+            assert_eq!(
+                sql(
+                    &runtime,
+                    "SELECT json_extract(metadata_json, '$.self_human_id') AS value FROM sessions WHERE id = 's-meta'",
+                )
+                .await,
+                "c"
+            );
 
             runtime.shutdown().await.unwrap();
         });
