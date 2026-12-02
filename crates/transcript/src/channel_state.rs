@@ -142,10 +142,22 @@ impl ChannelState {
                     }
                 }
                 _ => {
-                    if pending.end_ms() <= final_start {
-                        pre_committed.extend(pending.words);
-                    } else if pending.start_ms() >= final_end {
-                        remaining_committed.push(pending);
+                    let mut before = Vec::new();
+                    let mut after = Vec::new();
+                    for word in pending.words {
+                        if word.end_ms <= final_start {
+                            before.push(word);
+                        } else if word.start_ms >= final_end {
+                            after.push(word);
+                        }
+                    }
+                    pre_committed.extend(before);
+                    if !after.is_empty() {
+                        remaining_committed.push(PendingCommit {
+                            segment_index: pending.segment_index,
+                            commit_id: pending.commit_id,
+                            words: after,
+                        });
                     }
                 }
             }

@@ -1892,4 +1892,101 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
             "provider={provider}"
         );
     }
+
+    // Case 15: An unmatched unindexed final spanning across two unindexed pending commits
+    // resolves overlap at word granularity, preserving uncovered words on both sides through stop.
+    let unmatched_unindexed_overlapping_two_commits_frames = [
+        r#"{"message_type":"session_started","session_id":"s19","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Before overlap.",
+            "words": [
+                {"text": "Before", "start": 0.1, "end": 0.35, "type": "word"},
+                {"text": "overlap.", "start": 0.5, "end": 0.8, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Mid after.",
+            "words": [
+                {"text": "Mid", "start": 0.8, "end": 0.95, "type": "word"},
+                {"text": "after.", "start": 1.1, "end": 1.2, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Spoken.",
+            "language_code": "en",
+            "words": [{"text": "Spoken.", "start": 0.45, "end": 1.0, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(
+            provider,
+            &unmatched_unindexed_overlapping_two_commits_frames,
+        );
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                ("Before", 100, 350, None),
+                ("Spoken.", 450, 1000, Some(1)),
+                (" after.", 1100, 1200, None),
+            ],
+            "provider={provider}"
+        );
+    }
+
+    // Case 16: Mixed-index single candidate with identical timestamps replaces a completely
+    // corrected word ("Four." -> "Ford.") in both directions without duplicating the stale word.
+    let mixed_index_commit_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s20","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Four.",
+            "words": [{"text": "Four.", "start": 0.3, "end": 0.6, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Ford.",
+            "language_code": "en",
+            "words": [{"text": "Ford.", "start": 0.3, "end": 0.6, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    let mixed_index_final_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s21","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "Four.",
+            "words": [{"text": "Four.", "start": 0.3, "end": 0.6, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Ford.",
+            "language_code": "en",
+            "words": [{"text": "Ford.", "start": 0.3, "end": 0.6, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+    ];
+    for (label, frames) in [
+        ("commit_indexed", &mixed_index_commit_indexed_frames[..]),
+        ("final_indexed", &mixed_index_final_indexed_frames[..]),
+    ] {
+        for provider in ["elevenlabs", "anarlog"] {
+            let finalized = run_until_stop(provider, frames);
+            let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+                .collect();
+            assert_eq!(
+                summary,
+                vec![("Ford.", 300, 600, Some(0))],
+                "case={label} provider={provider}"
+            );
+        }
+    }
 }

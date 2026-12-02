@@ -47,6 +47,7 @@ impl PendingSegmentTracker {
         unindexed_only: bool,
     ) -> Option<usize> {
         let incoming = span_ms?;
+        let mut total_overlaps = 0usize;
         let mut overlap_matches = Vec::new();
         let mut text_and_overlap = Vec::new();
 
@@ -54,17 +55,20 @@ impl PendingSegmentTracker {
             if unindexed_only && entry.provider_index.is_some() {
                 continue;
             }
-            if !entry
-                .span_ms
-                .is_some_and(|pending| spans_overlap(pending, incoming))
-            {
+            let Some(pending) = entry.span_ms else {
+                continue;
+            };
+            if !spans_overlap(pending, incoming) {
                 continue;
             }
+            total_overlaps += 1;
             let text_match = !normalized.is_empty() && entry.normalized_text == normalized;
             let allow_overlap_fallback = if entry.survived_other_indexed_final {
                 text_match
             } else if unindexed_only || entry.provider_index.is_some() {
-                text_match || normalized_words_overlap(&entry.normalized_text, normalized)
+                text_match
+                    || normalized_words_overlap(&entry.normalized_text, normalized)
+                    || spans_strongly_aligned(pending, incoming)
             } else {
                 true
             };
@@ -78,7 +82,7 @@ impl PendingSegmentTracker {
 
         if text_and_overlap.len() == 1 {
             Some(text_and_overlap[0])
-        } else if text_and_overlap.is_empty() && overlap_matches.len() == 1 {
+        } else if text_and_overlap.is_empty() && total_overlaps == 1 && overlap_matches.len() == 1 {
             Some(overlap_matches[0])
         } else {
             None
@@ -91,6 +95,15 @@ fn normalized_words_overlap(a: &str, b: &str) -> bool {
         && !b.is_empty()
         && a.split_whitespace()
             .any(|token| b.split_whitespace().any(|other| other == token))
+}
+
+fn spans_strongly_aligned(a: (i64, i64), b: (i64, i64)) -> bool {
+    if a == b {
+        return true;
+    }
+    let intersection = a.1.min(b.1).saturating_sub(a.0.max(b.0));
+    let union = a.1.max(b.1).saturating_sub(a.0.min(b.0));
+    intersection > 0 && union > 0 && i128::from(intersection) * 5 >= i128::from(union) * 4
 }
 
 fn normalize_segment_text(text: &str) -> String {
@@ -248,7 +261,14 @@ impl ElevenLabsAdapter {
                     }
                     _ => match (span_ms, entry.span_ms) {
                         (Some((final_start, final_end)), Some((pending_start, pending_end))) => {
-                            pending_start >= final_end && pending_end > final_start
+                            if pending_start >= final_end && pending_end > final_start {
+                                true
+                            } else if pending_end > final_end {
+                                entry.span_ms = Some((pending_start.max(final_end), pending_end));
+                                true
+                            } else {
+                                false
+                            }
                         }
                         _ => false,
                     },
