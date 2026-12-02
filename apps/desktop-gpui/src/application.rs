@@ -1041,6 +1041,7 @@ impl ApplicationView {
         });
         let main_note = self.workspace.read(cx).note().clone();
         let summaries = main_note.update(cx, |note, cx| note.flush_summaries(pause, cx));
+        let transcript = main_note.update(cx, |note, cx| note.flush_transcript(pause, cx));
         let mut dirty_notes = Vec::new();
         if pause {
             if !summaries.is_empty() {
@@ -1105,7 +1106,7 @@ impl ApplicationView {
             {
                 first_error.get_or_insert(error);
             }
-            for summary in summaries {
+            for summary in summaries.into_iter().chain(transcript) {
                 if let Err(error) = summary
                     .await
                     .map_err(|_| ServiceError::Closed)
@@ -1951,7 +1952,8 @@ impl ApplicationView {
             .filter(|editor| editor.read(cx).is_dirty())
             .map(|editor| editor.update(cx, |editor, _| editor.flush()));
         let note = self.workspace.read(cx).note().clone();
-        let summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        let mut summaries = note.update(cx, |note, cx| note.flush_summaries(true, cx));
+        summaries.extend(note.update(cx, |note, cx| note.flush_transcript(true, cx)));
         let notes = self
             .note_windows
             .values()
@@ -2038,6 +2040,16 @@ impl ApplicationView {
                         cx.notify();
                     } else {
                         cx.notify();
+                    }
+                    if !this.writers_paused {
+                        note.update(cx, |note, cx| {
+                            note.reveal_transcript_conflict(cx);
+                        });
+                        for window in this.note_windows.values() {
+                            let _ = window.update(cx, |view, _, cx| {
+                                view.reveal_transcript_conflict(cx);
+                            });
+                        }
                     }
                     toasts::dismiss("quit", cx);
                     this.status(&format!("Quit paused: {error}"), cx);
