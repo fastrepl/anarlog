@@ -132,7 +132,7 @@ pub(super) enum PickerKind {
     /// Opened from the multi-segment selection bar's "Change speaker".
     Selection { targets: Vec<Target> },
     /// Opened by pressing Enter inside a segment editor in write mode.
-    Split(SplitTarget),
+    Split(Box<SplitTarget>),
 }
 
 pub(super) struct SpeakerPicker {
@@ -285,7 +285,7 @@ impl TranscriptView {
         cx: &mut Context<Self>,
     ) {
         if !target.word_ids.is_empty() {
-            self.open_speaker_picker(PickerKind::Split(target), window, cx);
+            self.open_speaker_picker(PickerKind::Split(Box::new(target)), window, cx);
         }
     }
 
@@ -446,7 +446,7 @@ impl TranscriptView {
                 if self.pending_splits.contains_key(&split.segment_id) {
                     return;
                 }
-                let split = split.clone();
+                let split = split.as_ref().clone();
                 picker.assigning = true;
                 if let Some(editor) = self.editors.get_mut(&split.segment_id) {
                     editor.revision += 1;

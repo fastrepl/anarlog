@@ -138,13 +138,38 @@ enum SplitState {
     AwaitingRefresh { transcript: Arc<str>, revision: i64 },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SourceConflict {
+    /// The segment ID still exists, but its stored words or speaker key changed concurrently
+    /// while this editor held an unsaved draft.
+    Changed,
+    /// The segment ID disappeared (for example, split or reassigned in another view) while
+    /// this editor held an unsaved draft.
+    Removed,
+}
+
+enum EditorWatchState {
+    Lagging,
+    Matches {
+        watch_revision: i64,
+    },
+    Changed {
+        watch_revision: i64,
+        word_ids: Vec<String>,
+        sources: Vec<crate::meeting::store::SplitSourceWord>,
+        key: SegmentKey,
+        authoritative: String,
+    },
+    Removed,
+}
+
 /// One segment's text while editing (shipping's `EditableSegmentText`).
 struct SegmentEditor {
     input: Entity<TextInput>,
     /// The text last saved; a failed save leaves it behind, so the next blur retries.
     original: String,
-    /// The latest save revision and text in flight.
-    saving: Option<(u64, String)>,
+    /// In-flight text saves for this segment, in FIFO submission order.
+    queued_saves: Vec<(u64, String)>,
     /// Waiters resolved when the latest in-flight save completes.
     save_waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
     transcript: Arc<str>,
@@ -152,8 +177,14 @@ struct SegmentEditor {
     word_ids: Vec<String>,
     /// Transcript `content_revision` corresponding to `source_words`.
     source_revision: i64,
-    /// Raw word snapshots matching `original`, used to reject stale split previews.
+    /// Raw word snapshots matching `original`, used to validate edits and split previews.
     source_words: Vec<crate::meeting::store::SplitSourceWord>,
+    /// Last known non-empty normalized text per word ID in this editor, so undoing a deletion
+    /// after autosave emptied a cue restores tokens to their original timed record.
+    cue_texts: HashMap<String, String>,
+    /// Set when the underlying segment changed or disappeared while this editor held an
+    /// unsaved draft; blocks writes and splits until explicitly reconciled or discarded.
+    source_conflict: Option<SourceConflict>,
     /// Bumped per keystroke; a pause in typing saves, so closing the note keeps the edit.
     revision: u64,
     _subscriptions: [Subscription; 2],
@@ -162,7 +193,98 @@ struct SegmentEditor {
 impl SegmentEditor {
     /// Text that differs from the last save, including a save still in flight.
     fn unsaved(&self, cx: &App) -> bool {
-        self.saving.is_some() || normalize(&self.input.read(cx).buffer.text) != self.original
+        !self.queued_saves.is_empty()
+            || normalize(&self.input.read(cx).buffer.text) != self.original
+    }
+
+    fn is_saving(&self) -> bool {
+        !self.queued_saves.is_empty()
+    }
+}
+
+fn update_cue_texts(
+    cue_texts: &mut HashMap<String, String>,
+    word_ids: &[String],
+    source_words: &[crate::meeting::store::SplitSourceWord],
+) {
+    let allowed: HashSet<&str> = word_ids.iter().map(String::as_str).collect();
+    cue_texts.retain(|id, _| allowed.contains(id.as_str()));
+    for word in source_words {
+        let normalized = normalize(&word.text);
+        if !normalized.is_empty() {
+            cue_texts.insert(word.id.clone(), normalized);
+        }
+    }
+}
+
+fn editor_watch_state(
+    id: &str,
+    editor: &SegmentEditor,
+    segments: &HashMap<&str, &RenderedTranscriptSegment>,
+    transcript_revisions: &HashMap<Arc<str>, i64>,
+    word_sources: &HashMap<String, crate::meeting::store::SplitSourceWord>,
+) -> EditorWatchState {
+    let watch_revision = transcript_revisions
+        .get(&editor.transcript)
+        .copied()
+        .unwrap_or(0);
+    if watch_revision < editor.source_revision {
+        return EditorWatchState::Lagging;
+    }
+    let matches_pending = |sources: &[crate::meeting::store::SplitSourceWord]| -> bool {
+        !editor.queued_saves.is_empty() && {
+            let pending: Vec<String> = editor
+                .queued_saves
+                .iter()
+                .map(|(_, text)| text.clone())
+                .collect();
+            crate::meeting::store::project_segment_text_sources(
+                &editor.source_words,
+                &pending,
+                &editor.cue_texts,
+            )
+            .iter()
+            .any(|projected| crate::meeting::store::split_source_words_match(sources, projected))
+        }
+    };
+    let Some(segment) = segments.get(id) else {
+        let sources: Vec<crate::meeting::store::SplitSourceWord> = editor
+            .word_ids
+            .iter()
+            .filter_map(|word_id| word_sources.get(word_id).cloned())
+            .collect();
+        if sources.len() == editor.word_ids.len()
+            && sources.iter().all(|word| word.text.trim().is_empty())
+            && matches_pending(&sources)
+        {
+            return EditorWatchState::Matches { watch_revision };
+        }
+        return EditorWatchState::Removed;
+    };
+    let word_ids: Vec<String> = segment
+        .words
+        .iter()
+        .filter_map(|word| word.id.clone())
+        .collect();
+    let sources: Vec<crate::meeting::store::SplitSourceWord> = word_ids
+        .iter()
+        .filter_map(|word_id| word_sources.get(word_id).cloned())
+        .collect();
+    let same_structure =
+        segment.key == editor.key && word_ids == editor.word_ids && sources.len() == word_ids.len();
+    let matches_source = same_structure
+        && (crate::meeting::store::split_source_words_match(&sources, &editor.source_words)
+            || matches_pending(&sources));
+    if matches_source {
+        EditorWatchState::Matches { watch_revision }
+    } else {
+        EditorWatchState::Changed {
+            watch_revision,
+            word_ids,
+            sources,
+            key: segment.key.clone(),
+            authoritative: segment_editor_text(&segment.words),
+        }
     }
 }
 
@@ -482,18 +604,22 @@ impl TranscriptView {
                 InputEvent::Rejected => {}
             }
         });
+        let mut cue_texts = HashMap::new();
+        update_cue_texts(&mut cue_texts, &word_ids, &source_words);
         self.editors.insert(
             id,
             SegmentEditor {
                 input: input.clone(),
                 original,
-                saving: None,
+                queued_saves: Vec::new(),
                 save_waiters: Vec::new(),
                 transcript,
                 key: row.key.clone(),
                 word_ids,
                 source_revision,
                 source_words,
+                cue_texts,
+                source_conflict: None,
                 revision: 0,
                 _subscriptions: [blur, submit],
             },
@@ -502,6 +628,15 @@ impl TranscriptView {
     }
 
     fn save_after_pause(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .editors
+            .get(id)
+            .is_some_and(|editor| editor.source_conflict.is_some() && !editor.unsaved(cx))
+        {
+            self.sync_editors(cx);
+            cx.notify();
+            return;
+        }
         let Some(editor) = self.editors.get_mut(id) else {
             return;
         };
@@ -539,6 +674,7 @@ impl TranscriptView {
         if self.split_owns_draft(id) {
             return None;
         }
+        self.sync_editors(cx);
         let editor = self.editors.get_mut(id)?;
         let text = normalize(&editor.input.read(cx).buffer.text);
         if editor.word_ids.is_empty() {
@@ -546,7 +682,7 @@ impl TranscriptView {
         }
         // Text back at the last save still saves while a different save is in flight, which
         // would otherwise overwrite it. The queue is FIFO, so the later save lands last.
-        match &editor.saving {
+        match editor.queued_saves.last() {
             Some((_, saving)) if *saving == text => {
                 return want_flush.then(|| {
                     let (tx, rx) = futures::channel::oneshot::channel();
@@ -557,9 +693,33 @@ impl TranscriptView {
             None if text == editor.original => return None,
             _ => {}
         }
+        if editor.source_conflict.is_some() {
+            self.error = Some(
+                "This segment changed elsewhere. Reconcile or discard your draft before saving."
+                    .into(),
+            );
+            cx.notify();
+            return want_flush.then(|| {
+                let (tx, rx) = futures::channel::oneshot::channel();
+                let _ = tx.send(Err(desktop_runtime::ServiceError::Conflict));
+                rx
+            });
+        }
+        let expected_source = (editor.source_words.len() == editor.word_ids.len()).then(|| {
+            crate::meeting::store::SplitExpectedSource {
+                words: editor.source_words.clone(),
+                pending_save_texts: editor
+                    .queued_saves
+                    .iter()
+                    .map(|(_, saved)| saved.clone())
+                    .collect(),
+                segment_key: Some(editor.key.clone()),
+                alignment_baseline: editor.cue_texts.clone(),
+            }
+        });
         editor.revision += 1;
         let save_revision = editor.revision;
-        editor.saving = Some((save_revision, text.clone()));
+        editor.queued_saves.push((save_revision, text.clone()));
         let flush = want_flush.then(|| {
             let (tx, rx) = futures::channel::oneshot::channel();
             editor.save_waiters.push(tx);
@@ -569,6 +729,8 @@ impl TranscriptView {
             editor.transcript.clone(),
             editor.word_ids.clone(),
             text.clone(),
+            editor.cue_texts.clone(),
+            expected_source,
         );
         let id = id.to_owned();
         cx.spawn(async move |this, cx| {
@@ -576,12 +738,12 @@ impl TranscriptView {
             let _ = this.update(cx, |this, cx| {
                 let mut finished_waiters = Vec::new();
                 if let Some(editor) = this.editors.get_mut(&id) {
-                    if editor
-                        .saving
-                        .as_ref()
-                        .is_some_and(|(rev, _)| *rev == save_revision)
-                    {
-                        editor.saving = None;
+                    let is_latest = editor
+                        .queued_saves
+                        .last()
+                        .is_some_and(|(rev, _)| *rev == save_revision);
+                    editor.queued_saves.retain(|(rev, _)| *rev != save_revision);
+                    if is_latest || editor.queued_saves.is_empty() {
                         finished_waiters = std::mem::take(&mut editor.save_waiters);
                     }
                     if let Ok((committed_revision, updated_words)) = &result {
@@ -589,6 +751,11 @@ impl TranscriptView {
                         if *committed_revision >= editor.source_revision {
                             editor.source_revision = *committed_revision;
                             editor.source_words = updated_words.clone();
+                            update_cue_texts(
+                                &mut editor.cue_texts,
+                                &editor.word_ids,
+                                &editor.source_words,
+                            );
                         }
                     }
                 }
@@ -608,6 +775,7 @@ impl TranscriptView {
                         this.error = Some(format!("Transcript edit not saved: {error}"));
                     }
                 }
+                this.sync_editors(cx);
                 cx.notify();
             });
         })
@@ -619,42 +787,21 @@ impl TranscriptView {
         if self.read_only || self.pending_splits.contains_key(id) {
             return;
         }
+        self.sync_editors(cx);
         let Some(editor) = self.editors.get(id) else {
             return;
         };
-        let watch_revision = self
-            .transcript_revisions
-            .get(&editor.transcript)
-            .copied()
-            .unwrap_or(0);
-        let (word_ids, source_words, segment_key) = if watch_revision > editor.source_revision
-            && let Some(segment) = self.segments.iter().find(|segment| segment.id == id)
-        {
-            let word_ids: Vec<String> = segment
-                .words
-                .iter()
-                .filter_map(|word| word.id.clone())
-                .collect();
-            let sources: Vec<crate::meeting::store::SplitSourceWord> = word_ids
-                .iter()
-                .filter_map(|word_id| self.word_sources.get(word_id).cloned())
-                .collect();
-            if !word_ids.is_empty() && sources.len() == word_ids.len() {
-                (word_ids, sources, segment.key.clone())
-            } else {
-                (
-                    editor.word_ids.clone(),
-                    editor.source_words.clone(),
-                    editor.key.clone(),
-                )
-            }
-        } else {
-            (
-                editor.word_ids.clone(),
-                editor.source_words.clone(),
-                editor.key.clone(),
-            )
-        };
+        if editor.source_conflict.is_some() {
+            self.error = Some(
+                "This segment changed elsewhere. Reconcile or reload your draft before splitting."
+                    .into(),
+            );
+            cx.notify();
+            return;
+        }
+        let word_ids = editor.word_ids.clone();
+        let source_words = editor.source_words.clone();
+        let segment_key = editor.key.clone();
         if word_ids.is_empty() || source_words.len() != word_ids.len() {
             return;
         }
@@ -674,14 +821,134 @@ impl TranscriptView {
             input: editor.input.clone(),
             expected_source: crate::meeting::store::SplitExpectedSource {
                 words: source_words,
-                pending_save_text: editor.saving.as_ref().map(|(_, saved)| saved.clone()),
+                pending_save_texts: editor
+                    .queued_saves
+                    .iter()
+                    .map(|(_, saved)| saved.clone())
+                    .collect(),
                 segment_key: Some(segment_key),
+                alignment_baseline: editor.cue_texts.clone(),
             },
         };
         self.open_split_picker(target, window, cx);
     }
 
+    /// Explicitly rebases a conflicted draft onto the latest authoritative source words for `id`,
+    /// preserving the user's edited buffer text so subsequent saves or splits can proceed.
+    fn reconcile_editor(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
+        let Some(segment) = self.segments.iter().find(|segment| segment.id == id) else {
+            return false;
+        };
+        let word_ids: Vec<String> = segment
+            .words
+            .iter()
+            .filter_map(|word| word.id.clone())
+            .collect();
+        let sources: Vec<crate::meeting::store::SplitSourceWord> = word_ids
+            .iter()
+            .filter_map(|word_id| self.word_sources.get(word_id).cloned())
+            .collect();
+        if word_ids.is_empty() || sources.len() != word_ids.len() {
+            return false;
+        }
+        let Some(editor) = self.editors.get_mut(id) else {
+            return false;
+        };
+        let watch_revision = self
+            .transcript_revisions
+            .get(&editor.transcript)
+            .copied()
+            .unwrap_or(0);
+        editor.word_ids = word_ids;
+        editor.key = segment.key.clone();
+        editor.source_revision = watch_revision;
+        editor.source_words = sources;
+        editor.original = segment_editor_text(&segment.words);
+        update_cue_texts(
+            &mut editor.cue_texts,
+            &editor.word_ids,
+            &editor.source_words,
+        );
+        editor.source_conflict = None;
+        self.error = None;
+        cx.notify();
+        true
+    }
+
+    /// Discards a conflicted or detached draft: reloads authoritative text when the segment still
+    /// exists, or drops the orphaned recovery editor when its row was removed.
+    fn discard_editor_draft(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .picker
+            .as_ref()
+            .is_some_and(|picker| picker.is_split_for(id))
+            && !self.has_saving_split(id)
+        {
+            self.picker = None;
+        }
+        if let Some(segment) = self.segments.iter().find(|segment| segment.id == id) {
+            let word_ids: Vec<String> = segment
+                .words
+                .iter()
+                .filter_map(|word| word.id.clone())
+                .collect();
+            let sources: Vec<crate::meeting::store::SplitSourceWord> = word_ids
+                .iter()
+                .filter_map(|word_id| self.word_sources.get(word_id).cloned())
+                .collect();
+            let authoritative = segment_editor_text(&segment.words);
+            if let Some(editor) = self.editors.get_mut(id) {
+                let watch_revision = self
+                    .transcript_revisions
+                    .get(&editor.transcript)
+                    .copied()
+                    .unwrap_or(0);
+                if !word_ids.is_empty() {
+                    editor.word_ids = word_ids;
+                }
+                editor.key = segment.key.clone();
+                editor.source_revision = watch_revision;
+                if sources.len() == editor.word_ids.len() {
+                    editor.source_words = sources;
+                }
+                update_cue_texts(
+                    &mut editor.cue_texts,
+                    &editor.word_ids,
+                    &editor.source_words,
+                );
+                editor.original = authoritative.clone();
+                editor.source_conflict = None;
+                editor
+                    .input
+                    .update(cx, |input, cx| input.set_text(authoritative, cx));
+            }
+        } else {
+            self.editors.remove(id);
+        }
+        self.error = None;
+        cx.notify();
+    }
+
     fn sync_editors(&mut self, cx: &mut Context<Self>) {
+        if let Some(split_id) = self
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.split_segment_id())
+            .map(str::to_owned)
+            && !self.has_saving_split(&split_id)
+            && !self.segments.iter().any(|segment| segment.id == split_id)
+        {
+            let lagging = self.editors.get(&split_id).is_some_and(|editor| {
+                self.transcript_revisions
+                    .get(&editor.transcript)
+                    .copied()
+                    .unwrap_or(0)
+                    < editor.source_revision
+            });
+            if !lagging {
+                self.picker = None;
+            }
+        }
         if self.editors.is_empty() {
             return;
         }
@@ -701,49 +968,58 @@ impl TranscriptView {
         self.editors.retain(|id, editor| {
             let keep_for_split =
                 active_split.as_deref() == Some(id.as_str()) || pending_splits.contains_key(id);
-            if let Some(segment) = segments.get(id.as_str()) {
-                let watch_revision = transcript_revisions
-                    .get(&editor.transcript)
-                    .copied()
-                    .unwrap_or(0);
-                let word_ids: Vec<String> = segment
-                    .words
-                    .iter()
-                    .filter_map(|word| word.id.clone())
-                    .collect();
-                if !keep_for_split
-                    && !editor.unsaved(cx)
-                    && watch_revision >= editor.source_revision
-                {
-                    if !word_ids.is_empty() {
-                        editor.word_ids = word_ids;
+            match editor_watch_state(id, editor, &segments, transcript_revisions, word_sources) {
+                EditorWatchState::Lagging => true,
+                EditorWatchState::Matches { watch_revision } => {
+                    editor.source_conflict = None;
+                    if !keep_for_split && !editor.is_saving() {
+                        editor.source_revision = watch_revision;
                     }
-                    editor.key = segment.key.clone();
-                    editor.source_revision = watch_revision;
-                    let sources: Vec<crate::meeting::store::SplitSourceWord> = editor
-                        .word_ids
-                        .iter()
-                        .filter_map(|word_id| word_sources.get(word_id).cloned())
-                        .collect();
-                    if sources.len() == editor.word_ids.len() {
-                        editor.source_words = sources;
-                    }
-                    let authoritative = segment_editor_text(&segment.words);
-                    if editor.original != authoritative {
-                        editor.original = authoritative.clone();
-                        editor
-                            .input
-                            .update(cx, |input, cx| input.set_text(authoritative, cx));
-                    }
-                } else if !keep_for_split
-                    && !word_ids.is_empty()
-                    && watch_revision >= editor.source_revision
-                {
-                    editor.word_ids = word_ids;
+                    true
                 }
-                true
-            } else {
-                keep_for_split || editor.unsaved(cx)
+                EditorWatchState::Changed {
+                    watch_revision,
+                    word_ids,
+                    sources,
+                    key,
+                    authoritative,
+                } => {
+                    if !keep_for_split && !editor.unsaved(cx) {
+                        if !word_ids.is_empty() {
+                            editor.word_ids = word_ids;
+                        }
+                        editor.key = key;
+                        editor.source_revision = watch_revision;
+                        if sources.len() == editor.word_ids.len() {
+                            editor.source_words = sources;
+                        }
+                        update_cue_texts(
+                            &mut editor.cue_texts,
+                            &editor.word_ids,
+                            &editor.source_words,
+                        );
+                        editor.source_conflict = None;
+                        if editor.original != authoritative {
+                            editor.original = authoritative.clone();
+                            editor
+                                .input
+                                .update(cx, |input, cx| input.set_text(authoritative, cx));
+                        }
+                    } else if !keep_for_split {
+                        editor.source_conflict = Some(SourceConflict::Changed);
+                    }
+                    true
+                }
+                EditorWatchState::Removed => {
+                    if keep_for_split {
+                        true
+                    } else if editor.unsaved(cx) {
+                        editor.source_conflict = Some(SourceConflict::Removed);
+                        true
+                    } else {
+                        false
+                    }
+                }
             }
         });
     }
@@ -1613,6 +1889,8 @@ impl TranscriptView {
                     target.transcript().clone(),
                     target.word_ids().to_vec(),
                     String::new(),
+                    HashMap::new(),
+                    None,
                 )
             })
             .collect();
@@ -1868,12 +2146,18 @@ impl TranscriptView {
             .collect()
     }
 
+    fn has_detached_drafts(&self) -> bool {
+        self.editors
+            .values()
+            .any(|editor| editor.source_conflict == Some(SourceConflict::Removed))
+    }
+
     fn reveal_found(&mut self, cx: &App) {
         let active = self.find.as_ref().map_or(0, |find| find.2);
         if let Some((row, _)) = self.found(cx).get(active)
-            && self
-                .scroll
-                .scroll_to_item(row + usize::from(self.error.is_some()))
+            && self.scroll.scroll_to_item(
+                row + usize::from(self.error.is_some()) + usize::from(self.has_detached_drafts()),
+            )
         {
             self.user_scrolled_away = true;
         }
@@ -2204,6 +2488,83 @@ impl Render for TranscriptView {
                         body.child(self.words(index, row, audio, colors, &selection_render))
                             .into_any_element()
                     };
+                    let conflict_bar = editing
+                        .then(|| {
+                            self.editors
+                                .get(&row.id)
+                                .filter(|editor| {
+                                    editor.source_conflict == Some(SourceConflict::Changed)
+                                })
+                                .map(|_| {
+                                    let latest_id = row.id.clone();
+                                    let keep_id = row.id.clone();
+                                    div()
+                                        .mt_2()
+                                        .px_2()
+                                        .py(px(6.))
+                                        .rounded(crate::ui::theme::radius::MD)
+                                        .border_1()
+                                        .border_color(colors.border)
+                                        .bg(colors.muted.opacity(0.6))
+                                        .flex()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap_2()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
+                                        .child(
+                                            "Updated elsewhere — review before saving or splitting.",
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .child(
+                                                    div()
+                                                        .id(("transcript-conflict-latest", index))
+                                                        .px_2()
+                                                        .py(px(2.))
+                                                        .rounded(crate::ui::theme::radius::SM)
+                                                        .border_1()
+                                                        .border_color(colors.border)
+                                                        .bg(colors.background)
+                                                        .text_color(colors.foreground)
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.discard_editor_draft(
+                                                                    &latest_id, cx,
+                                                                );
+                                                            },
+                                                        ))
+                                                        .child("Use latest"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id(("transcript-conflict-keep", index))
+                                                        .px_2()
+                                                        .py(px(2.))
+                                                        .rounded(crate::ui::theme::radius::SM)
+                                                        .bg(colors.primary)
+                                                        .text_color(colors.primary_foreground)
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                this.reconcile_editor(&keep_id, cx);
+                                                            },
+                                                        ))
+                                                        .child("Keep draft"),
+                                                ),
+                                        )
+                                        .into_any_element()
+                                })
+                        })
+                        .flatten();
                     let id = row.id.clone();
                     let spoken = format!("{}: {}", row.label, row.text);
                     children.push(
@@ -2238,11 +2599,19 @@ impl Render for TranscriptView {
                                         ),
                                     )
                                     .child(header)
-                                    .child(body),
+                                    .child(body)
+                                    .children(conflict_bar),
                             )
                             .into_any_element(),
                     );
                 }
+                let mut detached_drafts: Vec<(String, String)> = self
+                    .editors
+                    .iter()
+                    .filter(|(_, editor)| editor.source_conflict == Some(SourceConflict::Removed))
+                    .map(|(id, editor)| (id.clone(), editor.input.read(cx).buffer.text.clone()))
+                    .collect();
+                detached_drafts.sort_by(|a, b| a.0.cmp(&b.0));
                 let is_live = live.is_some();
                 self.sync_live_anchor(is_live);
                 self.scroll.sync_render(is_live);
@@ -2291,6 +2660,113 @@ impl Render for TranscriptView {
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
                                         .child(format!("Transcript unavailable: {error}")),
+                                )
+                            })
+                            .when(!detached_drafts.is_empty(), |view| {
+                                view.child(
+                                    div()
+                                        .px_2()
+                                        .pb_2()
+                                        .flex()
+                                        .flex_col()
+                                        .gap_2()
+                                        .children(detached_drafts.into_iter().enumerate().map(
+                                            |(index, (detached_id, draft_text))| {
+                                                let copy_text = draft_text.clone();
+                                                div()
+                                                    .px_3()
+                                                    .py_2()
+                                                    .rounded(crate::ui::theme::radius::MD)
+                                                    .border_1()
+                                                    .border_color(colors.border)
+                                                    .bg(colors.muted.opacity(0.6))
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap_1()
+                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                        cx.stop_propagation()
+                                                    })
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(colors.muted_foreground)
+                                                            .child("Segment changed elsewhere; draft kept for recovery:"),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .text_color(colors.foreground)
+                                                            .child(draft_text),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .pt_1()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .text_xs()
+                                                            .child(
+                                                                div()
+                                                                    .id((
+                                                                        "transcript-detached-copy",
+                                                                        index,
+                                                                    ))
+                                                                    .px_2()
+                                                                    .py(px(2.))
+                                                                    .rounded(
+                                                                        crate::ui::theme::radius::SM,
+                                                                    )
+                                                                    .border_1()
+                                                                    .border_color(colors.border)
+                                                                    .bg(colors.background)
+                                                                    .text_color(colors.foreground)
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |_, _, _, cx| {
+                                                                            cx.write_to_clipboard(
+                                                                                ClipboardItem::new_string(
+                                                                                    copy_text.clone(),
+                                                                                ),
+                                                                            );
+                                                                            crate::application::toasts::success(
+                                                                                "Draft copied to clipboard",
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child("Copy draft"),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id((
+                                                                        "transcript-detached-dismiss",
+                                                                        index,
+                                                                    ))
+                                                                    .px_2()
+                                                                    .py(px(2.))
+                                                                    .rounded(
+                                                                        crate::ui::theme::radius::SM,
+                                                                    )
+                                                                    .border_1()
+                                                                    .border_color(colors.border)
+                                                                    .bg(colors.background)
+                                                                    .text_color(
+                                                                        colors.muted_foreground,
+                                                                    )
+                                                                    .cursor_pointer()
+                                                                    .on_click(cx.listener(
+                                                                        move |this, _, _, cx| {
+                                                                            this.discard_editor_draft(
+                                                                                &detached_id,
+                                                                                cx,
+                                                                            );
+                                                                        },
+                                                                    ))
+                                                                    .child("Dismiss"),
+                                                            ),
+                                                    )
+                                            },
+                                        )),
                                 )
                             })
                             .children(children)
@@ -3372,7 +3848,7 @@ mod tests {
         settle(cx, &|cx| view.read_with(cx, |view, _| view.error.is_some()));
         view.update(cx, |view, cx| view.set_edit_mode(false, cx));
         settle(cx, &|cx| {
-            view.read_with(cx, |view, _| view.editors[&id].saving.is_none())
+            view.read_with(cx, |view, _| !view.editors[&id].is_saving())
         });
         sql(&runtime, "UPDATE sessions SET locked = 0 WHERE id = 's'");
         view.update(cx, |view, cx| view.set_edit_mode(true, cx));
@@ -3410,7 +3886,7 @@ mod tests {
             view.read_with(cx, |view, _| {
                 view.editors
                     .get(&id)
-                    .is_none_or(|editor| editor.saving.is_none())
+                    .is_none_or(|editor| !editor.is_saving())
             })
         });
         let words = stored_words(&runtime);
@@ -4380,7 +4856,7 @@ mod tests {
         });
         settle(cx, &|cx| {
             stored_words(&runtime).contains("Hi")
-                && view.read_with(cx, |view, _| view.editors[&id].saving.is_none())
+                && view.read_with(cx, |view, _| !view.editors[&id].is_saving())
         });
         assert_eq!(view.read_with(cx, |view, _| view.segments.len()), 1);
 
@@ -5091,14 +5567,43 @@ mod tests {
             ["Hello", "w", "or", "ld"]
         );
         view2.read_with(cx, |view, cx| {
+            let editor = &view.editors[&id];
             assert_eq!(
-                view.editors[&id].input.read(cx).buffer.text,
+                editor.input.read(cx).buffer.text,
                 "Hi wor",
                 "stale split conflict must preserve the user's unsaved draft"
             );
+            assert_eq!(editor.source_conflict, Some(SourceConflict::Changed));
         });
 
-        // Fresh preview against the updated source words succeeds.
+        // Retrying without reconciling the draft must not attach the shortened source words
+        // or restore `"or"` back under Speaker 1.
+        view2.update(cx, |v, _| v.error = None);
+        window2
+            .update(cx, |view, window, cx| {
+                view.begin_split(&id, window, cx);
+            })
+            .unwrap();
+        view2.read_with(cx, |view, cx| {
+            assert!(
+                view.picker.is_none(),
+                "unreconciled stale draft must not open a fresh split preview"
+            );
+            assert!(view.error.is_some());
+            assert_eq!(view.editors[&id].input.read(cx).buffer.text, "Hi wor");
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Hello", "w", "or", "ld"]
+        );
+
+        // Adjusting the draft and explicitly reconciling rebases onto the updated source words,
+        // allowing a fresh split preview to succeed cleanly.
         let input2 = view2.read_with(cx, |v, _| v.editors[&id].input.clone());
         input2.update(cx, |input, cx| {
             input.set_text("Hi w".into(), cx);
@@ -5106,6 +5611,7 @@ mod tests {
         });
         window2
             .update(cx, |view, window, cx| {
+                assert!(view.reconcile_editor(&id, cx));
                 view.begin_split(&id, window, cx);
                 view.picker.as_mut().unwrap().selected =
                     Some(speakers::Choice::Person("bob".into()));
@@ -5125,6 +5631,580 @@ mod tests {
                 .map(|w| w.text.as_str())
                 .collect::<Vec<_>>(),
             ["Hi", "w", "or", "ld"]
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: a dirty draft must stay bound to the source words it incorporated rather
+    /// than silently attaching newer concurrent edits from another view, while an unrelated
+    /// revision bump on another segment with unchanged source words still allows splitting.
+    #[gpui::test]
+    fn dirty_draft_blocks_split_after_concurrent_segment_edit_but_allows_unrelated_revision_bump(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Dual Edit')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 2000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w1","text":" world","start_ms":100,"end_ms":200,"channel":0},
+              {"id":"w2","text":"Later","start_ms":500,"end_ms":600,"channel":1},
+              {"id":"w3","text":" turn","start_ms":600,"end_ms":700,"channel":1}
+            ]')"#,
+        );
+
+        let rt1 = runtime.clone();
+        let window1 = cx.add_window(|_, cx| TranscriptView::new(rt1, SessionId("s".into()), cx));
+        let rt2 = runtime.clone();
+        let window2 = cx.add_window(|_, cx| TranscriptView::new(rt2, SessionId("s".into()), cx));
+        let view1 = window1.update(cx, |_, _, cx| cx.entity()).unwrap();
+        let view2 = window2.update(cx, |_, _, cx| cx.entity()).unwrap();
+        let any_window1: gpui::AnyWindowHandle = window1.into();
+        let any_window2: gpui::AnyWindowHandle = window2.into();
+        let settle_both =
+            |cx: &mut gpui::TestAppContext, done: &dyn Fn(&mut gpui::TestAppContext) -> bool| {
+                for _ in 0..400 {
+                    cx.update_window(any_window1, |_, window, cx| window.draw(cx).clear(cx))
+                        .unwrap();
+                    cx.update_window(any_window2, |_, window, cx| window.draw(cx).clear(cx))
+                        .unwrap();
+                    cx.run_until_parked();
+                    if done(cx) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                panic!("dual-view dirty draft test did not settle");
+            };
+
+        settle_both(cx, &|cx| {
+            view1.read_with(cx, |v, _| v.segments.len() == 2)
+                && view2.read_with(cx, |v, _| v.segments.len() == 2)
+        });
+        view1.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        view2.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        settle_both(cx, &|cx| {
+            view1.read_with(cx, |v, _| v.editors.len() == 2)
+                && view2.read_with(cx, |v, _| v.editors.len() == 2)
+        });
+        let seg1_id = view1.read_with(cx, |v, _| v.segments[0].id.clone());
+        let seg2_id = view1.read_with(cx, |v, _| v.segments[1].id.clone());
+
+        // 1. View B edits `Hello world` -> `Hello earth` (unsaved). View A saves `Greetings world`.
+        // View B must preserve `Hello earth`, refuse to split or save over `Greetings`, and keep
+        // `Greetings world` intact in SQLite.
+        let b_seg1_input = view2.read_with(cx, |v, _| v.editors[&seg1_id].input.clone());
+        b_seg1_input.update(cx, |input, cx| {
+            input.set_text("Hello earth".into(), cx);
+            input.buffer.move_to("Hello ".len(), false);
+        });
+        let a_seg1_input = view1.read_with(cx, |v, _| v.editors[&seg1_id].input.clone());
+        view1.update(cx, |view, cx| {
+            a_seg1_input.update(cx, |input, cx| input.set_text("Greetings world".into(), cx));
+            view.commit(&seg1_id, cx);
+        });
+        settle_both(cx, &|cx| {
+            view2.read_with(cx, |v, _| {
+                v.editors[&seg1_id].source_conflict == Some(SourceConflict::Changed)
+            })
+        });
+
+        window2
+            .update(cx, |view, window, cx| {
+                view.begin_split(&seg1_id, window, cx);
+                view.commit(&seg1_id, cx);
+            })
+            .unwrap();
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+        view2.read_with(cx, |view, cx| {
+            assert!(view.picker.is_none());
+            assert_eq!(
+                view.editors[&seg1_id].input.read(cx).buffer.text,
+                "Hello earth"
+            );
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Greetings", "world", "Later", " turn"]
+        );
+
+        // 2. Unrelated revision bump: View B has dirty draft `Later next` on Segment 2 while
+        // View A saves an edit on Segment 1. Segment 2's source words are unchanged, so View B
+        // can still split `next` to Bob without false conflict.
+        let b_seg2_input = view2.read_with(cx, |v, _| v.editors[&seg2_id].input.clone());
+        b_seg2_input.update(cx, |input, cx| {
+            input.set_text("Later next".into(), cx);
+            input.buffer.move_to("Later ".len(), false);
+        });
+        view1.update(cx, |view, cx| {
+            a_seg1_input.update(cx, |input, cx| input.set_text("Welcome world".into(), cx));
+            view.commit(&seg1_id, cx);
+        });
+        settle_both(cx, &|cx| {
+            view2.read_with(cx, |v, _| {
+                v.segments[0].text == "Welcome world" && v.transcript_revisions["t"] >= 2
+            })
+        });
+
+        view2.read_with(cx, |v, _| {
+            assert_eq!(v.editors[&seg2_id].source_conflict, None);
+        });
+        window2
+            .update(cx, |view, window, cx| {
+                view.begin_split(&seg2_id, window, cx);
+                view.picker.as_mut().unwrap().selected =
+                    Some(speakers::Choice::Person("bob".into()));
+                view.confirm_speaker(cx);
+            })
+            .unwrap();
+        settle_both(cx, &|cx| {
+            view2.read_with(cx, |v, _| {
+                v.pending_splits.is_empty() && v.segments.len() == 3
+            })
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Welcome", "world", "Later", "next"]
+        );
+        view2.read_with(cx, |v, _| {
+            assert_eq!(v.segments[2].speaker_label, "Bob");
+            assert_eq!(v.segments[2].text, "next");
+        });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: when another view's split removes the row holding an unconfirmed split
+    /// preview and dirty draft, the invisible preview must be invalidated immediately while the
+    /// draft stays available for recovery and close/blur/autosave must never flush it against the
+    /// obsolete word IDs.
+    #[gpui::test]
+    fn removed_row_invalidates_unconfirmed_split_preview_and_blocks_obsolete_flush(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Removed Row Flush')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w1","text":" world","start_ms":100,"end_ms":200,"channel":0}
+            ]')"#,
+        );
+
+        let rt1 = runtime.clone();
+        let window_a = cx.add_window(|_, cx| TranscriptView::new(rt1, SessionId("s".into()), cx));
+        let view_a = window_a.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        let open_session = futures::executor::block_on(
+            runtime
+                .open_session(
+                    SessionId("s".into()),
+                    desktop_runtime::CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let rt2 = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let window_b = cx.add_window(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                rt2,
+                open_session,
+                vault,
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let note_window_b = window_b.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        let any_a: gpui::AnyWindowHandle = window_a.into();
+        let any_b: gpui::AnyWindowHandle = window_b.into();
+        let settle_both =
+            |cx: &mut gpui::TestAppContext, done: &dyn Fn(&mut gpui::TestAppContext) -> bool| {
+                for _ in 0..400 {
+                    cx.update_window(any_a, |_, window, cx| window.draw(cx).clear(cx))
+                        .unwrap();
+                    cx.update_window(any_b, |_, window, cx| window.draw(cx).clear(cx))
+                        .unwrap();
+                    cx.run_until_parked();
+                    if done(cx) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                panic!("removed-row flush test did not settle");
+            };
+
+        settle_both(cx, &|cx| {
+            view_a.read_with(cx, |v, _| v.segments.len() == 1)
+                && note_window_b.read_with(cx, |win, cx| win.is_editor_loaded(cx))
+        });
+        note_window_b.update(cx, |win, cx| {
+            win.note()
+                .update(cx, |note, cx| note.select_transcript_tab(cx));
+        });
+        settle_both(cx, &|cx| {
+            note_window_b.read_with(cx, |win, cx| {
+                win.note()
+                    .read(cx)
+                    .transcript()
+                    .is_some_and(|t| t.read(cx).segments.len() == 1)
+            })
+        });
+        let view_b =
+            note_window_b.read_with(cx, |win, cx| win.note().read(cx).transcript().unwrap());
+        view_a.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        view_b.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        settle_both(cx, &|cx| {
+            view_a.read_with(cx, |v, _| v.editors.len() == 1)
+                && view_b.read_with(cx, |v, _| v.editors.len() == 1)
+        });
+        let old_id = view_b.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
+
+        // View B edits `Hello world` -> `Hello earth` and opens a split preview.
+        let b_input = view_b.read_with(cx, |v, _| v.editors[&old_id].input.clone());
+        b_input.update(cx, |input, cx| {
+            input.set_text("Hello earth".into(), cx);
+            input.buffer.move_to("Hello ".len(), false);
+        });
+        window_b
+            .update(cx, |_, window, cx| {
+                view_b.update(cx, |view, cx| view.begin_split(&old_id, window, cx));
+            })
+            .unwrap();
+        assert!(view_b.read_with(cx, |v, _| v.picker.is_some()));
+
+        // View A splits `Hell|o world` and assigns the tail to Bob, removing `old_id`.
+        let a_input = view_a.read_with(cx, |v, _| v.editors[&old_id].input.clone());
+        a_input.update(cx, |input, _| input.buffer.move_to("Hell".len(), false));
+        window_a
+            .update(cx, |view, window, cx| {
+                view.begin_split(&old_id, window, cx);
+                view.picker.as_mut().unwrap().selected =
+                    Some(speakers::Choice::Person("bob".into()));
+                view.confirm_speaker(cx);
+            })
+            .unwrap();
+        settle_both(cx, &|cx| {
+            view_a.read_with(cx, |v, _| {
+                v.pending_splits.is_empty() && v.segments.len() == 2
+            }) && view_b.read_with(cx, |v, _| {
+                v.segments.len() == 2 && !v.segments.iter().any(|s| s.id == old_id)
+            })
+        });
+
+        // View B's unconfirmed preview must be invalidated while keeping the draft for recovery.
+        view_b.read_with(cx, |v, cx| {
+            assert!(
+                v.picker.is_none(),
+                "disappeared row must invalidate preview"
+            );
+            let editor = v
+                .editors
+                .get(&old_id)
+                .expect("disappeared row must keep draft available for recovery");
+            assert_eq!(editor.source_conflict, Some(SourceConflict::Removed));
+            assert_eq!(editor.input.read(cx).buffer.text, "Hello earth");
+        });
+
+        // Blur/commit, leaving edit mode, and NoteWindow::flush must not write against the
+        // obsolete word IDs, and flush must report Conflict so close pauses with draft retained.
+        view_b.update(cx, |v, cx| {
+            v.commit(&old_id, cx);
+            v.set_edit_mode(false, cx);
+        });
+        let flush = note_window_b.update(cx, |win, cx| win.flush(true, cx));
+        let flush_result = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let slot = flush_result.clone();
+        cx.spawn(|_| async move {
+            *slot.lock().unwrap() = Some(flush.await);
+        })
+        .detach();
+        settle_both(cx, &|_| flush_result.lock().unwrap().is_some());
+        assert!(matches!(
+            flush_result.lock().unwrap().as_ref().unwrap(),
+            Err(desktop_runtime::ServiceError::Conflict)
+        ));
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| (w.text.as_str(), w.id.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("Hell", "w0"),
+                ("o", persisted[1].id.as_str()),
+                ("world", "w1"),
+            ]
+        );
+
+        // Dismissing the recovery draft lets NoteWindow::flush succeed cleanly.
+        note_window_b.update(cx, |win, cx| win.resume(cx));
+        view_b.update(cx, |v, cx| v.discard_editor_draft(&old_id, cx));
+        let clean_flush = note_window_b.update(cx, |win, cx| win.flush(true, cx));
+        let clean_result = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let clean_slot = clean_result.clone();
+        cx.spawn(|_| async move {
+            *clean_slot.lock().unwrap() = Some(clean_flush.await);
+        })
+        .detach();
+        settle_both(cx, &|_| clean_result.lock().unwrap().is_some());
+        assert!(clean_result.lock().unwrap().as_ref().unwrap().is_ok());
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: deleting a word, letting autosave empty its cue, and pressing Undo must
+    /// restore that word back into its original timed record instead of merging it into a neighbor.
+    #[gpui::test]
+    fn delete_autosave_and_undo_restores_word_to_original_timed_record(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Undo Timestamps')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 2000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":200,"channel":0},
+              {"id":"w1","text":" world","start_ms":1000,"end_ms":1200,"channel":0}
+            ]')"#,
+        );
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.segments.len() == 1)
+        });
+        view.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.editors.len() == 1)
+        });
+        let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
+
+        // Focus editor, select " world", and delete it through the input so undo history records it.
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.buffer.move_to("Hello".len(), false);
+                input.buffer.move_to("Hello world".len(), true);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("backspace");
+        assert_eq!(
+            input.read_with(cx, |input, _| input.buffer.text.clone()),
+            "Hello"
+        );
+
+        // Wait for 800 ms autosave to empty w1.
+        cx.executor().advance_clock(Duration::from_millis(850));
+        settle(cx, &|_| {
+            let words: Vec<crate::meeting::model::Word> =
+                serde_json::from_str(&stored_words(&runtime)).unwrap();
+            words[0].text == "Hello" && words[1].text.is_empty()
+        });
+
+        // Undo the deletion and wait for autosave again: "world" must return to w1 (1000..1200 ms).
+        cx.simulate_keystrokes("secondary-z");
+        assert_eq!(
+            input.read_with(cx, |input, _| input.buffer.text.clone()),
+            "Hello world"
+        );
+        cx.executor().advance_clock(Duration::from_millis(850));
+        settle(cx, &|_| {
+            let words: Vec<crate::meeting::model::Word> =
+                serde_json::from_str(&stored_words(&runtime)).unwrap();
+            words[0].text == "Hello" && words[1].text == "world"
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [("w0", "Hello", 0, 200), ("w1", "world", 1000, 1200)]
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: selecting a substring inside a speaker's word and confirming that same
+    /// speaker in the split picker must preserve the original word without inserting spaces,
+    /// while still saving any pending text edits.
+    #[gpui::test]
+    fn choosing_current_speaker_in_split_picker_preserves_word_and_saves_pending_edits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Same Speaker Split')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, speaker_hints_json)
+            VALUES (
+              't', 's', 0, 1000,
+              '[{"id":"w0","text":"Hello","start_ms":0,"end_ms":200,"channel":0},{"id":"w1","text":" world","start_ms":200,"end_ms":500,"channel":0}]',
+              '[{"id":"w0:user_speaker_assignment:segment","word_id":"w0","type":"user_speaker_assignment","value":"{\"human_id\":\"bob\",\"scope\":\"segment\",\"word_ids\":[\"w0\",\"w1\"],\"extend_to_adjacent\":false}"}]'
+            )"#,
+        );
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.segments.len() == 1 && view.segments[0].speaker_label == "Bob"
+            })
+        });
+        view.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.editors.len() == 1)
+        });
+        let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
+
+        // 1. Select "or" inside Bob's "world" and choose Bob -> no fragmentation ("w or ld").
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.buffer.move_to("Hello w".len(), false);
+                input.buffer.move_to("Hello wor".len(), true);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none() && view.pending_splits.is_empty() && view.editors.len() == 1
+            })
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.trim()))
+                .collect::<Vec<_>>(),
+            [("w0", "Hello"), ("w1", "world")]
+        );
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.segments.len(), 1);
+            assert_eq!(view.segments[0].text, "Hello world");
+        });
+
+        // 2. Edit "Hello world" -> "Hi world", select "or", and choose Bob -> saves "Hi" without
+        // fragmenting "world".
+        let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.set_text("Hi world".into(), cx);
+                input.buffer.move_to("Hi w".len(), false);
+                input.buffer.move_to("Hi wor".len(), true);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none()
+                    && view.pending_splits.is_empty()
+                    && view.segments[0].text == "Hi world"
+            })
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.trim()))
+                .collect::<Vec<_>>(),
+            [("w0", "Hi"), ("w1", "world")]
         );
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
