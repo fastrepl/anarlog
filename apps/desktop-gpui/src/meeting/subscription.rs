@@ -906,20 +906,11 @@ async fn verify_refresh_commit(
 pub struct PendingSubscriptionSave {
     pub encoded: String,
     pub base_url: String,
-    pub keyring_written: bool,
-    pub prior_secret: Option<String>,
-    pub committed_epoch: Option<u64>,
 }
 
 impl PendingSubscriptionSave {
     pub fn new(encoded: String, base_url: String) -> Self {
-        Self {
-            encoded,
-            base_url,
-            keyring_written: false,
-            prior_secret: None,
-            committed_epoch: None,
-        }
+        Self { encoded, base_url }
     }
 }
 
@@ -929,11 +920,35 @@ pub struct SaveCredentialError {
     pub pending: PendingSubscriptionSave,
 }
 
-async fn write_subscription_provider_row(
+#[derive(Debug)]
+pub struct DisconnectCredentialError {
+    pub error: ServiceError,
+    pub settings_changed: bool,
+}
+
+impl std::fmt::Display for DisconnectCredentialError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.error)
+    }
+}
+
+struct PriorProviderRow {
+    raw: Option<String>,
+    had_inline_api_key: bool,
+}
+
+struct PriorDisconnectSettings {
+    provider_row: Option<String>,
+    legacy_entry: Option<String>,
+    active_provider: Option<String>,
+    active_model: Option<String>,
+}
+
+async fn write_subscription_provider_row_preserving_inline_key(
     services: &ProviderServices,
     provider: &str,
     base_url: &str,
-) -> Result<()> {
+) -> Result<PriorProviderRow> {
     let key = format!("ai_provider:llm:{provider}");
     let base_url = base_url.to_owned();
     services
@@ -947,21 +962,115 @@ async fn write_subscription_provider_row(
                 )
                 .await
                 .map_err(failure)?;
-            let mut config: Value = existing
+            let prior_raw = existing
                 .first()
                 .and_then(|row| row["value_json"].as_str())
+                .map(str::to_owned);
+            let mut config: Value = prior_raw
+                .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok())
                 .filter(Value::is_object)
                 .unwrap_or_else(|| json!({}));
+            let had_inline_api_key = config
+                .get("api_key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| !key.trim().is_empty());
             if let Some(object) = config.as_object_mut() {
                 object.insert("type".into(), json!("llm"));
                 object.insert("base_url".into(), json!(base_url));
-                object.insert("api_key".into(), json!(""));
+                if !had_inline_api_key {
+                    object.insert("api_key".into(), json!(""));
+                }
             }
             runtime_services
                 .executor
                 .execute_transaction(vec![TransactionStatement {
                     sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+                    params: vec![json!(key), json!(config.to_string())],
+                    expected_rows_affected: Some(1),
+                }])
+                .await
+                .map_err(failure)?;
+            Ok(PriorProviderRow {
+                raw: prior_raw,
+                had_inline_api_key,
+            })
+        })?
+        .receive()
+        .await
+}
+
+async fn restore_subscription_provider_row(
+    services: &ProviderServices,
+    provider: &str,
+    prior_raw: Option<String>,
+) {
+    let key = format!("ai_provider:llm:{provider}");
+    let statement = match prior_raw {
+        Some(raw) => TransactionStatement {
+            sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+            params: vec![json!(key), json!(raw)],
+            expected_rows_affected: Some(1),
+        },
+        None => TransactionStatement {
+            sql: "DELETE FROM app_settings WHERE id = ?1".into(),
+            params: vec![json!(key)],
+            expected_rows_affected: None,
+        },
+    };
+    let result = match services.runtime.submit(move |runtime_services| async move {
+        runtime_services
+            .executor
+            .execute_transaction(vec![statement])
+            .await
+            .map_err(failure)?;
+        Ok(())
+    }) {
+        Ok(reply) => reply.receive().await,
+        Err(error) => Err(error),
+    };
+    if let Err(error) = result {
+        tracing::warn!(
+            %error,
+            provider,
+            "could not restore prior subscription settings row after keyring write failed"
+        );
+    }
+}
+
+async fn clear_subscription_provider_inline_key(
+    services: &ProviderServices,
+    provider: &str,
+) -> Result<()> {
+    let key = format!("ai_provider:llm:{provider}");
+    services
+        .runtime
+        .submit(move |runtime_services| async move {
+            let existing = runtime_services
+                .executor
+                .execute(
+                    "SELECT value_json FROM app_settings WHERE id = ?1 LIMIT 1".into(),
+                    vec![json!(key)],
+                )
+                .await
+                .map_err(failure)?;
+            let Some(raw) = existing
+                .first()
+                .and_then(|row| row["value_json"].as_str())
+            else {
+                return Ok(());
+            };
+            let Ok(mut config) = serde_json::from_str::<Value>(raw) else {
+                return Ok(());
+            };
+            let Some(object) = config.as_object_mut() else {
+                return Ok(());
+            };
+            object.insert("api_key".into(), json!(""));
+            runtime_services
+                .executor
+                .execute_transaction(vec![TransactionStatement {
+                    sql: "UPDATE app_settings SET value_json = ?2, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?1".into(),
                     params: vec![json!(key), json!(config.to_string())],
                     expected_rows_affected: Some(1),
                 }])
@@ -976,7 +1085,7 @@ async fn write_subscription_provider_row(
 pub async fn commit_subscription_credential(
     services: &ProviderServices,
     provider: &str,
-    mut pending: PendingSubscriptionSave,
+    pending: PendingSubscriptionSave,
     cancel: &CancellationToken,
 ) -> std::result::Result<(), SaveCredentialError> {
     if cancel.is_cancelled() {
@@ -1002,55 +1111,47 @@ pub async fn commit_subscription_credential(
             pending,
         });
     }
-    let needs_keyring_write = !pending.keyring_written
-        || pending.committed_epoch != Some(coord.epoch.load(Ordering::SeqCst));
-    if needs_keyring_write {
-        let prior = match (services.secret)(ProviderKind::Llm, provider.to_owned()).await {
-            Ok(raw) => raw.filter(|value| !value.is_empty()),
-            Err(error) => {
-                return Err(SaveCredentialError { error, pending });
-            }
-        };
-        if let Err(error) = (services.secret_write)(
-            ProviderKind::Llm,
-            provider.to_owned(),
-            pending.encoded.clone(),
-        )
-        .await
-        {
-            return Err(SaveCredentialError { error, pending });
-        }
-        // Commit point: once the keyring write succeeds under the mutation lock, earlier refreshes are superseded.
-        let epoch = coord.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        pending.prior_secret = prior;
-        pending.keyring_written = true;
-        pending.committed_epoch = Some(epoch);
-    }
-    if let Err(error) = write_subscription_provider_row(services, provider, &pending.base_url).await
+    // Persist the settings row first so the new credential never becomes readable in the live
+    // keyring slot or invalidates an in-flight refresh of the previous account if settings fail.
+    let prior_row = match write_subscription_provider_row_preserving_inline_key(
+        services,
+        provider,
+        &pending.base_url,
+    )
+    .await
     {
+        Ok(prior_row) => prior_row,
+        Err(error) => return Err(SaveCredentialError { error, pending }),
+    };
+    if cancel.is_cancelled() {
+        restore_subscription_provider_row(services, provider, prior_row.raw).await;
+        return Err(SaveCredentialError {
+            error: ServiceError::Cancelled,
+            pending,
+        });
+    }
+    if let Err(error) = (services.secret_write)(
+        ProviderKind::Llm,
+        provider.to_owned(),
+        pending.encoded.clone(),
+    )
+    .await
+    {
+        restore_subscription_provider_row(services, provider, prior_row.raw).await;
         return Err(SaveCredentialError { error, pending });
     }
-    Ok(())
-}
-
-pub async fn rollback_subscription_credential(
-    services: &ProviderServices,
-    provider: &str,
-    pending: &PendingSubscriptionSave,
-) -> Result<()> {
-    if !pending.keyring_written {
-        return Ok(());
-    }
-    let coord = services.subscription_coordinator.provider(provider);
-    let _mutation_lock = coord.mutation.lock().await;
-    if let Some(expected_epoch) = pending.committed_epoch
-        && coord.epoch.load(Ordering::SeqCst) != expected_epoch
-    {
-        return Ok(());
-    }
-    let restored = pending.prior_secret.clone().unwrap_or_default();
-    (services.secret_write)(ProviderKind::Llm, provider.to_owned(), restored).await?;
+    // Commit point: both the settings row and the keyring credential are now persisted, so
+    // earlier refreshes are superseded.
     coord.epoch.fetch_add(1, Ordering::SeqCst);
+    if prior_row.had_inline_api_key
+        && let Err(error) = clear_subscription_provider_inline_key(services, provider).await
+    {
+        tracing::warn!(
+            %error,
+            provider,
+            "could not clear legacy inline api_key after saving subscription credential to keyring"
+        );
+    }
     Ok(())
 }
 
@@ -1061,79 +1162,189 @@ pub async fn save_subscription_credential(
     base_url: String,
     cancel: &CancellationToken,
 ) -> Result<()> {
-    match commit_subscription_credential(
+    commit_subscription_credential(
         services,
         provider,
         PendingSubscriptionSave::new(encoded, base_url),
         cancel,
     )
     .await
-    {
-        Ok(()) => Ok(()),
-        Err(SaveCredentialError { error, pending }) => {
-            if pending.keyring_written
-                && let Err(rollback_error) =
-                    rollback_subscription_credential(services, provider, &pending).await
-            {
-                tracing::warn!(
-                    %rollback_error,
-                    provider,
-                    "could not restore prior subscription keyring state after settings save failed"
-                );
-            }
-            Err(error)
-        }
-    }
+    .map_err(|failure| failure.error)
 }
 
 pub async fn disconnect_subscription_credential(
     services: &ProviderServices,
     provider: &str,
     clear_active: bool,
-) -> Result<()> {
+) -> std::result::Result<(), DisconnectCredentialError> {
     let coord = services.subscription_coordinator.provider(provider);
     let _mutation_lock = coord.mutation.lock().await;
-    coord.epoch.fetch_add(1, Ordering::SeqCst);
-    (services.secret_write)(ProviderKind::Llm, provider.to_owned(), String::new()).await?;
     let key = format!("ai_provider:llm:{provider}");
     let legacy_path = (!provider.is_empty()
         && provider
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')))
     .then(|| format!("$.ai.llm.\"{provider}\""));
-    services
-        .runtime
-        .submit(move |runtime_services| async move {
-            let mut statements = vec![TransactionStatement {
-                sql: "DELETE FROM app_settings WHERE id = ?1".into(),
-                params: vec![json!(key)],
+    let provider_id = provider.to_owned();
+    let key_for_delete = key.clone();
+    let legacy_path_for_delete = legacy_path.clone();
+    // Remove settings before deleting the keyring entry so a settings transaction failure never
+    // strands a selected, Connected provider without its live credential.
+    let prior = match services.runtime.submit(move |runtime_services| async move {
+        let rows = runtime_services
+            .executor
+            .execute(
+                "SELECT id, value_json FROM app_settings WHERE id IN (?1, 'legacy_settings_document', 'current_llm_provider', 'current_llm_model')"
+                    .into(),
+                vec![json!(key_for_delete)],
+            )
+            .await
+            .map_err(failure)?;
+        let mut prior = PriorDisconnectSettings {
+            provider_row: None,
+            legacy_entry: None,
+            active_provider: None,
+            active_model: None,
+        };
+        for row in &rows {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            let Some(raw) = row["value_json"].as_str() else {
+                continue;
+            };
+            if id == key_for_delete {
+                prior.provider_row = Some(raw.to_owned());
+            } else if id == "legacy_settings_document" && legacy_path_for_delete.is_some() {
+                if let Ok(doc) = serde_json::from_str::<Value>(raw)
+                    && let Some(entry) = doc
+                        .get("ai")
+                        .and_then(|ai| ai.get("llm"))
+                        .and_then(|llm| llm.get(&provider_id))
+                {
+                    prior.legacy_entry = Some(entry.to_string());
+                }
+            } else if id == "current_llm_provider" {
+                prior.active_provider = Some(raw.to_owned());
+            } else if id == "current_llm_model" {
+                prior.active_model = Some(raw.to_owned());
+            }
+        }
+        let mut statements = vec![TransactionStatement {
+            sql: "DELETE FROM app_settings WHERE id = ?1".into(),
+            params: vec![json!(key_for_delete)],
+            expected_rows_affected: None,
+        }];
+        if let Some(legacy_path) = legacy_path_for_delete {
+            statements.push(TransactionStatement {
+                sql: "UPDATE app_settings SET value_json = json_remove(value_json, ?1), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 'legacy_settings_document' AND json_valid(value_json) AND json_type(value_json, ?1) IS NOT NULL".into(),
+                params: vec![json!(legacy_path)],
                 expected_rows_affected: None,
-            }];
-            if let Some(legacy_path) = legacy_path {
+            });
+        }
+        if clear_active {
+            for setting_key in ["current_llm_provider", "current_llm_model"] {
                 statements.push(TransactionStatement {
-                    sql: "UPDATE app_settings SET value_json = json_remove(value_json, ?1), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 'legacy_settings_document' AND json_valid(value_json) AND json_type(value_json, ?1) IS NOT NULL".into(),
-                    params: vec![json!(legacy_path)],
+                    sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+                    params: vec![json!(setting_key), json!(json!("").to_string())],
+                    expected_rows_affected: Some(1),
+                });
+            }
+        }
+        runtime_services
+            .executor
+            .execute_transaction(statements)
+            .await
+            .map_err(failure)?;
+        Ok(prior)
+    }) {
+        Ok(reply) => match reply.receive().await {
+            Ok(prior) => prior,
+            Err(error) => {
+                return Err(DisconnectCredentialError {
+                    error,
+                    settings_changed: false,
+                });
+            }
+        },
+        Err(error) => {
+            return Err(DisconnectCredentialError {
+                error,
+                settings_changed: false,
+            });
+        }
+    };
+
+    if let Err(keyring_error) =
+        (services.secret_write)(ProviderKind::Llm, provider.to_owned(), String::new()).await
+    {
+        let restore_result = match services.runtime.submit(move |runtime_services| async move {
+            let mut statements = Vec::new();
+            if let Some(raw) = prior.provider_row {
+                statements.push(TransactionStatement {
+                    sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+                    params: vec![json!(key), json!(raw)],
+                    expected_rows_affected: Some(1),
+                });
+            }
+            if let (Some(legacy_path), Some(entry_json)) = (legacy_path, prior.legacy_entry) {
+                statements.push(TransactionStatement {
+                    sql: "UPDATE app_settings SET value_json = json_set(value_json, ?1, json(?2)), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = 'legacy_settings_document' AND json_valid(value_json)".into(),
+                    params: vec![json!(legacy_path), json!(entry_json)],
                     expected_rows_affected: None,
                 });
             }
             if clear_active {
-                for setting_key in ["current_llm_provider", "current_llm_model"] {
-                    statements.push(TransactionStatement {
-                        sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
-                        params: vec![json!(setting_key), json!(json!("").to_string())],
-                        expected_rows_affected: Some(1),
-                    });
+                for (setting_key, prior_value) in [
+                    ("current_llm_provider", prior.active_provider),
+                    ("current_llm_model", prior.active_model),
+                ] {
+                    match prior_value {
+                        Some(raw) => statements.push(TransactionStatement {
+                            sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+                            params: vec![json!(setting_key), json!(raw)],
+                            expected_rows_affected: Some(1),
+                        }),
+                        None => statements.push(TransactionStatement {
+                            sql: "DELETE FROM app_settings WHERE id = ?1".into(),
+                            params: vec![json!(setting_key)],
+                            expected_rows_affected: None,
+                        }),
+                    }
                 }
             }
-            runtime_services
-                .executor
-                .execute_transaction(statements)
-                .await
-                .map_err(failure)?;
+            if !statements.is_empty() {
+                runtime_services
+                    .executor
+                    .execute_transaction(statements)
+                    .await
+                    .map_err(failure)?;
+            }
             Ok(())
-        })?
-        .receive()
-        .await
+        }) {
+            Ok(reply) => reply.receive().await,
+            Err(error) => Err(error),
+        };
+        return match restore_result {
+            Ok(()) => Err(DisconnectCredentialError {
+                error: keyring_error,
+                settings_changed: false,
+            }),
+            Err(restore_error) => {
+                coord.epoch.fetch_add(1, Ordering::SeqCst);
+                Err(DisconnectCredentialError {
+                    error: failure(format!(
+                        "Could not remove {} credentials from the keyring ({keyring_error}), and could not restore settings ({restore_error}).",
+                        provider_display_name(provider)
+                    )),
+                    settings_changed: true,
+                })
+            }
+        };
+    }
+
+    coord.epoch.fetch_add(1, Ordering::SeqCst);
+    Ok(())
 }
 
 pub async fn resolve(
@@ -2639,6 +2850,660 @@ mod tests {
             )
             .await
             .is_err()
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn commit_overwrites_incomplete_chunked_keyring_entry_and_fails_on_write_error() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        const WINDOWS_MAX_UTF16_UNITS: usize = 1280;
+
+        #[derive(Default)]
+        struct ChunkedKeychain {
+            entries: Mutex<HashMap<(String, String), String>>,
+            fail_writes: AtomicBool,
+        }
+        struct ChunkedSlot {
+            keychain: Arc<ChunkedKeychain>,
+            key: (String, String),
+        }
+        impl anlg_desktop_identity::SecretSlot for ChunkedSlot {
+            fn get(&self) -> keyring::Result<String> {
+                self.keychain
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .get(&self.key)
+                    .cloned()
+                    .ok_or(keyring::Error::NoEntry)
+            }
+            fn set(&self, value: &str) -> keyring::Result<()> {
+                if self.keychain.fail_writes.load(Ordering::SeqCst) {
+                    return Err(keyring::Error::Invalid(
+                        "keychain".into(),
+                        "simulated access denied".into(),
+                    ));
+                }
+                if value.encode_utf16().count() > WINDOWS_MAX_UTF16_UNITS {
+                    return Err(keyring::Error::TooLong(
+                        "password encoded as UTF-16".into(),
+                        2560,
+                    ));
+                }
+                self.keychain
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .insert(self.key.clone(), value.to_owned());
+                Ok(())
+            }
+            fn delete(&self) -> keyring::Result<()> {
+                self.keychain
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .remove(&self.key)
+                    .map(|_| ())
+                    .ok_or(keyring::Error::NoEntry)
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let keychain = Arc::new(ChunkedKeychain::default());
+        let make_store = || {
+            let keychain = keychain.clone();
+            anlg_desktop_identity::SecureStore::new(
+                "com.hyprnote.stable",
+                move |service, account| {
+                    Ok(ChunkedSlot {
+                        keychain: keychain.clone(),
+                        key: (service.to_owned(), account.to_owned()),
+                    })
+                },
+            )
+        };
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: super::super::config::store_secrets(make_store()),
+            secret_write: store_writer(make_store()),
+            subscription_coordinator: Default::default(),
+        };
+
+        // Write a chunked credential (> 1280 UTF-16 units) and drop one chunk to simulate corruption.
+        let large_prior = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "r".repeat(1600),
+            access: "a".repeat(1600),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_corrupt".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        (services.secret_write)(ProviderKind::Llm, "chatgpt".into(), large_prior)
+            .await
+            .unwrap();
+        {
+            let mut entries = keychain.entries.lock().unwrap();
+            let chunk_key = entries
+                .keys()
+                .find(|(_, account)| account.contains(":chunk:"))
+                .cloned()
+                .expect("expected chunked keyring entry");
+            entries.remove(&chunk_key);
+        }
+        assert!(
+            (services.secret)(ProviderKind::Llm, "chatgpt".into())
+                .await
+                .is_err(),
+            "missing chunk must make read fail with incomplete-credential error"
+        );
+
+        // Recovery commit must overwrite the incomplete entry cleanly instead of aborting on read.
+        let replacement = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "recovered-refresh".into(),
+            access: "recovered-access".into(),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_recovered".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        commit_subscription_credential(
+            &services,
+            "chatgpt",
+            PendingSubscriptionSave::new(replacement.clone(), "https://api.openai.com/v1".into()),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (services.secret)(ProviderKind::Llm, "chatgpt".into())
+                .await
+                .unwrap(),
+            Some(replacement.clone())
+        );
+
+        // Unrelated keyring write/access failures remain fatal and restore the prior settings row.
+        keychain.fail_writes.store(true, Ordering::SeqCst);
+        let failed = commit_subscription_credential(
+            &services,
+            "chatgpt",
+            PendingSubscriptionSave::new(replacement.clone(), "https://changed.example/v1".into()),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(failed.error.to_string().contains("simulated access denied"));
+        let prefs = super::super::config::preferences(&runtime).await.unwrap();
+        assert_eq!(
+            prefs.provider(ProviderKind::Llm, "chatgpt")["base_url"].as_str(),
+            Some("https://api.openai.com/v1"),
+            "failed keyring write must restore prior provider settings row"
+        );
+        assert_eq!(
+            (services.secret)(ProviderKind::Llm, "chatgpt".into())
+                .await
+                .unwrap(),
+            Some(replacement)
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_reconnect_preserves_live_credential_and_overlapping_rotating_refresh() {
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+            sync::Notify,
+        };
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    Box::pin(async move {
+                        let mut map = secrets.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+
+        let account_a_v1 = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "acct-a-refresh-v1".into(),
+            access: "acct-a-access-v1".into(),
+            expires: 1,
+            account_id: Some("acct_a".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let account_b = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "acct-b-refresh".into(),
+            access: "acct-b-access".into(),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_b".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+
+        save_subscription_credential(
+            &services,
+            "chatgpt",
+            account_a_v1.clone(),
+            "https://api.openai.com/v1".into(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        // Start an in-flight refresh of Account A that will rotate its refresh token to v2.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let arrived = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let arrived_task = arrived.clone();
+        let release_task = release.clone();
+        let server_task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            arrived_task.notify_one();
+            release_task.notified().await;
+            let body = json!({
+                "access_token": "acct-a-access-v2",
+                "refresh_token": "acct-a-refresh-v2",
+                "expires_in": 3600
+            })
+            .to_string();
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        });
+
+        let endpoints = OAuthEndpoints {
+            chatgpt_token_url: format!("http://{addr}/oauth/token"),
+            strict_verification_hosts: false,
+            ..OAuthEndpoints::default()
+        };
+        let refresh_services = services.clone();
+        let refresh_input = account_a_v1.clone();
+        let refresh_task = tokio::spawn(async move {
+            resolve_with_endpoints(&refresh_services, "chatgpt", refresh_input, &endpoints).await
+        });
+        arrived.notified().await;
+
+        // Fail the settings write while attempting to reconnect as Account B.
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute(
+                        "CREATE TRIGGER fail_chatgpt_upsert BEFORE INSERT ON app_settings WHEN NEW.id = 'ai_provider:llm:chatgpt' BEGIN SELECT RAISE(ABORT, 'simulated settings write failure'); END".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let failed = commit_subscription_credential(
+            &services,
+            "chatgpt",
+            PendingSubscriptionSave::new(account_b.clone(), "https://api.openai.com/v1".into()),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            failed
+                .error
+                .to_string()
+                .contains("simulated settings write failure")
+        );
+        // Live keyring must still hold Account A v1, NOT the uncommitted Account B credential.
+        assert_eq!(
+            secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "chatgpt".into()))
+                .cloned(),
+            Some(account_a_v1),
+            "pending reconnect must not expose the new credential in the live keyring before settings commit"
+        );
+
+        // Release Account A's rotating refresh while reconnect is waiting in SaveRetry.
+        release.notify_one();
+        server_task.await.unwrap();
+        let rotated = refresh_task.await.unwrap().unwrap();
+        let parsed_rotated = parse(&rotated).unwrap();
+        assert_eq!(parsed_rotated.refresh, "acct-a-refresh-v2");
+        assert_eq!(parsed_rotated.access, "acct-a-access-v2");
+        assert_eq!(
+            secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "chatgpt".into()))
+                .cloned(),
+            Some(rotated.clone()),
+            "rotating refresh must commit v2 instead of being discarded by a failed reconnect"
+        );
+
+        // Cancelling (dropping `pending`) keeps rotated v2 intact, and retrying after fixing DB commits B.
+        let pending = failed.pending;
+        assert_eq!(
+            secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "chatgpt".into()))
+                .cloned(),
+            Some(rotated)
+        );
+
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute("DROP TRIGGER IF EXISTS fail_chatgpt_upsert".into(), vec![])
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        commit_subscription_credential(&services, "chatgpt", pending, &CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "chatgpt".into()))
+                .cloned(),
+            Some(account_b)
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn disconnect_failure_preserves_live_credential_and_reports_unrecoverable_settings_change()
+     {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let fail_secret_writes = Arc::new(AtomicBool::new(false));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                let fail_secret_writes = fail_secret_writes.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    let fail_secret_writes = fail_secret_writes.clone();
+                    Box::pin(async move {
+                        if fail_secret_writes.load(Ordering::SeqCst) {
+                            return Err(failure("simulated keyring delete failure"));
+                        }
+                        let mut map = secrets.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+
+        let live_cred = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "live-refresh".into(),
+            access: "live-access".into(),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_live".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let legacy_doc = json!({
+            "ai": {
+                "llm": {
+                    "chatgpt": {
+                        "type": "llm",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key": "legacy-chatgpt-key"
+                    },
+                    "openai": {
+                        "type": "llm",
+                        "base_url": "https://api.openai.com/v1",
+                        "api_key": "keep-openai-key"
+                    }
+                }
+            }
+        });
+        runtime
+            .submit(move |runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute_transaction(vec![
+                        TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("legacy_settings_document"),
+                                json!(legacy_doc.to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        },
+                        TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("current_llm_provider"),
+                                json!(json!("chatgpt").to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        },
+                        TransactionStatement {
+                            sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                            params: vec![
+                                json!("current_llm_model"),
+                                json!(json!("gpt-5.4").to_string()),
+                            ],
+                            expected_rows_affected: Some(1),
+                        },
+                    ])
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        save_subscription_credential(
+            &services,
+            "chatgpt",
+            live_cred.clone(),
+            "https://api.openai.com/v1".into(),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+
+        // 1. Settings transaction failure during disconnect leaves keyring & settings untouched.
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute(
+                        "CREATE TRIGGER fail_chatgpt_delete BEFORE DELETE ON app_settings WHEN OLD.id = 'ai_provider:llm:chatgpt' BEGIN SELECT RAISE(ABORT, 'simulated settings delete failure'); END".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let db_err = disconnect_subscription_credential(&services, "chatgpt", true)
+            .await
+            .unwrap_err();
+        assert!(!db_err.settings_changed);
+        assert_eq!(
+            secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "chatgpt".into()))
+                .cloned(),
+            Some(live_cred.clone()),
+            "settings failure during disconnect must preserve the live keyring credential"
+        );
+        let prefs = super::super::config::preferences(&runtime).await.unwrap();
+        assert_eq!(prefs.text("current_llm_provider"), "chatgpt");
+        assert_eq!(prefs.text("current_llm_model"), "gpt-5.4");
+        assert_eq!(
+            services
+                .connection(&prefs, ProviderKind::Llm, false)
+                .await
+                .unwrap()
+                .api_key,
+            live_cred
+        );
+
+        // 2. Keyring delete failure restores provider row, legacy entry, and active selection.
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute("DROP TRIGGER IF EXISTS fail_chatgpt_delete".into(), vec![])
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        fail_secret_writes.store(true, Ordering::SeqCst);
+        let keyring_err = disconnect_subscription_credential(&services, "chatgpt", true)
+            .await
+            .unwrap_err();
+        assert!(!keyring_err.settings_changed);
+        assert_eq!(
+            secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "chatgpt".into()))
+                .cloned(),
+            Some(live_cred.clone())
+        );
+        let prefs = super::super::config::preferences(&runtime).await.unwrap();
+        assert_eq!(prefs.text("current_llm_provider"), "chatgpt");
+        assert_eq!(prefs.text("current_llm_model"), "gpt-5.4");
+        assert_eq!(
+            prefs.provider(ProviderKind::Llm, "chatgpt")["base_url"].as_str(),
+            Some("https://api.openai.com/v1")
+        );
+        let legacy_rows = runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute(
+                        "SELECT value_json FROM app_settings WHERE id = 'legacy_settings_document'"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let restored_legacy: Value =
+            serde_json::from_str(legacy_rows[0]["value_json"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            restored_legacy["ai"]["llm"]["chatgpt"]["api_key"].as_str(),
+            Some("legacy-chatgpt-key")
+        );
+        assert_eq!(
+            restored_legacy["ai"]["llm"]["openai"]["api_key"].as_str(),
+            Some("keep-openai-key")
+        );
+
+        // 3. When both keyring deletion and settings restore fail, report settings_changed = true.
+        runtime
+            .submit(|runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute(
+                        "CREATE TRIGGER fail_chatgpt_restore BEFORE INSERT ON app_settings WHEN NEW.id = 'ai_provider:llm:chatgpt' BEGIN SELECT RAISE(ABORT, 'simulated restore failure'); END".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let unrecoverable = disconnect_subscription_credential(&services, "chatgpt", true)
+            .await
+            .unwrap_err();
+        assert!(unrecoverable.settings_changed);
+        assert!(
+            unrecoverable
+                .error
+                .to_string()
+                .contains("simulated keyring delete failure")
+        );
+        assert!(
+            unrecoverable
+                .error
+                .to_string()
+                .contains("simulated restore failure")
         );
 
         runtime.shutdown().await.unwrap();

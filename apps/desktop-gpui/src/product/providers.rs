@@ -376,7 +376,7 @@ impl Snapshot {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Operation {
     Loading,
     Saving,
@@ -449,7 +449,7 @@ fn is_local_stt_provider(kind: ProviderKind, provider: &str) -> bool {
     kind == ProviderKind::Stt && matches!(provider, "soniqo" | "apple_speech")
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ReloadRestore {
     None,
     All,
@@ -511,12 +511,10 @@ enum ConnectPhase {
     /// Keyring and database commit has started; cancellation is no longer safe.
     Saving,
     /// An issued credential could not finish saving locally; retrying saves it without
-    /// re-exchanging the authorization code, and cancelling restores the prior keyring state.
+    /// re-exchanging the authorization code, and cancelling discards the uncommitted credential.
     SaveRetry {
         pending: subscription::PendingSubscriptionSave,
     },
-    /// Restoring the prior keyring state after the user abandoned a failed local save.
-    RollingBack,
 }
 
 const SUBSCRIPTION_PROVIDERS: [&str; 5] =
@@ -584,6 +582,7 @@ pub struct ProviderView {
     subscription_input: Entity<TextInput>,
     subscription_secret_input: Entity<TextInput>,
     subscription_states: std::collections::HashMap<&'static str, SubscriptionStatus>,
+    subscription_state_epochs: std::collections::HashMap<&'static str, u64>,
     subscription_connect: Option<ActiveSubscriptionConnect>,
     connect_generation: u64,
     oauth_endpoints: OAuthEndpoints,
@@ -595,33 +594,17 @@ pub struct ProviderView {
     models_generation: u64,
     generation: u64,
     operation: Option<Operation>,
+    pending_reload: Option<ReloadRestore>,
     status: String,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Drop for ProviderView {
     fn drop(&mut self) {
-        if let Some(active) = self.subscription_connect.take() {
-            match active.phase {
-                ConnectPhase::Saving | ConnectPhase::RollingBack => {}
-                ConnectPhase::SaveRetry { pending } => {
-                    active.cancel.cancel();
-                    if pending.keyring_written {
-                        let services = self.services.clone();
-                        let provider_id = active.provider_id;
-                        let _ = self.services.runtime.service(move |_| async move {
-                            let _ = subscription::rollback_subscription_credential(
-                                &services,
-                                provider_id,
-                                &pending,
-                            )
-                            .await;
-                            Ok(())
-                        });
-                    }
-                }
-                _ => active.cancel.cancel(),
-            }
+        if let Some(active) = self.subscription_connect.take()
+            && !matches!(active.phase, ConnectPhase::Saving)
+        {
+            active.cancel.cancel();
         }
     }
 }
@@ -726,6 +709,7 @@ impl ProviderView {
             subscription_input,
             subscription_secret_input,
             subscription_states: std::collections::HashMap::new(),
+            subscription_state_epochs: std::collections::HashMap::new(),
             subscription_connect: None,
             connect_generation: 0,
             oauth_endpoints: OAuthEndpoints::default(),
@@ -736,6 +720,7 @@ impl ProviderView {
             models_generation: 0,
             generation: 0,
             operation: None,
+            pending_reload: None,
             status: String::new(),
             _subscriptions: subscriptions,
         };
@@ -744,21 +729,50 @@ impl ProviderView {
     }
 
     fn is_subscription_saving(&self) -> bool {
-        self.subscription_connect.as_ref().is_some_and(|active| {
-            matches!(
-                active.phase,
-                ConnectPhase::Saving | ConnectPhase::RollingBack
-            )
-        })
+        self.subscription_connect
+            .as_ref()
+            .is_some_and(|active| matches!(active.phase, ConnectPhase::Saving))
     }
 
     fn has_pending_subscription_save(&self) -> bool {
         self.subscription_connect.as_ref().is_some_and(|active| {
             matches!(
                 active.phase,
-                ConnectPhase::Saving | ConnectPhase::SaveRetry { .. } | ConnectPhase::RollingBack
+                ConnectPhase::Saving | ConnectPhase::SaveRetry { .. }
             )
         })
+    }
+
+    fn bump_subscription_state_epoch(&mut self, provider_id: &'static str) {
+        let entry = self
+            .subscription_state_epochs
+            .entry(provider_id)
+            .or_insert(0);
+        *entry = entry.wrapping_add(1);
+    }
+
+    fn merge_reload_restore(a: ReloadRestore, b: ReloadRestore) -> ReloadRestore {
+        match (a, b) {
+            (ReloadRestore::All, _) | (_, ReloadRestore::All) => ReloadRestore::All,
+            (ReloadRestore::PreserveDirtyCard, _) | (_, ReloadRestore::PreserveDirtyCard) => {
+                ReloadRestore::PreserveDirtyCard
+            }
+            (ReloadRestore::None, ReloadRestore::None) => ReloadRestore::None,
+        }
+    }
+
+    fn drain_pending_work(&mut self, cx: &mut Context<Self>) {
+        if self.operation.is_some() {
+            return;
+        }
+        if let Some(mut restore) = self.pending_reload.take() {
+            if restore == ReloadRestore::All && self.has_unsaved(cx) {
+                restore = ReloadRestore::PreserveDirtyCard;
+            }
+            self.reload(restore, cx);
+            return;
+        }
+        self.save_queued(cx);
     }
 
     fn has_unsaved_card_edits(&self, cx: &gpui::App) -> bool {
@@ -811,12 +825,18 @@ impl ProviderView {
     }
 
     fn reload(&mut self, restore: ReloadRestore, cx: &mut Context<Self>) {
+        let restore = match self.pending_reload.take() {
+            Some(pending) => Self::merge_reload_restore(pending, restore),
+            None => restore,
+        };
         if self.operation.is_some() {
+            self.pending_reload = Some(restore);
             return;
         }
         self.operation = Some(Operation::Loading);
         self.on_device_loading = true;
         let generation = self.generation;
+        let reload_sub_epochs = self.subscription_state_epochs.clone();
         let secret_reader = self.services.secret.clone();
         let runtime = self.services.runtime.clone();
         let reply = self.services.runtime.service(move |_| async move {
@@ -890,7 +910,17 @@ impl ProviderView {
                         let choice_dirty =
                             this.dirty_choice || this.model.read(cx).buffer.marked.is_some();
                         this.snapshot = Some(snapshot);
-                        this.subscription_states = sub_states;
+                        for (provider_id, state) in sub_states {
+                            if this
+                                .subscription_state_epochs
+                                .get(provider_id)
+                                .copied()
+                                .unwrap_or(0)
+                                == reload_sub_epochs.get(provider_id).copied().unwrap_or(0)
+                            {
+                                this.subscription_states.insert(provider_id, state);
+                            }
+                        }
                         match restore {
                             ReloadRestore::None => {}
                             ReloadRestore::All => {
@@ -918,14 +948,16 @@ impl ProviderView {
                         {
                             this.draft = None;
                         }
-                        let active = this.provider();
-                        if !active.is_empty() {
-                            this.ensure_models(active, restore == ReloadRestore::None, cx);
+                        if this.pending_reload.is_none() {
+                            let active = this.provider();
+                            if !active.is_empty() {
+                                this.ensure_models(active, restore == ReloadRestore::None, cx);
+                            }
                         }
                     }
                     Err(error) => this.status = error.to_string(),
                 }
-                this.save_queued(cx);
+                this.drain_pending_work(cx);
                 cx.notify();
             });
         })
@@ -1312,6 +1344,7 @@ impl ProviderView {
                 {
                     this.subscription_states
                         .insert(info.id, SubscriptionStatus::NeedsReauth(reason));
+                    this.bump_subscription_state_epoch(info.id);
                 }
                 if let Some(slot) = this.fetched_models.get_mut(&(kind, provider.clone())) {
                     slot.loading = false;
@@ -1389,7 +1422,7 @@ impl ProviderView {
     }
 
     fn toggle_card(&mut self, provider: &'static str, cx: &mut Context<Self>) {
-        if self.has_unsaved_card_edits(cx) && self.operation.is_none() {
+        if self.has_unsaved_card_edits(cx) {
             self.status = "Press Return to save the provider, or clear the API key field.".into();
             cx.notify();
             return;
@@ -1587,7 +1620,7 @@ impl ProviderView {
                         this.status = format!(
                             "{error}. Draft retained; reload to resolve a concurrent change."
                         );
-                        this.save_queued(cx);
+                        this.drain_pending_work(cx);
                     }
                 }
                 cx.notify();
@@ -1599,69 +1632,6 @@ impl ProviderView {
 
     fn cancel_subscription_connect(&mut self, cx: &mut Context<Self>) {
         if self.is_subscription_saving() {
-            return;
-        }
-        let Some(active) = self.subscription_connect.as_mut() else {
-            return;
-        };
-        if let ConnectPhase::SaveRetry { pending } = &active.phase
-            && pending.keyring_written
-        {
-            let provider_id = active.provider_id;
-            let generation = active.generation;
-            let pending = pending.clone();
-            active.phase = ConnectPhase::RollingBack;
-            active.error = None;
-            cx.notify();
-
-            let services = self.services.clone();
-            let pending_for_task = pending.clone();
-            let reply = self.services.runtime.service(move |_| async move {
-                subscription::rollback_subscription_credential(
-                    &services,
-                    provider_id,
-                    &pending_for_task,
-                )
-                .await
-            });
-            cx.spawn(async move |this, cx| {
-                let result = match reply {
-                    Ok(reply) => reply.receive().await,
-                    Err(error) => Err(error),
-                };
-                let _ = this.update(cx, |this, cx| match result {
-                    Ok(()) => {
-                        if this
-                            .subscription_connect
-                            .as_ref()
-                            .is_some_and(|active| active.generation == generation)
-                        {
-                            if let Some(active) = this.subscription_connect.take() {
-                                active.cancel.cancel();
-                            }
-                            this.subscription_input
-                                .update(cx, |input, cx| input.set_text(String::new(), cx));
-                            this.subscription_secret_input
-                                .update(cx, |input, cx| input.set_text(String::new(), cx));
-                        }
-                        this.reload(ReloadRestore::PreserveDirtyCard, cx);
-                        cx.notify();
-                    }
-                    Err(error) => {
-                        if let Some(active) = this.subscription_connect.as_mut()
-                            && active.generation == generation
-                        {
-                            active.phase = ConnectPhase::SaveRetry { pending };
-                            active.error =
-                                Some(format!("Could not restore previous keyring state: {error}"));
-                        } else {
-                            this.status = error.to_string();
-                        }
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
             return;
         }
         if let Some(active) = self.subscription_connect.take() {
@@ -2077,10 +2047,8 @@ impl ProviderView {
             ConnectPhase::SaveRetry { .. } => {
                 self.retry_subscription_save(cx);
             }
-            ConnectPhase::Starting
-            | ConnectPhase::AwaitingDevice { .. }
-            | ConnectPhase::Saving
-            | ConnectPhase::RollingBack => {}
+            ConnectPhase::Starting | ConnectPhase::AwaitingDevice { .. } | ConnectPhase::Saving => {
+            }
         }
     }
 
@@ -2211,10 +2179,7 @@ impl ProviderView {
         };
         if active.generation != generation
             || active.cancel.is_cancelled()
-            || matches!(
-                active.phase,
-                ConnectPhase::Saving | ConnectPhase::RollingBack
-            )
+            || matches!(active.phase, ConnectPhase::Saving)
         {
             return;
         }
@@ -2224,7 +2189,6 @@ impl ProviderView {
         cx.notify();
 
         let services = self.services.clone();
-        let rollback_services = self.services.clone();
         let pending_fallback = pending.clone();
         let reply = self.services.runtime.service(move |_| async move {
             Ok(subscription::commit_subscription_credential(
@@ -2267,6 +2231,7 @@ impl ProviderView {
                         }
                         this.subscription_states
                             .insert(provider_id, SubscriptionStatus::Connected);
+                        this.bump_subscription_state_epoch(provider_id);
                         this.fetched_models
                             .remove(&(ProviderKind::Llm, provider_id.to_owned()));
                         let name = subscription::provider_display_name(provider_id);
@@ -2288,20 +2253,8 @@ impl ProviderView {
                 }
                 Err(subscription::SaveCredentialError {
                     error: ServiceError::Cancelled,
-                    pending,
+                    ..
                 }) => {
-                    if pending.keyring_written {
-                        let services = rollback_services.clone();
-                        let _ = rollback_services.runtime.service(move |_| async move {
-                            let _ = subscription::rollback_subscription_credential(
-                                &services,
-                                provider_id,
-                                &pending,
-                            )
-                            .await;
-                            Ok(())
-                        });
-                    }
                     let _ = this.update(cx, |this, cx| {
                         if this
                             .subscription_connect
@@ -2318,35 +2271,17 @@ impl ProviderView {
                     });
                 }
                 Err(subscription::SaveCredentialError { error, pending }) => {
-                    let pending_for_orphan = pending.clone();
-                    let orphan = this
-                        .update(cx, |this, cx| {
-                            if let Some(active) = this.subscription_connect.as_mut()
-                                && active.generation == generation
-                            {
-                                active.phase = ConnectPhase::SaveRetry { pending };
-                                active.error = Some(error.to_string());
-                                cx.notify();
-                                false
-                            } else {
-                                this.status = error.to_string();
-                                cx.notify();
-                                true
-                            }
-                        })
-                        .unwrap_or(true);
-                    if orphan && pending_for_orphan.keyring_written {
-                        let services = rollback_services.clone();
-                        let _ = rollback_services.runtime.service(move |_| async move {
-                            let _ = subscription::rollback_subscription_credential(
-                                &services,
-                                provider_id,
-                                &pending_for_orphan,
-                            )
-                            .await;
-                            Ok(())
-                        });
-                    }
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(active) = this.subscription_connect.as_mut()
+                            && active.generation == generation
+                        {
+                            active.phase = ConnectPhase::SaveRetry { pending };
+                            active.error = Some(error.to_string());
+                        } else {
+                            this.status = error.to_string();
+                        }
+                        cx.notify();
+                    });
                 }
             }
         })
@@ -2372,14 +2307,25 @@ impl ProviderView {
         let services = self.services.clone();
         let is_active = self.current("provider") == provider_id;
         let reply = self.services.runtime.service(move |_| async move {
-            subscription::disconnect_subscription_credential(&services, provider_id, is_active)
-                .await
+            Ok(
+                subscription::disconnect_subscription_credential(&services, provider_id, is_active)
+                    .await,
+            )
         });
         self.operation = Some(Operation::Saving);
         cx.spawn(async move |this, cx| {
             let result = match reply {
-                Ok(reply) => reply.receive().await,
-                Err(error) => Err(error),
+                Ok(reply) => match reply.receive().await {
+                    Ok(outcome) => outcome,
+                    Err(error) => Err(subscription::DisconnectCredentialError {
+                        error,
+                        settings_changed: false,
+                    }),
+                },
+                Err(error) => Err(subscription::DisconnectCredentialError {
+                    error,
+                    settings_changed: false,
+                }),
             };
             let _ = this.update(cx, |this, cx| {
                 this.operation = None;
@@ -2387,22 +2333,46 @@ impl ProviderView {
                     Ok(()) => {
                         this.subscription_states
                             .insert(provider_id, SubscriptionStatus::Disconnected);
+                        this.bump_subscription_state_epoch(provider_id);
                         this.fetched_models
                             .remove(&(ProviderKind::Llm, provider_id.to_owned()));
                         if this.draft == Some(provider_id) {
-                            this.draft = None;
-                        }
-                        if is_active
+                            this.queued = false;
+                            this.restore_choice(cx);
+                        } else if is_active
                             && this.draft.is_none()
                             && this.model.read(cx).buffer.marked.is_none()
                         {
+                            this.queued = false;
                             this.dirty_choice = false;
                         }
                         let name = subscription::provider_display_name(provider_id);
                         this.status = format!("Disconnected {name} subscription.");
                         this.reload(ReloadRestore::PreserveDirtyCard, cx);
                     }
-                    Err(error) => this.status = error.to_string(),
+                    Err(subscription::DisconnectCredentialError {
+                        error,
+                        settings_changed,
+                    }) => {
+                        this.status = error.to_string();
+                        if settings_changed {
+                            this.fetched_models
+                                .remove(&(ProviderKind::Llm, provider_id.to_owned()));
+                            if this.draft == Some(provider_id) {
+                                this.queued = false;
+                                this.restore_choice(cx);
+                            } else if is_active
+                                && this.draft.is_none()
+                                && this.model.read(cx).buffer.marked.is_none()
+                            {
+                                this.queued = false;
+                                this.dirty_choice = false;
+                            }
+                            this.reload(ReloadRestore::PreserveDirtyCard, cx);
+                        } else {
+                            this.drain_pending_work(cx);
+                        }
+                    }
                 }
                 cx.notify();
             });
@@ -3046,7 +3016,7 @@ impl ProviderView {
             ConnectPhase::SaveRetry { .. } => container
                 .child(controls::description(
                     format!(
-                        "{name} sign-in succeeded, but saving settings failed. Retry saving without signing in again, or cancel."
+                        "{name} sign-in succeeded, but saving credentials failed. Retry saving without signing in again, or cancel."
                     ),
                     colors,
                 ))
@@ -3081,31 +3051,6 @@ impl ProviderView {
                             Some(Box::new(cx.listener(|this, _, _, cx| {
                                 this.cancel_subscription_connect(cx);
                             }))),
-                        )),
-                ),
-            ConnectPhase::RollingBack => container
-                .child(controls::description(
-                    format!("Restoring previous {name} credentials…"),
-                    colors,
-                ))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(primary_pill_button(
-                            SharedString::from(format!("subscription-submit-{id}")),
-                            "Retry save",
-                            false,
-                            colors,
-                            None,
-                        ))
-                        .child(ghost_pill_button(
-                            SharedString::from(format!("subscription-cancel-{id}")),
-                            "Cancelling…",
-                            false,
-                            colors,
-                            None,
                         )),
                 ),
         }
@@ -4166,6 +4111,7 @@ mod tests {
                 if self.view.read_with(cx, |view, _| {
                     view.snapshot.is_some()
                         && view.operation.is_none()
+                        && view.pending_reload.is_none()
                         && !view.queued
                         && view.on_device.is_some()
                         && !view.on_device_loading
@@ -6037,7 +5983,7 @@ mod tests {
                         view.subscription_connect
                             .as_ref()
                             .map(|active| &active.phase),
-                        Some(ConnectPhase::SaveRetry { pending }) if pending.keyring_written
+                        Some(ConnectPhase::SaveRetry { .. })
                     )
                 }) {
                     return;
@@ -6047,8 +5993,8 @@ mod tests {
             panic!("expected ConnectPhase::SaveRetry after settings write failure");
         };
 
-        // 1. Settings save failure after keyring write retains the issued credential so retrying
-        //    completes locally without exchanging the single-use authorization code again.
+        // 1. Settings save failure keeps the new credential out of the live keyring and retains it
+        //    in memory so retrying completes locally without re-exchanging the single-use code.
         install_fail_trigger(&fixture);
         fixture.view.update(cx, |view, cx| {
             view.start_subscription_connect("claude", cx);
@@ -6083,10 +6029,9 @@ mod tests {
             );
         });
         assert_eq!(
-            subscription::parse(&read_claude_secret(&fixture).unwrap())
-                .unwrap()
-                .access,
-            "claude-retried-access"
+            read_claude_secret(&fixture),
+            None,
+            "uncommitted credential must not enter the live keyring before settings save succeeds"
         );
 
         drop_fail_trigger(&fixture);
@@ -6117,7 +6062,7 @@ mod tests {
             "claude-retried-access"
         );
 
-        // 2. Abandoning a failed save when no credential existed before removes the new keyring entry.
+        // 2. Abandoning a failed save when no credential existed before leaves the keyring empty.
         fixture.view.update(cx, |view, cx| {
             view.disconnect_subscription("claude", cx);
         });
@@ -6143,32 +6088,13 @@ mod tests {
             view.submit_subscription_input(cx);
         });
         wait_for_save_retry(&fixture, cx);
-        assert_eq!(
-            subscription::parse(&read_claude_secret(&fixture).unwrap())
-                .unwrap()
-                .access,
-            "claude-abandoned-access"
-        );
+        assert_eq!(read_claude_secret(&fixture), None);
 
         fixture.view.update(cx, |view, cx| {
             view.cancel_subscription_connect(cx);
         });
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if fixture
-                .view
-                .read_with(cx, |view, _| view.subscription_connect.is_none())
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
         fixture.settle(cx);
-        assert_eq!(
-            read_claude_secret(&fixture),
-            None,
-            "cancelling an abandoned retry must remove the new keyring credential when none existed before"
-        );
+        assert_eq!(read_claude_secret(&fixture), None);
         assert_eq!(
             fixture
                 .view
@@ -6177,7 +6103,7 @@ mod tests {
         );
         drop_fail_trigger(&fixture);
 
-        // 3. Abandoning a failed save during reconnect restores the previous keyring credential.
+        // 3. Failing a reconnect keeps the previous keyring credential live throughout SaveRetry and Cancel.
         let prior_claude = subscription::serialize(&subscription::Credential {
             kind: "oauth".into(),
             refresh: "prior-claude-refresh".into(),
@@ -6217,30 +6143,19 @@ mod tests {
         });
         wait_for_save_retry(&fixture, cx);
         assert_eq!(
-            subscription::parse(&read_claude_secret(&fixture).unwrap())
-                .unwrap()
-                .access,
-            "claude-replaced-access"
+            read_claude_secret(&fixture).as_deref(),
+            Some(prior_claude.as_str()),
+            "previous credential must remain live in keyring while reconnect waits in SaveRetry"
         );
 
         fixture.view.update(cx, |view, cx| {
             view.cancel_subscription_connect(cx);
         });
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if fixture
-                .view
-                .read_with(cx, |view, _| view.subscription_connect.is_none())
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
         fixture.settle(cx);
         assert_eq!(
             read_claude_secret(&fixture).as_deref(),
             Some(prior_claude.as_str()),
-            "cancelling an abandoned retry must restore the previous keyring credential"
+            "cancelling an abandoned retry must keep the previous keyring credential intact"
         );
         assert_eq!(
             fixture
@@ -6372,5 +6287,657 @@ mod tests {
         });
 
         fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn disconnecting_draft_subscription_restores_saved_model_and_dirty_card_guard_stays_active(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::sync::Notify;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let keyring: Arc<
+            std::sync::Mutex<std::collections::HashMap<(ProviderKind, String), String>>,
+        > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let gate_delete = Arc::new(AtomicBool::new(false));
+        let delete_arrived = Arc::new(Notify::new());
+        let delete_release = Arc::new(Notify::new());
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| {
+                Box::pin(async {
+                    crate::meeting::config::OnDeviceStatus {
+                        soniqo_available: true,
+                        apple_speech_available: true,
+                        installed_stt_models: Default::default(),
+                        apple_foundation_unavailable: None,
+                    }
+                })
+            }),
+            secret: {
+                let keyring = keyring.clone();
+                Arc::new(move |kind, provider| {
+                    let keyring = keyring.clone();
+                    Box::pin(
+                        async move { Ok(keyring.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let keyring = keyring.clone();
+                let gate_delete = gate_delete.clone();
+                let delete_arrived = delete_arrived.clone();
+                let delete_release = delete_release.clone();
+                Arc::new(move |kind, provider, value| {
+                    let keyring = keyring.clone();
+                    let gate_delete = gate_delete.clone();
+                    let delete_arrived = delete_arrived.clone();
+                    let delete_release = delete_release.clone();
+                    Box::pin(async move {
+                        if value.is_empty() && gate_delete.swap(false, Ordering::SeqCst) {
+                            delete_arrived.notify_one();
+                            delete_release.notified().await;
+                        }
+                        let mut map = keyring.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+        let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
+        let settle = |view: &Entity<ProviderView>, cx: &mut TestAppContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if view.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                        && view.on_device.is_some()
+                        && !view.on_device_loading
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("provider view did not settle");
+        };
+        settle(&view, cx);
+
+        // Seed OpenAI ("gpt-4o") as the saved provider and connect ChatGPT as a separate subscription.
+        keyring.lock().unwrap().insert(
+            (ProviderKind::Llm, "openai".into()),
+            "sk-saved-openai".into(),
+        );
+        let chatgpt_cred = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "chatgpt-refresh".into(),
+            access: "chatgpt-access".into(),
+            expires: 4_102_444_800_000,
+            account_id: Some("acct_draft".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let services_for_seed = services.clone();
+        let cred_for_seed = chatgpt_cred.clone();
+        futures::executor::block_on(
+            runtime
+                .service(move |_| async move {
+                    subscription::save_subscription_credential(
+                        &services_for_seed,
+                        "chatgpt",
+                        cred_for_seed,
+                        "https://api.openai.com/v1".into(),
+                        &CancellationToken::new(),
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.reload(ReloadRestore::All, cx);
+        });
+        settle(&view, cx);
+        view.update(cx, |view, cx| {
+            view.draft = Some("openai");
+            view.model
+                .update(cx, |input, cx| input.set_text("gpt-4o".into(), cx));
+            view.save_choice(cx);
+        });
+        settle(&view, cx);
+
+        // 1. Select ChatGPT only as a draft with an unsaved model, then disconnect ChatGPT.
+        //    Disconnecting must drop both the draft and its model so Enter does not pair gpt-5.4 with openai.
+        view.update(cx, |view, cx| {
+            view.draft = Some("chatgpt");
+            view.model.update(cx, |input, cx| {
+                input.set_text("gpt-5.4".into(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+            view.disconnect_subscription("chatgpt", cx);
+        });
+        settle(&view, cx);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(view.draft, None);
+            assert_eq!(view.provider(), "openai");
+            assert_eq!(view.model.read(cx).buffer.text, "gpt-4o");
+            assert!(!view.dirty_choice);
+        });
+        view.update(cx, |view, cx| view.save_choice(cx));
+        settle(&view, cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.current("provider"), "openai");
+            assert_eq!(view.current("model"), "gpt-4o");
+        });
+
+        // 2. While Disconnect is pending (`Operation::Saving`), a dirty card cannot be switched away
+        //    (protecting unsaved edits), while a clean card remains switchable.
+        let services_for_reseed = services.clone();
+        let cred_for_reseed = chatgpt_cred.clone();
+        futures::executor::block_on(
+            runtime
+                .service(move |_| async move {
+                    subscription::save_subscription_credential(
+                        &services_for_reseed,
+                        "chatgpt",
+                        cred_for_reseed,
+                        "https://api.openai.com/v1".into(),
+                        &CancellationToken::new(),
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(cx, |view, cx| view.reload(ReloadRestore::All, cx));
+        settle(&view, cx);
+
+        gate_delete.store(true, Ordering::SeqCst);
+        view.update(cx, |view, cx| {
+            view.toggle_card("openai", cx);
+            view.secret.update(cx, |input, cx| {
+                input.set_text("sk-unsaved-during-disconnect".into(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+            view.disconnect_subscription("chatgpt", cx);
+        });
+        futures::executor::block_on(delete_arrived.notified());
+        view.update(cx, |view, cx| {
+            assert_eq!(view.operation, Some(Operation::Saving));
+            view.toggle_card("anthropic", cx);
+        });
+        view.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.expanded,
+                Some("openai"),
+                "dirty card must not switch away while Disconnect is pending"
+            );
+            assert_eq!(
+                view.secret.read(cx).buffer.text,
+                "sk-unsaved-during-disconnect"
+            );
+        });
+        delete_release.notify_one();
+        settle(&view, cx);
+        view.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.secret.read(cx).buffer.text,
+                "sk-unsaved-during-disconnect"
+            );
+        });
+
+        // Reconnect ChatGPT and verify clean cards stay switchable during a pending Disconnect.
+        let services_for_reseed2 = services.clone();
+        futures::executor::block_on(
+            runtime
+                .service(move |_| async move {
+                    subscription::save_subscription_credential(
+                        &services_for_reseed2,
+                        "chatgpt",
+                        chatgpt_cred,
+                        "https://api.openai.com/v1".into(),
+                        &CancellationToken::new(),
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        view.update(cx, |view, cx| {
+            view.restore_card(cx);
+            view.reload(ReloadRestore::All, cx);
+        });
+        settle(&view, cx);
+
+        gate_delete.store(true, Ordering::SeqCst);
+        view.update(cx, |view, cx| {
+            assert!(!view.has_unsaved_card_edits(cx));
+            view.disconnect_subscription("chatgpt", cx);
+        });
+        futures::executor::block_on(delete_arrived.notified());
+        view.update(cx, |view, cx| {
+            assert_eq!(view.operation, Some(Operation::Saving));
+            view.toggle_card("anthropic", cx);
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.expanded,
+                Some("anthropic"),
+                "clean card must remain switchable while Disconnect is pending"
+            );
+        });
+        delete_release.notify_one();
+        settle(&view, cx);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn stale_reload_does_not_overwrite_reconnected_subscription_status(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::sync::Notify;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let keyring: Arc<
+            std::sync::Mutex<std::collections::HashMap<(ProviderKind, String), String>>,
+        > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let gate_on_device = Arc::new(AtomicBool::new(false));
+        let on_device_release = Arc::new(Notify::new());
+        let read_secret_done = Arc::new(Notify::new());
+        let notify_read = Arc::new(AtomicBool::new(false));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| {
+                Box::pin(async {
+                    crate::meeting::config::OnDeviceStatus {
+                        soniqo_available: true,
+                        apple_speech_available: true,
+                        installed_stt_models: Default::default(),
+                        apple_foundation_unavailable: None,
+                    }
+                })
+            }),
+            secret: {
+                let keyring = keyring.clone();
+                let read_secret_done = read_secret_done.clone();
+                let notify_read = notify_read.clone();
+                Arc::new(move |kind, provider| {
+                    let keyring = keyring.clone();
+                    let read_secret_done = read_secret_done.clone();
+                    let notify_read = notify_read.clone();
+                    Box::pin(async move {
+                        let result = keyring
+                            .lock()
+                            .unwrap()
+                            .get(&(kind, provider.clone()))
+                            .cloned();
+                        if provider == "chatgpt" && notify_read.swap(false, Ordering::SeqCst) {
+                            read_secret_done.notify_one();
+                        }
+                        Ok(result)
+                    })
+                })
+            },
+            secret_write: {
+                let keyring = keyring.clone();
+                Arc::new(move |kind, provider, value| {
+                    let keyring = keyring.clone();
+                    Box::pin(async move {
+                        let mut map = keyring.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+
+        // Start with ChatGPT in NeedsReauth state.
+        let expired_cred = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "expired-refresh".into(),
+            access: String::new(),
+            expires: 0,
+            account_id: Some("acct_stale".into()),
+            reauth_required: Some("Refresh token expired".into()),
+        })
+        .unwrap();
+        let fresh_cred = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "fresh-refresh".into(),
+            access: "fresh-access".into(),
+            expires: 4_102_444_800_000,
+            account_id: Some("acct_fresh".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let seed_services = services.clone();
+        futures::executor::block_on(
+            runtime
+                .service(move |_| async move {
+                    subscription::save_subscription_credential(
+                        &seed_services,
+                        "chatgpt",
+                        expired_cred,
+                        "https://api.openai.com/v1".into(),
+                        &CancellationToken::new(),
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
+        let settle = |view: &Entity<ProviderView>, cx: &mut TestAppContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if view.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                        && view.on_device.is_some()
+                        && !view.on_device_loading
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("provider view did not settle");
+        };
+        settle(&view, cx);
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.subscription_state("chatgpt")),
+            SubscriptionStatus::NeedsReauth("Refresh token expired".into())
+        );
+
+        // Start a reload that reads NeedsReauth, then blocks waiting for on-device status.
+        let on_device_started = Arc::new(AtomicBool::new(false));
+        let on_device_started_flag = on_device_started.clone();
+        let on_device_release_for_service = on_device_release.clone();
+        let gate_for_reload = gate_on_device.clone();
+        view.update(cx, |view, _| {
+            view.chatgpt_callback_port = 0;
+            view.services.on_device = Arc::new(move || {
+                let gate = gate_for_reload.clone();
+                let started = on_device_started_flag.clone();
+                let release = on_device_release_for_service.clone();
+                Box::pin(async move {
+                    if gate.swap(false, Ordering::SeqCst) {
+                        started.store(true, Ordering::SeqCst);
+                        release.notified().await;
+                    }
+                    crate::meeting::config::OnDeviceStatus {
+                        soniqo_available: true,
+                        apple_speech_available: true,
+                        installed_stt_models: Default::default(),
+                        apple_foundation_unavailable: None,
+                    }
+                })
+            });
+        });
+        gate_on_device.store(true, Ordering::SeqCst);
+        notify_read.store(true, Ordering::SeqCst);
+        view.update(cx, |view, cx| view.reload(ReloadRestore::All, cx));
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if on_device_started.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            on_device_started.load(Ordering::SeqCst),
+            "expected reload to block on on_device"
+        );
+        futures::executor::block_on(read_secret_done.notified());
+
+        // While the older reload still holds Operation::Loading, finish a ChatGPT reconnect.
+        view.update(cx, |view, cx| {
+            view.start_subscription_connect("chatgpt", cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if view.read_with(cx, |view, _| {
+                matches!(
+                    view.subscription_connect
+                        .as_ref()
+                        .map(|active| &active.phase),
+                    Some(ConnectPhase::AwaitingCode { .. })
+                )
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        view.update(cx, |view, cx| {
+            let generation = view.subscription_connect.as_ref().unwrap().generation;
+            view.commit_pending_subscription_save(
+                "chatgpt",
+                subscription::PendingSubscriptionSave::new(
+                    fresh_cred.clone(),
+                    "https://api.openai.com/v1".into(),
+                ),
+                generation,
+                cx,
+            );
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if view.read_with(cx, |view, _| {
+                view.subscription_state("chatgpt") == SubscriptionStatus::Connected
+                    && view.subscription_connect.is_none()
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.operation, Some(Operation::Loading));
+            assert_eq!(view.pending_reload, Some(ReloadRestore::None));
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Connected
+            );
+        });
+
+        // Release the stale reload; it must not regress ChatGPT to NeedsReauth and must run the queued reload.
+        on_device_release.notify_one();
+        settle(&view, cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Connected,
+                "stale reload must not overwrite the reconnected Connected status"
+            );
+        });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn disconnect_unrecoverable_failure_refreshes_card_out_of_connected(cx: &mut TestAppContext) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let keyring: Arc<
+            std::sync::Mutex<std::collections::HashMap<(ProviderKind, String), String>>,
+        > = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+        let fail_writes = Arc::new(AtomicBool::new(false));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let keyring = keyring.clone();
+                Arc::new(move |kind, provider| {
+                    let keyring = keyring.clone();
+                    Box::pin(
+                        async move { Ok(keyring.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let keyring = keyring.clone();
+                let fail_writes = fail_writes.clone();
+                Arc::new(move |kind, provider, value| {
+                    let keyring = keyring.clone();
+                    let fail_writes = fail_writes.clone();
+                    Box::pin(async move {
+                        if fail_writes.load(Ordering::SeqCst) {
+                            return Err(failure("simulated keyring delete failure"));
+                        }
+                        let mut map = keyring.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+        };
+
+        let cred = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "r".into(),
+            access: "a".into(),
+            expires: 4_102_444_800_000,
+            account_id: Some("acct_unrec".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        let seed_services = services.clone();
+        futures::executor::block_on(
+            runtime
+                .service(move |_| async move {
+                    subscription::save_subscription_credential(
+                        &seed_services,
+                        "chatgpt",
+                        cred,
+                        "https://api.openai.com/v1".into(),
+                        &CancellationToken::new(),
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
+        let settle = |view: &Entity<ProviderView>, cx: &mut TestAppContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if view.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                        && view.on_device.is_some()
+                        && !view.on_device_loading
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("provider view did not settle");
+        };
+        settle(&view, cx);
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        assert_eq!(
+            view.read_with(cx, |view, _| view.subscription_state("chatgpt")),
+            SubscriptionStatus::Connected
+        );
+
+        // Fail both keyring deletion and settings restore so settings_changed = true.
+        fail_writes.store(true, Ordering::SeqCst);
+        futures::executor::block_on(
+            runtime
+                .submit(|runtime_services| async move {
+                    runtime_services
+                        .executor
+                        .execute(
+                            "CREATE TRIGGER fail_chatgpt_restore BEFORE INSERT ON app_settings WHEN NEW.id = 'ai_provider:llm:chatgpt' BEGIN SELECT RAISE(ABORT, 'simulated restore failure'); END".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        view.update(cx, |view, cx| view.disconnect_subscription("chatgpt", cx));
+        settle(&view, cx);
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Disconnected,
+                "unrecoverable partial disconnect must refresh the card instead of leaving it Connected"
+            );
+            assert!(
+                view.status.contains("simulated keyring delete failure"),
+                "{}",
+                view.status
+            );
+        });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
