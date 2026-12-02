@@ -231,7 +231,12 @@ pub async fn import_meetings(
             let library = Library::current(&services).await?;
             let mut statements = Vec::new();
             let mut ids = Vec::new();
-            let mut humans = std::collections::BTreeMap::new();
+            // Maps human_id -> (row, strict_match, insert_into_db).
+            // Speaker-only references (not listed in `session_participants`) reuse an existing
+            // destination or batch contact by ID without overwriting it or raising a conflict when
+            // the contact was edited between exports.
+            let mut humans: std::collections::BTreeMap<String, (Value, bool, bool)> =
+                std::collections::BTreeMap::new();
             for meeting in meetings {
                 if cancel.is_cancelled() {
                     return Err(ServiceError::Cancelled);
@@ -307,9 +312,16 @@ pub async fn import_meetings(
                         insert_row(&services, "transcripts", transcript, Some(&library)).await?,
                     );
                 }
+                let mut participant_human_ids = std::collections::HashSet::new();
                 for participant in meeting.participants {
                     if participant["session_id"].as_str() != Some(&id) {
                         return Err(failure("Mismatched participant session"));
+                    }
+                    if let Some(human_id) = participant["human_id"]
+                        .as_str()
+                        .filter(|human_id| !human_id.is_empty())
+                    {
+                        participant_human_ids.insert(human_id.to_owned());
                     }
                     statements.push(
                         insert_row(
@@ -326,9 +338,28 @@ pub async fn import_meetings(
                         .as_str()
                         .ok_or_else(|| failure("Human lacks id"))?
                         .to_owned();
-                    if let Some(previous) = humans.insert(id.clone(), human.clone()) {
-                        if previous != human {
-                            return Err(ServiceError::Conflict);
+                    let strict = participant_human_ids.contains(&id);
+                    if let Some((previous, prev_strict, insert_into_db)) = humans.get_mut(&id) {
+                        if strict {
+                            if *prev_strict {
+                                if *previous != human {
+                                    return Err(ServiceError::Conflict);
+                                }
+                            } else if !*insert_into_db {
+                                if *previous != human {
+                                    return Err(ServiceError::Conflict);
+                                }
+                                *prev_strict = true;
+                            } else {
+                                *previous = human;
+                                *prev_strict = true;
+                            }
+                        } else if *insert_into_db && !*prev_strict {
+                            let incoming_updated = human["updated_at"].as_str().unwrap_or_default();
+                            let prev_updated = previous["updated_at"].as_str().unwrap_or_default();
+                            if incoming_updated > prev_updated {
+                                *previous = human;
+                            }
                         }
                         continue;
                     }
@@ -337,15 +368,21 @@ pub async fn import_meetings(
                         .execute("SELECT * FROM humans WHERE id=?".into(), vec![json!(id)])
                         .await
                         .map_err(failure)?;
-                    if let Some(existing) = existing.first() {
-                        if existing != &human {
+                    if let Some(existing) = existing.into_iter().next() {
+                        if strict && existing != human {
                             return Err(ServiceError::Conflict);
                         }
+                        humans.insert(id, (existing, strict, false));
                     } else {
-                        statements.push(insert_row(&services, "humans", human, None).await?);
+                        humans.insert(id, (human, strict, true));
                     }
                 }
                 ids.push(SessionId(id.into()));
+            }
+            for (_, (human, _, insert_into_db)) in humans {
+                if insert_into_db {
+                    statements.push(insert_row(&services, "humans", human, None).await?);
+                }
             }
             if statements.len() > 20_000 {
                 return Err(failure("Import exceeds transaction limit"));

@@ -1809,3 +1809,147 @@ async fn reimporting_resumed_unnamed_mic_keeps_it_anonymous_for_named_recipient(
     assert_eq!(carol_speakers, ["Jane Doe", "You", "Alice Chen"]);
     carol_runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn importing_solo_meetings_after_editing_self_contact_does_not_conflict_or_overwrite() {
+    use crate::meeting::store::TranscriptStore;
+    use crate::workspace::contacts::ops::{self, Write};
+
+    let jane_dir = tempfile::tempdir().unwrap();
+    let jane_runtime = runtime(jane_dir.path()).await;
+    jane_runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO sessions (id, title) VALUES ('s1', 'Solo 1'), ('s2', 'Solo 2')",
+                "INSERT INTO humans (id, name, updated_at) VALUES ('h-jane', 'Jane', '2026-12-01T00:00:00.000Z')",
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t1', 's1', 0, 1000, '[{"id":"w1","text":"First solo.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+                r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+                   VALUES ('t2', 's2', 0, 1000, '[{"id":"w2","text":"Second solo.","start_ms":0,"end_ms":200,"channel":0}]')"#,
+            ] {
+                services
+                    .executor
+                    .execute(sql.into(), vec![])
+                    .await
+                    .map_err(super::failure)?;
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    ops::submit(&jane_runtime, Write::SetSelfHuman(Some("h-jane".into())))
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let snap1 = data::snapshot(&jane_runtime, desktop_runtime::SessionId("s1".into()))
+        .await
+        .unwrap();
+
+    // Edit Jane's contact between exports so the two snapshots carry different human rows.
+    jane_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "UPDATE humans SET name = 'Jane Doe', updated_at = '2026-12-02T00:00:00.000Z' WHERE id = 'h-jane'"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let snap2 = data::snapshot(&jane_runtime, desktop_runtime::SessionId("s2".into()))
+        .await
+        .unwrap();
+    jane_runtime.shutdown().await.unwrap();
+
+    // Batch import into a fresh database must succeed without Conflict and keep attribution.
+    let batch_dir = tempfile::tempdir().unwrap();
+    let batch_runtime = runtime(batch_dir.path()).await;
+    data::import_meetings(
+        &batch_runtime,
+        vec![snap1.clone(), snap2.clone()],
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    for session_id in ["s1", "s2"] {
+        let loaded = TranscriptStore(batch_runtime.clone())
+            .load(
+                desktop_runtime::SessionId(session_id.into()),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(loaded.segments[0].speaker_label, "Jane Doe");
+    }
+    batch_runtime.shutdown().await.unwrap();
+
+    // Sequential import into a database that already has a locally edited contact row must also
+    // succeed without overwriting the destination contact.
+    let seq_dir = tempfile::tempdir().unwrap();
+    let seq_runtime = runtime(seq_dir.path()).await;
+    seq_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO humans (id, name, email, updated_at) VALUES ('h-jane', 'Jane Local', 'local@example.com', '2026-12-03T00:00:00.000Z')"
+                        .into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)?;
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    data::import_meetings(&seq_runtime, vec![snap1], CancellationToken::new())
+        .await
+        .unwrap();
+    data::import_meetings(&seq_runtime, vec![snap2], CancellationToken::new())
+        .await
+        .unwrap();
+    let rows = seq_runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT name, email FROM humans WHERE id = 'h-jane'".into(),
+                    vec![],
+                )
+                .await
+                .map_err(super::failure)
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert_eq!(rows[0]["name"].as_str(), Some("Jane Local"));
+    assert_eq!(rows[0]["email"].as_str(), Some("local@example.com"));
+    for session_id in ["s1", "s2"] {
+        let loaded = TranscriptStore(seq_runtime.clone())
+            .load(
+                desktop_runtime::SessionId(session_id.into()),
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(loaded.segments[0].speaker_label, "Jane Local");
+    }
+    seq_runtime.shutdown().await.unwrap();
+}
