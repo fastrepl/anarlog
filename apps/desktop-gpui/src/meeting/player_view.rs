@@ -33,6 +33,7 @@ pub struct PlayerView {
     bounds: Option<Bounds<Pixels>>,
     dragging: bool,
     rates_open: bool,
+    rate_button_hovered: bool,
     /// The right-click menu, at its window position.
     menu: Option<Point<Pixels>>,
     /// The note whose recording this is, for Delete recording.
@@ -85,13 +86,15 @@ impl PlayerView {
                 }
             }
         });
+        let snapshot = playback.snapshot();
         Self {
             playback,
-            snapshot: Snapshot::default(),
+            snapshot,
             path: None,
             bounds: None,
             dragging: false,
             rates_open: false,
+            rate_button_hovered: false,
             menu: None,
             recording: None,
             _poll: poll,
@@ -238,6 +241,10 @@ impl PlayerView {
 fn clock(seconds: f32) -> String {
     let seconds = seconds.max(0.) as u64;
     format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn rate_label(rate: f32) -> String {
+    format!("{rate}x")
 }
 
 /// One WaveSurfer bar per `BAR_WIDTH + BAR_GAP` pixels, each the loudest peak it covers.
@@ -398,32 +405,111 @@ impl Render for PlayerView {
                 .child(clock(duration)),
         )
         .when(pro, |row| {
+            let current_label = rate_label(self.snapshot.rate);
             row.child(
                 div()
-                    .id("playback-rate")
-                    .a11y_button(format!("Playback speed, {}x", self.snapshot.rate))
-                    .aria_expanded(self.rates_open)
-                    .h_6()
-                    .px_2()
-                    .rounded(radius::FULL)
-                    .flex()
+                    .relative()
                     .flex_shrink_0()
-                    .items_center()
-                    .justify_center()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(colors.card)
-                    .shadow_xs()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.accent))
-                    .font_family(mono.clone())
-                    .text_xs()
-                    .text_color(colors.muted_foreground)
-                    .child(format!("{}x", self.snapshot.rate))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.rates_open = !this.rates_open;
-                        cx.notify();
-                    })),
+                    .child(
+                        div()
+                            .id("playback-rate")
+                            .a11y_button(format!("Playback speed, {current_label}"))
+                            .aria_expanded(self.rates_open)
+                            .h_6()
+                            .px_2()
+                            .rounded(radius::FULL)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.card)
+                            .shadow_xs()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(colors.accent))
+                            .font_family(mono.clone())
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .child(current_label)
+                            .on_hover(cx.listener(|this, hovered, _, _| {
+                                this.rate_button_hovered = *hovered;
+                            }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.rates_open = !this.rates_open;
+                                cx.notify();
+                            })),
+                    )
+                    .when(self.rates_open, |container| {
+                        container.child(
+                            div().absolute().top(px(28.)).left_0().child(
+                                gpui::deferred(
+                                    gpui::anchored()
+                                        .anchor(gpui::Anchor::TopLeft)
+                                        .snap_to_window()
+                                        .child(
+                                            div()
+                                                .id("playback-rate-menu")
+                                                .a11y_group(gpui::Role::Menu, "Playback speed")
+                                                .occlude()
+                                                .p_1()
+                                                .overflow_hidden()
+                                                .rounded(radius::LG)
+                                                .border_1()
+                                                .border_color(colors.border)
+                                                .bg(colors.card)
+                                                .shadow_md()
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                                    cx.stop_propagation()
+                                                })
+                                                .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                                                    if !this.rate_button_hovered {
+                                                        this.rates_open = false;
+                                                        cx.notify();
+                                                    }
+                                                }))
+                                                .children(RATES.into_iter().enumerate().map(
+                                                    |(index, rate)| {
+                                                        let current = rate == self.snapshot.rate;
+                                                        let label = rate_label(rate);
+                                                        div()
+                                                            .id(("rate", index))
+                                                            .a11y_menu_radio(label.clone(), current)
+                                                            .px_3()
+                                                            .py_1()
+                                                            .rounded(radius::FULL)
+                                                            .font_family(mono.clone())
+                                                            .text_xs()
+                                                            .cursor_pointer()
+                                                            .text_color(if current {
+                                                                colors.foreground
+                                                            } else {
+                                                                colors.muted_foreground
+                                                            })
+                                                            .when(current, |item| {
+                                                                item.font_weight(
+                                                                    FontWeight::SEMIBOLD,
+                                                                )
+                                                            })
+                                                            .hover(|style| style.bg(colors.accent))
+                                                            .child(label)
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    cx.stop_propagation();
+                                                                    this.rates_open = false;
+                                                                    this.command(
+                                                                        Command::Rate(rate),
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                    },
+                                                )),
+                                        ),
+                                )
+                                .with_priority(1),
+                            ),
+                        )
+                    }),
             )
         })
         .child(
@@ -476,48 +562,6 @@ impl Render for PlayerView {
                     cx.listener(|this, _, _, _| this.dragging = false),
                 ),
         )
-        .when(pro && self.rates_open, |row| {
-            row.child(
-                gpui::deferred(
-                    div()
-                        .absolute()
-                        .right(px(12.))
-                        .bottom(px(36.))
-                        .p_1()
-                        .overflow_hidden()
-                        .rounded(radius::LG)
-                        .border_1()
-                        .border_color(colors.border)
-                        .bg(colors.card)
-                        .shadow_md()
-                        .children(RATES.into_iter().enumerate().map(|(index, rate)| {
-                            let current = rate == self.snapshot.rate;
-                            div()
-                                .id(("rate", index))
-                                .a11y_menu_radio(format!("{rate}x"), current)
-                                .px_3()
-                                .py_1()
-                                .rounded(radius::FULL)
-                                .font_family(mono.clone())
-                                .text_xs()
-                                .cursor_pointer()
-                                .text_color(if current {
-                                    colors.foreground
-                                } else {
-                                    colors.muted_foreground
-                                })
-                                .when(current, |item| item.font_weight(FontWeight::SEMIBOLD))
-                                .hover(|style| style.bg(colors.accent))
-                                .child(format!("{rate}x"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.rates_open = false;
-                                    this.command(Command::Rate(rate), cx);
-                                }))
-                        })),
-                )
-                .with_priority(1),
-            )
-        })
     }
 }
 
@@ -549,5 +593,16 @@ mod tests {
         let peaks = [[0.1, 0.2], [0.9, 0.1], [0.3, 0.8], [0.2, 0.2]];
         assert_eq!(bars(&peaks, 10.), [[0.9, 0.2], [0.3, 0.8]]);
         assert_eq!(clock(75.9), "01:15");
+    }
+
+    #[test]
+    fn playback_rate_labels_cover_supported_speeds_through_3x() {
+        let labels: Vec<String> = RATES.into_iter().map(rate_label).collect();
+        assert_eq!(
+            labels,
+            [
+                "0.5x", "0.75x", "1x", "1.25x", "1.5x", "1.75x", "2x", "2.5x", "3x"
+            ]
+        );
     }
 }

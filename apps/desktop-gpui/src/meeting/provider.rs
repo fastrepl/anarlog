@@ -21,6 +21,27 @@ use super::{
     model::{MAX_TEXT, failure},
 };
 
+const CLOUD_TIMEOUT: Duration = Duration::from_secs(60);
+// Local and LAN-hosted models can spend minutes loading weights, prefilling long
+// transcripts, or reasoning before emitting the first visible token.
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub(crate) fn is_local_provider(provider: &str, base_url: &str) -> bool {
+    matches!(
+        provider,
+        "ollama" | "lmstudio" | "apple_foundation" | "unsloth" | "local"
+    ) || reqwest::Url::parse(base_url.trim())
+        .is_ok_and(|url| crate::product::providers::is_private_network_url(&url))
+}
+
+fn request_timeout(provider: &str, base_url: &str) -> Duration {
+    if is_local_provider(provider, base_url) {
+        LOCAL_TIMEOUT
+    } else {
+        CLOUD_TIMEOUT
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Protocol {
     OpenAi,
@@ -33,6 +54,7 @@ pub struct HttpProvider {
     client: reqwest::Client,
     connection: Connection,
     protocol: Protocol,
+    timeout: Duration,
 }
 
 impl ProviderServices {
@@ -70,6 +92,7 @@ impl HttpProvider {
             "openai" | "chatgpt" | "azure_openai" => Protocol::Responses,
             _ => Protocol::OpenAi,
         };
+        let timeout = request_timeout(&connection.provider, &connection.base_url);
         Ok(Self {
             client: reqwest::Client::builder()
                 .user_agent(ANARLOG_USER_AGENT)
@@ -79,7 +102,14 @@ impl HttpProvider {
                 .map_err(failure)?,
             connection,
             protocol,
+            timeout,
         })
+    }
+
+    #[cfg(test)]
+    fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
+        self
     }
 }
 
@@ -208,6 +238,10 @@ impl ProviderAdapter for HttpProvider {
         if self.connection.provider == "ollama"
             && let Ok(url) = reqwest::Url::parse(base)
         {
+            // Ollama uses the OpenAI-compatible `/v1/chat/completions` endpoint here; do not
+            // inject `"think": false` or `reasoning_effort` by default because Ollama returns
+            // HTTP 400 on non-thinking models. Thinking models rely on `LOCAL_TIMEOUT` and
+            // streaming `reasoning`/`reasoning_content` progress instead.
             builder = builder.header("Origin", url.origin().ascii_serialization());
         }
         if self.connection.provider == "anarlog" {
@@ -224,13 +258,14 @@ impl ProviderAdapter for HttpProvider {
                     builder.header("x-device-fingerprint", &self.connection.device_fingerprint);
             }
         }
+        let timeout = self.timeout;
         Box::pin(async move {
             if body.to_string().len() > MAX_TEXT {
                 return Err(failure("Provider input exceeds context limit."));
             }
             let response = tokio::select! {
                 _ = request.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                result = tokio::time::timeout(Duration::from_secs(60), builder.send()) =>
+                result = tokio::time::timeout(timeout, builder.send()) =>
                     result.map_err(|_| failure("Provider connection timed out."))?
                         .map_err(|_| failure("Provider connection failed."))?,
             };
@@ -252,28 +287,40 @@ impl ProviderAdapter for HttpProvider {
                 decoder: Decoder::new(protocol),
                 pending: VecDeque::new(),
                 cancellation: request.cancellation,
+                timeout,
                 ended: false,
             };
             Ok(stream::try_unfold(state, |mut state| async move {
                 loop {
-                    if state.cancellation.is_cancelled() { return Err(ServiceError::Cancelled); }
-                    if let Some(event) = state.pending.pop_front() { return Ok(Some((event, state))); }
-                    if state.ended { return Ok(None); }
+                    if state.cancellation.is_cancelled() {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    if let Some(event) = state.pending.pop_front() {
+                        return Ok(Some((event, state)));
+                    }
+                    if state.ended {
+                        return Ok(None);
+                    }
                     let bytes = tokio::select! {
                         _ = state.cancellation.cancelled() => return Err(ServiceError::Cancelled),
-                        result = tokio::time::timeout(Duration::from_secs(60), state.source.next()) =>
+                        result = tokio::time::timeout(state.timeout, state.source.next()) =>
                             result.map_err(|_| failure("Provider stream stalled."))?,
                     };
                     match bytes {
                         Some(bytes) => state.pending.extend(state.decoder.push(&bytes?)?),
                         None => {
-                            if !state.decoder.finished { return Err(failure("Provider stream ended before completion.")); }
+                            if !state.decoder.finished {
+                                return Err(failure("Provider stream ended before completion."));
+                            }
                             state.ended = true;
                         }
                     }
-                    if state.decoder.finished { state.ended = true; }
+                    if state.decoder.finished {
+                        state.ended = true;
+                    }
                 }
-            }).boxed())
+            })
+            .boxed())
         })
     }
 }
@@ -283,6 +330,7 @@ struct StreamState {
     decoder: Decoder,
     pending: VecDeque<ProviderEvent>,
     cancellation: CancellationToken,
+    timeout: Duration,
     ended: bool,
 }
 
@@ -347,7 +395,8 @@ impl Decoder {
             }
             let value: Value =
                 serde_json::from_str(&data).map_err(|_| failure("Malformed provider event."))?;
-            if value.get("error").is_some() || value["type"] == "error" {
+            if value.get("error").is_some_and(|error| !error.is_null()) || value["type"] == "error"
+            {
                 return Err(failure("Provider reported a stream error."));
             }
             match self.protocol {
@@ -359,8 +408,10 @@ impl Decoder {
                             }
                             let delta = &choice["delta"];
                             text(&mut events, &delta["content"], false);
-                            text(&mut events, &delta["reasoning_content"], true);
-                            text(&mut events, &delta["reasoning"], true);
+                            // Prefer `reasoning_content` over `reasoning` when proxies mirror both.
+                            if !text(&mut events, &delta["reasoning_content"], true) {
+                                text(&mut events, &delta["reasoning"], true);
+                            }
                             if let Some(tools) = delta["tool_calls"].as_array() {
                                 for tool in tools {
                                     let index = tool["index"]
@@ -414,9 +465,11 @@ impl Decoder {
                     }
                 }
                 Protocol::Responses => match value["type"].as_str() {
-                    Some("response.output_text.delta") => text(&mut events, &value["delta"], false),
+                    Some("response.output_text.delta") => {
+                        text(&mut events, &value["delta"], false);
+                    }
                     Some("response.reasoning_summary_text.delta") => {
-                        text(&mut events, &value["delta"], true)
+                        text(&mut events, &value["delta"], true);
                     }
                     Some("response.output_item.added")
                         if value["item"]["type"] == "function_call" =>
@@ -513,13 +566,16 @@ fn append(target: &mut String, value: &Value) {
         target.push_str(text);
     }
 }
-fn text(events: &mut Vec<ProviderEvent>, value: &Value, reasoning: bool) {
+fn text(events: &mut Vec<ProviderEvent>, value: &Value, reasoning: bool) -> bool {
     if let Some(text) = value.as_str().filter(|text| !text.is_empty()) {
         events.push(if reasoning {
             ProviderEvent::Reasoning(text.into())
         } else {
             ProviderEvent::Text(text.into())
         });
+        true
+    } else {
+        false
     }
 }
 
@@ -1216,5 +1272,188 @@ mod tests {
                 .contains_key(reqwest::header::AUTHORIZATION),
             "keyless custom gateway chat requests must omit Authorization header"
         );
+    }
+
+    #[test]
+    fn local_and_private_network_providers_use_five_minute_timeout() {
+        let connection = |provider: &str, base_url: &str| {
+            HttpProvider::new(Connection {
+                provider: provider.into(),
+                model: "test-model".into(),
+                base_url: base_url.into(),
+                api_key: String::new(),
+                self_human_id: None,
+                device_fingerprint: String::new(),
+            })
+            .unwrap()
+            .timeout
+        };
+
+        for (provider, base_url, expected) in [
+            ("ollama", "http://127.0.0.1:11434/v1", LOCAL_TIMEOUT),
+            ("ollama", "https://ollama.example.com/v1", LOCAL_TIMEOUT),
+            ("lmstudio", "http://127.0.0.1:1234/v1", LOCAL_TIMEOUT),
+            ("apple_foundation", "", LOCAL_TIMEOUT),
+            ("unsloth", "http://127.0.0.1:8888/v1", LOCAL_TIMEOUT),
+            ("custom", "http://localhost:11434/v1", LOCAL_TIMEOUT),
+            ("custom", "http://127.0.0.1:8080/v1", LOCAL_TIMEOUT),
+            ("custom", "http://[::1]:11434/v1", LOCAL_TIMEOUT),
+            ("custom", "http://mac-studio.local:11434/v1", LOCAL_TIMEOUT),
+            ("custom", "http://192.168.1.50:11434/v1", LOCAL_TIMEOUT),
+            ("custom", "http://10.0.0.5:8000/v1", LOCAL_TIMEOUT),
+            ("custom", "http://172.16.0.10:8000/v1", LOCAL_TIMEOUT),
+            ("openai", "https://api.openai.com/v1", CLOUD_TIMEOUT),
+            ("anthropic", "https://api.anthropic.com/v1", CLOUD_TIMEOUT),
+            ("openrouter", "https://openrouter.ai/api/v1", CLOUD_TIMEOUT),
+            ("custom", "https://api.example.com/v1", CLOUD_TIMEOUT),
+        ] {
+            assert_eq!(
+                connection(provider, base_url),
+                expected,
+                "unexpected timeout for provider={provider:?} base_url={base_url:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn streaming_reasoning_chunks_keep_stream_alive_until_visible_text_arrives() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        async fn read_request(socket: &mut tokio::net::TcpStream) -> (String, Value) {
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            let body_start = loop {
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+                if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let headers = std::str::from_utf8(&raw[..body_start]).unwrap().to_owned();
+            let content_length: usize = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse().ok())
+                        .flatten()
+                })
+                .unwrap_or(0);
+            while raw.len() < body_start + content_length {
+                let n = socket.read(&mut buf).await.unwrap();
+                assert!(n > 0);
+                raw.extend_from_slice(&buf[..n]);
+            }
+            let body: Value =
+                serde_json::from_slice(&raw[body_start..body_start + content_length]).unwrap();
+            (headers, body)
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (headers, body) = read_request(&mut socket).await;
+            assert!(headers.starts_with("POST /v1/chat/completions "));
+            assert!(body.get("think").is_none());
+
+            socket
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            socket.flush().await.unwrap();
+
+            for frame in [
+                "data: {\"choices\":[{\"delta\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning\":\"Thinking step 1. \"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Step 2. \",\"reasoning\":\"Step 2. \"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"reasoning\":\"Step 3.\"}}]}\n\n",
+                "data: {\"choices\":[{\"delta\":{\"content\":\"Summary body\"}}]}\n\ndata: [DONE]\n\n",
+            ] {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                socket.write_all(frame.as_bytes()).await.unwrap();
+                socket.flush().await.unwrap();
+            }
+
+            // Second connection stalls after headers to confirm the per-chunk timeout still fires.
+            let (mut stalled, _) = listener.accept().await.unwrap();
+            let _ = read_request(&mut stalled).await;
+            stalled
+                .write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            stalled.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        });
+
+        let make_request = || Request {
+            session: desktop_runtime::SessionId("s1".into()),
+            messages: vec![Message {
+                id: "m1".into(),
+                role: Role::User,
+                parts: vec![Part::Text {
+                    text: "Summarize".into(),
+                }],
+            }],
+            tools_allowed: false,
+            structured: None,
+            cancellation: CancellationToken::new(),
+        };
+
+        let provider = HttpProvider::new(Connection {
+            provider: "ollama".into(),
+            model: "qwen3:8b".into(),
+            base_url: format!("http://{addr}/v1"),
+            api_key: String::new(),
+            self_human_id: None,
+            device_fingerprint: String::new(),
+        })
+        .unwrap();
+        assert_eq!(provider.timeout, LOCAL_TIMEOUT);
+
+        // 4 frames spaced 100ms apart (400ms total > 300ms timeout) succeed because each
+        // reasoning chunk resets the per-chunk idle timeout.
+        let mut stream = provider
+            .with_timeout(Duration::from_millis(300))
+            .stream(make_request())
+            .await
+            .unwrap();
+
+        let mut reasoning = String::new();
+        let mut text = String::new();
+        while let Some(event) = stream.next().await {
+            match event.unwrap() {
+                ProviderEvent::Reasoning(chunk) => reasoning.push_str(&chunk),
+                ProviderEvent::Text(chunk) => text.push_str(&chunk),
+                ProviderEvent::Tool { .. } => panic!("unexpected tool event"),
+            }
+        }
+        assert_eq!(reasoning, "Thinking step 1. Step 2. Step 3.");
+        assert_eq!(text, "Summary body");
+
+        let mut stalled_stream = HttpProvider::new(Connection {
+            provider: "ollama".into(),
+            model: "qwen3:8b".into(),
+            base_url: format!("http://{addr}/v1"),
+            api_key: String::new(),
+            self_human_id: None,
+            device_fingerprint: String::new(),
+        })
+        .unwrap()
+        .with_timeout(Duration::from_millis(60))
+        .stream(make_request())
+        .await
+        .unwrap();
+        assert!(matches!(
+            stalled_stream.next().await,
+            Some(Err(ServiceError::Failed(_)))
+        ));
+
+        server.await.unwrap();
     }
 }
