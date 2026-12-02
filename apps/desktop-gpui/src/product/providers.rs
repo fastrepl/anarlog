@@ -462,6 +462,7 @@ enum Saved {
 #[derive(Clone, Default)]
 struct FetchedModels {
     signature: String,
+    request_id: u64,
     models: Vec<super::provider_models::ModelEntry>,
     loading: bool,
     loaded: bool,
@@ -499,7 +500,10 @@ enum ConnectPhase {
     },
     AwaitingApiKey {
         docs_url: &'static str,
-        saving: bool,
+    },
+    /// Keyring and database commit has started; cancellation is no longer safe.
+    Saving {
+        retry_phase: Box<ConnectPhase>,
     },
 }
 
@@ -576,6 +580,7 @@ pub struct ProviderView {
     dirty_choice: bool,
     dirty_card: bool,
     fetched_models: std::collections::HashMap<(ProviderKind, String), FetchedModels>,
+    models_generation: u64,
     generation: u64,
     operation: Option<Operation>,
     status: String,
@@ -584,7 +589,9 @@ pub struct ProviderView {
 
 impl Drop for ProviderView {
     fn drop(&mut self) {
-        if let Some(active) = self.subscription_connect.take() {
+        if let Some(active) = self.subscription_connect.take()
+            && !matches!(active.phase, ConnectPhase::Saving { .. })
+        {
             active.cancel.cancel();
         }
     }
@@ -697,6 +704,7 @@ impl ProviderView {
             dirty_choice: false,
             dirty_card: false,
             fetched_models: std::collections::HashMap::new(),
+            models_generation: 0,
             generation: 0,
             operation: None,
             status: String::new(),
@@ -706,11 +714,31 @@ impl ProviderView {
         view
     }
 
+    fn is_subscription_saving(&self) -> bool {
+        self.subscription_connect
+            .as_ref()
+            .is_some_and(|active| matches!(active.phase, ConnectPhase::Saving { .. }))
+    }
+
+    fn has_unsaved_card_edits(&self, cx: &gpui::App) -> bool {
+        self.dirty_card
+            || self.base.read(cx).buffer.text
+                != self
+                    .expanded
+                    .map(|id| self.stored_base(id))
+                    .unwrap_or_default()
+            || !self.secret.read(cx).buffer.text.is_empty()
+            || [&self.base, &self.secret]
+                .into_iter()
+                .any(|input| input.read(cx).buffer.marked.is_some())
+    }
+
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
         self.dirty_choice
             || self.dirty_card
             || self.queued
             || self.operation == Some(Operation::Saving)
+            || self.is_subscription_saving()
             || [&self.model, &self.base, &self.secret]
                 .into_iter()
                 .any(|input| input.read(cx).buffer.marked.is_some())
@@ -1114,6 +1142,8 @@ impl ProviderView {
         {
             return;
         }
+        self.models_generation = self.models_generation.wrapping_add(1);
+        let request_id = self.models_generation;
         let entry = self
             .fetched_models
             .entry((kind, provider.clone()))
@@ -1123,6 +1153,7 @@ impl ProviderView {
             entry.loaded = false;
         }
         entry.signature = signature.clone();
+        entry.request_id = request_id;
         entry.loading = true;
 
         let services = self.services.clone();
@@ -1208,15 +1239,22 @@ impl ProviderView {
                 Err(_) => (Vec::new(), None),
             };
             let _ = this.update(cx, |this, cx| {
+                let current_request = this
+                    .fetched_models
+                    .get(&(kind, provider.clone()))
+                    .is_some_and(|slot| {
+                        slot.signature == signature && slot.request_id == request_id
+                    });
+                if !current_request {
+                    return;
+                }
                 if let Some(reason) = reauth_reason
                     && let Some(info) = subscription_info(&provider)
                 {
                     this.subscription_states
                         .insert(info.id, SubscriptionStatus::NeedsReauth(reason));
                 }
-                if let Some(slot) = this.fetched_models.get_mut(&(kind, provider.clone()))
-                    && slot.signature == signature
-                {
+                if let Some(slot) = this.fetched_models.get_mut(&(kind, provider.clone())) {
                     slot.loading = false;
                     slot.loaded = true;
                     slot.models = models;
@@ -1292,13 +1330,7 @@ impl ProviderView {
     }
 
     fn toggle_card(&mut self, provider: &'static str, cx: &mut Context<Self>) {
-        let editing = self.base.read(cx).buffer.text
-            != self
-                .expanded
-                .map(|id| self.stored_base(id))
-                .unwrap_or_default()
-            || !self.secret.read(cx).buffer.text.is_empty();
-        if editing && self.operation.is_none() {
+        if self.has_unsaved_card_edits(cx) && self.operation.is_none() {
             self.status = "Press Return to save the provider, or clear the API key field.".into();
             cx.notify();
             return;
@@ -1507,6 +1539,9 @@ impl ProviderView {
     }
 
     fn cancel_subscription_connect(&mut self, cx: &mut Context<Self>) {
+        if self.is_subscription_saving() {
+            return;
+        }
         if let Some(active) = self.subscription_connect.take() {
             active.cancel.cancel();
             self.subscription_input
@@ -1519,11 +1554,21 @@ impl ProviderView {
 
     fn expand_card_for_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
         let query_empty = self.search.read(cx).buffer.text.trim().is_empty();
-        self.expanded = Some(subscription_card_host(provider_id, query_empty));
+        let target = subscription_card_host(provider_id, query_empty);
+        if self.expanded == Some(target)
+            || self.has_unsaved_card_edits(cx)
+            || self.operation.is_some()
+        {
+            return;
+        }
+        self.expanded = Some(target);
         self.restore_card(cx);
     }
 
     fn start_subscription_connect(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        if self.is_subscription_saving() {
+            return;
+        }
         let Some(info) = subscription_info(provider_id) else {
             return;
         };
@@ -1546,7 +1591,6 @@ impl ProviderView {
                 cancel,
                 phase: ConnectPhase::AwaitingApiKey {
                     docs_url: subscription::KIMI_CODE_DOCS_URL,
-                    saving: false,
                 },
                 error: None,
             });
@@ -1638,14 +1682,26 @@ impl ProviderView {
             let auth_url = session.url.clone();
             let expected_state = session.state.clone();
             let session_for_wait = session.clone();
+            let bind_cancel = cancel.clone();
             let bind_reply = self
                 .services
                 .runtime
-                .service(move |_| async move { Ok(LoopbackServer::bind(port).await.ok()) });
+                .service(move |runtime_services| async move {
+                    if runtime_services.shutdown_requested.is_cancelled()
+                        || bind_cancel.is_cancelled()
+                    {
+                        return Err(ServiceError::Cancelled);
+                    }
+                    Ok(LoopbackServer::bind(port).await.ok())
+                });
             cx.spawn(async move |this, cx| {
                 let server = match bind_reply {
-                    Ok(reply) => reply.receive().await.ok().flatten(),
-                    Err(_) => None,
+                    Ok(reply) => match reply.receive().await {
+                        Ok(server) => server,
+                        Err(ServiceError::Cancelled) => return,
+                        Err(_) => None,
+                    },
+                    Err(_) => return,
                 };
                 if cancel.is_cancelled() {
                     return;
@@ -1682,9 +1738,16 @@ impl ProviderView {
                     let wait_cancel = cancel.clone();
                     let wait_reply = this
                         .update(cx, |this, _| {
-                            this.services.runtime.service(move |_| async move {
-                                server.wait_for_code(expected_state, wait_cancel).await
-                            })
+                            this.services
+                                .runtime
+                                .service(move |runtime_services| async move {
+                                    let shutdown = runtime_services.shutdown_requested;
+                                    tokio::select! {
+                                        biased;
+                                        _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                                        result = server.wait_for_code(expected_state, wait_cancel) => result,
+                                    }
+                                })
                         })
                         .ok();
                     let outcome = match wait_reply {
@@ -1737,9 +1800,19 @@ impl ProviderView {
         // Device code flow: GitHub Copilot and Grok.
         let endpoints = self.oauth_endpoints.clone();
         let endpoints_for_poll = endpoints.clone();
-        let start_reply = self.services.runtime.service(move |_| async move {
-            subscription::start_device_connect_with_endpoints(provider_id, &endpoints).await
-        });
+        let start_cancel = cancel.clone();
+        let start_reply = self
+            .services
+            .runtime
+            .service(move |runtime_services| async move {
+                let shutdown = runtime_services.shutdown_requested;
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                    _ = start_cancel.cancelled() => Err(ServiceError::Cancelled),
+                    result = subscription::start_device_connect_with_endpoints(provider_id, &endpoints) => result,
+                }
+            });
         cx.spawn(async move |this, cx| {
             let started = match start_reply {
                 Ok(reply) => reply.receive().await,
@@ -1750,6 +1823,7 @@ impl ProviderView {
             }
             let session = match started {
                 Ok(session) => session,
+                Err(ServiceError::Cancelled) => return,
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
                         if let Some(active) = this.subscription_connect.as_mut()
@@ -1786,15 +1860,21 @@ impl ProviderView {
             let poll_cancel = cancel.clone();
             let poll_reply = this
                 .update(cx, |this, _| {
-                    this.services.runtime.service(move |_| async move {
-                        subscription::wait_for_device_connect_with_endpoints(
-                            provider_id,
-                            poll_session,
-                            poll_cancel,
-                            &endpoints_for_poll,
-                        )
-                        .await
-                    })
+                    this.services
+                        .runtime
+                        .service(move |runtime_services| async move {
+                            let shutdown = runtime_services.shutdown_requested;
+                            tokio::select! {
+                                biased;
+                                _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                                result = subscription::wait_for_device_connect_with_endpoints(
+                                    provider_id,
+                                    poll_session,
+                                    poll_cancel,
+                                    &endpoints_for_poll,
+                                ) => result,
+                            }
+                        })
                 })
                 .ok();
             let outcome = match poll_reply {
@@ -1852,10 +1932,7 @@ impl ProviderView {
                 let session = session.clone();
                 self.complete_code_connect(provider_id, session, raw, generation, cx);
             }
-            ConnectPhase::AwaitingApiKey { saving, .. } => {
-                if *saving {
-                    return;
-                }
+            ConnectPhase::AwaitingApiKey { .. } => {
                 let key = self
                     .subscription_secret_input
                     .read(cx)
@@ -1872,12 +1949,12 @@ impl ProviderView {
                     cx.notify();
                     return;
                 }
-                *saving = true;
                 active.error = None;
-                cx.notify();
                 self.persist_subscription_secret(provider_id, key, generation, cx);
             }
-            ConnectPhase::Starting | ConnectPhase::AwaitingDevice { .. } => {}
+            ConnectPhase::Starting
+            | ConnectPhase::AwaitingDevice { .. }
+            | ConnectPhase::Saving { .. } => {}
         }
     }
 
@@ -1904,19 +1981,31 @@ impl ProviderView {
         *exchanging = true;
         active.error = None;
         let cancel = active.cancel.clone();
+        let exchange_cancel = cancel.clone();
         let endpoints = self.oauth_endpoints.clone();
         cx.notify();
 
-        let reply = self.services.runtime.service(move |_| async move {
-            let credential = subscription::complete_code_connect_with_endpoints(
-                provider_id,
-                &session,
-                &raw_input,
-                &endpoints,
-            )
-            .await?;
-            subscription::serialize(&credential)
-        });
+        let reply = self
+            .services
+            .runtime
+            .service(move |runtime_services| async move {
+                let shutdown = runtime_services.shutdown_requested;
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => Err(ServiceError::Cancelled),
+                    _ = exchange_cancel.cancelled() => Err(ServiceError::Cancelled),
+                    result = async {
+                        let credential = subscription::complete_code_connect_with_endpoints(
+                            provider_id,
+                            &session,
+                            &raw_input,
+                            &endpoints,
+                        )
+                        .await?;
+                        subscription::serialize(&credential)
+                    } => result,
+                }
+            });
         cx.spawn(async move |this, cx| {
             let result = match reply {
                 Ok(reply) => reply.receive().await,
@@ -1936,6 +2025,7 @@ impl ProviderView {
                     Ok(encoded) => {
                         this.persist_subscription_secret(provider_id, encoded, generation, cx);
                     }
+                    Err(ServiceError::Cancelled) => {}
                     Err(error) => {
                         if let ConnectPhase::AwaitingCode {
                             exchanging,
@@ -1962,48 +2052,45 @@ impl ProviderView {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        let Some(active) = self.subscription_connect.as_mut() else {
+            return;
+        };
+        if active.generation != generation
+            || active.cancel.is_cancelled()
+            || matches!(active.phase, ConnectPhase::Saving { .. })
+        {
+            return;
+        }
+        let mut retry_phase = std::mem::replace(&mut active.phase, ConnectPhase::Starting);
+        if let ConnectPhase::AwaitingCode {
+            exchanging,
+            show_paste_input,
+            ..
+        } = &mut retry_phase
+        {
+            *exchanging = false;
+            *show_paste_input = true;
+        }
+        active.phase = ConnectPhase::Saving {
+            retry_phase: Box::new(retry_phase),
+        };
+        active.error = None;
+        let cancel = active.cancel.clone();
+        cx.notify();
+
         let base_url = subscription_info(provider_id)
             .map(|info| info.base_url.to_owned())
             .unwrap_or_default();
-        let writer = self.services.secret_write.clone();
-        let runtime = self.services.runtime.clone();
+        let services = self.services.clone();
         let reply = self.services.runtime.service(move |_| async move {
-            writer(ProviderKind::Llm, provider_id.to_owned(), encoded).await?;
-            let key = format!("ai_provider:llm:{provider_id}");
-            runtime
-                .submit(move |services| async move {
-                    let existing = services
-                        .executor
-                        .execute(
-                            "SELECT value_json FROM app_settings WHERE id = ?1 LIMIT 1".into(),
-                            vec![json!(key)],
-                        )
-                        .await
-                        .map_err(failure)?;
-                    let mut config: Value = existing
-                        .first()
-                        .and_then(|row| row["value_json"].as_str())
-                        .and_then(|raw| serde_json::from_str(raw).ok())
-                        .filter(Value::is_object)
-                        .unwrap_or_else(|| json!({}));
-                    if let Some(object) = config.as_object_mut() {
-                        object.insert("type".into(), json!("llm"));
-                        object.insert("base_url".into(), json!(base_url));
-                        object.insert("api_key".into(), json!(""));
-                    }
-                    services
-                        .executor
-                        .execute_transaction(vec![TransactionStatement {
-                            sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
-                            params: vec![json!(key), json!(config.to_string())],
-                            expected_rows_affected: Some(1),
-                        }])
-                        .await
-                        .map_err(failure)?;
-                    Ok(())
-                })?
-                .receive()
-                .await
+            subscription::save_subscription_credential(
+                &services,
+                provider_id,
+                encoded,
+                base_url,
+                &cancel,
+            )
+            .await
         });
         cx.spawn(async move |this, cx| {
             let result = match reply {
@@ -2045,15 +2132,29 @@ impl ProviderView {
                     this.reload(false, cx);
                     cx.notify();
                 }
+                Err(ServiceError::Cancelled) => {
+                    if this
+                        .subscription_connect
+                        .as_ref()
+                        .is_some_and(|active| active.generation == generation)
+                    {
+                        this.subscription_connect.take();
+                        this.subscription_input
+                            .update(cx, |input, cx| input.set_text(String::new(), cx));
+                        this.subscription_secret_input
+                            .update(cx, |input, cx| input.set_text(String::new(), cx));
+                    }
+                    cx.notify();
+                }
                 Err(error) => {
                     if let Some(active) = this.subscription_connect.as_mut()
                         && active.generation == generation
                     {
-                        match &mut active.phase {
-                            ConnectPhase::AwaitingCode { exchanging, .. } => *exchanging = false,
-                            ConnectPhase::AwaitingApiKey { saving, .. } => *saving = false,
-                            _ => {}
-                        }
+                        let current = std::mem::replace(&mut active.phase, ConnectPhase::Starting);
+                        active.phase = match current {
+                            ConnectPhase::Saving { retry_phase } => *retry_phase,
+                            other => other,
+                        };
                         active.error = Some(error.to_string());
                     } else {
                         this.status = error.to_string();
@@ -2066,6 +2167,9 @@ impl ProviderView {
     }
 
     fn disconnect_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        if self.is_subscription_saving() {
+            return;
+        }
         if self
             .subscription_connect
             .as_ref()
@@ -2073,36 +2177,10 @@ impl ProviderView {
         {
             self.cancel_subscription_connect(cx);
         }
-        let writer = self.services.secret_write.clone();
-        let runtime = self.services.runtime.clone();
+        let services = self.services.clone();
         let is_active = self.current("provider") == provider_id;
         let reply = self.services.runtime.service(move |_| async move {
-            writer(ProviderKind::Llm, provider_id.to_owned(), String::new()).await?;
-            let key = format!("ai_provider:llm:{provider_id}");
-            runtime
-                .submit(move |services| async move {
-                    let mut statements = vec![TransactionStatement {
-                        sql: "DELETE FROM app_settings WHERE id = ?1".into(),
-                        params: vec![json!(key)],
-                        expected_rows_affected: None,
-                    }];
-                    if is_active {
-                        for setting_key in ["current_llm_provider", "current_llm_model"] {
-                            statements.push(TransactionStatement {
-                                sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
-                                params: vec![json!(setting_key), json!(json!("").to_string())],
-                                expected_rows_affected: Some(1),
-                            });
-                        }
-                    }
-                    services
-                        .executor
-                        .execute_transaction(statements)
-                        .await
-                        .map_err(failure)?;
-                    Ok(())
-                })?
-                .receive()
+            subscription::disconnect_subscription_credential(&services, provider_id, is_active)
                 .await
         });
         self.operation = Some(Operation::Saving);
@@ -2135,6 +2213,30 @@ impl ProviderView {
         cx.notify();
     }
 
+    fn subscription_card_visible_and_expanded(
+        &self,
+        provider_id: &'static str,
+        cx: &gpui::App,
+    ) -> bool {
+        let Some(expanded_id) = self.expanded else {
+            return false;
+        };
+        if expanded_id != provider_id
+            && subscription::subscription_twin_id(expanded_id) != Some(provider_id)
+        {
+            return false;
+        }
+        let query = self.search.read(cx).buffer.text.trim().to_lowercase();
+        catalog(self.kind).iter().any(|info| {
+            info.id == expanded_id
+                && !info.built_in
+                && (!folded(self.kind, info.id) || !query.is_empty())
+                && (query.is_empty()
+                    || info.name.to_lowercase().contains(&query)
+                    || info.id.contains(&query))
+        })
+    }
+
     fn render_reauth_banner(
         &self,
         provider_id: &'static str,
@@ -2152,11 +2254,8 @@ impl ProviderView {
             .subscription_connect
             .as_ref()
             .filter(|active| active.provider_id == provider_id);
-        let host_expanded = self.expanded
-            == Some(subscription_card_host(
-                provider_id,
-                self.search.read(cx).buffer.text.trim().is_empty(),
-            ));
+        let host_expanded = self.subscription_card_visible_and_expanded(provider_id, cx);
+        let can_start_reconnect = !self.is_subscription_saving();
         div()
             .id(SharedString::from(format!(
                 "subscription-reauth-banner-{provider_id}"
@@ -2213,7 +2312,7 @@ impl ProviderView {
                     .child(primary_pill_button(
                         SharedString::from(format!("banner-reconnect-{provider_id}")),
                         format!("Reconnect {name}"),
-                        true,
+                        can_start_reconnect,
                         colors,
                         Some(Box::new(cx.listener(move |this, _, _, cx| {
                             this.expand_card_for_subscription(provider_id, cx);
@@ -2240,6 +2339,7 @@ impl ProviderView {
             .as_ref()
             .filter(|active| active.provider_id == id);
         let is_current = self.provider() == id;
+        let can_mutate = self.operation.is_none() && !self.is_subscription_saving();
 
         div()
             .flex()
@@ -2256,7 +2356,7 @@ impl ProviderView {
                             SharedString::from(format!("subscription-connect-{id}")),
                             provider_logo(info, 12., colors),
                             format!("Connect {name}"),
-                            true,
+                            !self.is_subscription_saving(),
                             colors,
                             Some(Box::new(cx.listener(move |this, _, _, cx| {
                                 this.start_subscription_connect(id, cx);
@@ -2297,7 +2397,7 @@ impl ProviderView {
                                     row.child(outline_pill_button(
                                         SharedString::from(format!("subscription-use-{id}")),
                                         format!("Use {name}"),
-                                        self.operation.is_none(),
+                                        can_mutate,
                                         colors,
                                         Some(Box::new(cx.listener(move |this, _, _, cx| {
                                             this.pick_provider(id, cx);
@@ -2307,7 +2407,7 @@ impl ProviderView {
                                 .child(outline_pill_button(
                                     SharedString::from(format!("subscription-reconnect-{id}")),
                                     "Reconnect",
-                                    self.operation.is_none(),
+                                    can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
                                         this.start_subscription_connect(id, cx);
@@ -2316,7 +2416,7 @@ impl ProviderView {
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
                                     "Disconnect",
-                                    self.operation.is_none(),
+                                    can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
                                         this.disconnect_subscription(id, cx);
@@ -2366,7 +2466,7 @@ impl ProviderView {
                                 .child(primary_pill_button(
                                     SharedString::from(format!("subscription-reconnect-{id}")),
                                     format!("Reconnect {name}"),
-                                    self.operation.is_none(),
+                                    can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
                                         this.start_subscription_connect(id, cx);
@@ -2375,7 +2475,7 @@ impl ProviderView {
                                 .child(destructive_ghost_button(
                                     SharedString::from(format!("subscription-disconnect-{id}")),
                                     "Disconnect",
-                                    self.operation.is_none(),
+                                    can_mutate,
                                     colors,
                                     Some(Box::new(cx.listener(move |this, _, _, cx| {
                                         this.disconnect_subscription(id, cx);
@@ -2659,16 +2759,15 @@ impl ProviderView {
                             )),
                     )
             }
-            ConnectPhase::AwaitingApiKey { docs_url, saving } => {
+            ConnectPhase::AwaitingApiKey { docs_url } => {
                 let docs = *docs_url;
-                let can_submit = !*saving
-                    && !self
-                        .subscription_secret_input
-                        .read(cx)
-                        .buffer
-                        .text
-                        .trim()
-                        .is_empty();
+                let can_submit = !self
+                    .subscription_secret_input
+                    .read(cx)
+                    .buffer
+                    .text
+                    .trim()
+                    .is_empty();
                 container
                     .child(controls::description(
                         "Paste the coding API key from your Kimi Code membership.",
@@ -2703,7 +2802,7 @@ impl ProviderView {
                             .gap_2()
                             .child(primary_pill_button(
                                 SharedString::from(format!("subscription-submit-{id}")),
-                                if *saving { "Connecting…" } else { "Connect" },
+                                "Connect",
                                 can_submit,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
@@ -2721,6 +2820,31 @@ impl ProviderView {
                             )),
                     )
             }
+            ConnectPhase::Saving { .. } => container
+                .child(controls::description(
+                    format!("Saving {name} credentials…"),
+                    colors,
+                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(primary_pill_button(
+                            SharedString::from(format!("subscription-submit-{id}")),
+                            "Saving…",
+                            false,
+                            colors,
+                            None,
+                        ))
+                        .child(ghost_pill_button(
+                            SharedString::from(format!("subscription-cancel-{id}")),
+                            "Cancel",
+                            false,
+                            colors,
+                            None,
+                        )),
+                ),
         }
     }
 
@@ -3757,6 +3881,7 @@ mod tests {
                     Ok(())
                 })
             }),
+            subscription_coordinator: Default::default(),
         };
         let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
         let fixture = Fixture {
@@ -3941,6 +4066,7 @@ mod tests {
                 (ProviderKind::Llm, "lmstudio".into()),
                 FetchedModels {
                     signature: String::new(),
+                    request_id: 0,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "old-preset".into(),
                         label: "old-preset".into(),
@@ -3971,6 +4097,7 @@ mod tests {
                 (ProviderKind::Llm, "lmstudio".into()),
                 FetchedModels {
                     signature: String::new(),
+                    request_id: 0,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "new-preset".into(),
                         label: "new-preset".into(),
@@ -4011,6 +4138,7 @@ mod tests {
                 (ProviderKind::Llm, "lmstudio".into()),
                 FetchedModels {
                     signature: String::new(),
+                    request_id: 0,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "new-preset".into(),
                         label: "new-preset".into(),
@@ -4544,6 +4672,7 @@ mod tests {
                 (ProviderKind::Llm, "openai".into()),
                 FetchedModels {
                     signature: format!("https://one.example/v1|{raw_one}|false"),
+                    request_id: 0,
                     models: vec![crate::product::provider_models::ModelEntry {
                         id: "stale-model".into(),
                         label: "stale-model".into(),
@@ -5093,6 +5222,424 @@ mod tests {
             None
         );
         assert_eq!(fixture.setting("current_llm_provider").as_deref(), Some(""));
+
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn runtime_shutdown_cancels_pending_oauth_and_device_sign_in_waits(cx: &mut TestAppContext) {
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{method, path},
+        };
+
+        // 1. Pending ChatGPT loopback callback wait exits cleanly on runtime shutdown even while
+        //    ProviderView is still alive (matching request_quit_inner draining before window close).
+        let chatgpt_fixture = fixture(cx);
+        chatgpt_fixture.view.update(cx, |view, cx| {
+            view.chatgpt_callback_port = 0;
+            view.select_kind(ProviderKind::Llm, cx);
+            view.start_subscription_connect("chatgpt", cx);
+        });
+        let mut listening = false;
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if chatgpt_fixture.view.read_with(cx, |view, _| {
+                matches!(
+                    view.subscription_connect
+                        .as_ref()
+                        .map(|active| &active.phase),
+                    Some(ConnectPhase::AwaitingCode {
+                        listening_loopback: true,
+                        loopback_port: Some(_),
+                        ..
+                    })
+                )
+            }) {
+                listening = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(listening, "ChatGPT loopback listener should be pending");
+        assert!(
+            !chatgpt_fixture
+                .view
+                .read_with(cx, |view, cx| view.has_unsaved(cx)),
+            "waiting for browser auth must not block quitting"
+        );
+        // Keep `chatgpt_fixture.view` alive during shutdown so only runtime shutdown cancels wait.
+        futures::executor::block_on(chatgpt_fixture.runtime.shutdown())
+            .expect("normal shutdown must cancel pending ChatGPT loopback wait without timing out");
+
+        // 2. Pending device-code polling also exits cleanly on runtime shutdown while view lives.
+        let server = futures::executor::block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/login/device/code"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "device_code": "gh-dev-shutdown",
+                    "user_code": "QUIT-1234",
+                    "verification_uri": format!("{}/login/device", server.uri()),
+                    "interval": 60,
+                    "expires_in": 600
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/login/oauth/access_token"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "error": "authorization_pending"
+                })))
+                .mount(&server)
+                .await;
+            server
+        });
+        let base = server.uri();
+        let copilot_fixture = fixture(cx);
+        copilot_fixture.view.update(cx, |view, cx| {
+            view.oauth_endpoints = OAuthEndpoints {
+                copilot_device_code_url: format!("{base}/login/device/code"),
+                copilot_access_token_url: format!("{base}/login/oauth/access_token"),
+                strict_verification_hosts: false,
+                ..OAuthEndpoints::default()
+            };
+            view.select_kind(ProviderKind::Llm, cx);
+            view.start_subscription_connect("github_copilot", cx);
+        });
+        let mut polling = false;
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if copilot_fixture.view.read_with(cx, |view, _| {
+                matches!(
+                    view.subscription_connect
+                        .as_ref()
+                        .map(|active| &active.phase),
+                    Some(ConnectPhase::AwaitingDevice { .. })
+                )
+            }) {
+                polling = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(polling, "Copilot device-code polling should be pending");
+        assert!(
+            !copilot_fixture
+                .view
+                .read_with(cx, |view, cx| view.has_unsaved(cx)),
+            "waiting for device-code auth must not block quitting"
+        );
+        futures::executor::block_on(copilot_fixture.runtime.shutdown())
+            .expect("normal shutdown must cancel pending device-code polling without timing out");
+    }
+
+    #[gpui::test]
+    fn cancelling_before_commit_preserves_credential_and_saving_disables_cancel(
+        cx: &mut TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use tokio::{
+            io::{AsyncReadExt, AsyncWriteExt},
+            net::TcpListener,
+            sync::watch,
+        };
+
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+        });
+        fixture.settle(cx);
+
+        // 1. Cancelling during Claude token exchange (before commit) preserves the existing credential.
+        let existing_claude = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "existing-claude-refresh".into(),
+            access: "existing-claude-access".into(),
+            expires: 4_102_444_800_000,
+            account_id: None,
+            reauth_required: None,
+        })
+        .unwrap();
+        futures::executor::block_on(subscription::save_subscription_credential(
+            &fixture.services,
+            "claude",
+            existing_claude.clone(),
+            "https://api.anthropic.com/v1".into(),
+            &CancellationToken::new(),
+        ))
+        .unwrap();
+
+        let (arrived_tx, arrived_rx) = watch::channel(false);
+        let (release_tx, mut release_rx) = watch::channel(false);
+        let token_url = futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |_| async move {
+                    let listener = TcpListener::bind("127.0.0.1:0").await.map_err(failure)?;
+                    let addr = listener.local_addr().map_err(failure)?;
+                    tokio::spawn(async move {
+                        if let Ok((mut stream, _)) = listener.accept().await {
+                            let mut buf = [0u8; 4096];
+                            let _ = stream.read(&mut buf).await;
+                            let _ = arrived_tx.send(true);
+                            let _ = release_rx.wait_for(|&released| released).await;
+                            let body = json!({
+                                "access_token": "cancelled-claude-access",
+                                "refresh_token": "cancelled-claude-refresh",
+                                "expires_in": 3600
+                            })
+                            .to_string();
+                            let response = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                                body.len()
+                            );
+                            let _ = stream.write_all(response.as_bytes()).await;
+                            let _ = stream.shutdown().await;
+                        }
+                    });
+                    Ok(format!("http://{addr}/v1/oauth/token"))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        fixture.view.update(cx, |view, cx| {
+            view.oauth_endpoints.claude_token_url = token_url;
+            view.start_subscription_connect("claude", cx);
+        });
+        let claude_state = fixture.view.read_with(cx, |view, _| {
+            let ConnectPhase::AwaitingCode { session, .. } =
+                &view.subscription_connect.as_ref().unwrap().phase
+            else {
+                panic!("expected Claude AwaitingCode phase");
+            };
+            session.state.clone()
+        });
+        fixture.view.update(cx, |view, cx| {
+            view.subscription_input.update(cx, |input, cx| {
+                input.set_text(format!("cancelled-code#{claude_state}"), cx);
+            });
+            view.submit_subscription_input(cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if *arrived_rx.borrow() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(
+            *arrived_rx.borrow(),
+            "token exchange request should be in flight"
+        );
+
+        // Cancel before the token exchange commits.
+        fixture.view.update(cx, |view, cx| {
+            view.cancel_subscription_connect(cx);
+        });
+        let _ = release_tx.send(true);
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let secret_read = fixture.services.secret.clone();
+        let stored_claude = futures::executor::block_on(
+            fixture
+                .runtime
+                .service(
+                    move |_| async move { secret_read(ProviderKind::Llm, "claude".into()).await },
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(
+            stored_claude.as_deref(),
+            Some(existing_claude.as_str()),
+            "cancelling before commit must preserve the existing Claude credential"
+        );
+        fixture.view.read_with(cx, |view, _| {
+            assert!(view.subscription_connect.is_none());
+            assert!(!view.status.contains("Connected Claude"));
+        });
+
+        // 2. Once Kimi Code enters Saving (e.g., waiting on a keyring prompt), Cancel is disabled
+        //    and cannot dismiss the flow until the commit finishes.
+        futures::executor::block_on(subscription::save_subscription_credential(
+            &fixture.services,
+            "kimi_code",
+            "old-kimi-key".into(),
+            "https://api.kimi.com/coding/v1".into(),
+            &CancellationToken::new(),
+        ))
+        .unwrap();
+        let write_started = Arc::new(AtomicBool::new(false));
+        let (release_write_tx, release_write_rx) = watch::channel(false);
+        let original_writer = fixture.services.secret_write.clone();
+        let write_started_hook = write_started.clone();
+        fixture.view.update(cx, |view, _| {
+            view.services.secret_write = Arc::new(move |kind, provider, value| {
+                let original_writer = original_writer.clone();
+                let write_started = write_started_hook.clone();
+                let mut release_rx = release_write_rx.clone();
+                Box::pin(async move {
+                    write_started.store(true, Ordering::SeqCst);
+                    let _ = release_rx.wait_for(|&released| released).await;
+                    original_writer(kind, provider, value).await
+                })
+            });
+        });
+
+        fixture.view.update(cx, |view, cx| {
+            view.start_subscription_connect("kimi_code", cx);
+            view.subscription_secret_input.update(cx, |input, cx| {
+                input.set_text("new-kimi-key".into(), cx);
+            });
+            view.submit_subscription_input(cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if write_started.load(Ordering::SeqCst) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(write_started.load(Ordering::SeqCst));
+        fixture.view.read_with(cx, |view, cx| {
+            assert!(view.is_subscription_saving());
+            assert!(view.has_unsaved(cx));
+            assert!(matches!(
+                view.subscription_connect
+                    .as_ref()
+                    .map(|active| &active.phase),
+                Some(ConnectPhase::Saving { .. })
+            ));
+        });
+
+        // Attempting to cancel after the commit point must be ignored while saving.
+        fixture.view.update(cx, |view, cx| {
+            view.cancel_subscription_connect(cx);
+        });
+        fixture.view.read_with(cx, |view, _| {
+            assert!(
+                view.is_subscription_saving(),
+                "Cancel must not dismiss an irreversible credential save"
+            );
+            assert!(!view.status.contains("Connected Kimi Code"));
+        });
+
+        let _ = release_write_tx.send(true);
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.view.read_with(cx, |view, _| {
+                view.subscription_state("kimi_code") == SubscriptionStatus::Connected
+                    && view.subscription_connect.is_none()
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        fixture.settle(cx);
+        let secret_read = fixture.services.secret.clone();
+        let stored_kimi = futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |_| async move {
+                    secret_read(ProviderKind::Llm, "kimi_code".into()).await
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(stored_kimi.as_deref(), Some("new-kimi-key"));
+        fixture.view.read_with(cx, |view, _| {
+            assert!(view.status.contains("Connected Kimi Code"));
+        });
+
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn reconnecting_from_banner_preserves_unsaved_provider_edits(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.subscription_states.insert(
+                "claude",
+                SubscriptionStatus::NeedsReauth("Refresh token expired".into()),
+            );
+        });
+        fixture.settle(cx);
+
+        // 1. Typing unsaved edits in Anthropic's own card and clicking Reconnect Claude keeps
+        //    the typed base URL and API key intact.
+        fixture.view.update(cx, |view, cx| {
+            view.expanded = Some("anthropic");
+            view.base.update(cx, |input, cx| {
+                input.set_text("https://custom.anthropic.example/v1".into(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+            view.secret.update(cx, |input, cx| {
+                input.set_text("sk-unsaved-anthropic".into(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+            view.expand_card_for_subscription("claude", cx);
+            view.start_subscription_connect("claude", cx);
+        });
+        fixture.view.read_with(cx, |view, cx| {
+            assert_eq!(view.expanded, Some("anthropic"));
+            assert_eq!(
+                view.base.read(cx).buffer.text,
+                "https://custom.anthropic.example/v1"
+            );
+            assert_eq!(view.secret.read(cx).buffer.text, "sk-unsaved-anthropic");
+            assert!(view.has_unsaved(cx));
+            assert_eq!(
+                view.subscription_connect
+                    .as_ref()
+                    .map(|active| active.provider_id),
+                Some("claude")
+            );
+            assert!(view.subscription_card_visible_and_expanded("claude", cx));
+        });
+
+        // 2. Typing unsaved edits in a different card (OpenAI) and clicking Reconnect Claude
+        //    keeps OpenAI expanded and untouched so the reconnect flow renders inside the banner.
+        fixture.view.update(cx, |view, cx| {
+            view.cancel_subscription_connect(cx);
+            view.expanded = Some("openai");
+            view.base.update(cx, |input, cx| {
+                input.set_text("https://custom.openai.example/v1".into(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+            view.secret.update(cx, |input, cx| {
+                input.set_text("sk-unsaved-openai".into(), cx);
+                cx.emit(InputEvent::Changed);
+            });
+            view.expand_card_for_subscription("claude", cx);
+            view.start_subscription_connect("claude", cx);
+        });
+        fixture.view.read_with(cx, |view, cx| {
+            assert_eq!(view.expanded, Some("openai"));
+            assert_eq!(
+                view.base.read(cx).buffer.text,
+                "https://custom.openai.example/v1"
+            );
+            assert_eq!(view.secret.read(cx).buffer.text, "sk-unsaved-openai");
+            assert!(view.has_unsaved(cx));
+            assert_eq!(
+                view.subscription_connect
+                    .as_ref()
+                    .map(|active| active.provider_id),
+                Some("claude")
+            );
+            assert!(
+                !view.subscription_card_visible_and_expanded("claude", cx),
+                "reconnect flow must render inline in the banner while another card has unsaved edits"
+            );
+        });
 
         fixture.shutdown();
     }
