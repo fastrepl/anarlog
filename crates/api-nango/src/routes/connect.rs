@@ -89,14 +89,30 @@ pub async fn create_session(
                 ),
             };
 
-            let session = state.nango.reconnect_session(reconnect_req).await?;
-
-            return Ok(Json(SessionResponse {
-                token: session.token,
-                expires_at: session.expires_at,
-                mode: "reconnect".to_string(),
-                connection_id: Some(connection_id.to_string()),
-            }));
+            match state.nango.reconnect_session(reconnect_req).await {
+                Ok(session) => {
+                    return Ok(Json(SessionResponse {
+                        token: session.token,
+                        expires_at: session.expires_at,
+                        mode: "reconnect".to_string(),
+                        connection_id: Some(connection_id.to_string()),
+                    }));
+                }
+                Err(anlg_nango::Error::Api(status @ (404 | 410), _response_body)) => {
+                    tracing::warn!(
+                        upstream.status_code = status,
+                        "reconnect session failed with missing connection, cleaning stale local row"
+                    );
+                    state
+                        .supabase
+                        .delete_connection_by_connection(&body.integration_id, connection_id)
+                        .await?;
+                }
+                Err(err) => {
+                    log_nango_session_error("reconnect", &err);
+                    return Err(err.into());
+                }
+            }
         }
         SessionMode::Auto => {
             if let Some(existing) = state
@@ -121,17 +137,22 @@ pub async fn create_session(
                             connection_id: Some(existing.connection_id),
                         }));
                     }
-                    Err(anlg_nango::Error::Api(404, _response_body)) => {
+                    Err(anlg_nango::Error::Api(status @ (404 | 410), _response_body)) => {
                         tracing::warn!(
                             anarlog.connection.status = %existing.status,
-                            "reconnect session failed with not found, cleaning stale local row"
+                            upstream.status_code = status,
+                            "reconnect session failed with missing connection, cleaning stale local row"
                         );
                         state
                             .supabase
-                            .delete_connection(&user_id, &body.integration_id)
+                            .delete_connection_by_connection(
+                                &body.integration_id,
+                                &existing.connection_id,
+                            )
                             .await?;
                     }
                     Err(err) => {
+                        log_nango_session_error("auto_reconnect", &err);
                         return Err(err.into());
                     }
                 }
@@ -161,7 +182,11 @@ pub async fn create_session(
         ),
     };
 
-    let session = state.nango.create_connect_session(req).await?;
+    let session = state
+        .nango
+        .create_connect_session(req)
+        .await
+        .inspect_err(|err| log_nango_session_error("connect", err))?;
 
     Ok(Json(SessionResponse {
         token: session.token,
@@ -169,4 +194,170 @@ pub async fn create_session(
         mode: "connect".to_string(),
         connection_id: None,
     }))
+}
+
+fn log_nango_session_error(stage: &'static str, err: &anlg_nango::Error) {
+    let status = match err {
+        anlg_nango::Error::Api(status, _) => Some(*status),
+        _ => None,
+    };
+    tracing::warn!(
+        anarlog.error.stage = stage,
+        upstream.status_code = status,
+        "nango_session_creation_failed"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::NangoConfig;
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn auth_context() -> AuthContext {
+        AuthContext {
+            token: "user-jwt".to_string(),
+            claims: serde_json::from_value(serde_json::json!({
+                "sub": "user-1",
+                "email": "alice@example.com",
+                "entitlements": ["hyprnote_pro"]
+            }))
+            .unwrap(),
+        }
+    }
+
+    #[tokio::test]
+    async fn reconnect_falls_back_to_fresh_connect_when_nango_connection_is_gone() {
+        for missing_status in [404u16, 410] {
+            let nango_mock = MockServer::start().await;
+            let supabase_mock = MockServer::start().await;
+            let state = AppState::new(NangoConfig::for_test(
+                &nango_mock.uri(),
+                &supabase_mock.uri(),
+            ));
+
+            Mock::given(method("GET"))
+                .and(path("/rest/v1/nango_connections"))
+                .and(query_param("user_id", "eq.user-1"))
+                .and(query_param("connection_id", "eq.stale-conn"))
+                .and(query_param("integration_id", "eq.hubspot"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                    { "connection_id": "stale-conn" }
+                ])))
+                .expect(1)
+                .mount(&supabase_mock)
+                .await;
+
+            Mock::given(method("POST"))
+                .and(path("/connect/sessions/reconnect"))
+                .respond_with(ResponseTemplate::new(missing_status).set_body_string("not found"))
+                .expect(1)
+                .mount(&nango_mock)
+                .await;
+
+            Mock::given(method("DELETE"))
+                .and(path("/rest/v1/nango_connections"))
+                .and(query_param("integration_id", "eq.hubspot"))
+                .and(query_param("connection_id", "eq.stale-conn"))
+                .respond_with(ResponseTemplate::new(204))
+                .expect(1)
+                .mount(&supabase_mock)
+                .await;
+
+            Mock::given(method("POST"))
+                .and(path("/connect/sessions"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                    "data": {
+                        "token": "fresh-connect-token",
+                        "expires_at": "2026-12-03T00:00:00Z"
+                    }
+                })))
+                .expect(1)
+                .mount(&nango_mock)
+                .await;
+
+            let Json(resp) = create_session(
+                State(state),
+                Extension(auth_context()),
+                Json(CreateSessionRequest {
+                    integration_id: "hubspot".to_string(),
+                    mode: SessionMode::Reconnect,
+                    connection_id: Some("stale-conn".to_string()),
+                }),
+            )
+            .await
+            .unwrap();
+
+            assert_eq!(resp.token, "fresh-connect-token");
+            assert_eq!(resp.mode, "connect");
+            assert_eq!(resp.connection_id, None);
+            nango_mock.verify().await;
+            supabase_mock.verify().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn reconnect_rejects_unowned_connection_and_propagates_upstream_errors() {
+        let nango_mock = MockServer::start().await;
+        let supabase_mock = MockServer::start().await;
+        let state = AppState::new(NangoConfig::for_test(
+            &nango_mock.uri(),
+            &supabase_mock.uri(),
+        ));
+
+        Mock::given(method("GET"))
+            .and(path("/rest/v1/nango_connections"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([])))
+            .expect(1)
+            .mount(&supabase_mock)
+            .await;
+
+        let err = create_session(
+            State(state),
+            Extension(auth_context()),
+            Json(CreateSessionRequest {
+                integration_id: "hubspot".to_string(),
+                mode: SessionMode::Reconnect,
+                connection_id: Some("other-users-conn".to_string()),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, crate::error::NangoError::Forbidden(_)));
+
+        let nango_mock = MockServer::start().await;
+        let supabase_mock = MockServer::start().await;
+        let state = AppState::new(NangoConfig::for_test(
+            &nango_mock.uri(),
+            &supabase_mock.uri(),
+        ));
+        Mock::given(method("GET"))
+            .and(path("/rest/v1/nango_connections"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                { "connection_id": "conn-1" }
+            ])))
+            .expect(1)
+            .mount(&supabase_mock)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/connect/sessions/reconnect"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("upstream unavailable"))
+            .expect(1)
+            .mount(&nango_mock)
+            .await;
+
+        let err = create_session(
+            State(state),
+            Extension(auth_context()),
+            Json(CreateSessionRequest {
+                integration_id: "hubspot".to_string(),
+                mode: SessionMode::Reconnect,
+                connection_id: Some("conn-1".to_string()),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, crate::error::NangoError::Nango(_)));
+    }
 }

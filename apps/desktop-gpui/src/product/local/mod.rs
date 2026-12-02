@@ -320,8 +320,30 @@ impl LocalServices {
             Surface::Calendar => {
                 let offset = self.calendar.page(&request.scope)?;
                 let mut discovered = Vec::new();
-                let connections = match self.calendar.connections(request.cancel.clone()).await {
-                    Ok(connections) => connections,
+                let connections = match self
+                    .calendar
+                    .server_connections(request.cancel.clone())
+                    .await
+                {
+                    Ok(snapshot) => {
+                        let (ready, deferred) = self
+                            .calendar
+                            .retire_missing_and_filter_connections(&self.runtime, &snapshot)
+                            .await?;
+                        for (provider, error) in deferred {
+                            tracing::warn!(
+                                ?provider,
+                                %error,
+                                "deferring calendar discovery until connection retirement succeeds"
+                            );
+                            rows.push(row(
+                                &format!("retirement-status:{}", provider_id(provider)),
+                                "Calendar account",
+                                &error.to_string(),
+                            ));
+                        }
+                        ready
+                    }
                     Err(ServiceError::Cancelled) => return Err(ServiceError::Cancelled),
                     Err(error) => {
                         rows.push(row(
@@ -349,22 +371,25 @@ impl LocalServices {
                         Action::ConnectCalendar,
                         Some(id),
                     ));
-                    let ids = if id == "apple" {
-                        vec!["apple".into()]
+                    let ids: Vec<(String, Option<String>)> = if id == "apple" {
+                        vec![("apple".into(), None)]
                     } else {
                         connections
                             .iter()
-                            .find(|entry| entry.provider == provider)
-                            .map(|entry| entry.connection_ids.clone())
-                            .unwrap_or_default()
+                            .filter(|entry| entry.provider == provider)
+                            .map(|entry| {
+                                (entry.connection_id.clone(), entry.account_identity.clone())
+                            })
+                            .collect()
                     };
-                    for connection in ids {
+                    for (connection, account_identity) in ids {
                         match self
                             .calendar
-                            .discover(
+                            .discover_with_identity(
                                 &self.runtime,
                                 provider,
                                 connection.clone(),
+                                account_identity,
                                 request.cancel.clone(),
                             )
                             .await
@@ -655,16 +680,8 @@ impl LocalServices {
                     .disconnect(provider_type, connection.into(), request.cancel)
                     .await?;
                 self.calendar
-                    .set_sync_issue(provider_type, connection, None);
-                let provider = provider.to_owned();
-                let connection = connection.to_owned();
-                self.runtime.submit(move |services| async move {
-                    services.executor.execute_transaction(vec![
-                        anlg_db_execute::TransactionStatement {sql:"UPDATE events SET deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE calendar_id IN (SELECT id FROM calendars WHERE provider=? AND connection_id=?) AND deleted_at IS NULL".into(),params:vec![serde_json::json!(provider),serde_json::json!(connection)],expected_rows_affected:None},
-                        anlg_db_execute::TransactionStatement {sql:"UPDATE calendars SET enabled=0,deleted_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'),updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE provider=? AND connection_id=?".into(),params:vec![serde_json::json!(provider),serde_json::json!(connection)],expected_rows_affected:None}
-                    ]).await.map_err(failure)?;
-                    Ok(())
-                })?.receive().await?;
+                    .retire_disconnected_connection(&self.runtime, provider_type, connection.into())
+                    .await?;
             }
             (Surface::Calendar, Action::SelectProvider) => {
                 self.calendar
