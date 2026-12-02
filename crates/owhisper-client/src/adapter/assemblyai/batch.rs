@@ -139,6 +139,9 @@ struct Utterance {
 impl AssemblyAIAdapter {
     fn resolve_batch_speech_models(params: &ListenParams) -> Vec<String> {
         match params.model.as_deref() {
+            Some("assemblyai-stt-3-7" | "assemblyai-stt-3-7-realtime") => {
+                vec!["assemblyai-stt-3-7".to_string(), "universal-2".to_string()]
+            }
             // universal-3-pro was removed from the API on 2026-09-02; u3-rt-pro
             // is redirected to universal-3-5-pro and rejected from late September.
             Some(
@@ -426,8 +429,16 @@ mod tests {
 
     #[test]
     fn batch_speech_models_resolve_to_current_stack() {
-        let cases: [(Option<&str>, Vec<&str>); 7] = [
+        let cases: [(Option<&str>, Vec<&str>); 9] = [
             (None, vec!["universal-3-5-pro", "universal-2"]),
+            (
+                Some("assemblyai-stt-3-7"),
+                vec!["assemblyai-stt-3-7", "universal-2"],
+            ),
+            (
+                Some("assemblyai-stt-3-7-realtime"),
+                vec!["assemblyai-stt-3-7", "universal-2"],
+            ),
             (Some("u3-rt-pro"), vec!["universal-3-5-pro", "universal-2"]),
             (
                 Some("universal-3-pro"),

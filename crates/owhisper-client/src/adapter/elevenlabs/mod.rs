@@ -3,15 +3,37 @@ pub mod error;
 mod language;
 mod live;
 
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
 use crate::providers::Provider;
 use serde::Deserialize;
 
 use super::LanguageSupport;
 
 #[derive(Clone, Default)]
-pub struct ElevenLabsAdapter;
+pub struct ElevenLabsAdapter {
+    diarize_enabled: Arc<AtomicBool>,
+}
 
 impl ElevenLabsAdapter {
+    pub fn for_live_model(model: Option<&str>) -> Self {
+        let resolved = Self::resolve_live_model(model);
+        Self {
+            diarize_enabled: Arc::new(AtomicBool::new(Self::supports_live_diarization(resolved))),
+        }
+    }
+
+    pub(super) fn diarize_enabled(&self) -> bool {
+        self.diarize_enabled.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn set_diarize_enabled(&self, enabled: bool) {
+        self.diarize_enabled.store(enabled, Ordering::Relaxed);
+    }
+
     pub fn language_support_live(languages: &[anlg_language::Language]) -> LanguageSupport {
         LanguageSupport::min(languages.iter().map(language::single_language_support))
     }
@@ -58,17 +80,25 @@ impl ElevenLabsAdapter {
     }
 }
 
+pub(super) fn deserialize_null_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Deserialize)]
 pub(crate) struct ElevenLabsWord {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_null_default")]
     pub text: String,
     #[serde(default)]
-    pub start: f64,
+    pub start: Option<f64>,
     #[serde(default)]
-    pub end: f64,
+    pub end: Option<f64>,
     #[serde(default, rename = "type")]
     pub word_type: Option<String>,
-    #[serde(default)]
+    #[serde(default, alias = "speaker")]
     pub speaker_id: Option<String>,
 }
 
