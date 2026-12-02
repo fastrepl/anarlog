@@ -17,7 +17,7 @@ use gpui::{
 
 use super::{
     automations::view::{AutomationsEvent, AutomationsView},
-    calendar::{CalendarFolders, CalendarOpen, CalendarView, Clock},
+    calendar::{CalendarFolders, CalendarOpen, CalendarTemplates, CalendarView, Clock},
     calendar_sidebar::{CalendarSidebar, CalendarSidebarEvent},
     contacts::{Contacts, ContactsEvent, Selection},
     folders_view::{FoldersEvent, FoldersView},
@@ -391,6 +391,10 @@ impl WorkspaceView {
             .subscribe(&calendar, |this, _, _: &CalendarFolders, cx| {
                 this.open_route(Route::Folders, true, cx)
             });
+        let calendar_templates_subscription = cx
+            .subscribe(&calendar, |this, _, _: &CalendarTemplates, cx| {
+                this.open_route(Route::Templates, true, cx)
+            });
         let calendar_sidebar_subscription = cx.subscribe(
             &calendar_sidebar,
             |this, _, event: &CalendarSidebarEvent, cx| match event {
@@ -477,6 +481,7 @@ impl WorkspaceView {
                 calendar_subscription,
                 calendar_sidebar_subscription,
                 calendar_folders_subscription,
+                calendar_templates_subscription,
                 calendar_note_subscription,
                 templates_subscription,
                 automations_subscription,
