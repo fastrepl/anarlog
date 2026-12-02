@@ -457,12 +457,13 @@ impl TranscriptStore {
     /// Shipping's `splitTranscriptSpeaker`, extended to isolate an arbitrary target byte range
     /// (collapsed cursor tail or selected slice) into its own speaker block while committing
     /// pending text edits and preserving word timestamps and hints in one transaction.
+    /// Returns the committed `content_revision`.
     pub fn split_speaker(
         &self,
         session: SessionId,
         split: SpeakerSplit,
         new_name: Option<String>,
-    ) -> Result<Reply<()>> {
+    ) -> Result<Reply<i64>> {
         self.0.submit(move |services| async move {
             if let Some(name) = &new_name
                 && (name.trim().is_empty() || name.len() > 512)
@@ -513,9 +514,10 @@ impl TranscriptStore {
                     ],
                     None,
                 ));
+                let committed_revision = snapshot.revision + 1;
                 statements.extend(save_statements(&snapshot)?);
                 match services.executor.execute_transaction(statements).await {
-                    Ok(_) => return Ok(()),
+                    Ok(_) => return Ok(committed_revision),
                     Err(anlg_db_execute::Error::UnexpectedRowsAffected { .. }) => continue,
                     Err(error) => return Err(failure(error)),
                 }
@@ -705,6 +707,164 @@ fn propagate_split_word_hints(hints: &mut Vec<Value>, cloned_from: &[(String, Ve
     hints.extend(extra_hints);
 }
 
+fn lcs_anchors<'a>(orig: &[(&'a str, usize)], edited: &[&'a str]) -> Vec<(usize, usize)> {
+    let m = orig.len();
+    let n = edited.len();
+    let cols = n + 1;
+    let mut dp = vec![0u32; (m + 1) * cols];
+    for i in (0..m).rev() {
+        for j in (0..n).rev() {
+            dp[i * cols + j] = if orig[i].0 == edited[j] {
+                dp[(i + 1) * cols + (j + 1)] + 1
+            } else {
+                dp[(i + 1) * cols + j].max(dp[i * cols + (j + 1)])
+            };
+        }
+    }
+    let mut anchors = Vec::with_capacity(dp[0] as usize);
+    let (mut i, mut j) = (0, 0);
+    while i < m && j < n {
+        if orig[i].0 == edited[j] {
+            anchors.push((i, j));
+            i += 1;
+            j += 1;
+        } else if dp[(i + 1) * cols + j] >= dp[i * cols + (j + 1)] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    anchors
+}
+
+fn assign_gap(
+    orig_gap: &[(&str, usize)],
+    new_len: usize,
+    left_owner: Option<usize>,
+    right_owner: Option<usize>,
+    owners: &mut Vec<usize>,
+) {
+    if new_len == 0 {
+        return;
+    }
+    if orig_gap.is_empty() {
+        let owner = left_owner.or(right_owner).unwrap_or(0);
+        owners.extend(std::iter::repeat_n(owner, new_len));
+        return;
+    }
+    let og = orig_gap.len();
+    for t in 0..new_len {
+        let index = ((t as u128 * og as u128) / new_len as u128) as usize;
+        owners.push(orig_gap[index].1);
+    }
+}
+
+/// Aligns whitespace-delimited tokens in `text` back to the original stored `Word` records so
+/// unchanged multi-token cues keep their exact byte spans and intervals, and edits inside or
+/// between cues map onto the corresponding word spans before splitting.
+fn align_words_to_text_spans(
+    words: &[&Word],
+    text: &str,
+    tokens: &[std::ops::Range<usize>],
+) -> Vec<Option<std::ops::Range<usize>>> {
+    let mut orig_tokens: Vec<(&str, usize)> = Vec::new();
+    for (word_pos, word) in words.iter().enumerate() {
+        for tok in word.text.split_whitespace() {
+            orig_tokens.push((tok, word_pos));
+        }
+    }
+    let new_tokens: Vec<&str> = tokens.iter().map(|span| &text[span.clone()]).collect();
+    let mut owners: Vec<usize> = Vec::with_capacity(new_tokens.len());
+
+    if orig_tokens.is_empty() {
+        let last = words.len() - 1;
+        owners.extend((0..new_tokens.len()).map(|index| index.min(last)));
+    } else {
+        let mut prefix = 0;
+        while prefix < orig_tokens.len()
+            && prefix < new_tokens.len()
+            && orig_tokens[prefix].0 == new_tokens[prefix]
+        {
+            prefix += 1;
+        }
+        let max_suffix = (orig_tokens.len() - prefix).min(new_tokens.len() - prefix);
+        let mut suffix = 0;
+        while suffix < max_suffix
+            && orig_tokens[orig_tokens.len() - 1 - suffix].0
+                == new_tokens[new_tokens.len() - 1 - suffix]
+        {
+            suffix += 1;
+        }
+
+        owners.extend(orig_tokens[..prefix].iter().map(|(_, owner)| *owner));
+
+        let orig_mid = &orig_tokens[prefix..orig_tokens.len() - suffix];
+        let new_mid = &new_tokens[prefix..new_tokens.len() - suffix];
+        let left_boundary = (prefix > 0).then(|| orig_tokens[prefix - 1].1);
+        let right_boundary = (suffix > 0).then(|| orig_tokens[orig_tokens.len() - suffix].1);
+
+        if !new_mid.is_empty() {
+            if !orig_mid.is_empty() && orig_mid.len().saturating_mul(new_mid.len()) <= 250_000 {
+                let anchors = lcs_anchors(orig_mid, new_mid);
+                let mut o_cursor = 0;
+                let mut n_cursor = 0;
+                for (oi, ni) in anchors {
+                    let left = if o_cursor > 0 {
+                        Some(orig_mid[o_cursor - 1].1)
+                    } else {
+                        left_boundary
+                    };
+                    assign_gap(
+                        &orig_mid[o_cursor..oi],
+                        ni - n_cursor,
+                        left,
+                        Some(orig_mid[oi].1),
+                        &mut owners,
+                    );
+                    owners.push(orig_mid[oi].1);
+                    o_cursor = oi + 1;
+                    n_cursor = ni + 1;
+                }
+                let left = if o_cursor > 0 {
+                    Some(orig_mid[o_cursor - 1].1)
+                } else {
+                    left_boundary
+                };
+                assign_gap(
+                    &orig_mid[o_cursor..],
+                    new_mid.len() - n_cursor,
+                    left,
+                    right_boundary,
+                    &mut owners,
+                );
+            } else {
+                assign_gap(
+                    orig_mid,
+                    new_mid.len(),
+                    left_boundary,
+                    right_boundary,
+                    &mut owners,
+                );
+            }
+        }
+
+        owners.extend(
+            orig_tokens[orig_tokens.len() - suffix..]
+                .iter()
+                .map(|(_, owner)| *owner),
+        );
+    }
+
+    let mut spans: Vec<Option<std::ops::Range<usize>>> = vec![None; words.len()];
+    for (token_span, owner) in tokens.iter().zip(owners) {
+        match &mut spans[owner] {
+            Some(existing) => existing.end = token_span.end,
+            slot => *slot = Some(token_span.clone()),
+        }
+    }
+    spans
+}
+
 fn split_segment_speaker(
     snapshot: &mut Transcript,
     word_ids: &[String],
@@ -720,20 +880,32 @@ fn split_segment_speaker(
     {
         return Err(ServiceError::Conflict);
     }
+    // Mirror `normalize_words`'s stable sort by `start_ms` so word order matches the editor's
+    // rendered text and split fragments never leapfrog an overlapping successor.
+    let mut ordered_indices: Vec<usize> = (0..snapshot.words.len()).collect();
+    ordered_indices.sort_by_key(|&index| snapshot.words[index].start_ms);
+    let mut next_start_by_index: Vec<Option<i64>> = vec![None; snapshot.words.len()];
+    for pair in ordered_indices.windows(2) {
+        next_start_by_index[pair[0]] = Some(snapshot.words[pair[1]].start_ms);
+    }
+
     let selected_ids: std::collections::HashSet<&str> =
         word_ids.iter().map(String::as_str).collect();
-    let selected: Vec<usize> = snapshot
-        .words
+    let selected: Vec<usize> = ordered_indices
         .iter()
-        .enumerate()
-        .filter(|(_, word)| selected_ids.contains(word.id.as_str()))
-        .map(|(index, _)| index)
+        .copied()
+        .filter(|&index| selected_ids.contains(snapshot.words[index].id.as_str()))
         .collect();
     let tokens = token_spans(text);
     if selected.is_empty() || tokens.is_empty() {
         return Err(ServiceError::Conflict);
     }
-    let text_end = tokens.last().map_or(text.len(), |token| token.end);
+    let selected_words: Vec<&Word> = selected
+        .iter()
+        .map(|&index| &snapshot.words[index])
+        .collect();
+    let word_spans = align_words_to_text_spans(&selected_words, text, &tokens);
+
     let mut replacements: std::collections::HashMap<String, Vec<Word>> =
         std::collections::HashMap::with_capacity(selected.len());
     let mut cloned_from: Vec<(String, Vec<String>)> = Vec::new();
@@ -741,7 +913,7 @@ fn split_segment_speaker(
 
     for (position, &word_index) in selected.iter().enumerate() {
         let word = &snapshot.words[word_index];
-        let Some(token) = tokens.get(position) else {
+        let Some(span) = word_spans[position].clone() else {
             replacements.insert(
                 word.id.clone(),
                 vec![Word {
@@ -751,25 +923,30 @@ fn split_segment_speaker(
             );
             continue;
         };
-        let word_start = token.start;
-        let word_end = if position + 1 == selected.len() {
-            text_end
-        } else {
-            token.end
-        };
+        let word_start = span.start;
+        let word_end = span.end;
         let sel_start = range.start.clamp(word_start, word_end);
         let sel_end = range.end.clamp(word_start, word_end);
         let before = normalize_whitespace(&text[word_start..sel_start]);
         let target = normalize_whitespace(&text[sel_start..sel_end]);
         let after = normalize_whitespace(&text[sel_end..word_end]);
+        // Bound interpolated split starts against the next word's `start_ms` so overlapping
+        // captions keep their source order under `normalize_words`.
+        let split_ceiling = next_start_by_index[word_index]
+            .map_or(word.end_ms, |next| word.end_ms.min(next).max(word.start_ms));
 
         let pieces: Vec<(bool, i64, i64, String)> =
             match (!before.is_empty(), !target.is_empty(), !after.is_empty()) {
                 (true, true, true) => {
-                    let t1 =
-                        interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, sel_start);
+                    let t1 = interpolate_ms(
+                        word.start_ms,
+                        split_ceiling,
+                        word_start,
+                        word_end,
+                        sel_start,
+                    );
                     let t2 =
-                        interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, sel_end)
+                        interpolate_ms(word.start_ms, split_ceiling, word_start, word_end, sel_end)
                             .max(t1);
                     vec![
                         (false, word.start_ms, t1, before),
@@ -778,8 +955,13 @@ fn split_segment_speaker(
                     ]
                 }
                 (true, true, false) => {
-                    let t =
-                        interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, sel_start);
+                    let t = interpolate_ms(
+                        word.start_ms,
+                        split_ceiling,
+                        word_start,
+                        word_end,
+                        sel_start,
+                    );
                     vec![
                         (false, word.start_ms, t, before),
                         (true, t, word.end_ms, target),
@@ -787,7 +969,7 @@ fn split_segment_speaker(
                 }
                 (false, true, true) => {
                     let t =
-                        interpolate_ms(word.start_ms, word.end_ms, word_start, word_end, sel_end);
+                        interpolate_ms(word.start_ms, split_ceiling, word_start, word_end, sel_end);
                     vec![
                         (true, word.start_ms, t, target),
                         (false, t, word.end_ms, after),
@@ -835,8 +1017,15 @@ fn split_segment_speaker(
         return Err(ServiceError::Conflict);
     }
 
-    let mut next_snapshot_words = Vec::with_capacity(snapshot.words.len() + cloned_from.len() * 2);
-    for word in std::mem::take(&mut snapshot.words) {
+    let mut original_words: Vec<Option<Word>> = std::mem::take(&mut snapshot.words)
+        .into_iter()
+        .map(Some)
+        .collect();
+    let mut next_snapshot_words = Vec::with_capacity(original_words.len() + cloned_from.len() * 2);
+    for index in ordered_indices {
+        let Some(word) = original_words[index].take() else {
+            continue;
+        };
         if let Some(replaced) = replacements.remove(&word.id) {
             next_snapshot_words.extend(replaced);
         } else {
@@ -2068,6 +2257,232 @@ mod tests {
                 ("Bob", Some(0), "beta"),
                 ("Alice", Some(0), "gamma"),
             ]
+        );
+    }
+
+    #[test]
+    fn split_segment_speaker_preserves_multi_token_cue_boundaries_and_maps_edits() {
+        let word = |id: &str, text: &str, start_ms: i64, end_ms: i64| Word {
+            id: id.into(),
+            text: text.into(),
+            start_ms,
+            end_ms,
+            channel: 2,
+            extra: Default::default(),
+        };
+
+        // 1. Unchanged imported multi-token cues keep their exact cue boundaries and intervals.
+        let mut cues = Transcript {
+            id: "t-cues".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("c0", "Hello there", 0, 1000),
+                word("c1", "Good morning", 1500, 2500),
+            ],
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut cues,
+            &["c0".into(), "c1".into()],
+            "Hello there Good morning",
+            12..24,
+            "bob",
+        )
+        .unwrap();
+        let timings: Vec<(&str, &str, i64, i64)> = cues
+            .words
+            .iter()
+            .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms, w.end_ms))
+            .collect();
+        assert_eq!(
+            timings,
+            [
+                ("c0", "Hello there", 0, 1000),
+                ("c1", "Good morning", 1500, 2500),
+            ]
+        );
+
+        // 2. Mixed multi-token + single-token records preserve boundaries on whole-record
+        // selection and still interpolate cleanly when a selection cuts through a cue.
+        let mut mixed = Transcript {
+            id: "t-mixed".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("w0", "Alpha beta", 0, 100),
+                word("w1", "gamma", 100, 300),
+            ],
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut mixed,
+            &["w0".into(), "w1".into()],
+            "Alpha beta gamma",
+            11..16,
+            "bob",
+        )
+        .unwrap();
+        assert_eq!(
+            mixed
+                .words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [("Alpha beta", 0, 100), ("gamma", 100, 300)]
+        );
+
+        let mut mid_cue = Transcript {
+            id: "t-mid-cue".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("w0", "Alpha beta", 0, 100),
+                word("w1", "gamma", 100, 300),
+            ],
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut mid_cue,
+            &["w0".into(), "w1".into()],
+            "Alpha beta gamma",
+            6..10,
+            "bob",
+        )
+        .unwrap();
+        assert_eq!(
+            mid_cue
+                .words
+                .iter()
+                .map(|w| (w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [("Alpha", 0, 60), ("beta", 60, 100), ("gamma", 100, 300)]
+        );
+
+        // 3. Edits inside an earlier multi-token cue align to that cue without shifting later cues.
+        let mut edited = Transcript {
+            id: "t-edited".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("c0", "Hello there", 0, 1000),
+                word("c1", "Good morning", 1500, 2500),
+            ],
+            hints: Vec::new(),
+        };
+        let edited_text = "Hi everyone there Good morning";
+        let split_at = edited_text.find("Good").unwrap();
+        split_segment_speaker(
+            &mut edited,
+            &["c0".into(), "c1".into()],
+            edited_text,
+            split_at..edited_text.len(),
+            "bob",
+        )
+        .unwrap();
+        assert_eq!(
+            edited
+                .words
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("c0", "Hi everyone there", 0, 1000),
+                ("c1", "Good morning", 1500, 2500),
+            ]
+        );
+    }
+
+    #[test]
+    fn split_segment_speaker_preserves_order_for_overlapping_single_token_cues() {
+        let word = |id: &str, text: &str, start_ms: i64, end_ms: i64| Word {
+            id: id.into(),
+            text: text.into(),
+            start_ms,
+            end_ms,
+            channel: 2,
+            extra: Default::default(),
+        };
+        let render = |transcript: &Transcript| {
+            anlg_transcript::render_transcript_segments(RenderTranscriptRequest {
+                transcripts: vec![transcript.render_input().unwrap()],
+                speaker_context: None,
+                preview: None,
+                participant_human_ids: Vec::new(),
+                self_human_id: None,
+                humans: vec![RenderTranscriptHuman {
+                    human_id: "bob".into(),
+                    name: "Bob".into(),
+                }],
+            })
+        };
+
+        // 2-way split inside an overlapping cue ("Hello" 0..2000, "world" 1000..3000) at Hell|o.
+        let mut overlap = Transcript {
+            id: "t-overlap".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("w0", "Hello", 0, 2000),
+                word("w1", "world", 1000, 3000),
+            ],
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut overlap,
+            &["w0".into(), "w1".into()],
+            "Hello world",
+            4..11,
+            "bob",
+        )
+        .unwrap();
+        assert!(overlap.words.iter().all(|w| w.validate().is_ok()));
+        assert!(
+            overlap.words[1].start_ms <= overlap.words[2].start_ms,
+            "trailing fragment start_ms must not exceed the next cue's start_ms: {:?}",
+            overlap.words
+        );
+        let rendered = render(&overlap);
+        let summary: Vec<(&str, &str)> = rendered
+            .iter()
+            .map(|seg| (seg.speaker_label.as_str(), seg.text.as_str()))
+            .collect();
+        assert_eq!(summary, [("Speaker 1", "Hell"), ("Bob", "o world")]);
+
+        // 3-way split inside an overlapping cue ("Hello" 0..2000, "world" 1000..3000) on "ll".
+        let mut three_way = Transcript {
+            id: "t-overlap-3".into(),
+            started_at: 0,
+            revision: 0,
+            sequence: 0,
+            words: vec![
+                word("w0", "Hello", 0, 2000),
+                word("w1", "world", 1000, 3000),
+            ],
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut three_way,
+            &["w0".into(), "w1".into()],
+            "Hello world",
+            2..4,
+            "bob",
+        )
+        .unwrap();
+        assert!(three_way.words.iter().all(|w| w.validate().is_ok()));
+        let rendered = render(&three_way);
+        let summary: Vec<(&str, &str)> = rendered
+            .iter()
+            .map(|seg| (seg.speaker_label.as_str(), seg.text.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [("Speaker 1", "He"), ("Bob", "ll"), ("Speaker 1", "o world"),]
         );
     }
 }

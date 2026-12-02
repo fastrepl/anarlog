@@ -200,6 +200,10 @@ impl NoteWindow {
         let mut flushes = self
             .note
             .update(cx, |note, cx| note.flush_summaries(read_only, cx));
+        flushes.extend(
+            self.note
+                .update(cx, |note, cx| note.flush_transcript(read_only, cx)),
+        );
         if let Some(editor) = &self.editor {
             flushes.push(editor.update(cx, |editor, cx| {
                 editor.set_read_only(read_only, cx);

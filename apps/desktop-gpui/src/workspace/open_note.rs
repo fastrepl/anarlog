@@ -1727,6 +1727,9 @@ impl NoteView {
         flushes.extend(self.editors().into_iter().filter_map(|editor| {
             editor.update(cx, |editor, _| editor.is_dirty().then(|| editor.flush()))
         }));
+        if let Some(transcript) = &self.transcript {
+            flushes.extend(transcript.update(cx, |transcript, cx| transcript.flush(false, cx)));
+        }
         flushes
     }
 
@@ -2683,6 +2686,14 @@ impl NoteView {
             .collect()
     }
 
+    /// Flushes unsaved transcript edits and in-flight speaker splits before closing or pausing.
+    pub fn flush_transcript(&mut self, read_only: bool, cx: &mut Context<Self>) -> Vec<Flush> {
+        let Some(transcript) = &self.transcript else {
+            return Vec::new();
+        };
+        transcript.update(cx, |transcript, cx| transcript.flush(read_only, cx))
+    }
+
     pub fn resume_summaries(&mut self, cx: &mut Context<Self>) {
         self.summaries_read_only = false;
         self.hold_title(cx);
@@ -2691,6 +2702,19 @@ impl NoteView {
                 .editor
                 .update(cx, |editor, cx| editor.set_read_only(false, cx));
         }
+        if let Some(transcript) = &self.transcript {
+            transcript.update(cx, |transcript, cx| transcript.set_read_only(false, cx));
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn transcript(&self) -> Option<Entity<TranscriptView>> {
+        self.transcript.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn select_transcript_tab(&mut self, cx: &mut Context<Self>) {
+        self.select_tab(NoteTab::Transcript, cx);
     }
 
     /// Whether a note title rename RPC is currently in flight.
@@ -3835,10 +3859,14 @@ impl Render for NoteView {
                 let transcript = match &self.transcript {
                     Some(transcript) => transcript.clone(),
                     None => {
+                        let read_only = self.summaries_read_only;
                         let transcript = cx.new(|cx| {
                             let mut view =
                                 TranscriptView::new(runtime, session.summary.id.clone(), cx);
                             view.set_audio(audio, cx);
+                            if read_only {
+                                view.set_read_only(true, cx);
+                            }
                             view
                         });
                         self.transcript_events =

@@ -59,6 +59,8 @@ pub struct TranscriptView {
     segments: Vec<RenderedTranscriptSegment>,
     /// Each stored word's transcript, for edits and speaker assignment.
     word_transcripts: HashMap<String, Arc<str>>,
+    /// The newest `content_revision` observed per transcript from the watch query.
+    transcript_revisions: HashMap<Arc<str>, i64>,
     /// The newest transcript row for this session, used to target live journaled words
     /// before they are folded into `transcripts.words_json`.
     latest_transcript: Option<Arc<str>>,
@@ -71,7 +73,12 @@ pub struct TranscriptView {
     user_scrolled_away: bool,
     /// Shipping's transcript edit mode (the pencil on the Transcript tab).
     edit_mode: bool,
+    /// Held true while pausing writers or closing the note window.
+    read_only: bool,
     editors: HashMap<String, SegmentEditor>,
+    /// Confirmed splits that own a segment's draft until the RPC finishes and the watch
+    /// snapshot reflects the committed revision.
+    pending_splits: HashMap<String, SplitState>,
     /// The word under the pointer, by row and word index.
     hovered: Option<(usize, usize)>,
     /// Playback position in this session's audio, for the current-line highlight.
@@ -116,13 +123,25 @@ pub enum TranscriptEvent {
 
 impl EventEmitter<TranscriptEvent> for TranscriptView {}
 
+enum SplitState {
+    /// A confirmed split RPC is in flight and owns this segment's draft until its reply arrives.
+    Saving {
+        waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
+    },
+    /// The split committed at `revision`; suppress recreating an editor for this segment ID
+    /// until the watch query delivers at least `revision`.
+    AwaitingRefresh { transcript: Arc<str>, revision: i64 },
+}
+
 /// One segment's text while editing (shipping's `EditableSegmentText`).
 struct SegmentEditor {
     input: Entity<TextInput>,
     /// The text last saved; a failed save leaves it behind, so the next blur retries.
     original: String,
-    /// The text a save in flight is writing.
-    saving: Option<String>,
+    /// The latest save revision and text in flight.
+    saving: Option<(u64, String)>,
+    /// Waiters resolved when the latest in-flight save completes.
+    save_waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
     transcript: Arc<str>,
     word_ids: Vec<String>,
     /// Bumped per keystroke; a pause in typing saves, so closing the note keeps the edit.
@@ -141,7 +160,7 @@ impl TranscriptView {
     pub fn new(runtime: RuntimeHandle, session: SessionId, cx: &mut Context<Self>) -> Self {
         // Humans named by speaker hints label their segments, as shipping's renderer does.
         let reply = runtime.watch_query(
-            "SELECT t.id, t.started_at_ms, t.words_json, t.speaker_hints_json,
+            "SELECT t.id, t.started_at_ms, t.content_revision, t.words_json, t.speaker_hints_json,
                (SELECT json_group_array(json_object('id', h.id, 'name', h.name)) FROM humans h
                 WHERE h.deleted_at IS NULL AND instr(t.speaker_hints_json, h.id) > 0) AS humans
              FROM transcripts t
@@ -171,10 +190,12 @@ impl TranscriptView {
                 if this
                     .update(cx, |this, cx| {
                         match rendered {
-                            Ok((segments, words, latest)) => {
+                            Ok((segments, words, latest, revisions)) => {
                                 this.segments = segments;
                                 this.word_transcripts = words;
                                 this.latest_transcript = latest;
+                                this.transcript_revisions = revisions;
+                                this.clear_refreshed_splits();
                                 this.hovered = None;
                                 this.sync_editors(cx);
                             }
@@ -212,6 +233,7 @@ impl TranscriptView {
             session,
             segments: Vec::new(),
             word_transcripts: HashMap::new(),
+            transcript_revisions: HashMap::new(),
             latest_transcript: None,
             loaded: false,
             audio: None,
@@ -221,7 +243,9 @@ impl TranscriptView {
             was_live: false,
             user_scrolled_away: false,
             edit_mode: false,
+            read_only: false,
             editors: HashMap::new(),
+            pending_splits: HashMap::new(),
             hovered: None,
             playing_ms: None,
             picker: None,
@@ -287,6 +311,88 @@ impl TranscriptView {
         self.edit_mode
     }
 
+    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
+        if self.read_only == read_only {
+            return;
+        }
+        self.read_only = read_only;
+        for editor in self.editors.values() {
+            editor
+                .input
+                .update(cx, |input, cx| input.set_read_only(read_only, cx));
+        }
+        cx.notify();
+    }
+
+    /// Cancels any unconfirmed split preview without changing speakers, starts saving unsaved
+    /// transcript text drafts, and returns futures covering both normal saves and in-flight
+    /// confirmed splits.
+    pub fn flush(
+        &mut self,
+        read_only: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<crate::editor::persistence::Flush> {
+        if read_only {
+            self.set_read_only(true, cx);
+        }
+        if self
+            .picker
+            .as_ref()
+            .and_then(|picker| picker.split_segment_id())
+            .is_some_and(|segment_id| !self.has_saving_split(segment_id))
+        {
+            self.picker = None;
+        }
+        let mut flushes = Vec::new();
+        for state in self.pending_splits.values_mut() {
+            if let SplitState::Saving { waiters } = state {
+                let (tx, rx) = futures::channel::oneshot::channel();
+                waiters.push(tx);
+                flushes.push(rx);
+            }
+        }
+        let ids: Vec<String> = self.editors.keys().cloned().collect();
+        for id in ids {
+            if let Some(flush) = self.commit_inner(&id, true, cx) {
+                flushes.push(flush);
+            }
+        }
+        cx.notify();
+        flushes
+    }
+
+    fn has_pending_split(&self, segment_id: &str) -> bool {
+        self.pending_splits.contains_key(segment_id)
+    }
+
+    fn has_saving_split(&self, segment_id: &str) -> bool {
+        matches!(
+            self.pending_splits.get(segment_id),
+            Some(SplitState::Saving { .. })
+        )
+    }
+
+    fn split_owns_draft(&self, segment_id: &str) -> bool {
+        self.pending_splits.contains_key(segment_id)
+            || self
+                .picker
+                .as_ref()
+                .is_some_and(|picker| picker.is_split_for(segment_id))
+    }
+
+    fn clear_refreshed_splits(&mut self) {
+        self.pending_splits.retain(|_, state| match state {
+            SplitState::Saving { .. } => true,
+            SplitState::AwaitingRefresh {
+                transcript,
+                revision,
+            } => self
+                .transcript_revisions
+                .get(transcript)
+                .is_some_and(|current| *current < *revision),
+        });
+    }
+
     /// Leaving edit mode saves every changed segment, as shipping's blur does. Edits that are
     /// not saved yet keep their editors, so a failed save is still there to retry.
     pub fn set_edit_mode(&mut self, edit_mode: bool, cx: &mut Context<Self>) {
@@ -304,7 +410,8 @@ impl TranscriptView {
             for id in ids {
                 self.commit(&id, cx);
             }
-            self.editors.retain(|_, editor| editor.unsaved(cx));
+            self.editors
+                .retain(|id, editor| editor.unsaved(cx) || self.pending_splits.contains_key(id));
             self.clear_selection();
         }
         self.edit_mode = edit_mode;
@@ -317,6 +424,9 @@ impl TranscriptView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<TextInput>> {
+        if self.pending_splits.contains_key(&row.id) {
+            return None;
+        }
         if let Some(editor) = self.editors.get(&row.id) {
             return Some(editor.input.clone());
         }
@@ -326,16 +436,14 @@ impl TranscriptView {
             .filter_map(|word| word.id.clone())
             .collect();
         let transcript = self.word_transcripts.get(word_ids.first()?)?.clone();
-        let original = normalize(
-            &row.words
-                .iter()
-                .map(|word| word.text.trim())
-                .collect::<Vec<_>>()
-                .join(" "),
-        );
+        let original = segment_editor_text(&row.words);
+        let read_only = self.read_only;
         let input = cx.new(|cx| {
             let mut input = TextInput::new("", cx).inline().multiline();
             input.set_text(original.clone(), cx);
+            if read_only {
+                input.set_read_only(true, cx);
+            }
             input
         });
         let id = row.id.clone();
@@ -358,6 +466,7 @@ impl TranscriptView {
                 input: input.clone(),
                 original,
                 saving: None,
+                save_waiters: Vec::new(),
                 transcript,
                 word_ids,
                 revision: 0,
@@ -393,27 +502,44 @@ impl TranscriptView {
 
     /// Saves a segment's edited text when it changed (shipping's blur handler).
     fn commit(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self
-            .picker
-            .as_ref()
-            .is_some_and(|picker| picker.is_split_for(id))
-        {
-            return;
+        let _ = self.commit_inner(id, false, cx);
+    }
+
+    fn commit_inner(
+        &mut self,
+        id: &str,
+        want_flush: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<crate::editor::persistence::Flush> {
+        if self.split_owns_draft(id) {
+            return None;
         }
-        let Some(editor) = self.editors.get_mut(id) else {
-            return;
-        };
+        let editor = self.editors.get_mut(id)?;
         let text = normalize(&editor.input.read(cx).buffer.text);
+        if editor.word_ids.is_empty() {
+            return None;
+        }
         // Text back at the last save still saves while a different save is in flight, which
         // would otherwise overwrite it. The queue is FIFO, so the later save lands last.
-        let saved = match &editor.saving {
-            Some(saving) => *saving == text,
-            None => text == editor.original,
-        };
-        if saved || editor.word_ids.is_empty() {
-            return;
+        match &editor.saving {
+            Some((_, saving)) if *saving == text => {
+                return want_flush.then(|| {
+                    let (tx, rx) = futures::channel::oneshot::channel();
+                    editor.save_waiters.push(tx);
+                    rx
+                });
+            }
+            None if text == editor.original => return None,
+            _ => {}
         }
-        editor.saving = Some(text.clone());
+        editor.revision += 1;
+        let save_revision = editor.revision;
+        editor.saving = Some((save_revision, text.clone()));
+        let flush = want_flush.then(|| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            editor.save_waiters.push(tx);
+            rx
+        });
         let reply = TranscriptStore(self.runtime.clone()).edit_segment_text(
             editor.transcript.clone(),
             editor.word_ids.clone(),
@@ -423,29 +549,46 @@ impl TranscriptView {
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
+                let mut finished_waiters = Vec::new();
                 if let Some(editor) = this.editors.get_mut(&id) {
-                    if editor.saving.as_ref() == Some(&text) {
+                    if editor
+                        .saving
+                        .as_ref()
+                        .is_some_and(|(rev, _)| *rev == save_revision)
+                    {
                         editor.saving = None;
+                        finished_waiters = std::mem::take(&mut editor.save_waiters);
                     }
                     if result.is_ok() {
                         editor.original = text;
                     }
                 }
-                match result {
+                for waiter in finished_waiters {
+                    let _ = waiter.send(result.clone());
+                }
+                match &result {
                     // Out of edit mode, a saved editor has nothing left to keep.
                     Ok(_) if !this.edit_mode => {
-                        this.editors.retain(|_, editor| editor.unsaved(cx));
+                        this.editors.retain(|id, editor| {
+                            editor.unsaved(cx) || this.pending_splits.contains_key(id)
+                        });
                     }
                     Ok(_) => {}
-                    Err(error) => this.error = Some(format!("Transcript edit not saved: {error}")),
+                    Err(error) => {
+                        this.error = Some(format!("Transcript edit not saved: {error}"));
+                    }
                 }
                 cx.notify();
             });
         })
         .detach();
+        flush
     }
 
     fn begin_split(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.pending_splits.contains_key(id) {
+            return;
+        }
         let Some(editor) = self.editors.get(id) else {
             return;
         };
@@ -484,8 +627,10 @@ impl TranscriptView {
             .as_ref()
             .and_then(|picker| picker.split_segment_id())
             .map(str::to_owned);
+        let pending_splits = &self.pending_splits;
         self.editors.retain(|id, editor| {
-            let keep_for_split = active_split.as_deref() == Some(id.as_str());
+            let keep_for_split =
+                active_split.as_deref() == Some(id.as_str()) || pending_splits.contains_key(id);
             if let Some(segment) = segments.get(id.as_str()) {
                 let word_ids: Vec<String> = segment
                     .words
@@ -494,6 +639,15 @@ impl TranscriptView {
                     .collect();
                 if !word_ids.is_empty() {
                     editor.word_ids = word_ids;
+                }
+                if !keep_for_split && !editor.unsaved(cx) {
+                    let authoritative = segment_editor_text(&segment.words);
+                    if editor.original != authoritative {
+                        editor.original = authoritative.clone();
+                        editor
+                            .input
+                            .update(cx, |input, cx| input.set_text(authoritative, cx));
+                    }
                 }
                 true
             } else {
@@ -594,6 +748,7 @@ type Rendered = (
     Vec<RenderedTranscriptSegment>,
     HashMap<String, Arc<str>>,
     Option<Arc<str>>,
+    HashMap<Arc<str>, i64>,
 );
 
 fn segments(rows: &[Value]) -> Result<Rendered, String> {
@@ -602,11 +757,13 @@ fn segments(rows: &[Value]) -> Result<Rendered, String> {
     };
     let mut transcripts = Vec::new();
     let mut word_transcripts = HashMap::new();
+    let mut transcript_revisions = HashMap::new();
     let mut latest_transcript = None;
     let mut humans = Vec::new();
     for row in rows {
         let id: Arc<str> = row["id"].as_str().unwrap_or_default().into();
         if !id.is_empty() {
+            transcript_revisions.insert(id.clone(), row["content_revision"].as_i64().unwrap_or(0));
             latest_transcript = Some(id.clone());
         }
         for human in parse(row, "humans")? {
@@ -652,12 +809,27 @@ fn segments(rows: &[Value]) -> Result<Rendered, String> {
         self_human_id: None,
         humans,
     });
-    Ok((segments, word_transcripts, latest_transcript))
+    Ok((
+        segments,
+        word_transcripts,
+        latest_transcript,
+        transcript_revisions,
+    ))
 }
 
 /// Shipping's `normalizeEditableTranscriptText`.
 fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn segment_editor_text(words: &[SegmentWord]) -> String {
+    normalize(
+        &words
+            .iter()
+            .map(|word| word.text.trim())
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// Resolves the target byte range in `text` to isolate into its own speaker block on `Enter` in
@@ -2599,6 +2771,9 @@ impl TranscriptView {
                                     match result {
                                         Ok(()) => {
                                             this.editors.clear();
+                                            this.pending_splits.retain(|_, state| {
+                                                matches!(state, SplitState::Saving { .. })
+                                            });
                                             this.clear_selection();
                                             this.text_selection.reset();
                                             this.word_layouts.clear();
@@ -2765,7 +2940,7 @@ mod tests {
             ]).to_string(),
             "speaker_hints_json": "[]"
         })];
-        let (segments, words, _) = segments(&rows).unwrap();
+        let (segments, words, _, _) = segments(&rows).unwrap();
         assert_eq!(words.get("c").map(AsRef::as_ref), Some("t"));
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].text.trim(), "Hello there.");
@@ -3940,6 +4115,423 @@ mod tests {
                 .iter()
                 .all(|seg| !seg.text.trim().is_empty() && seg.start_ms <= seg.end_ms)
         }));
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: after splitting inside the last word (where the leading segment keeps its
+    /// original `stable_segment_id`), the leading editor must refresh to the post-split text so
+    /// subsequent edits never re-save the split-off tail under the original speaker.
+    #[gpui::test]
+    fn mid_word_split_refreshes_surviving_leading_editor_buffer(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Mid-word Split')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w1","text":" world","start_ms":100,"end_ms":200,"channel":0}
+            ]')"#,
+        );
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.segments.len() == 1)
+        });
+        view.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.editors.len() == 1)
+        });
+        let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
+
+        // Split at `Hello wor|ld` and assign `ld` to Bob.
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.buffer.move_to("Hello wor".len(), false);
+                cx.notify();
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.picker.is_none() && view.pending_splits.is_empty() && view.segments.len() == 2
+            })
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        // The leading segment retains the same ID (`w0..w1`), and its editor must show `"Hello wor"`.
+        let leading_input = view.read_with(cx, |view, cx| {
+            assert_eq!(view.segments[0].id, id);
+            let editor = view
+                .editors
+                .get(&id)
+                .expect("leading segment editor should be recreated after refresh");
+            assert_eq!(editor.input.read(cx).buffer.text, "Hello wor");
+            editor.input.clone()
+        });
+
+        // Editing the refreshed leading editor must save `"Hi wor"` without restoring `"world"`.
+        view.update(cx, |view, cx| {
+            leading_input.update(cx, |input, cx| input.set_text("Hi wor".into(), cx));
+            view.commit(&id, cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.segments.len() == 2
+                    && view.segments[0].text == "Hi wor"
+                    && view.segments[1].text == "ld"
+            })
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        let texts: Vec<&str> = persisted.iter().map(|w| w.text.as_str()).collect();
+        assert_eq!(texts, ["Hi", "wor", "ld"]);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: once a split is confirmed, closing the picker or leaving Write mode must
+    /// not queue a stale unsplit draft save; clicking outside before confirmation still saves
+    /// normally, and a failed confirmed split retains the draft for retry.
+    #[gpui::test]
+    fn confirmed_split_owns_draft_across_dismiss_and_write_mode_exit_while_failure_keeps_draft_retryable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Split Ownership')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w1","text":" world","start_ms":100,"end_ms":200,"channel":0}
+            ]')"#,
+        );
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.segments.len() == 1)
+        });
+        view.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.editors.len() == 1)
+        });
+        let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
+
+        // 1. Outside click BEFORE confirmation saves the edited draft normally without splitting.
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.set_text("Hi world".into(), cx);
+                input.buffer.move_to("Hi wor".len(), false);
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(view.read_with(cx, |view, _| view.picker.is_some()));
+        view.update_in(cx, |view, window, cx| {
+            view.dismiss_picker(false, window, cx);
+        });
+        settle(cx, &|cx| {
+            stored_words(&runtime).contains("Hi")
+                && view.read_with(cx, |view, _| view.editors[&id].saving.is_none())
+        });
+        assert_eq!(view.read_with(cx, |view, _| view.segments.len()), 1);
+
+        // 2. Outside click AND leaving Write mode AFTER confirmation while the split is in flight
+        // must NOT queue a stale unsplit save that overwrites the split.
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.set_text("Hey world".into(), cx);
+                input.buffer.move_to("Hey wor".len(), false);
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update_in(cx, |view, window, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+            // Dismiss picker (outside click) and leave Write mode while split is still queued.
+            view.dismiss_picker(false, window, cx);
+            view.set_edit_mode(false, cx);
+        });
+        release.send(()).unwrap();
+        futures::executor::block_on(blocker.receive()).unwrap();
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.pending_splits.is_empty() && view.segments.len() == 2
+            })
+        });
+        // Drain runtime queue completely to confirm no stale follow-up save ran after the split.
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Hey", "wor", "ld"]
+        );
+
+        // 3. A failed confirmed split whose picker was dismissed keeps the draft retryable.
+        view.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.editors.contains_key(&id))
+        });
+        let refreshed_input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
+        sql(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's'");
+        cx.update(|window, cx| {
+            refreshed_input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.set_text("Retry wor".into(), cx);
+                input.buffer.move_to("Retry w".len(), false);
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        view.update_in(cx, |view, window, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("alice".into()));
+            view.confirm_speaker(cx);
+            view.dismiss_picker(false, window, cx);
+        });
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| {
+                view.pending_splits.is_empty() && view.error.is_some()
+            })
+        });
+        view.read_with(cx, |view, cx| {
+            let editor = view
+                .editors
+                .get(&id)
+                .expect("failed split must retain the unsaved editor draft");
+            assert!(editor.unsaved(cx));
+            assert_eq!(editor.input.read(cx).buffer.text, "Retry wor");
+        });
+        sql(&runtime, "UPDATE sessions SET locked = 0 WHERE id = 's'");
+        view.update(cx, |view, cx| view.commit(&id, cx));
+        settle(cx, &|_| stored_words(&runtime).contains("Retry"));
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: closing a standalone `NoteWindow` while an unconfirmed split preview holds
+    /// pending transcript edits must cancel the preview, save the text draft without changing
+    /// speakers, and await completion; when a split is already confirmed in flight, flush must
+    /// await the split without overwriting it with the unsplit draft.
+    #[gpui::test]
+    fn note_window_flush_saves_unconfirmed_split_draft_and_awaits_confirmed_split(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Window Close')",
+        );
+        sql(
+            &runtime,
+            "INSERT INTO humans (id, name) VALUES ('bob', 'Bob')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":100,"channel":0},
+              {"id":"w1","text":" there.","start_ms":100,"end_ms":200,"channel":0}
+            ]')"#,
+        );
+        let open_session = futures::executor::block_on(
+            runtime
+                .open_session(
+                    SessionId("s".into()),
+                    desktop_runtime::CancellationToken::new(),
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let window_runtime = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            crate::note_window::NoteWindow::new(
+                window_runtime,
+                open_session,
+                vault,
+                gpui::WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        settle(cx, &|cx| {
+            note_window.read_with(cx, |win, cx| win.is_editor_loaded(cx))
+        });
+        note_window.update(cx, |win, cx| {
+            win.note()
+                .update(cx, |note, cx| note.select_transcript_tab(cx));
+        });
+        settle(cx, &|cx| {
+            note_window.read_with(cx, |win, cx| {
+                win.note()
+                    .read(cx)
+                    .transcript()
+                    .is_some_and(|t| !t.read(cx).segments.is_empty())
+            })
+        });
+        let transcript =
+            note_window.read_with(cx, |win, cx| win.note().read(cx).transcript().unwrap());
+        transcript.update(cx, |view, cx| view.set_edit_mode(true, cx));
+        settle(cx, &|cx| {
+            transcript.read_with(cx, |view, _| view.editors.len() == 1)
+        });
+        let id = transcript.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
+        let input = transcript.read_with(cx, |view, _| view.editors[&id].input.clone());
+
+        // 1. Edit text, press Enter to open unconfirmed split preview, then flush NoteWindow as
+        // Cmd+W close does: draft must save without changing speakers.
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.set_text("Fixed there.".into(), cx);
+                input.buffer.move_to("Fixed ".len(), false);
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(transcript.read_with(cx, |view, _| view.picker.is_some()));
+        assert!(
+            stored_words(&runtime).contains("Hello"),
+            "blur on opening split preview must not have saved yet"
+        );
+
+        let flush = note_window.update(cx, |win, cx| win.flush(true, cx));
+        let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done_flag = done.clone();
+        cx.spawn(|_| async move {
+            flush.await.unwrap();
+            done_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+        .detach();
+        settle(cx, &|_| done.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            stored_words(&runtime).contains("Fixed") && !stored_words(&runtime).contains("Hello")
+        );
+        assert_eq!(
+            transcript.read_with(cx, |view, _| view.segments.len()),
+            1,
+            "unconfirmed split must not assign a new speaker on close"
+        );
+
+        // 2. Resume, edit text, confirm a mid-word split while blocked, and flush NoteWindow:
+        // flush must await the confirmed split without queueing a stale unsplit save.
+        note_window.update(cx, |win, cx| win.resume(cx));
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let blocker = runtime
+            .submit(move |_| async move {
+                let _ = held.await;
+                Ok(())
+            })
+            .unwrap();
+        cx.update(|window, cx| {
+            input.update(cx, |input, cx| {
+                input.focus_handle(cx).focus(window, cx);
+                input.set_text("Updated there.".into(), cx);
+                input.buffer.move_to("Updated the".len(), false);
+            });
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.simulate_keystrokes("enter");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        transcript.update(cx, |view, cx| {
+            view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("bob".into()));
+            view.confirm_speaker(cx);
+        });
+        let split_flush = note_window.update(cx, |win, cx| win.flush(true, cx));
+        let split_done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let split_done_flag = split_done.clone();
+        cx.spawn(|_| async move {
+            split_flush.await.unwrap();
+            split_done_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        })
+        .detach();
+        cx.run_until_parked();
+        assert!(
+            !split_done.load(std::sync::atomic::Ordering::SeqCst),
+            "flush must wait for the in-flight confirmed split"
+        );
+        release.send(()).unwrap();
+        futures::executor::block_on(blocker.receive()).unwrap();
+        settle(cx, &|_| {
+            split_done.load(std::sync::atomic::Ordering::SeqCst)
+        });
+        futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| w.text.as_str())
+                .collect::<Vec<_>>(),
+            ["Updated", "the", "re."]
+        );
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

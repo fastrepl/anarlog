@@ -287,8 +287,10 @@ impl TranscriptView {
         }
     }
 
-    /// Dismisses the active speaker picker. When cancelling a write-mode split with Escape,
-    /// focus returns to the segment editor without saving; clicking outside commits pending text.
+    /// Dismisses the active speaker picker. When cancelling an unconfirmed write-mode split with
+    /// Escape, focus returns to the segment editor without saving; clicking outside commits
+    /// pending text. Once a split has been confirmed, its in-flight RPC keeps ownership of the
+    /// draft until its reply arrives.
     pub(super) fn dismiss_picker(
         &mut self,
         refocus_split: bool,
@@ -298,7 +300,9 @@ impl TranscriptView {
         let Some(picker) = self.picker.take() else {
             return;
         };
-        if let PickerKind::Split(split) = picker.kind {
+        if let PickerKind::Split(split) = picker.kind
+            && !self.has_pending_split(&split.segment_id)
+        {
             if refocus_split {
                 split.input.focus_handle(cx).focus(window, cx);
             } else {
@@ -314,6 +318,9 @@ impl TranscriptView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.read_only {
+            return;
+        }
         let previous_split = match self.picker.take() {
             Some(SpeakerPicker {
                 kind: PickerKind::Split(split),
@@ -410,6 +417,9 @@ impl TranscriptView {
     }
 
     pub(super) fn confirm_speaker(&mut self, cx: &mut Context<Self>) {
+        if self.read_only {
+            return;
+        }
         let Some(picker) = &mut self.picker else {
             return;
         };
@@ -425,11 +435,21 @@ impl TranscriptView {
         };
         match &picker.kind {
             PickerKind::Split(split) => {
+                if self.pending_splits.contains_key(&split.segment_id) {
+                    return;
+                }
                 let split = split.clone();
                 picker.assigning = true;
                 if let Some(editor) = self.editors.get_mut(&split.segment_id) {
                     editor.revision += 1;
                 }
+                self.pending_splits.insert(
+                    split.segment_id.clone(),
+                    super::SplitState::Saving {
+                        waiters: Vec::new(),
+                    },
+                );
+                let transcript = split.transcript.clone();
                 let reply = TranscriptStore(self.runtime.clone()).split_speaker(
                     self.session.clone(),
                     SpeakerSplit {
@@ -442,27 +462,64 @@ impl TranscriptView {
                     new_name,
                 );
                 let segment_id = split.segment_id;
-                let normalized = super::normalize(&split.text);
                 cx.spawn(async move |this, cx| {
                     let result = async { reply?.receive().await }.await;
                     let _ = this.update(cx, |this, cx| {
+                        let waiters = match this.pending_splits.remove(&segment_id) {
+                            Some(super::SplitState::Saving { waiters }) => waiters,
+                            _ => Vec::new(),
+                        };
                         match result {
-                            Ok(()) => {
-                                this.picker = None;
+                            Ok(committed_revision) => {
+                                if this
+                                    .picker
+                                    .as_ref()
+                                    .is_some_and(|picker| picker.is_split_for(&segment_id))
+                                {
+                                    this.picker = None;
+                                }
                                 this.selected.remove(&segment_id);
                                 if this.anchor.as_deref() == Some(segment_id.as_str()) {
                                     this.anchor = None;
                                 }
-                                if let Some(editor) = this.editors.get_mut(&segment_id) {
-                                    editor.original = normalized;
-                                    editor.saving = None;
+                                if let Some(removed) = this.editors.remove(&segment_id) {
+                                    for waiter in removed.save_waiters {
+                                        let _ = waiter.send(Ok(()));
+                                    }
+                                }
+                                let refreshed = this
+                                    .transcript_revisions
+                                    .get(&transcript)
+                                    .copied()
+                                    .is_some_and(|current| current >= committed_revision);
+                                if !refreshed {
+                                    this.pending_splits.insert(
+                                        segment_id.clone(),
+                                        super::SplitState::AwaitingRefresh {
+                                            transcript,
+                                            revision: committed_revision,
+                                        },
+                                    );
                                 }
                                 this.sync_editors(cx);
+                                for waiter in waiters {
+                                    let _ = waiter.send(Ok(()));
+                                }
                             }
                             Err(error) => {
                                 this.error = Some(format!("Speaker not assigned: {error}"));
-                                if let Some(picker) = &mut this.picker {
+                                if let Some(picker) = &mut this.picker
+                                    && picker.is_split_for(&segment_id)
+                                {
                                     picker.assigning = false;
+                                }
+                                if !this.edit_mode {
+                                    this.editors.retain(|id, editor| {
+                                        editor.unsaved(cx) || this.pending_splits.contains_key(id)
+                                    });
+                                }
+                                for waiter in waiters {
+                                    let _ = waiter.send(Err(error.clone()));
                                 }
                             }
                         }
