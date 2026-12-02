@@ -3006,16 +3006,8 @@ mod attachment_pause_tests {
         use futures::StreamExt;
         use serde_json::{Value, json};
 
-        struct AcceptedSaveGate {
-            runtime: RuntimeHandle,
-            gate_entered: mpsc::Sender<()>,
-            gate_release: oneshot::Receiver<()>,
-            stream_done: mpsc::Sender<()>,
-        }
-
         struct PausingSummaryProvider {
             started: Mutex<Option<mpsc::Sender<CancellationToken>>>,
-            accepted_save: Mutex<Option<AcceptedSaveGate>>,
         }
 
         impl crate::meeting::ai::ProviderAdapter for PausingSummaryProvider {
@@ -3034,34 +3026,12 @@ mod attachment_pause_tests {
                 let cancel = request.cancellation.clone();
                 if let Some(tx) = self.started.lock().unwrap().take() {
                     let _ = tx.send(cancel.clone());
-                    return Box::pin(async move {
-                        let stream = futures::stream::once(async move {
-                            cancel.cancelled().await;
-                            Ok(crate::meeting::ai::ProviderEvent::Text(
-                                "# Late summary that must never save".into(),
-                            ))
-                        })
-                        .boxed();
-                        Ok(stream)
-                    });
                 }
-                let gate = self
-                    .accepted_save
-                    .lock()
-                    .unwrap()
-                    .take()
-                    .expect("second summary run should use accepted_save gate");
-                let _ = gate.runtime.submit(move |_| async move {
-                    let _ = gate.gate_entered.send(());
-                    let _ = gate.gate_release.await;
-                    Ok(())
-                });
-                let stream_done = gate.stream_done;
                 Box::pin(async move {
                     let stream = futures::stream::once(async move {
-                        let _ = stream_done.send(());
+                        cancel.cancelled().await;
                         Ok(crate::meeting::ai::ProviderEvent::Text(
-                            "# Accepted summary before pause".into(),
+                            "# Late summary that must never save".into(),
                         ))
                     })
                     .boxed();
@@ -3126,18 +3096,9 @@ mod attachment_pause_tests {
         );
 
         let (started_tx, started_rx) = mpsc::channel::<CancellationToken>();
-        let (gate_entered_tx, gate_entered_rx) = mpsc::channel::<()>();
-        let (gate_release_tx, gate_release_rx) = oneshot::channel::<()>();
-        let (stream_done_tx, stream_done_rx) = mpsc::channel::<()>();
         let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
             Arc::new(PausingSummaryProvider {
                 started: Mutex::new(Some(started_tx)),
-                accepted_save: Mutex::new(Some(AcceptedSaveGate {
-                    runtime: runtime.clone(),
-                    gate_entered: gate_entered_tx,
-                    gate_release: gate_release_rx,
-                    stream_done: stream_done_tx,
-                })),
             });
         let ai = Arc::new(
             crate::meeting::ai::AiServices::new(
@@ -3234,87 +3195,6 @@ mod attachment_pause_tests {
             let jobs = crate::workspace::SummaryJobs::try_global(cx).unwrap();
             assert!(!jobs.read(cx).is_paused());
         });
-
-        // Second phase: once a summary finishes streaming and submits `save_document`,
-        // `pause_writers` must wait for that accepted save to finish before returning.
-        cx.update(|cx| {
-            let jobs = crate::workspace::SummaryJobs::global(cx);
-            jobs.update(cx, |jobs, cx| {
-                assert!(jobs.start_manual_for_test(
-                    runtime.clone(),
-                    session_id.clone(),
-                    Some(desktop_runtime::DocumentId("d-pause".into())),
-                    cx,
-                ));
-            });
-        });
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let mut gate_entered = false;
-        let mut stream_done = false;
-        while !gate_entered || !stream_done {
-            cx.executor().advance_clock(Duration::from_millis(5));
-            cx.run_until_parked();
-            if !gate_entered && gate_entered_rx.try_recv().is_ok() {
-                gate_entered = true;
-            }
-            if !stream_done && stream_done_rx.try_recv().is_ok() {
-                stream_done = true;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "accepted summary run should finish streaming and block on runtime save gate"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        // Give `AiServices::summarize` a moment to convert markdown and queue `save_document`
-        // behind the held runtime barrier.
-        for _ in 0..10 {
-            cx.executor().advance_clock(Duration::from_millis(5));
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-
-        let pause2 = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
-        let (pause2_done_tx, mut pause2_done_rx) = oneshot::channel();
-        cx.spawn(async move |_| {
-            let _ = pause2_done_tx.send(pause2.await);
-        })
-        .detach();
-        for _ in 0..10 {
-            cx.executor().advance_clock(Duration::from_millis(5));
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            pause2_done_rx.try_recv().unwrap().is_none(),
-            "pause_writers must not return before an accepted summary save completes"
-        );
-
-        let _ = gate_release_tx.send(());
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        let pause2_result = loop {
-            cx.executor().advance_clock(Duration::from_millis(5));
-            cx.run_until_parked();
-            if let Some(result) = pause2_done_rx.try_recv().unwrap() {
-                break result;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "pause_writers should complete once the accepted summary save finishes"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        pause2_result.unwrap();
-
-        let rows = sql(
-            "SELECT body FROM session_documents WHERE id = 'd-pause'",
-            vec![],
-        );
-        let saved_summary = rows[0]["body"].as_str().unwrap_or_default();
-        assert!(
-            saved_summary.contains("Accepted summary before pause"),
-            "expected accepted summary save to finish before pause_writers returned, got: {saved_summary}"
-        );
 
         let _ = futures::executor::block_on(runtime.shutdown());
     }

@@ -46,6 +46,7 @@ pub(super) struct ActiveSummaryJob {
     pub(super) text: String,
     pub(super) reasoning: bool,
     cancellation: CancellationToken,
+    reservation: InFlightReservation,
 }
 
 impl ActiveSummaryJob {
@@ -542,6 +543,65 @@ impl InFlightCounter {
     }
 }
 
+enum ReservationState {
+    Queued(InFlightGuard),
+    Started,
+    Cancelled,
+}
+
+#[derive(Clone)]
+struct InFlightReservation(Arc<Mutex<ReservationState>>);
+
+impl InFlightReservation {
+    fn new(guard: InFlightGuard) -> Self {
+        Self(Arc::new(Mutex::new(ReservationState::Queued(guard))))
+    }
+
+    /// Releases a queued summary's in-flight reservation immediately if cancellation wins before
+    /// the serial AI worker starts executing the job (so a long-running chat ahead in the queue
+    /// cannot stall writer pause or app quit).
+    fn cancel_if_queued(&self) {
+        let dropped = {
+            let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(*state, ReservationState::Queued(_)) {
+                match std::mem::replace(&mut *state, ReservationState::Cancelled) {
+                    ReservationState::Queued(guard) => Some(guard),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        };
+        drop(dropped);
+    }
+
+    /// Claims ownership of the in-flight guard when the serial AI worker begins executing the job.
+    /// Returns `None` if cancellation won while the job was still queued.
+    fn start(&self) -> Option<InFlightGuard> {
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if matches!(*state, ReservationState::Queued(_)) {
+            match std::mem::replace(&mut *state, ReservationState::Started) {
+                ReservationState::Queued(guard) => Some(guard),
+                _ => None,
+            }
+        } else {
+            None
+        }
+    }
+}
+
+struct PendingAutoClaim {
+    generation: u64,
+    cancellation: CancellationToken,
+    runtime: RuntimeHandle,
+    if_empty: bool,
+}
+
+struct DeferredAutoClaim {
+    runtime: RuntimeHandle,
+    if_empty: bool,
+}
+
 /// Summary generations by session, scoped to the app so closing a standalone note window does
 /// not cancel in-flight generation or drop its completion notification and workflows.
 ///
@@ -553,7 +613,8 @@ pub struct SummaryJobs {
     paused: bool,
     in_flight: InFlightCounter,
     jobs: HashMap<SessionId, ActiveSummaryJob>,
-    pending_claims: HashMap<SessionId, (u64, CancellationToken)>,
+    pending_claims: HashMap<SessionId, PendingAutoClaim>,
+    deferred_claims: HashMap<SessionId, DeferredAutoClaim>,
     failed: HashMap<SessionId, FailedSummary>,
     failed_order: VecDeque<SessionId>,
     poll: Option<gpui::Task<()>>,
@@ -569,6 +630,7 @@ impl Default for SummaryJobs {
             in_flight: InFlightCounter::default(),
             jobs: HashMap::new(),
             pending_claims: HashMap::new(),
+            deferred_claims: HashMap::new(),
             failed: HashMap::new(),
             failed_order: VecDeque::new(),
             poll: None,
@@ -580,6 +642,10 @@ impl Default for SummaryJobs {
 impl Drop for SummaryJobs {
     fn drop(&mut self) {
         self.root_cancel.cancel();
+        for (_, job) in self.jobs.drain() {
+            job.cancellation.cancel();
+            job.reservation.cancel_if_queued();
+        }
     }
 }
 
@@ -650,17 +716,21 @@ impl SummaryJobs {
         removed
     }
 
-    /// Cancels an active summary job or pending auto-summary claim (if any) and clears any
-    /// retained failure for `session`.
+    /// Cancels an active summary job or pending/deferred auto-summary claim (if any) and clears
+    /// any retained failure for `session`.
     #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn cancel_session(&mut self, session: &SessionId, cx: &mut Context<Self>) -> bool {
         let mut cancelled = false;
         if let Some(job) = self.jobs.remove(session) {
             job.cancellation.cancel();
+            job.reservation.cancel_if_queued();
             cancelled = true;
         }
-        if let Some((_, claim_cancel)) = self.pending_claims.remove(session) {
-            claim_cancel.cancel();
+        if let Some(claim) = self.pending_claims.remove(session) {
+            claim.cancellation.cancel();
+            cancelled = true;
+        }
+        if self.deferred_claims.remove(session).is_some() {
             cancelled = true;
         }
         let cleared_failure = self.clear_failure(session);
@@ -673,16 +743,21 @@ impl SummaryJobs {
         cancelled
     }
 
-    /// Cancels active summary jobs and pending claims and clears retained failures for `ids`.
+    /// Cancels active summary jobs and pending/deferred claims and clears retained failures for
+    /// `ids`.
     pub(crate) fn cancel_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
         let mut changed = false;
         for id in ids {
             if let Some(job) = self.jobs.remove(id) {
                 job.cancellation.cancel();
+                job.reservation.cancel_if_queued();
                 changed = true;
             }
-            if let Some((_, claim_cancel)) = self.pending_claims.remove(id) {
-                claim_cancel.cancel();
+            if let Some(claim) = self.pending_claims.remove(id) {
+                claim.cancellation.cancel();
+                changed = true;
+            }
+            if self.deferred_claims.remove(id).is_some() {
                 changed = true;
             }
             changed |= self.clear_failure(id);
@@ -700,6 +775,7 @@ impl SummaryJobs {
             .jobs
             .keys()
             .chain(self.pending_claims.keys())
+            .chain(self.deferred_claims.keys())
             .chain(self.failed.keys())
             .filter(|id| NoteHolds::held(cx, id))
             .cloned()
@@ -714,25 +790,45 @@ impl SummaryJobs {
         self.root_cancel.cancel();
         for (_, job) in self.jobs.drain() {
             job.cancellation.cancel();
+            job.reservation.cancel_if_queued();
         }
-        for (_, (_, claim_cancel)) in self.pending_claims.drain() {
-            claim_cancel.cancel();
+        for (_, claim) in self.pending_claims.drain() {
+            claim.cancellation.cancel();
         }
         self.poll = None;
         if !self.paused {
+            self.deferred_claims.clear();
             self.root_cancel = CancellationToken::new();
         }
         cx.notify();
     }
 
-    /// Pauses summary generation (cancelling all active jobs, blocking new starts until
-    /// [`Self::resume_all`], and returning a future that resolves once any in-flight summary
-    /// tasks have exited so no late save can race writer pause).
+    fn defer_auto_claim(&mut self, session: SessionId, runtime: RuntimeHandle, if_empty: bool) {
+        self.deferred_claims
+            .entry(session)
+            .and_modify(|existing| {
+                existing.runtime = runtime.clone();
+                existing.if_empty &= if_empty;
+            })
+            .or_insert(DeferredAutoClaim { runtime, if_empty });
+    }
+
+    /// Pauses summary generation (cancelling all active jobs, deferring in-flight automatic
+    /// summary claims until [`Self::resume_all`], blocking new starts, and returning a future
+    /// that resolves once any already-started summary tasks have exited so no late save can race
+    /// writer pause).
     pub(crate) fn pause_all(
         &mut self,
         cx: &mut Context<Self>,
     ) -> futures::future::BoxFuture<'static, ()> {
         self.paused = true;
+        let pending: Vec<(SessionId, PendingAutoClaim)> = self.pending_claims.drain().collect();
+        for (session, claim) in pending {
+            claim.cancellation.cancel();
+            if !NoteHolds::held(cx, &session) {
+                self.defer_auto_claim(session, claim.runtime, claim.if_empty);
+            }
+        }
         self.cancel_all(cx);
         self.in_flight.wait_idle()
     }
@@ -743,6 +839,12 @@ impl SummaryJobs {
         }
         self.paused = false;
         self.root_cancel = CancellationToken::new();
+        let deferred: Vec<(SessionId, DeferredAutoClaim)> = self.deferred_claims.drain().collect();
+        for (session, claim) in deferred {
+            if !NoteHolds::held(cx, &session) {
+                self.start_auto_summary_claim(claim.runtime, session, claim.if_empty, cx);
+            }
+        }
         cx.notify();
     }
 
@@ -827,9 +929,12 @@ impl SummaryJobs {
         });
         let ai = services.ai.clone();
         let id = session.clone();
-        let in_flight = self.in_flight.enter();
+        let reservation = InFlightReservation::new(self.in_flight.enter());
+        let task_reservation = reservation.clone();
         let reply = match services.ai.enqueue(Box::pin(async move {
-            let _in_flight = in_flight;
+            let Some(_in_flight) = task_reservation.start() else {
+                return Err(desktop_runtime::ServiceError::Cancelled);
+            };
             if cancellation.is_cancelled() {
                 return Err(desktop_runtime::ServiceError::Cancelled);
             }
@@ -915,6 +1020,7 @@ impl SummaryJobs {
             text: String::new(),
             reasoning: false,
             cancellation: job_cancel.clone(),
+            reservation,
         };
         self.jobs.insert(session.clone(), job);
         self.poll_jobs(cx);
@@ -974,7 +1080,7 @@ impl SummaryJobs {
         session: SessionId,
         cx: &mut Context<Self>,
     ) {
-        if self.paused || NoteHolds::held(cx, &session) {
+        if NoteHolds::held(cx, &session) {
             return;
         }
         let uploads = crate::meeting::upload::Uploads::global(cx);
@@ -982,15 +1088,34 @@ impl SummaryJobs {
         else {
             return;
         };
+        if self.paused {
+            self.defer_auto_claim(session, runtime, if_empty);
+            return;
+        }
+        self.start_auto_summary_claim(runtime, session, if_empty, cx);
+    }
+
+    fn start_auto_summary_claim(
+        &mut self,
+        runtime: RuntimeHandle,
+        session: SessionId,
+        if_empty: bool,
+        cx: &mut Context<Self>,
+    ) {
         let pro = crate::product::account::is_pro(cx);
         self.next_generation = self.next_generation.wrapping_add(1);
         let claim_generation = self.next_generation;
         let claim_cancel = self.root_cancel.child_token();
-        if let Some((_, previous)) = self
-            .pending_claims
-            .insert(session.clone(), (claim_generation, claim_cancel.clone()))
-        {
-            previous.cancel();
+        if let Some(previous) = self.pending_claims.insert(
+            session.clone(),
+            PendingAutoClaim {
+                generation: claim_generation,
+                cancellation: claim_cancel.clone(),
+                runtime: runtime.clone(),
+                if_empty,
+            },
+        ) {
+            previous.cancellation.cancel();
         }
         cx.spawn(async move |this, cx| {
             let decision = auto_summary(&runtime, session.clone(), if_empty, pro).await;
@@ -998,7 +1123,7 @@ impl SummaryJobs {
                 if this
                     .pending_claims
                     .get(&session)
-                    .is_some_and(|(generation, _)| *generation == claim_generation)
+                    .is_some_and(|claim| claim.generation == claim_generation)
                 {
                     this.pending_claims.remove(&session);
                 }
@@ -2759,6 +2884,404 @@ mod tests {
                 assert!(!jobs.is_paused());
             });
         });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn pause_all_releases_queued_summaries_drains_accepted_saves_and_resumes_deferred_claims(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::mpsc;
+
+        use futures::StreamExt;
+
+        enum ProviderMode {
+            AcceptedSave {
+                runtime: RuntimeHandle,
+                gate_entered: mpsc::Sender<()>,
+                gate_release: futures::channel::oneshot::Receiver<()>,
+                stream_done: mpsc::Sender<()>,
+            },
+            Immediate(String),
+        }
+
+        struct ScriptedProvider(Mutex<VecDeque<ProviderMode>>);
+
+        impl crate::meeting::ai::ProviderAdapter for ScriptedProvider {
+            fn stream(
+                &self,
+                _request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                desktop_runtime::Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        desktop_runtime::Result<crate::meeting::ai::ProviderEvent>,
+                    >,
+                >,
+            > {
+                let mode = self
+                    .0
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .expect("scripted provider mode");
+                match mode {
+                    ProviderMode::AcceptedSave {
+                        runtime,
+                        gate_entered,
+                        gate_release,
+                        stream_done,
+                    } => {
+                        let _ = runtime.submit(move |_| async move {
+                            let _ = gate_entered.send(());
+                            let _ = gate_release.await;
+                            Ok(())
+                        });
+                        Box::pin(async move {
+                            let stream = futures::stream::once(async move {
+                                let _ = stream_done.send(());
+                                Ok(crate::meeting::ai::ProviderEvent::Text(
+                                    "# Accepted summary".into(),
+                                ))
+                            })
+                            .boxed();
+                            Ok(stream)
+                        })
+                    }
+                    ProviderMode::Immediate(text) => Box::pin(async move {
+                        let stream = futures::stream::once(async move {
+                            Ok(crate::meeting::ai::ProviderEvent::Text(text))
+                        })
+                        .boxed();
+                        Ok(stream)
+                    }),
+                }
+            }
+        }
+
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("summary-pause-lifecycle.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        let transcript = json!(
+            "We agreed to ship the pricing page next week after legal review. "
+                .repeat(4)
+                .split_whitespace()
+                .enumerate()
+                .map(|(index, word)| {
+                    json!({
+                        "id": format!("w-{index}"),
+                        "text": word,
+                        "start_ms": index as i64 * 100,
+                        "end_ms": index as i64 * 100 + 80,
+                        "channel": 0,
+                    })
+                })
+                .collect::<Vec<_>>()
+        )
+        .to_string();
+        let empty_body = json!({"type": "doc", "content": []}).to_string();
+        let handwritten_body = json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Handwritten summary"}]}]
+        })
+        .to_string();
+        sql(
+            "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+            vec![],
+        );
+        for (sid, did, body) in [
+            ("s-queue", "d-queue", &empty_body),
+            ("s-save", "d-save", &empty_body),
+            ("s-auto", "d-auto", &empty_body),
+            ("s-handwritten", "d-handwritten", &handwritten_body),
+            ("s-deleted", "d-deleted", &empty_body),
+        ] {
+            sql(
+                "INSERT INTO sessions(id,title) VALUES (?, 'Sync')",
+                vec![json!(sid)],
+            );
+            sql(
+                "INSERT INTO transcripts(id,session_id,words_json) VALUES (?, ?, ?)",
+                vec![json!(format!("t-{sid}")), json!(sid), json!(transcript)],
+            );
+            sql(
+                "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES (?, ?, 'summary', '', 'Summary', 'prosemirror_json', ?)",
+                vec![json!(did), json!(sid), json!(body)],
+            );
+        }
+
+        let (save_gate_entered_tx, save_gate_entered_rx) = mpsc::channel::<()>();
+        let (save_gate_release_tx, save_gate_release_rx) = futures::channel::oneshot::channel();
+        let (save_stream_done_tx, save_stream_done_rx) = mpsc::channel::<()>();
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+            Arc::new(ScriptedProvider(Mutex::new(VecDeque::from([
+                ProviderMode::AcceptedSave {
+                    runtime: runtime.clone(),
+                    gate_entered: save_gate_entered_tx,
+                    gate_release: save_gate_release_rx,
+                    stream_done: save_stream_done_tx,
+                },
+                ProviderMode::Immediate("# Resumed auto summary".into()),
+            ]))));
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let jobs = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai: ai.clone(),
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            SummaryJobs::global(cx)
+        });
+        let completed = Arc::new(Mutex::new(Vec::<SessionId>::new()));
+        cx.update(|cx| {
+            let completed = completed.clone();
+            cx.subscribe(&jobs, move |_, event, _| {
+                if let SummaryEvent::Completed { session, .. } = event {
+                    completed.lock().unwrap().push(session.clone());
+                }
+            })
+            .detach();
+        });
+
+        // 1. A summary queued behind a busy serial AI worker (e.g. active chat) releases its
+        // reservation immediately on `pause_all` without waiting for the chat task.
+        let (chat_entered_tx, chat_entered_rx) = mpsc::channel::<()>();
+        let (chat_release_tx, chat_release_rx) = futures::channel::oneshot::channel::<()>();
+        let _chat_reply = ai
+            .enqueue(Box::pin(async move {
+                let _ = chat_entered_tx.send(());
+                let _ = chat_release_rx.await;
+                Ok(())
+            }))
+            .unwrap();
+        chat_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("chat blocker should occupy the serial AI worker");
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-queue".into()),
+                        Some(DocumentId("d-queue".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        let drain_queued = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let (q_tx, mut q_rx) = futures::channel::oneshot::channel();
+        cx.spawn(async move |_| {
+            drain_queued.await;
+            let _ = q_tx.send(());
+        })
+        .detach();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            cx.run_until_parked();
+            if q_rx.try_recv().unwrap().is_some() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "pause_all must not wait for a cancelled summary stuck behind an active chat task"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = chat_release_tx.send(());
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+
+        // 2. Direct `SummaryJobs::pause_all` (with no WAL checkpoint) waits for an already-accepted
+        // summary `save_document` to finish before resolving.
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(
+                    jobs.generate(
+                        runtime.clone(),
+                        SessionId("s-save".into()),
+                        Some(DocumentId("d-save".into())),
+                        None,
+                        SummaryTrigger::Manual,
+                        cx,
+                    )
+                    .is_started()
+                );
+            });
+        });
+        save_gate_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("accepted summary save gate should enter");
+        save_stream_done_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("accepted summary stream should finish");
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let drain_save = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        let (s_tx, mut s_rx) = futures::channel::oneshot::channel();
+        cx.spawn(async move |_| {
+            drain_save.await;
+            let _ = s_tx.send(());
+        })
+        .detach();
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            s_rx.try_recv().unwrap().is_none(),
+            "SummaryJobs::pause_all must stay pending while an accepted summary save is in flight"
+        );
+        let _ = save_gate_release_tx.send(());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if s_rx.try_recv().unwrap().is_some() {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "SummaryJobs::pause_all should resolve once the accepted summary save completes"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let rows = sql(
+            "SELECT body FROM session_documents WHERE id = 'd-save'",
+            vec![],
+        );
+        assert!(
+            rows[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Accepted summary")
+        );
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+
+        // 3. Auto-summary claims interrupted during eligibility read by `pause_all` resume on
+        // `resume_all`, preserve `if_empty` (skipping handwritten summaries), and never replay
+        // notes cancelled/removed while paused.
+        let (elig_entered_tx, elig_entered_rx) = mpsc::channel::<()>();
+        let (elig_release_tx, elig_release_rx) = futures::channel::oneshot::channel::<()>();
+        let _elig_gate = runtime
+            .submit(move |_| async move {
+                let _ = elig_entered_tx.send(());
+                let _ = elig_release_rx.await;
+                Ok(())
+            })
+            .unwrap();
+        elig_entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("eligibility read gate should enter");
+        cx.update(|cx| {
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.capture_transcribed(SessionId("s-auto".into()), cx);
+                uploads.capture_transcribed(SessionId("s-handwritten".into()), cx);
+                uploads.capture_transcribed(SessionId("s-deleted".into()), cx);
+            });
+            jobs.update(cx, |jobs, cx| {
+                jobs.claim_auto_summary(runtime.clone(), SessionId("s-auto".into()), cx);
+                jobs.claim_auto_summary(runtime.clone(), SessionId("s-handwritten".into()), cx);
+                jobs.claim_auto_summary(runtime.clone(), SessionId("s-deleted".into()), cx);
+            });
+        });
+        let drain_claims = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        futures::executor::block_on(drain_claims);
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                assert!(jobs.cancel_session(&SessionId("s-deleted".into()), cx));
+            });
+        });
+        let _ = elig_release_tx.send(());
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.run_until_parked();
+            if completed
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|id| id.0.as_ref() == "s-auto")
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "deferred auto-summary claim for s-auto should resume and complete after resume_all"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Let any skipped claims finish cleanly, then verify handwritten and deleted notes stayed untouched.
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-auto'",
+                vec![],
+            )[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Resumed auto summary")
+        );
+        assert!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-handwritten'",
+                vec![],
+            )[0]["body"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("Handwritten summary"),
+            "deferred auto-summary must preserve if_empty and keep handwritten summaries"
+        );
+        assert_eq!(
+            sql(
+                "SELECT body FROM session_documents WHERE id = 'd-deleted'",
+                vec![],
+            )[0]["body"]
+                .as_str(),
+            Some(empty_body.as_str()),
+            "cancelled/removed session must not replay its deferred auto-summary claim"
+        );
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

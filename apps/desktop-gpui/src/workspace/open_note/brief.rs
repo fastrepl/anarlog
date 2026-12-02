@@ -2376,6 +2376,16 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(
+            memo.read_with(cx, |editor, _| {
+                !editor.is_pristine()
+                    && editor
+                        .document_body()
+                        .unwrap_or_default()
+                        .contains("Partial preview")
+            }),
+            "partial brief preview must be displayed before aborting"
+        );
 
         // Aborting a streaming preview must restore the original model with its undo history.
         note.update(cx, |note, cx| note.abort_brief(cx));
@@ -2414,6 +2424,16 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+        assert!(
+            memo.read_with(cx, |editor, _| {
+                !editor.is_pristine()
+                    && editor
+                        .document_body()
+                        .unwrap_or_default()
+                        .contains("Confirm final")
+            }),
+            "streaming brief preview must be displayed before committing"
+        );
         let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
             r#" pricing", "bullets": ["Ana owns SKU list", "Legal review open", "Confirm budget"]}"#
                 .to_owned(),
