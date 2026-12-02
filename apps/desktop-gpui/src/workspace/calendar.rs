@@ -285,27 +285,102 @@ fn field(row: &Value, key: &str) -> Arc<str> {
         .into()
 }
 
-const ITEM_QUERY: &str = "SELECT 0 AS note, e.id, substr(e.title,1,4096) AS title, e.started_at AS start,
-        e.ended_at AS end, e.is_all_day AS all_day, COALESCE(c.color,'') AS color,
-        substr(e.location,1,4096) AS location, substr(e.meeting_link,1,4096) AS meeting_link,
-        substr(e.description,1,16384) AS description,
-        (SELECT s.id FROM sessions s WHERE s.event_id = e.id AND s.deleted_at IS NULL ORDER BY s.created_at,s.id LIMIT 1) AS session_id,
-        COALESCE((SELECT s.folder_path FROM sessions s WHERE s.event_id = e.id AND s.deleted_at IS NULL ORDER BY s.created_at,s.id LIMIT 1),'') AS folder,
-        e.recurrence_series_id AS series, e.tracking_id_event AS tracking
-    FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL
-    WHERE e.deleted_at IS NULL AND e.started_at >= ?1 AND e.started_at < ?2
-        AND NOT EXISTS(
-            SELECT 1 FROM app_settings a,
-                json_each(CASE WHEN json_valid(a.value_json) AND json_type(a.value_json) = 'array' THEN a.value_json ELSE '[]' END) ignored
-            WHERE (a.id = 'ignored_events' AND json_extract(ignored.value,'$.tracking_id') = e.tracking_id_event)
-                OR (a.id = 'ignored_recurring_series' AND json_extract(ignored.value,'$.id') = e.recurrence_series_id)
-        )
+const ITEM_QUERY: &str = "WITH visible_events AS MATERIALIZED (
+        SELECT e.id, e.calendar_id, e.tracking_id_event, e.provider,
+            substr(e.title,1,4096) AS title, e.started_at AS start, e.ended_at AS end,
+            e.is_all_day AS all_day, COALESCE(c.color,'') AS color,
+            substr(e.location,1,4096) AS location, substr(e.meeting_link,1,4096) AS meeting_link,
+            substr(e.description,1,16384) AS description, e.recurrence_series_id AS series,
+            COALESCE(
+                (SELECT s.id FROM sessions s
+                 WHERE s.event_id = e.id AND s.deleted_at IS NULL
+                 ORDER BY s.created_at, s.id LIMIT 1),
+                (SELECT s.id FROM sessions s
+                 LEFT JOIN events linked_event ON linked_event.id = s.event_id
+                 LEFT JOIN calendars linked_cal ON linked_cal.id = COALESCE(
+                     NULLIF(linked_event.calendar_id, ''),
+                     CASE WHEN json_valid(s.event_json)
+                         THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
+                     END,
+                     ''
+                 )
+                 WHERE s.deleted_at IS NULL
+                     AND s.external_event_id <> ''
+                     AND e.tracking_id_event <> ''
+                     AND s.external_provider = e.provider
+                     AND s.external_event_id = e.tracking_id_event
+                     AND (
+                         (e.calendar_id <> '' AND COALESCE(
+                             NULLIF(linked_event.calendar_id, ''),
+                             CASE WHEN json_valid(s.event_json)
+                                 THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
+                             END,
+                             ''
+                         ) = e.calendar_id)
+                         OR (
+                             COALESCE(c.tracking_id_calendar, '') <> ''
+                             AND COALESCE(
+                                 CASE WHEN json_valid(s.event_json)
+                                     THEN NULLIF(json_extract(s.event_json, '$.tracking_id_calendar'), '')
+                                 END,
+                                 CASE WHEN linked_cal.provider = e.provider
+                                     THEN NULLIF(linked_cal.tracking_id_calendar, '')
+                                 END,
+                                 ''
+                             ) = c.tracking_id_calendar
+                         )
+                     )
+                 ORDER BY s.created_at, s.id LIMIT 1)
+            ) AS resolved_session_id
+        FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL
+        WHERE e.deleted_at IS NULL AND e.started_at >= ?1 AND e.started_at < ?2
+            AND NOT EXISTS(
+                SELECT 1 FROM app_settings a,
+                    json_each(CASE WHEN json_valid(a.value_json) AND json_type(a.value_json) = 'array' THEN a.value_json ELSE '[]' END) ignored
+                WHERE a.id IN ('ignored_events', 'ignored_recurring_series')
+                    AND ((a.id = 'ignored_events' AND json_extract(ignored.value,'$.tracking_id') = e.tracking_id_event)
+                        OR (a.id = 'ignored_recurring_series' AND json_extract(ignored.value,'$.id') = e.recurrence_series_id))
+            )
+    )
+    SELECT 0 AS note, ve.id, ve.title, ve.start, ve.end, ve.all_day, ve.color,
+        ve.location, ve.meeting_link, ve.description,
+        ve.resolved_session_id AS session_id,
+        COALESCE(linked.folder_path, '') AS folder,
+        ve.series, ve.tracking_id_event AS tracking
+    FROM visible_events ve
+    LEFT JOIN sessions linked ON linked.id = ve.resolved_session_id
     UNION ALL
     SELECT 1, s.id, substr(s.title,1,4096), s.created_at, '', 0, '', '', '', '', s.id, s.folder_path, '', ''
     FROM sessions s
     WHERE s.deleted_at IS NULL AND s.title <> '' AND s.event_json = ''
-        AND NOT EXISTS(SELECT 1 FROM events e WHERE e.id = s.event_id AND e.deleted_at IS NULL)
         AND s.created_at >= ?1 AND s.created_at < ?2
+        AND (
+            s.event_id = ''
+            OR NOT EXISTS(SELECT 1 FROM events e WHERE e.id = s.event_id AND e.deleted_at IS NULL)
+        )
+        AND (
+            s.event_id = ''
+            OR s.external_event_id = ''
+            OR s.external_provider = ''
+            OR NOT EXISTS(
+                SELECT 1 FROM events e
+                LEFT JOIN calendars c ON c.id = e.calendar_id AND c.deleted_at IS NULL
+                JOIN events linked_event ON linked_event.id = s.event_id
+                LEFT JOIN calendars linked_cal ON linked_cal.id = linked_event.calendar_id
+                WHERE e.deleted_at IS NULL
+                    AND e.tracking_id_event <> ''
+                    AND e.provider = s.external_provider
+                    AND e.tracking_id_event = s.external_event_id
+                    AND (
+                        (e.calendar_id <> '' AND linked_event.calendar_id = e.calendar_id)
+                        OR (
+                            COALESCE(c.tracking_id_calendar, '') <> ''
+                            AND linked_cal.provider = e.provider
+                            AND COALESCE(linked_cal.tracking_id_calendar, '') = c.tracking_id_calendar
+                        )
+                    )
+            )
+        )
     ORDER BY start, id LIMIT 1001";
 
 /// Stored timestamps are UTC, so the query is padded by a day on each side and the
@@ -379,15 +454,23 @@ pub fn open_event(
 ) -> Result<Reply<SessionId>> {
     runtime.submit(move |services| async move {
         let executor = &services.executor;
-        let rows = executor.execute("SELECT * FROM events WHERE id=? AND deleted_at IS NULL".into(),vec![json!(event_id)]).await.map_err(failure)?;
+        let rows = executor
+            .execute(
+                "SELECT e.*, COALESCE(c.tracking_id_calendar, '') AS calendar_tracking_id FROM events e LEFT JOIN calendars c ON c.id = e.calendar_id WHERE e.id=? AND e.deleted_at IS NULL".into(),
+                vec![json!(event_id)],
+            )
+            .await
+            .map_err(failure)?;
         let event = rows.first().ok_or(ServiceError::Conflict)?;
         let participants: Value = serde_json::from_str(event["participants_json"].as_str().unwrap_or("[]")).map_err(failure)?;
         let participants = participants.as_array().ok_or_else(|| failure("Invalid event participants"))?;
         let id = uuid::Uuid::new_v4().to_string();
         let tracking = event["tracking_id_event"].as_str().unwrap_or("");
-        let provider=event["provider"].as_str().unwrap_or("");
+        let provider = event["provider"].as_str().unwrap_or("");
+        let calendar_id = event["calendar_id"].as_str().unwrap_or("");
+        let calendar_tracking_id = event["calendar_tracking_id"].as_str().unwrap_or("");
         let event_json = json!({
-            "tracking_id":tracking,"calendar_id":event["calendar_id"],"title":event["title"],
+            "tracking_id":tracking,"calendar_id":calendar_id,"tracking_id_calendar":calendar_tracking_id,"title":event["title"],
             "started_at":event["started_at"],"ended_at":event["ended_at"],"is_all_day":event["is_all_day"]==1,
             "has_recurrence_rules":event["has_recurrence_rules"]==1,"location":event["location"],
             "meeting_link":event["meeting_link"],"description":event["description"],"recurrence_series_id":event["recurrence_series_id"]
@@ -397,11 +480,93 @@ pub fn open_event(
                 SELECT ?1,NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),''),
                     COALESCE((SELECT library_workspace_id FROM local_library_connections WHERE active=1),NULLIF(NULLIF(?6,''),'00000000-0000-0000-0000-000000000000'),NULLIF((SELECT json_extract(value_json,'$.workspace_id') FROM app_settings WHERE id='cloudsync_workspace_binding'),'')),
                     title,started_at,ended_at,id,tracking_id_event,provider,recurrence_series_id,?2
-                FROM events WHERE id=?3 AND deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM sessions WHERE deleted_at IS NULL AND (event_id=?3 OR (?4<>'' AND external_event_id=?4 AND external_provider=?5)))".into(),
-                vec![json!(id),json!(event_json.to_string()),json!(event_id),json!(tracking),json!(provider),json!(viewer)],None),
+                FROM events WHERE id=?3 AND deleted_at IS NULL
+                    AND NOT EXISTS(SELECT 1 FROM sessions WHERE deleted_at IS NULL AND event_id=?3)
+                    AND (?4='' OR NOT EXISTS(
+                        SELECT 1 FROM sessions s
+                        LEFT JOIN events linked_event ON linked_event.id = s.event_id
+                        LEFT JOIN calendars linked_cal ON linked_cal.id = COALESCE(
+                            NULLIF(linked_event.calendar_id, ''),
+                            CASE WHEN json_valid(s.event_json)
+                                THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
+                            END,
+                            ''
+                        )
+                        WHERE s.deleted_at IS NULL
+                            AND s.external_event_id <> ''
+                            AND s.external_event_id = ?4
+                            AND s.external_provider = ?5
+                            AND (
+                                (?7 <> '' AND COALESCE(
+                                    NULLIF(linked_event.calendar_id, ''),
+                                    CASE WHEN json_valid(s.event_json)
+                                        THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
+                                    END,
+                                    ''
+                                ) = ?7)
+                                OR (
+                                    ?8 <> ''
+                                    AND COALESCE(
+                                        CASE WHEN json_valid(s.event_json)
+                                            THEN NULLIF(json_extract(s.event_json, '$.tracking_id_calendar'), '')
+                                        END,
+                                        CASE WHEN linked_cal.provider = ?5
+                                            THEN NULLIF(linked_cal.tracking_id_calendar, '')
+                                        END,
+                                        ''
+                                    ) = ?8
+                                )
+                            )
+                    ))".into(),
+                vec![json!(id),json!(event_json.to_string()),json!(event_id),json!(tracking),json!(provider),json!(viewer),json!(calendar_id),json!(calendar_tracking_id)],None),
             statement("INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by) SELECT id,workspace_id,id,'note','prosemirror_json','{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\"}]}',owner_user_id,owner_user_id FROM sessions WHERE id=?".into(),vec![json!(id)],None),
         ]).await?;
-        let rows = executor.execute("SELECT id FROM sessions WHERE deleted_at IS NULL AND (event_id=?1 OR (?2<>'' AND external_event_id=?2 AND external_provider=?3)) ORDER BY created_at,id LIMIT 1".into(),vec![json!(event_id),json!(tracking),json!(provider)]).await.map_err(failure)?;
+        let rows = executor
+            .execute(
+                "SELECT id FROM (
+                    SELECT s.id, 0 AS priority, s.created_at FROM sessions s
+                    WHERE s.deleted_at IS NULL AND s.event_id = ?1
+                    UNION ALL
+                    SELECT s.id, 1 AS priority, s.created_at FROM sessions s
+                    LEFT JOIN events linked_event ON linked_event.id = s.event_id
+                    LEFT JOIN calendars linked_cal ON linked_cal.id = COALESCE(
+                        NULLIF(linked_event.calendar_id, ''),
+                        CASE WHEN json_valid(s.event_json)
+                            THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
+                        END,
+                        ''
+                    )
+                    WHERE s.deleted_at IS NULL
+                        AND s.external_event_id <> ''
+                        AND ?2 <> ''
+                        AND s.external_event_id = ?2
+                        AND s.external_provider = ?3
+                        AND (
+                            (?4 <> '' AND COALESCE(
+                                NULLIF(linked_event.calendar_id, ''),
+                                CASE WHEN json_valid(s.event_json)
+                                    THEN NULLIF(json_extract(s.event_json, '$.calendar_id'), '')
+                                END,
+                                ''
+                            ) = ?4)
+                            OR (
+                                ?5 <> ''
+                                AND COALESCE(
+                                    CASE WHEN json_valid(s.event_json)
+                                        THEN NULLIF(json_extract(s.event_json, '$.tracking_id_calendar'), '')
+                                    END,
+                                    CASE WHEN linked_cal.provider = ?3
+                                        THEN NULLIF(linked_cal.tracking_id_calendar, '')
+                                    END,
+                                    ''
+                                ) = ?5
+                            )
+                        )
+                ) ORDER BY priority, created_at, id LIMIT 1".into(),
+                vec![json!(event_id),json!(tracking),json!(provider),json!(calendar_id),json!(calendar_tracking_id)],
+            )
+            .await
+            .map_err(failure)?;
         let created = id.clone();
         let id = rows.first().and_then(|row| row["id"].as_str()).ok_or(ServiceError::Conflict)?.to_owned();
         let mut statements = Vec::new();
@@ -2753,6 +2918,260 @@ mod tests {
             .unwrap();
         // Only a newly created note is filed.
         assert_eq!(&*folder("sync-1").await, "");
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn calendar_load_resolves_filed_note_by_external_event_identity_scoped_to_calendar() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: root.path().join("external_link.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        runtime
+            .submit(|services| async move {
+                for sql in [
+                    // Same provider calendar recreated across reconnect (`track-sales-cal`).
+                    "INSERT INTO calendars(id,tracking_id_calendar,name,enabled,provider,connection_id,deleted_at) VALUES
+                        ('cal-sales-old','track-sales-cal','Sales',0,'outlook','outlook-old','2026-11-15T00:00:00Z'),
+                        ('cal-sales-new','track-sales-cal','Sales',1,'outlook','outlook-new',NULL)",
+                    "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,provider,deleted_at) VALUES
+                        ('evt-old','ext-1','cal-sales-old','Sales Sync','2026-11-16T09:00:00Z','2026-11-16T10:00:00Z','outlook','2026-11-15T00:00:00Z'),
+                        ('evt-recreated','ext-1','cal-sales-new','Sales Sync','2026-11-16T09:00:00Z','2026-11-16T10:00:00Z','outlook',NULL)",
+                    "INSERT INTO sessions(id,title,event_id,external_event_id,external_provider,folder_path,event_json,created_at) VALUES
+                        ('sess-filed','Sales Sync','evt-old','ext-1','outlook','Sales','{\"tracking_id\":\"ext-1\",\"calendar_id\":\"cal-sales-old\"}','2026-11-16T09:00:00Z')",
+                    // Two distinct Google calendars sharing the same raw event ID `abcde`.
+                    "INSERT INTO calendars(id,tracking_id_calendar,name,enabled,provider,connection_id) VALUES
+                        ('cal-g-work','work@gmail.com','Work',1,'google','google-1'),
+                        ('cal-g-personal','personal@gmail.com','Personal',1,'google','google-1')",
+                    "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,provider,deleted_at) VALUES
+                        ('evt-g-work-old','abcde','cal-g-work','Work Standup','2026-11-16T11:00:00Z','2026-11-16T11:30:00Z','google','2026-11-15T00:00:00Z'),
+                        ('evt-g-personal','abcde','cal-g-personal','Dentist','2026-11-16T12:00:00Z','2026-11-16T12:30:00Z','google',NULL)",
+                    "INSERT INTO sessions(id,title,event_id,external_event_id,external_provider,folder_path,event_json,created_at) VALUES
+                        ('sess-g-work','Work Standup','evt-g-work-old','abcde','google','Work','{\"tracking_id\":\"abcde\",\"calendar_id\":\"cal-g-work\"}','2026-11-16T11:00:00Z'),
+                        ('sess-g-work-standalone','Orphan Work Note','evt-g-work-old','abcde','google','','','2026-11-16T11:05:00Z')",
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(failure)?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let day = date("2026-11-16");
+        let page = load_calendar(&runtime, day, day, CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        // Same stable calendar resolves its filed note across recreated local event/calendar rows.
+        let sales_item = page
+            .items
+            .iter()
+            .find(|item| !item.note && &*item.id == "evt-recreated")
+            .expect("recreated calendar event");
+        assert_eq!(sales_item.session, Some(SessionId("sess-filed".into())));
+        assert_eq!(&*sales_item.folder, "Sales");
+
+        // Different Google calendar with identical raw event ID must NOT inherit `sess-g-work`.
+        let personal_item = page
+            .items
+            .iter()
+            .find(|item| !item.note && &*item.id == "evt-g-personal")
+            .expect("personal Google event");
+        assert_eq!(personal_item.session, None);
+        assert_eq!(&*personal_item.folder, "");
+
+        // Standalone note from `cal-g-work` must NOT be suppressed by `cal-g-personal`'s event.
+        assert!(
+            page.items
+                .iter()
+                .any(|item| item.note && &*item.id == "sess-g-work-standalone")
+        );
+
+        // Opening the personal event creates its own note rather than reusing `sess-g-work`.
+        let opened_personal = open_event(&runtime, "evt-g-personal".into(), None)
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_ne!(opened_personal, SessionId("sess-g-work".into()));
+
+        // Once a live event with `abcde` exists on `cal-g-work`, the standalone note IS suppressed.
+        runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,provider) VALUES ('evt-g-work-live','abcde','cal-g-work','Work Standup','2026-11-16T11:00:00Z','2026-11-16T11:30:00Z','google')".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let after_work_live = load_calendar(&runtime, day, day, CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert!(
+            !after_work_live
+                .items
+                .iter()
+                .any(|item| item.note && &*item.id == "sess-g-work-standalone")
+        );
+        let work_item = after_work_live
+            .items
+            .iter()
+            .find(|item| !item.note && &*item.id == "evt-g-work-live")
+            .expect("live work event");
+        assert_eq!(work_item.session, Some(SessionId("sess-g-work".into())));
+        assert_eq!(&*work_item.folder, "Work");
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn calendar_item_query_plan_uses_indexes_without_scanning_library_history() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: root.path().join("query_plan.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let day = date("2026-11-16");
+        runtime
+            .submit(|services| async move {
+                let mut statements = Vec::new();
+                for c in 0..25 {
+                    statements.push(statement(
+                        "INSERT INTO calendars(id,tracking_id_calendar,name,enabled,provider,connection_id) VALUES (?,?,?,1,'google','google-1')".into(),
+                        vec![
+                            json!(format!("cal-{c}")),
+                            json!(format!("track-cal-{c}")),
+                            json!(format!("Calendar {c}")),
+                        ],
+                        None,
+                    ));
+                    statements.push(statement(
+                        "INSERT INTO app_settings(id,value_json) VALUES (?,?)".into(),
+                        vec![json!(format!("setting-{c}")), json!("true")],
+                        None,
+                    ));
+                }
+                for i in 0..200 {
+                    let event_date = if i < 10 {
+                        format!("2026-11-16T{:02}:00:00Z", 8 + i)
+                    } else {
+                        format!("2025-01-{:02}T09:00:00Z", 1 + (i % 28))
+                    };
+                    statements.push(statement(
+                        "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,provider) VALUES (?,?,?,?,?,?,?)".into(),
+                        vec![
+                            json!(format!("evt-{i}")),
+                            json!(format!("ext-{i}")),
+                            json!("cal-1"),
+                            json!(format!("Event {i}")),
+                            json!(event_date),
+                            json!(event_date),
+                            json!("google"),
+                        ],
+                        None,
+                    ));
+                    statements.push(statement(
+                        "INSERT INTO sessions(id,title,event_id,external_event_id,external_provider,folder_path,event_json,created_at) VALUES (?,?,?,?,?,?,?,?)".into(),
+                        vec![
+                            json!(format!("sess-{i}")),
+                            json!(format!("Note {i}")),
+                            json!(if i % 2 == 0 { "" } else { "evt-missing" }),
+                            json!(if i % 2 == 0 { "" } else { "ext-other" }),
+                            json!(if i % 2 == 0 { "" } else { "google" }),
+                            json!(""),
+                            json!(""),
+                            json!(event_date),
+                        ],
+                        None,
+                    ));
+                }
+                statements.push(statement("ANALYZE".into(), vec![], None));
+                transaction(&services.executor, statements).await
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let plan_rows = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        format!("EXPLAIN QUERY PLAN {ITEM_QUERY}"),
+                        query_bounds(day, day).to_vec(),
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let details: Vec<String> = plan_rows
+            .iter()
+            .filter_map(|row| row["detail"].as_str().map(str::to_owned))
+            .collect();
+        for forbidden in [
+            "SCAN events",
+            "SCAN e ",
+            "SCAN sessions",
+            "SCAN s ",
+            "SCAN calendars",
+            "SCAN c ",
+            "SCAN linked_cal",
+            "SCAN app_settings",
+            "SCAN a ",
+        ] {
+            assert!(
+                details.iter().all(|line| !line.contains(forbidden)),
+                "unexpected full table scan ({forbidden}) in query plan:\n{}",
+                details.join("\n")
+            );
+        }
+        for required in [
+            "MATERIALIZE visible_events",
+            "idx_events_started_at",
+            "idx_sessions_event_id",
+            "idx_sessions_external_event",
+            "idx_sessions_created_at",
+            "sqlite_autoindex_events_1",
+            "idx_events_provider_tracking_id",
+        ] {
+            assert!(
+                details.iter().any(|line| line.contains(required)),
+                "expected {required} in plan:\n{}",
+                details.join("\n")
+            );
+        }
+
+        let page = load_calendar(&runtime, day, day, CancellationToken::new())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(page.items.iter().filter(|item| !item.note).count(), 10);
+        assert_eq!(page.items.iter().filter(|item| item.note).count(), 10);
         runtime.shutdown().await.unwrap();
     }
 

@@ -6788,3 +6788,201 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_reconnect_fallback() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("integration-errors.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now() + 3600, "fixture-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let opened_urls = Arc::new(Mutex::new(Vec::<reqwest::Url>::new()));
+    struct RecordingHost(Arc<Mutex<Vec<reqwest::Url>>>);
+    impl CloudHost for RecordingHost {
+        fn open_url(&self, url: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            let urls = self.0.clone();
+            Box::pin(async move {
+                urls.lock().await.push(url);
+                Ok(())
+            })
+        }
+        fn copy_text(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn export_recovery(
+            &self,
+            _: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn flush_editor(&self, _: SessionId) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store,
+        Arc::new(RecordingHost(opened_urls.clone())),
+    )
+    .await
+    .unwrap();
+
+    // 1. Plain-text 403 `subscription_required` from auth middleware surfaces Pro requirement.
+    let pro_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("subscription_required"))
+        .mount_as_scoped(&server)
+        .await;
+    let err = cloud
+        .open_integration("hubspot".into(), "connect", None, Some("crm"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), crate::product::integrations::PRO_REQUIRED);
+    drop(pro_mock);
+
+    // 2. Plain-text 401 `invalid_token` surfaces expired session instead of malformed JSON.
+    let auth_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .respond_with(ResponseTemplate::new(401).set_body_string("invalid_token"))
+        .mount_as_scoped(&server)
+        .await;
+    let err = cloud
+        .open_integration("hubspot".into(), "connect", None, Some("crm"))
+        .await
+        .unwrap_err();
+    assert_eq!(err.to_string(), "Your session has expired. Sign in again");
+    drop(auth_mock);
+
+    // 3. Reconnect falling back to `mode: "connect"` omits the stale `connection_id` in the URL.
+    let fallback_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .and(body_json(json!({
+            "integration_id": "hubspot",
+            "mode": "reconnect",
+            "connection_id": "stale-conn",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": "fresh-token",
+            "expires_at": "2026-12-03T00:00:00Z",
+            "mode": "connect",
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .open_integration(
+            "hubspot".into(),
+            "reconnect",
+            Some("stale-conn".into()),
+            Some("crm"),
+        )
+        .await
+        .unwrap();
+    drop(fallback_mock);
+
+    let urls = opened_urls.lock().await;
+    assert_eq!(urls.len(), 1);
+    let pairs: HashMap<_, _> = urls[0].query_pairs().into_owned().collect();
+    assert_eq!(pairs.get("action").map(String::as_str), Some("connect"));
+    assert_eq!(
+        pairs.get("integration_id").map(String::as_str),
+        Some("hubspot")
+    );
+    assert!(!pairs.contains_key("connection_id"));
+    assert_eq!(urls[0].fragment(), Some("session_token=fresh-token"));
+    drop(urls);
+
+    // 4. Calendar reconnect fallback persists a reconnect-replacement marker; in-place reconnect does not.
+    let calendar_fallback_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .and(body_json(json!({
+            "integration_id": "outlook",
+            "mode": "reconnect",
+            "connection_id": "stale-outlook",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": "outlook-fresh-token",
+            "expires_at": "2026-12-03T00:00:00Z",
+            "mode": "connect",
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .open_integration(
+            "outlook".into(),
+            "reconnect",
+            Some("stale-outlook".into()),
+            Some("calendar"),
+        )
+        .await
+        .unwrap();
+    drop(calendar_fallback_mock);
+
+    let in_place_mock = Mock::given(method("POST"))
+        .and(path("/nango/session"))
+        .and(body_json(json!({
+            "integration_id": "outlook",
+            "mode": "reconnect",
+            "connection_id": "live-outlook",
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "token": "outlook-reconnect-token",
+            "expires_at": "2026-12-03T00:00:00Z",
+            "mode": "reconnect",
+            "connection_id": "live-outlook",
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    cloud
+        .open_integration(
+            "outlook".into(),
+            "reconnect",
+            Some("live-outlook".into()),
+            Some("calendar"),
+        )
+        .await
+        .unwrap();
+    drop(in_place_mock);
+
+    let markers = runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT id FROM app_settings WHERE substr(id, 1, length('calendar_reconnect_replacement:')) = 'calendar_reconnect_replacement:' ORDER BY id".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let marker_ids: Vec<&str> = markers
+        .iter()
+        .filter_map(|row| row["id"].as_str())
+        .collect();
+    assert_eq!(
+        marker_ids,
+        ["calendar_reconnect_replacement:outlook:stale-outlook"]
+    );
+
+    runtime.shutdown().await.unwrap();
+}
