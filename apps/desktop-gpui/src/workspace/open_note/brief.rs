@@ -1452,14 +1452,23 @@ impl NoteView {
         self.brief_available(cx)
     }
 
+    pub(crate) fn brief_generating_for_test(&self) -> bool {
+        self.brief_generating()
+    }
+
+    pub(crate) fn create_brief_for_test(&mut self, cx: &mut Context<Self>) {
+        self.create_brief(cx);
+    }
+
     pub(crate) fn install_pausing_brief_provider(runtime: &RuntimeHandle, cx: &mut gpui::App) {
         use std::sync::Mutex;
 
         use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
 
-        struct PausingProvider(
-            Mutex<Option<futures::channel::mpsc::UnboundedSender<Result<ProviderEvent>>>>,
-        );
+        struct PausingProvider {
+            calls: std::sync::atomic::AtomicUsize,
+            held: Mutex<Option<futures::channel::mpsc::UnboundedSender<Result<ProviderEvent>>>>,
+        }
 
         impl ProviderAdapter for PausingProvider {
             fn stream(
@@ -1469,16 +1478,26 @@ impl NoteView {
                 'static,
                 Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
             > {
+                let call = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let (tx, rx) = futures::channel::mpsc::unbounded();
-                let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
-                    r#"{"opener": "Confirm pricing"#.to_owned(),
-                )));
-                *self.0.lock().unwrap() = Some(tx);
+                if call == 0 {
+                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                        r#"{"opener": "Confirm pricing"#.to_owned(),
+                    )));
+                    *self.held.lock().unwrap() = Some(tx);
+                } else {
+                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                        r#"{"opener": "Confirm final pricing", "bullets": ["Ana owns SKU list", "Legal review open", "Confirm budget"]}"#.to_owned(),
+                    )));
+                }
                 Box::pin(async move { Ok(rx.boxed()) })
             }
         }
 
-        let provider: Arc<dyn ProviderAdapter> = Arc::new(PausingProvider(Mutex::new(None)));
+        let provider: Arc<dyn ProviderAdapter> = Arc::new(PausingProvider {
+            calls: std::sync::atomic::AtomicUsize::new(0),
+            held: Mutex::new(None),
+        });
         let approvals = crate::meeting::tools::Approvals::default();
         let ai_services = AiViewServices {
             ai: Arc::new(
@@ -2205,7 +2224,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn writer_pause_during_streaming_brief_rolls_back_partial_text_and_keeps_brief_available_after_resume(
+    fn streaming_brief_preview_preserves_memo_undo_history_across_abort_and_commit(
         cx: &mut gpui::TestAppContext,
     ) {
         use std::sync::Mutex;
@@ -2237,7 +2256,7 @@ mod tests {
         cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("brief-pause-rollback.sqlite"),
+            database: directory.path().join("brief-undo-history.sqlite"),
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
@@ -2301,6 +2320,32 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
+        let flush_clean = |memo: &Entity<EditorPane>, cx: &mut gpui::VisualTestContext| {
+            block_on(memo.update(cx, |editor, _| editor.flush()))
+                .unwrap()
+                .unwrap();
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if !memo.read_with(cx, |editor, _| editor.is_dirty()) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+
+        // Write an earlier draft, clear it, and save so the memo is pristine while keeping the
+        // earlier draft on its undo stack.
+        let earlier_doc = json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Earlier memo draft"}]}]
+        })
+        .to_string();
+        memo.update(cx, |editor, cx| editor.replace_content(&earlier_doc, cx));
+        flush_clean(&memo, cx);
+        memo.update(cx, |editor, cx| editor.replace_content(EMPTY_MEMO_DOC, cx));
+        flush_clean(&memo, cx);
+        assert!(memo.read_with(cx, |editor, _| editor.is_pristine() && !editor.is_dirty()));
+
         note.update(cx, |note, cx| {
             note.show(open, cx);
             note.set_content(&session, memo.clone().into(), cx);
@@ -2312,9 +2357,7 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        note.update(cx, |note, cx| {
-            note.start_test_brief(cx);
-        });
+        note.update(cx, |note, cx| note.start_test_brief(cx));
         for _ in 0..400 {
             cx.run_until_parked();
             if !provider.senders.lock().unwrap().is_empty() {
@@ -2323,9 +2366,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         let tx = provider.senders.lock().unwrap().remove(0);
-        // Stream only an opening line (partial brief) and wait until it is displayed.
         let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
-            r#"{"opener": "Confirm pricing"#.to_owned(),
+            r#"{"opener": "Partial preview"#.to_owned(),
         )));
         for _ in 0..400 {
             cx.run_until_parked();
@@ -2334,67 +2376,25 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(
-            !memo.read_with(cx, |editor, _| editor.is_pristine()),
-            "partial brief preview should be visible while streaming"
-        );
-        assert!(
-            !memo.read_with(cx, |editor, _| editor.is_dirty()),
-            "uncommitted partial brief preview must not dirty SaveJournal"
-        );
 
-        // Simulate writer pause flushing the memo and locking summaries (as `pause_writers` does).
-        let memo_flush = memo.update(cx, |editor, cx| {
-            editor.lock_read_only(EditorReadOnlyReason::WritersPaused, cx);
-            editor.flush()
-        });
-        note.update(cx, |note, cx| {
-            let _ = note.flush_summaries(true, cx);
-        });
-        block_on(memo_flush).unwrap().unwrap();
-        // Late chunks after pause must not apply.
-        let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
-            r#", "bullets": ["One", "Two", "Three"]}"#.to_owned(),
-        )));
+        // Aborting a streaming preview must restore the original model with its undo history.
+        note.update(cx, |note, cx| note.abort_brief(cx));
         drop(tx);
-        for _ in 0..20 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-
+        cx.run_until_parked();
+        assert!(memo.read_with(cx, |editor, _| editor.is_pristine()));
+        assert!(memo.update(cx, |editor, cx| editor.undo_for_test(cx)));
         assert!(
-            memo.read_with(cx, |editor, _| editor.is_pristine() && !editor.is_dirty()),
-            "writer pause must roll back partial brief text so the memo returns to pristine"
-        );
-        memo.read_with(cx, |editor, _| {
-            assert!(editor.has_read_only_reason(EditorReadOnlyReason::WritersPaused));
-            assert!(!editor.has_read_only_reason(EditorReadOnlyReason::BriefGenerating));
-        });
-        let persisted = block_on(
-            runtime
-                .open_session(session.clone(), CancellationToken::new())
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        let persisted_body = persisted.note.unwrap().body;
-        assert!(
-            !persisted_body.contains("Confirm pricing"),
-            "partial brief must not be persisted on pause: {persisted_body}"
+            memo.read_with(cx, |editor, _| editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("Earlier memo draft")),
+            "aborting a streaming brief preview must preserve prior memo undo history"
         );
 
-        // Resuming writers keeps "Create a brief" offered on the pristine memo, and a subsequent
-        // completed brief commits and saves to SQLite.
-        memo.update(cx, |editor, cx| {
-            editor.unlock_read_only(EditorReadOnlyReason::WritersPaused, cx);
-        });
-        note.update(cx, |note, cx| note.resume_summaries(cx));
-        note.read_with(cx, |note, cx| {
-            assert!(
-                note.brief_available(cx),
-                "Create a brief must remain available after resuming from paused partial brief"
-            );
-        });
+        // Clear and save again, then stream and commit a completed brief: Undo once removes the
+        // new brief, and Undo a second time recovers the earlier cleared text.
+        memo.update(cx, |editor, cx| editor.replace_content(EMPTY_MEMO_DOC, cx));
+        flush_clean(&memo, cx);
         note.update(cx, |note, cx| note.create_brief(cx));
         for _ in 0..400 {
             cx.run_until_parked();
@@ -2405,7 +2405,18 @@ mod tests {
         }
         let tx = provider.senders.lock().unwrap().remove(0);
         let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
-            r#"{"opener": "Confirm final pricing", "bullets": ["Ana owns SKU list", "Legal review open", "Confirm budget"]}"#.to_owned(),
+            r#"{"opener": "Confirm final"#.to_owned(),
+        )));
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if !memo.read_with(cx, |editor, _| editor.is_pristine()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+            r#" pricing", "bullets": ["Ana owns SKU list", "Legal review open", "Confirm budget"]}"#
+                .to_owned(),
         )));
         drop(tx);
         for _ in 0..400 {
@@ -2415,18 +2426,27 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        block_on(memo.update(cx, |editor, _| editor.flush()))
-            .unwrap()
-            .unwrap();
-        let saved = block_on(
-            runtime
-                .open_session(session, CancellationToken::new())
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        assert!(saved.note.unwrap().body.contains("Confirm final pricing"));
+        assert!(memo.read_with(cx, |editor, _| {
+            editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("Confirm final pricing")
+        }));
+        assert!(memo.update(cx, |editor, cx| editor.undo_for_test(cx)));
+        assert!(
+            memo.read_with(cx, |editor, _| editor.is_pristine()),
+            "first undo should revert the committed brief back to the cleared memo"
+        );
+        assert!(memo.update(cx, |editor, cx| editor.undo_for_test(cx)));
+        assert!(
+            memo.read_with(cx, |editor, _| editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("Earlier memo draft")),
+            "second undo should recover the cleared memo text from before the streaming brief"
+        );
 
+        flush_clean(&memo, cx);
         drop((memo, note));
         block_on(runtime.shutdown()).unwrap();
     }

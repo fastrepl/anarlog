@@ -225,6 +225,9 @@ pub struct EditorPane {
     external_emitted_revision: u64,
     pub(super) pending_composition_publish: bool,
     pub(super) model: Option<EditorModel>,
+    /// Preserves the pre-preview model (including its undo/redo stacks) while an uncommitted
+    /// streaming pre-meeting brief preview is displayed.
+    pub(super) brief_preview_base_model: Option<EditorModel>,
     pub(super) focus: FocusHandle,
     pub(super) caret: Entity<Caret>,
     pub(super) journal: Option<SaveJournal>,
@@ -530,6 +533,7 @@ impl EditorPane {
             pending_composition_publish: false,
             focus,
             model: Some(model),
+            brief_preview_base_model: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loaded(SyncState::Clean),
             message: String::new(),
@@ -896,6 +900,7 @@ impl EditorPane {
             pending_composition_publish: false,
             focus,
             model: None,
+            brief_preview_base_model: None,
             journal: None,
             lifecycle: DocumentLifecycle::Loading {
                 pending_watch: None,
@@ -2273,21 +2278,9 @@ impl EditorPane {
         self.edited(before, result, cx);
     }
 
-    fn replace_displayed_document_clean(
-        &mut self,
-        mut document: Document,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(model) = &mut self.model else {
-            return false;
-        };
-        document.ensure_image_trailing_paragraphs();
-        let revision = model.revision;
-        let read_only = model.read_only;
-        let mut next = EditorModel::new(document);
-        next.revision = revision;
-        next.read_only = read_only;
-        self.model = Some(next);
+    fn install_displayed_model_clean(&mut self, mut model: EditorModel, cx: &mut Context<Self>) {
+        model.read_only = self.read_only;
+        self.model = Some(model);
         self.spell_menu = None;
         self.invalidate_spellcheck();
         self.projection.clear();
@@ -2297,6 +2290,21 @@ impl EditorPane {
             .map_or(0, |model| model.document.root.children.render_blocks());
         self.reset_list(cx);
         cx.notify();
+    }
+
+    fn replace_displayed_document_clean(
+        &mut self,
+        mut document: Document,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(model) = &self.model else {
+            return false;
+        };
+        document.ensure_image_trailing_paragraphs();
+        let mut next = EditorModel::new(document);
+        next.revision = model.revision;
+        next.allow_underline = model.allow_underline;
+        self.install_displayed_model_clean(next, cx);
         true
     }
 
@@ -2324,14 +2332,26 @@ impl EditorPane {
         if !unchanged {
             return None;
         }
-        let document = Document::parse(body.to_owned().into()).ok()?;
-        self.replace_displayed_document_clean(document, cx)
-            .then(|| self.document_body())
-            .flatten()
+        let mut document = Document::parse(body.to_owned().into()).ok()?;
+        document.ensure_image_trailing_paragraphs();
+        let (revision, allow_underline) = if self.brief_preview_base_model.is_none() {
+            let base = self.model.take()?;
+            let meta = (base.revision, base.allow_underline);
+            self.brief_preview_base_model = Some(base);
+            meta
+        } else {
+            let model = self.model.as_ref()?;
+            (model.revision, model.allow_underline)
+        };
+        let mut next = EditorModel::new(document);
+        next.revision = revision;
+        next.allow_underline = allow_underline;
+        self.install_displayed_model_clean(next, cx);
+        self.document_body()
     }
 
     /// Reverts an uncommitted brief preview back to `restore_body` without writing to
-    /// `SaveJournal`, preserving any newer edits and existing read-only locks.
+    /// `SaveJournal`, preserving any newer edits, existing read-only locks, and prior undo history.
     pub fn clear_brief_preview(
         &mut self,
         expected_preview: &str,
@@ -2339,7 +2359,12 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.is_dirty() || self.document_body().as_deref() != Some(expected_preview) {
+            self.brief_preview_base_model = None;
             return false;
+        }
+        if let Some(base) = self.brief_preview_base_model.take() {
+            self.install_displayed_model_clean(base, cx);
+            return true;
         }
         let Ok(document) = Document::parse(restore_body.to_owned().into()) else {
             return false;
@@ -2349,7 +2374,7 @@ impl EditorPane {
 
     /// Commits a finished pre-meeting brief into the memo as a single undoable edit that
     /// publishes to `SaveJournal`, replacing any uncommitted streaming preview while preserving
-    /// protection against overwriting newer edits or writing under non-brief read-only locks.
+    /// prior undo history, protection against overwriting newer edits, and non-brief locks.
     pub fn commit_brief_content(
         &mut self,
         expected_preview: Option<&str>,
@@ -2374,9 +2399,11 @@ impl EditorPane {
         if !unchanged || Document::parse(body.to_owned().into()).is_err() {
             return false;
         }
-        // Reset the uncommitted preview back to the pristine base before applying the final edit
-        // so the committed brief forms one clean undo step and always advances `model.revision`.
-        if expected_preview.is_some()
+        // Restore the pre-preview model (including its undo/redo stacks) before applying the final
+        // edit so the committed brief forms one clean undo step and always advances `model.revision`.
+        if let Some(base) = self.brief_preview_base_model.take() {
+            self.install_displayed_model_clean(base, cx);
+        } else if expected_preview.is_some()
             && !self.is_pristine()
             && let Ok(base_doc) = Document::parse(restore_body.to_owned().into())
         {
@@ -2384,6 +2411,18 @@ impl EditorPane {
         }
         self.replace_content(body, cx);
         true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn undo_for_test(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(model) = &mut self.model else {
+            return false;
+        };
+        let before = model.revision;
+        let result = model.undo();
+        let ok = result.is_ok();
+        self.edited(before, result, cx);
+        ok
     }
 
     pub fn backend(&self) -> EditorBackend {
@@ -2474,6 +2513,7 @@ impl EditorPane {
         self.list_count = list_count;
         self.list.reset(self.list_rows());
         self.model = Some(model);
+        self.brief_preview_base_model = None;
         self.read_only_locks
             .set(EditorReadOnlyReason::SharedReadOnly, read_only);
         self.lifecycle = DocumentLifecycle::Loaded(SyncState::Clean);
@@ -2797,6 +2837,7 @@ impl EditorPane {
             return;
         };
         if model.revision != before {
+            self.brief_preview_base_model = None;
             self.spell_menu = None;
             if !self.comment_anchors.is_empty()
                 && let Some(mapping) = &model.last_mapping
@@ -4866,6 +4907,7 @@ impl EditorPane {
                                 }
                                 this.list_count = model.document.root.children.render_blocks();
                                 this.model = Some(model);
+                                this.brief_preview_base_model = None;
                                 this.reset_list(cx);
                                 this.adopt_document_snapshot(remote);
                                 this.pending_composition_publish = false;
@@ -5375,6 +5417,7 @@ impl EditorPane {
                             let mut model = EditorModel::new(document);
                             model.read_only = this.read_only;
                             this.model = Some(model);
+                            this.brief_preview_base_model = None;
                             this.reset_list(cx);
                             this.init.document = snapshot;
                             this.pending_composition_publish = false;
