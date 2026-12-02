@@ -46,7 +46,8 @@ pub async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<AiConte
 
 /// The summary document to write and its context. `target` regenerates that summary;
 /// `template` is an explicit choice (`Some(None)` is Auto), otherwise shipping's enhancer
-/// order applies: the summary's template, the memo's, then the default template.
+/// order applies: the summary's template, the memo's, the recurring series's, then the default
+/// template.
 /// When `if_empty` is set and a summary already has content, returns `Ok(None)` without
 /// mutating or creating summary metadata.
 pub async fn load_summary(
@@ -81,22 +82,95 @@ enum SummaryRequest {
     },
 }
 
+/// Deduplicated non-empty template candidates in shipping's enhancer order:
+/// the summary's, the memo's, the recurring series's, then the default template.
+fn template_candidates<'a>(
+    summary: &'a str,
+    memo: &'a str,
+    series: &'a str,
+    default: &'a str,
+) -> Vec<&'a str> {
+    let mut candidates = Vec::with_capacity(4);
+    for candidate in [summary, memo, series, default] {
+        if !candidate.is_empty() && !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+    candidates
+}
+
 /// Shipping's `resolveTemplateId` for a summary: an explicit choice wins, then the first
-/// non-empty of the summary's, the memo's and the default template.
+/// non-empty of the summary's, the memo's, the recurring series's, and the default template.
+#[cfg(test)]
 fn summary_template(
     explicit: Option<Option<String>>,
     summary: &str,
     memo: &str,
+    series: &str,
     default: &str,
 ) -> String {
     match explicit {
         Some(choice) => choice.unwrap_or_default(),
-        None => [summary, memo, default]
+        None => template_candidates(summary, memo, series, default)
             .into_iter()
-            .find(|id| !id.is_empty())
+            .next()
             .unwrap_or_default()
             .to_owned(),
     }
+}
+
+fn session_series_id<'a>(row: &'a Value, event: &'a Value) -> &'a str {
+    [
+        row["series_id"].as_str(),
+        event["recurrence_series_id"].as_str(),
+        row["event_series_id"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|id| !id.is_empty())
+    .unwrap_or_default()
+}
+
+/// Resolves the template ID and row for a summary: an explicit choice wins; otherwise walks
+/// `[summary, memo, series, default]`, skipping deleted templates so stale rules fall back
+/// cleanly to the next valid template or Auto.
+async fn resolve_template(
+    executor: &anlg_db_execute::DbExecutor,
+    explicit: Option<Option<String>>,
+    summary: &str,
+    memo: &str,
+    series: &str,
+    default: &str,
+) -> Result<(String, Option<Value>)> {
+    let lookup = |id: String| async move {
+        let row = executor
+            .execute(
+                "SELECT title, description, sections_json FROM templates WHERE id = ?".into(),
+                vec![json!(id)],
+            )
+            .await
+            .map_err(failure)?
+            .into_iter()
+            .next();
+        Ok::<_, ServiceError>(row)
+    };
+    if let Some(choice) = explicit {
+        let id = choice.unwrap_or_default();
+        if id.is_empty() {
+            return Ok((String::new(), None));
+        }
+        return match lookup(id.clone()).await? {
+            Some(row) => Ok((id, Some(row))),
+            None => Ok((String::new(), None)),
+        };
+    }
+    for candidate in template_candidates(summary, memo, series, default) {
+        if let Some(row) = lookup(candidate.to_owned()).await? {
+            return Ok((candidate.to_owned(), Some(row)));
+        }
+    }
+    Ok((String::new(), None))
 }
 
 async fn load_context(
@@ -219,11 +293,28 @@ async fn snapshot(
     request: SummaryRequest,
 ) -> Result<Option<Snapshot>> {
     runtime.submit(move |services| async move {
-        let rows = services.executor.execute("SELECT title, created_at, event_json, owner_user_id, workspace_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))".into(), vec![json!(session), super::access::param()]).await.map_err(failure)?;
+        let rows = services.executor.execute("SELECT s.title, s.created_at, s.event_json, s.series_id, COALESCE(e.recurrence_series_id, '') AS event_series_id, s.owner_user_id, s.workspace_id FROM sessions s LEFT JOIN events e ON e.id = s.event_id AND e.deleted_at IS NULL WHERE s.id = ? AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?)))".into(), vec![json!(session), super::access::param()]).await.map_err(failure)?;
         let row = rows.first().ok_or(ServiceError::Conflict)?;
         let title = string(row, "title")?.to_owned();
         let event: Value = serde_json::from_str(string(row, "event_json")?).unwrap_or(Value::Null);
         let event_name = event["title"].as_str().or_else(|| event["name"].as_str()).map(str::to_owned);
+        let series_id = session_series_id(row, &event);
+        let series_template = if series_id.is_empty() {
+            String::new()
+        } else {
+            let rule_rows = services
+                .executor
+                .execute(
+                    "SELECT id, value_json FROM app_settings WHERE id = ?".into(),
+                    vec![json!(crate::workspace::calendar_rules::TEMPLATES_ID)],
+                )
+                .await
+                .map_err(failure)?;
+            crate::workspace::calendar_rules::SeriesRules::from_rows(&rule_rows)
+                .template(series_id)
+                .map(|id| id.to_string())
+                .unwrap_or_default()
+        };
         let docs = services.executor.execute("SELECT id, session_id, body_format, body, updated_at, kind, template_id FROM session_documents WHERE session_id = ? AND deleted_at IS NULL AND kind NOT IN ('meeting_chat', 'meeting_screen') ORDER BY sort_order, created_at, id LIMIT 101".into(), vec![json!(session)]).await.map_err(failure)?;
         if docs.len() > 100 { return Err(failure("Meeting contains too many documents for AI context.")); }
         let is_summary = |document: &Value| document["kind"] == "summary" || document["kind"] == "template_output";
@@ -253,12 +344,42 @@ async fn snapshot(
         }
         let memo_template = docs.iter().find(|document| document["kind"] == "note").and_then(|document| document["template_id"].as_str()).unwrap_or_default();
         let chosen_template = chosen.and_then(|document| document["template_id"].as_str()).unwrap_or_default();
-        let template_id = match &explicit {
-            Some(explicit) => summary_template(explicit.clone(), chosen_template, memo_template, &default_template),
-            None => chosen.map_or(default_template.clone(), |_| chosen_template.to_owned()),
-        };
-        let template_row = if template_id.is_empty() { None } else {
-            services.executor.execute("SELECT title, description, sections_json FROM templates WHERE id = ?".into(), vec![json!(template_id)]).await.map_err(failure)?.into_iter().next()
+        let (template_id, template_row) = match &explicit {
+            Some(explicit) => {
+                resolve_template(
+                    &services.executor,
+                    explicit.clone(),
+                    chosen_template,
+                    memo_template,
+                    &series_template,
+                    &default_template,
+                )
+                .await?
+            }
+            None => match chosen {
+                Some(_) => {
+                    resolve_template(
+                        &services.executor,
+                        Some((!chosen_template.is_empty()).then(|| chosen_template.to_owned())),
+                        "",
+                        "",
+                        "",
+                        "",
+                    )
+                    .await?
+                }
+                None => {
+                    resolve_template(
+                        &services.executor,
+                        None,
+                        "",
+                        "",
+                        &series_template,
+                        &default_template,
+                    )
+                    .await?
+                }
+            },
         };
         let template = template_row.as_ref().map(|row| Ok::<_, ServiceError>(EnhanceTemplate {
             title: string(row, "title")?.into(),
@@ -379,15 +500,228 @@ mod tests {
 
     #[test]
     fn summary_template_follows_shipping_enhancer_order() {
-        let pick = |explicit, summary, memo| summary_template(explicit, summary, memo, "default");
-        assert_eq!(pick(Some(None), "summary", "memo"), "");
+        let pick = |explicit, summary, memo, series| {
+            summary_template(explicit, summary, memo, series, "default")
+        };
+        assert_eq!(pick(Some(None), "summary", "memo", "series"), "");
         assert_eq!(
-            pick(Some(Some("chosen".into())), "summary", "memo"),
+            pick(Some(Some("chosen".into())), "summary", "memo", "series"),
             "chosen"
         );
-        assert_eq!(pick(None, "summary", "memo"), "summary");
-        assert_eq!(pick(None, "", "memo"), "memo");
-        assert_eq!(pick(None, "", ""), "default");
+        assert_eq!(pick(None, "summary", "memo", "series"), "summary");
+        assert_eq!(pick(None, "", "memo", "series"), "memo");
+        assert_eq!(pick(None, "", "", "series"), "series");
+        assert_eq!(pick(None, "", "", ""), "default");
+    }
+
+    #[tokio::test]
+    async fn load_summary_uses_series_default_respects_explicit_override_and_falls_back_when_deleted()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: root.path().join("summary-series-template.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |query: &'static str, params: Vec<Value>| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql(
+            "INSERT INTO templates (id,title,description,sections_json) VALUES
+             ('tpl-global','Global','Default','[{\"title\":\"Global Section\"}]'),
+             ('tpl-series','Weekly Standup','Recurring','[{\"title\":\"Standup\"}]'),
+             ('tpl-oneoff','One-Off','Ad hoc','[{\"title\":\"Ad Hoc\"}]')",
+            vec![],
+        )
+        .await;
+        sql(
+            "INSERT INTO app_settings (id,value_json) VALUES
+             ('selected_template_id','\"tpl-global\"'),
+             ('recurring_series_templates','[{\"series_id\":\"weekly-sync\",\"template_id\":\"tpl-series\"}]')",
+            vec![],
+        )
+        .await;
+        sql(
+            "INSERT INTO events (id,tracking_id_event,calendar_id,title,started_at,ended_at,recurrence_series_id) VALUES
+             ('ev-1','tr-1','cal','Weekly Sync','2026-11-16T09:00:00Z','2026-11-16T09:30:00Z','weekly-sync'),
+             ('ev-2','tr-2','cal','Weekly Sync 2','2026-11-23T09:00:00Z','2026-11-23T09:30:00Z','weekly-sync')",
+            vec![],
+        )
+        .await;
+        sql(
+            "INSERT INTO sessions (id,title,event_id,series_id,event_json) VALUES
+             ('s-1','Weekly Sync','ev-1','weekly-sync','{\"title\":\"Weekly Sync\",\"recurrence_series_id\":\"weekly-sync\"}'),
+             ('s-event-only','Weekly Sync 2','ev-2','','{}'),
+             ('s-plain','Ad Hoc','','','{}')",
+            vec![],
+        )
+        .await;
+
+        // Default resolution uses the recurring series's template over the global default.
+        let (doc, ctx) = load_summary(&runtime, SessionId("s-1".into()), None, None, false)
+            .await
+            .unwrap()
+            .expect("summary context");
+        assert_eq!(
+            ctx.user
+                .template
+                .as_ref()
+                .map(|template| template.title.as_str()),
+            Some("Weekly Standup")
+        );
+        let row = &sql(
+            "SELECT kind, template_id, title FROM session_documents WHERE id = ?",
+            vec![json!(doc.id.0)],
+        )
+        .await[0];
+        assert_eq!(row["kind"], "template_output");
+        assert_eq!(row["template_id"], "tpl-series");
+        assert_eq!(row["title"], "Weekly Standup");
+
+        // Sessions linked through `events.recurrence_series_id` also pick the series template.
+        let (_, event_only_ctx) = load_summary(
+            &runtime,
+            SessionId("s-event-only".into()),
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap()
+        .expect("event-linked summary context");
+        assert_eq!(
+            event_only_ctx
+                .user
+                .template
+                .as_ref()
+                .map(|template| template.title.as_str()),
+            Some("Weekly Standup")
+        );
+
+        // Explicit one-off template selection overrides the series default for that run.
+        let (doc, oneoff_ctx) = load_summary(
+            &runtime,
+            SessionId("s-1".into()),
+            Some(doc.id.clone()),
+            Some(Some("tpl-oneoff".into())),
+            false,
+        )
+        .await
+        .unwrap()
+        .expect("explicit override summary context");
+        assert_eq!(
+            oneoff_ctx
+                .user
+                .template
+                .as_ref()
+                .map(|template| template.title.as_str()),
+            Some("One-Off")
+        );
+
+        // Explicit Auto overrides the series default as well.
+        let (_, auto_ctx) = load_summary(
+            &runtime,
+            SessionId("s-1".into()),
+            Some(doc.id.clone()),
+            Some(None),
+            false,
+        )
+        .await
+        .unwrap()
+        .expect("explicit auto summary context");
+        assert!(auto_ctx.user.template.is_none());
+
+        // Non-recurring sessions still use the global default template.
+        let (_, plain_ctx) = load_summary(&runtime, SessionId("s-plain".into()), None, None, false)
+            .await
+            .unwrap()
+            .expect("plain summary context");
+        assert_eq!(
+            plain_ctx
+                .user
+                .template
+                .as_ref()
+                .map(|template| template.title.as_str()),
+            Some("Global")
+        );
+
+        // Deleting the referenced series template directly falls back to the global default,
+        // and then to Auto when no global default exists, without erroring.
+        sql("DELETE FROM templates WHERE id = 'tpl-series'", vec![]).await;
+        sql(
+            "INSERT INTO sessions (id,title,series_id,event_json) VALUES
+             ('s-fallback-global','Weekly 3','weekly-sync','{}'),
+             ('s-fallback-auto','Weekly 4','weekly-sync','{}')",
+            vec![],
+        )
+        .await;
+        let (fallback_doc, fallback_ctx) = load_summary(
+            &runtime,
+            SessionId("s-fallback-global".into()),
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap()
+        .expect("fallback global summary context");
+        assert_eq!(
+            fallback_ctx
+                .user
+                .template
+                .as_ref()
+                .map(|template| template.title.as_str()),
+            Some("Global")
+        );
+        assert_eq!(
+            sql(
+                "SELECT template_id FROM session_documents WHERE id = ?",
+                vec![json!(fallback_doc.id.0)],
+            )
+            .await[0]["template_id"],
+            "tpl-global"
+        );
+
+        sql(
+            "UPDATE app_settings SET value_json = '\"\"' WHERE id = 'selected_template_id'",
+            vec![],
+        )
+        .await;
+        let (auto_doc, fallback_auto_ctx) = load_summary(
+            &runtime,
+            SessionId("s-fallback-auto".into()),
+            None,
+            None,
+            false,
+        )
+        .await
+        .unwrap()
+        .expect("fallback auto summary context");
+        assert!(fallback_auto_ctx.user.template.is_none());
+        let auto_row = &sql(
+            "SELECT kind, template_id, title FROM session_documents WHERE id = ?",
+            vec![json!(auto_doc.id.0)],
+        )
+        .await[0];
+        assert_eq!(auto_row["kind"], "summary");
+        assert_eq!(auto_row["template_id"], "");
+        assert_eq!(auto_row["title"], "Summary");
+
+        runtime.shutdown().await.unwrap();
     }
 
     #[test]

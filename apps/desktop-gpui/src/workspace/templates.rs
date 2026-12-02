@@ -516,25 +516,42 @@ pub fn duplicate(runtime: &RuntimeHandle, source: Arc<str>) -> Result<Reply<Arc<
     })
 }
 
-/// Deletes the row and stops pointing the default selection at it.
+/// Deletes the row and stops pointing the default selection and recurring series rules at it.
 pub fn delete(runtime: &RuntimeHandle, id: Arc<str>) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
-        transaction(
-            &services.executor,
-            vec![
-                statement(
-                    "DELETE FROM templates WHERE id=?".into(),
-                    vec![json!(id)],
-                    Some(1),
-                ),
-                statement(
-                    "UPDATE app_settings SET value_json='\"\"',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id='selected_template_id' AND value_json=?".into(),
-                    vec![json!(json!(id).to_string())],
-                    None,
-                ),
-            ],
-        )
-        .await
+        let rows = services
+            .executor
+            .execute(
+                "SELECT value_json FROM app_settings WHERE id=?".into(),
+                vec![json!(super::calendar_rules::TEMPLATES_ID)],
+            )
+            .await
+            .map_err(failure)?;
+        let stored = rows.first().and_then(|row| row["value_json"].as_str());
+        let mut statements = vec![
+            statement(
+                "DELETE FROM templates WHERE id=?".into(),
+                vec![json!(id)],
+                Some(1),
+            ),
+            statement(
+                "UPDATE app_settings SET value_json='\"\"',updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id='selected_template_id' AND value_json=?".into(),
+                vec![json!(json!(id).to_string())],
+                None,
+            ),
+        ];
+        if let Some(next) = super::calendar_rules::template_deleted(stored, &id) {
+            statements.push(statement(
+                "UPDATE app_settings SET value_json=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=? AND value_json=?".into(),
+                vec![
+                    json!(next),
+                    json!(super::calendar_rules::TEMPLATES_ID),
+                    json!(stored),
+                ],
+                Some(1),
+            ));
+        }
+        transaction(&services.executor, statements).await
     })
 }
 
