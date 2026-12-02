@@ -554,8 +554,13 @@ impl Dictation {
     }
 
     fn can_deliver_run(&self, owner: &str, access_epoch: u64, cx: &App) -> bool {
-        self.is_armed()
-            && self.access.epoch() == Some(access_epoch)
+        matches!(
+            self.arming,
+            ArmingState::Configured {
+                suspension: Suspension::Active,
+                ..
+            }
+        ) && self.access.epoch() == Some(access_epoch)
             && crate::product::account::is_pro(cx)
             && self.flag("dictation_enabled")
             && self.is_current_run(owner, access_epoch)
@@ -758,17 +763,32 @@ impl Dictation {
                 request_id,
                 shortcuts,
             } => {
-                let Some(BindingState::Pending {
-                    request_id: expected_id,
-                    binding_id,
-                }) = self.binding()
-                else {
-                    return;
+                let binding_id = match self.binding() {
+                    Some(BindingState::Pending {
+                        request_id: expected_id,
+                        binding_id,
+                    }) if request_id >= *expected_id => binding_id.clone(),
+                    Some(
+                        BindingState::Confirmed {
+                            binding_id: Some(id),
+                        }
+                        | BindingState::Unbound { binding_id: id },
+                    ) => id.clone(),
+                    Some(BindingState::Failed) => {
+                        let configured = match &self.arming {
+                            ArmingState::Configured { config, .. } => config.shortcut.clone(),
+                            ArmingState::Disarmed => return,
+                        };
+                        let Ok(id) = shortcut::portal_dictation_id(&configured) else {
+                            return;
+                        };
+                        if shortcut::assigned_trigger(&shortcuts, &id).is_none() {
+                            return;
+                        }
+                        id.into()
+                    }
+                    _ => return,
                 };
-                if *expected_id != request_id {
-                    return;
-                }
-                let binding_id = binding_id.clone();
                 if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
                     let cancel_bound =
                         shortcut::assigned_trigger(&shortcuts, shortcut::CANCEL_ID).is_some();
@@ -785,44 +805,37 @@ impl Dictation {
                         status.error = None;
                     });
                 } else {
-                    self.set_binding(BindingState::Unbound { binding_id });
-                    self.shortcuts.set_portal_confirmed(false);
-                    self.shortcuts.set_portal_cancel_confirmed(false);
-                    self.update_status(cx, |status| {
-                        status.ready = false;
-                        status.assigned_shortcut = None;
-                        status.cancel_shortcut_unavailable = false;
-                    });
-                    self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
+                    self.invalidate_portal_binding(
+                        BindingState::Unbound { binding_id },
+                        &failed(MISSING_PORTAL_TRIGGER_ERROR),
+                        cx,
+                    );
                 }
             }
             PortalBindingOutcome::Declined {
                 request_id,
                 message,
+                session_closed,
             }
             | PortalBindingOutcome::Failed {
                 request_id,
                 message,
+                session_closed,
             } => {
-                let Some(BindingState::Pending {
-                    request_id: expected_id,
-                    ..
-                }) = self.binding()
-                else {
-                    return;
+                let applies = match self.binding() {
+                    Some(BindingState::Pending {
+                        request_id: expected_id,
+                        ..
+                    }) => request_id >= *expected_id,
+                    Some(BindingState::Confirmed { .. } | BindingState::Unbound { .. }) => {
+                        session_closed
+                    }
+                    _ => false,
                 };
-                if *expected_id != request_id {
+                if !applies {
                     return;
                 }
-                self.set_binding(BindingState::Failed);
-                self.shortcuts.set_portal_confirmed(false);
-                self.shortcuts.set_portal_cancel_confirmed(false);
-                self.update_status(cx, |status| {
-                    status.ready = false;
-                    status.assigned_shortcut = None;
-                    status.cancel_shortcut_unavailable = false;
-                });
-                self.fail(&failed(message), cx);
+                self.invalidate_portal_binding(BindingState::Failed, &failed(message), cx);
             }
             PortalBindingOutcome::Changed { shortcuts } => {
                 let binding_id = match self.binding() {
@@ -850,32 +863,19 @@ impl Dictation {
                         status.error = None;
                     });
                 } else {
-                    self.abort_active_run(cx);
-                    self.set_binding(BindingState::Unbound { binding_id });
-                    self.shortcuts.set_portal_confirmed(false);
-                    self.shortcuts.set_portal_cancel_confirmed(false);
-                    self.update_status(cx, |status| {
-                        status.ready = false;
-                        status.assigned_shortcut = None;
-                        status.cancel_shortcut_unavailable = false;
-                    });
-                    self.fail(&failed(MISSING_PORTAL_TRIGGER_ERROR), cx);
+                    self.invalidate_portal_binding(
+                        BindingState::Unbound { binding_id },
+                        &failed(MISSING_PORTAL_TRIGGER_ERROR),
+                        cx,
+                    );
                 }
             }
             PortalBindingOutcome::SessionClosed => {
                 if matches!(self.binding(), Some(BindingState::Pending { .. })) {
                     return;
                 }
-                self.abort_active_run(cx);
-                self.set_binding(BindingState::Failed);
-                self.shortcuts.set_portal_confirmed(false);
-                self.shortcuts.set_portal_cancel_confirmed(false);
-                self.update_status(cx, |status| {
-                    status.ready = false;
-                    status.assigned_shortcut = None;
-                    status.cancel_shortcut_unavailable = false;
-                });
-                self.fail(
+                self.invalidate_portal_binding(
+                    BindingState::Failed,
                     &failed(
                         "Your desktop closed the global shortcut session. Retry setup to reconnect.",
                     ),
@@ -883,6 +883,28 @@ impl Dictation {
                 );
             }
         }
+    }
+
+    /// Clears portal readiness and trigger gates when the primary Wayland binding is lost.
+    /// Stops an unfinished push-to-talk run whose key release can no longer arrive while
+    /// preserving hands-free and already-transcribing runs.
+    fn invalidate_portal_binding(
+        &mut self,
+        next: BindingState,
+        error: &ServiceError,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_binding(next);
+        self.shortcuts.set_portal_confirmed(false);
+        self.shortcuts.set_portal_cancel_confirmed(false);
+        self.update_status(cx, |status| {
+            status.ready = false;
+            status.assigned_shortcut = None;
+            status.cancel_shortcut_unavailable = false;
+        });
+        let effect = self.controller.release(false);
+        self.after(effect, cx);
+        self.fail(error, cx);
     }
 
     fn disarm(&mut self, cx: &mut Context<Self>) {
@@ -1984,7 +2006,7 @@ mod tests {
         outcome_tx
             .unbounded_send(PortalBindingOutcome::Changed {
                 shortcuts: vec![BoundShortcut {
-                    id: binding_id.into(),
+                    id: binding_id.clone().into(),
                     trigger_description: "Meta+Shift+D".into(),
                 }],
             })
@@ -2009,6 +2031,59 @@ mod tests {
             calls_before,
             "temporary disarm must keep approved Wayland portal bindings"
         );
+
+        // A declined peer update that keeps the shared session open leaves dictation ready.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Declined {
+                request_id: 9,
+                message: "declined".into(),
+                session_closed: false,
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.error, None);
+        });
+
+        // A declined peer removal that had to close the shared session invalidates dictation
+        // with an explicit setup error and recovers when the user clicks Retry setup.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Declined {
+                request_id: 10,
+                message: "declined".into(),
+                session_closed: true,
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert_eq!(status.assigned_shortcut, None);
+            assert_eq!(status.error.as_deref(), Some("declined"));
+        });
+        assert_eq!(spy.confirmed.lock().unwrap().last(), Some(&false));
+
+        status.update(cx, |status, cx| status.retry(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            spy.configure_calls.lock().unwrap().last(),
+            Some(&(Some("Control+Alt+Space".to_owned()), true))
+        );
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 3,
+                shortcuts: vec![BoundShortcut {
+                    id: binding_id.into(),
+                    trigger_description: "Meta+Shift+D".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.error, None);
+            assert_eq!(status.assigned_shortcut.as_deref(), Some("Meta+Shift+D"));
+        });
 
         drop(dictation);
         futures::executor::block_on(runtime.shutdown()).unwrap();
@@ -2887,6 +2962,272 @@ mod tests {
             assert_eq!(status.phase, Phase::Idle);
         });
         assert!(inserted.lock().unwrap().is_empty());
+
+        drop(dictation);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn wayland_shortcut_decline_preserves_active_hands_free_dictation_run(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::{
+            Mutex,
+            atomic::{AtomicBool, AtomicU64, Ordering},
+        };
+
+        use crate::platform::shortcuts::BoundShortcut;
+
+        #[derive(Clone, Default)]
+        struct PortalGateSpy {
+            next_req: Arc<AtomicU64>,
+            confirmed: Arc<Mutex<Vec<bool>>>,
+            cancel_confirmed: Arc<Mutex<Vec<bool>>>,
+        }
+
+        impl Shortcuts for PortalGateSpy {
+            fn configure(
+                &mut self,
+                shortcut: Option<&str>,
+                _force: bool,
+            ) -> Result<ConfigureOutcome> {
+                match shortcut {
+                    None => Ok(ConfigureOutcome::Ready {
+                        assigned: None,
+                        cancel_assigned: None,
+                    }),
+                    Some(shortcut) => {
+                        let req = self.next_req.fetch_add(1, Ordering::SeqCst) + 1;
+                        Ok(ConfigureOutcome::Pending {
+                            request_id: req,
+                            binding_id: shortcut::portal_dictation_id(shortcut)?.into(),
+                        })
+                    }
+                }
+            }
+
+            fn set_active(&mut self, _: bool) -> Result<()> {
+                Ok(())
+            }
+
+            fn set_suspended(&mut self, _: bool) -> Result<()> {
+                Ok(())
+            }
+
+            fn set_portal_confirmed(&mut self, confirmed: bool) {
+                self.confirmed.lock().unwrap().push(confirmed);
+            }
+
+            fn set_portal_cancel_confirmed(&mut self, confirmed: bool) {
+                self.cancel_confirmed.lock().unwrap().push(confirmed);
+            }
+
+            fn uses_portal(&self) -> bool {
+                true
+            }
+        }
+
+        struct RecordingInsertion {
+            inserted: Arc<Mutex<Vec<String>>>,
+        }
+
+        impl Insertion for RecordingInsertion {
+            fn capture(&self) -> Result<String> {
+                Ok("field".into())
+            }
+
+            fn insert(&self, _: &str, text: &str) -> Result<()> {
+                self.inserted.lock().unwrap().push(text.to_owned());
+                Ok(())
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        save_setting(&runtime, "dictation_enabled", serde_json::json!(true));
+        save_setting(&runtime, "dictation_hands_free", serde_json::json!(true));
+        save_setting(
+            &runtime,
+            "dictation_shortcut",
+            serde_json::json!("Control+Alt+Space"),
+        );
+
+        let inserted = Arc::new(Mutex::new(Vec::<String>::new()));
+        let transcribe_fn: TranscribeAudio =
+            Arc::new(|_, _, _, _, _| Box::pin(async { Ok("hands free survived".to_owned()) }));
+        let tokio = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let services = Arc::new(Services {
+            recorder: Arc::new(Recorder::new(tokio.handle().clone())),
+            releasing: Arc::new(tokio::sync::watch::channel(0).0),
+            runtime: tokio,
+            audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            insertion: Arc::new(RecordingInsertion {
+                inserted: inserted.clone(),
+            }),
+            authorize_microphone: Arc::new(|| Ok(())),
+            transcribe: transcribe_fn,
+        });
+
+        let spy = PortalGateSpy::default();
+        let (outcome_tx, outcome_rx) = futures::channel::mpsc::unbounded();
+        let status = cx.update(|cx| {
+            crate::product::account::set(pro_account(), cx);
+            cx.set_global(test_providers(runtime.clone()));
+            DictationStatus::install(cx)
+        });
+        let dictation = cx.new(|cx| {
+            Dictation::new_with_overlay(
+                runtime.clone(),
+                services,
+                Box::new(spy.clone()),
+                test_overlay_opener(Arc::new(AtomicBool::new(true))),
+                None,
+                Some(outcome_rx),
+                status.clone(),
+                cx,
+            )
+        });
+        settle_until(cx, "dictation did not request portal binding", |_| {
+            spy.next_req.load(Ordering::SeqCst) >= 1
+        });
+
+        let binding_id = shortcut::portal_dictation_id("Control+Alt+Space").unwrap();
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 1,
+                shortcuts: vec![
+                    BoundShortcut {
+                        id: binding_id.into(),
+                        trigger_description: "Meta+Shift+D".into(),
+                    },
+                    BoundShortcut {
+                        id: shortcut::CANCEL_ID.into(),
+                        trigger_description: "Ctrl+Alt+Escape".into(),
+                    },
+                ],
+            })
+            .unwrap();
+        settle_until(cx, "dictation did not become ready", |cx| {
+            status.read_with(cx, |status, _| status.ready)
+        });
+
+        // Start hands-free dictation and release the key (recording continues hands-free).
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        settle_until(cx, "hands-free dictation did not reach Recording", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Recording)
+        });
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Released, cx));
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert_eq!(status.phase, Phase::Recording);
+        });
+
+        // Declining a peer shortcut replacement that closes the shared portal session clears
+        // shortcut readiness and both trigger gates without discarding the active dictation run.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Declined {
+                request_id: 2,
+                message: "declined".into(),
+                session_closed: true,
+            })
+            .unwrap();
+        settle_until(cx, "portal decline did not clear readiness", |cx| {
+            status.read_with(cx, |status, _| !status.ready)
+        });
+        status.read_with(cx, |status, _| {
+            assert_eq!(status.phase, Phase::Recording);
+            assert_eq!(status.assigned_shortcut, None);
+            assert_eq!(status.error.as_deref(), Some("declined"));
+        });
+        assert_eq!(spy.confirmed.lock().unwrap().last(), Some(&false));
+        assert_eq!(spy.cancel_confirmed.lock().unwrap().last(), Some(&false));
+
+        // Finishing via Done completes transcription and delivers the transcript normally.
+        dictation.update(cx, |this, cx| this.finish_now(cx));
+        settle_until(cx, "hands-free dictation did not finish", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Idle)
+        });
+        status.read_with(cx, |status, _| {
+            assert_eq!(status.last_transcript.as_ref(), "hands free survived");
+            assert!(!status.ready);
+        });
+        assert_eq!(
+            inserted.lock().unwrap().as_slice(),
+            &["hands free survived".to_owned()]
+        );
+
+        // New shortcut presses remain blocked until the portal session is re-established.
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert_eq!(status.phase, Phase::Idle);
+        });
+
+        // Push-to-talk (using the mode captured when the run started, even if the hands-free
+        // preference is flipped mid-run) stops capturing immediately when the portal removes its
+        // primary binding instead of continuing to record past key release.
+        save_setting(&runtime, "dictation_hands_free", serde_json::json!(false));
+        settle_until(cx, "dictation_hands_free=false did not propagate", |cx| {
+            dictation.read_with(cx, |this, _| !this.flag("dictation_hands_free"))
+        });
+        status.update(cx, |status, cx| status.retry(cx));
+        settle_until(cx, "dictation did not submit retry request", |_| {
+            spy.next_req.load(Ordering::SeqCst) >= 2
+        });
+        let binding_id = shortcut::portal_dictation_id("Control+Alt+Space").unwrap();
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 2,
+                shortcuts: vec![BoundShortcut {
+                    id: binding_id.into(),
+                    trigger_description: "Meta+Shift+D".into(),
+                }],
+            })
+            .unwrap();
+        settle_until(
+            cx,
+            "dictation did not become ready for push-to-talk",
+            |cx| status.read_with(cx, |status, _| status.ready),
+        );
+        dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Pressed, cx));
+        settle_until(cx, "push-to-talk dictation did not reach Recording", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Recording)
+        });
+        save_setting(&runtime, "dictation_hands_free", serde_json::json!(true));
+        settle_until(cx, "dictation_hands_free=true did not propagate", |cx| {
+            dictation.read_with(cx, |this, _| this.flag("dictation_hands_free"))
+        });
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Changed {
+                shortcuts: Vec::new(),
+            })
+            .unwrap();
+        settle_until(
+            cx,
+            "push-to-talk did not stop recording after portal binding loss",
+            |cx| {
+                status.read_with(cx, |status, _| {
+                    !status.ready && status.phase != Phase::Recording
+                })
+            },
+        );
+        settle_until(cx, "stopped push-to-talk run did not finish", |cx| {
+            status.read_with(cx, |status, _| status.phase == Phase::Idle)
+        });
+        assert_eq!(
+            inserted.lock().unwrap().len(),
+            2,
+            "stopped push-to-talk run finishes cleanly without staying stuck in Recording"
+        );
 
         drop(dictation);
         futures::executor::block_on(runtime.shutdown()).unwrap();

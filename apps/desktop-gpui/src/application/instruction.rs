@@ -474,9 +474,13 @@ impl Instruction {
 
 impl super::ApplicationView {
     /// Call whenever the main window hides (tray Hide, close-to-hide), so it re-shows at its
-    /// saved frame instead of as the hand-off card.
+    /// saved frame instead of as the hand-off card and never leaves global shortcuts paused in a
+    /// hidden shortcut recorder.
     pub fn main_window_hidden(&mut self, cx: &mut Context<Self>) {
         self.instruction.update(cx, |card, cx| card.dismiss(cx));
+        if let Some(product) = &self.product {
+            product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
+        }
     }
 
     /// The window while the card shows; quitting still works from the keyboard.
