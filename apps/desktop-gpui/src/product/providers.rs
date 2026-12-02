@@ -1,18 +1,24 @@
 use std::collections::BTreeMap;
 
 use anlg_db_execute::TransactionStatement;
-use desktop_runtime::{Result, ServiceError};
+use desktop_runtime::{CancellationToken, Result, ServiceError};
 use gpui::{
-    Context, Div, Entity, FontWeight, Render, SharedString, Stateful, Subscription, Window, div,
-    prelude::*, px,
+    ClipboardItem, Context, Div, Entity, FontWeight, Render, SharedString, Stateful, Subscription,
+    Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 
 use crate::{
-    meeting::config::{ProviderKind, ProviderServices},
+    meeting::{
+        config::{ProviderKind, ProviderServices},
+        subscription::{
+            self, CHATGPT_CALLBACK_PORT, CodeConnectSession, DeviceConnectSession, LoopbackServer,
+            OAuthEndpoints,
+        },
+    },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, radius, theme},
+        theme::{Theme, monospace_font, radius, theme},
     },
 };
 
@@ -461,6 +467,78 @@ struct FetchedModels {
     loaded: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum SubscriptionStatus {
+    Disconnected,
+    Connected,
+    NeedsReauth(String),
+}
+
+struct ActiveSubscriptionConnect {
+    provider_id: &'static str,
+    provider_name: &'static str,
+    generation: u64,
+    cancel: CancellationToken,
+    phase: ConnectPhase,
+    error: Option<String>,
+}
+
+enum ConnectPhase {
+    Starting,
+    AwaitingCode {
+        session: CodeConnectSession,
+        listening_loopback: bool,
+        #[cfg(test)]
+        loopback_port: Option<u16>,
+        show_paste_input: bool,
+        exchanging: bool,
+    },
+    AwaitingDevice {
+        session: DeviceConnectSession,
+        copied: bool,
+    },
+    AwaitingApiKey {
+        docs_url: &'static str,
+        saving: bool,
+    },
+}
+
+const SUBSCRIPTION_PROVIDERS: [&str; 5] =
+    ["claude", "chatgpt", "grok", "github_copilot", "kimi_code"];
+
+fn subscription_info(provider_id: &str) -> Option<&'static ProviderInfo> {
+    provider_catalog::LLM
+        .iter()
+        .find(|info| info.id == provider_id && info.subscription)
+}
+
+fn subscription_card_host(provider_id: &'static str, query_empty: bool) -> &'static str {
+    if query_empty {
+        match provider_id {
+            "chatgpt" => "openai",
+            "claude" => "anthropic",
+            "grok" => "xai",
+            "kimi_code" => "moonshot",
+            _ => provider_id,
+        }
+    } else {
+        provider_id
+    }
+}
+
+fn subscription_description(provider_id: &str) -> &'static str {
+    match provider_id {
+        "claude" => "Uses your Claude Pro or Max plan. No Anthropic API key needed.",
+        "chatgpt" => "Uses your ChatGPT Plus or Pro plan. Finishes connecting automatically.",
+        "grok" => "Uses your SuperGrok or X Premium+ plan through xAI's subscription sign-in.",
+        "github_copilot" => {
+            "Uses your GitHub Copilot plan. Approve the device code in your browser."
+        }
+        "kimi_code" => "Uses your Kimi Code membership with a coding API key.",
+        _ => "Uses your existing subscription.",
+    }
+}
+
 pub struct ProviderView {
     services: ProviderServices,
     kind: ProviderKind,
@@ -487,6 +565,13 @@ pub struct ProviderView {
     expanded: Option<&'static str>,
     base: Entity<TextInput>,
     secret: Entity<TextInput>,
+    subscription_input: Entity<TextInput>,
+    subscription_secret_input: Entity<TextInput>,
+    subscription_states: std::collections::HashMap<&'static str, SubscriptionStatus>,
+    subscription_connect: Option<ActiveSubscriptionConnect>,
+    connect_generation: u64,
+    oauth_endpoints: OAuthEndpoints,
+    chatgpt_callback_port: u16,
     /// Unsaved edits to the model choice and to the expanded card, which save separately.
     dirty_choice: bool,
     dirty_card: bool,
@@ -495,6 +580,14 @@ pub struct ProviderView {
     operation: Option<Operation>,
     status: String,
     _subscriptions: Vec<Subscription>,
+}
+
+impl Drop for ProviderView {
+    fn drop(&mut self) {
+        if let Some(active) = self.subscription_connect.take() {
+            active.cancel.cancel();
+        }
+    }
 }
 
 impl ProviderView {
@@ -506,6 +599,9 @@ impl ProviderView {
         if self.kind != kind {
             self.kind = kind;
             self.expanded = None;
+            if kind != ProviderKind::Llm {
+                self.cancel_subscription_connect(cx);
+            }
         }
         self.menu = false;
         self.model_menu = false;
@@ -526,6 +622,9 @@ impl ProviderView {
         let base = cx.new(|cx| TextInput::new(crate::i18n::t("Base URL", cx), cx));
         let secret =
             cx.new(|cx| TextInput::new(crate::i18n::t("Enter your API key", cx), cx).secret());
+        let subscription_input = cx.new(|cx| TextInput::new("Paste the authorization code", cx));
+        let subscription_secret_input =
+            cx.new(|cx| TextInput::new("Kimi Code API key", cx).secret());
         let mut subscriptions: Vec<Subscription> = [&model, &base, &secret]
             .into_iter()
             .map(|input| {
@@ -546,6 +645,13 @@ impl ProviderView {
                 })
             })
             .collect();
+        for input in [&subscription_input, &subscription_secret_input] {
+            subscriptions.push(cx.subscribe(input, |this, _, event, cx| match event {
+                InputEvent::Changed => cx.notify(),
+                InputEvent::Submitted => this.submit_subscription_input(cx),
+                InputEvent::Rejected => {}
+            }));
+        }
         subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
         subscriptions.push(cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
             let model_ph = crate::i18n::t("Select a model", cx);
@@ -581,6 +687,13 @@ impl ProviderView {
             expanded: None,
             base,
             secret,
+            subscription_input,
+            subscription_secret_input,
+            subscription_states: std::collections::HashMap::new(),
+            subscription_connect: None,
+            connect_generation: 0,
+            oauth_endpoints: OAuthEndpoints::default(),
+            chatgpt_callback_port: CHATGPT_CALLBACK_PORT,
             dirty_choice: false,
             dirty_card: false,
             fetched_models: std::collections::HashMap::new(),
@@ -635,11 +748,58 @@ impl ProviderView {
         self.operation = Some(Operation::Loading);
         self.on_device_loading = true;
         let generation = self.generation;
-        let reply = self.services.runtime.read(desktop_runtime::CancellationToken::new(), |services| async move {
-            let rows = services.executor.execute("SELECT id,value_json FROM app_settings WHERE (id LIKE 'ai_provider:%' OR id IN ('current_stt_provider','current_stt_model','current_llm_provider','current_llm_model','current_llm_reasoning_effort')) AND length(CAST(value_json AS BLOB)) <= 524288 LIMIT 256".into(), vec![]).await.map_err(failure)?;
-            let values: BTreeMap<String, String> = rows.iter().map(|row| Ok((row["id"].as_str().ok_or_else(|| failure("Invalid setting ID"))?.to_owned(), row["value_json"].as_str().ok_or_else(|| failure("Invalid setting value"))?.to_owned()))).collect::<Result<_>>()?;
-            let parsed = values.iter().map(|(key, value)| Ok((key.clone(), serde_json::from_str(value).map_err(failure)?))).collect::<Result<_>>()?;
-            Ok(Snapshot { values, parsed })
+        let secret_reader = self.services.secret.clone();
+        let runtime = self.services.runtime.clone();
+        let reply = self.services.runtime.service(move |_| async move {
+            let snapshot = runtime
+                .read(CancellationToken::new(), |services| async move {
+                    let rows = services.executor.execute("SELECT id,value_json FROM app_settings WHERE (id LIKE 'ai_provider:%' OR id IN ('current_stt_provider','current_stt_model','current_llm_provider','current_llm_model','current_llm_reasoning_effort')) AND length(CAST(value_json AS BLOB)) <= 524288 LIMIT 256".into(), vec![]).await.map_err(failure)?;
+                    let values: BTreeMap<String, String> = rows.iter().map(|row| Ok((row["id"].as_str().ok_or_else(|| failure("Invalid setting ID"))?.to_owned(), row["value_json"].as_str().ok_or_else(|| failure("Invalid setting value"))?.to_owned()))).collect::<Result<_>>()?;
+                    let parsed = values.iter().map(|(key, value)| Ok((key.clone(), serde_json::from_str(value).map_err(failure)?))).collect::<Result<_>>()?;
+                    Ok(Snapshot { values, parsed })
+                })?
+                .receive()
+                .await?;
+            let active_llm = snapshot.choice("current_llm_provider");
+            let mut sub_states = std::collections::HashMap::new();
+            for provider_id in SUBSCRIPTION_PROVIDERS {
+                let row_key = format!("ai_provider:llm:{provider_id}");
+                let has_row = snapshot.values.contains_key(&row_key);
+                if !has_row && active_llm != provider_id {
+                    sub_states.insert(provider_id, SubscriptionStatus::Disconnected);
+                    continue;
+                }
+                let row_key_value = snapshot
+                    .parsed
+                    .get(&row_key)
+                    .and_then(|value| value["api_key"].as_str())
+                    .map(str::trim)
+                    .filter(|key| !key.is_empty())
+                    .map(str::to_owned);
+                let raw_secret = secret_reader(ProviderKind::Llm, provider_id.to_owned())
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|value| value.trim().to_owned())
+                    .filter(|value| !value.is_empty())
+                    .or(row_key_value);
+                let state = match raw_secret {
+                    None => SubscriptionStatus::Disconnected,
+                    Some(secret) if provider_id == "kimi_code" => {
+                        if secret.is_empty() {
+                            SubscriptionStatus::Disconnected
+                        } else {
+                            SubscriptionStatus::Connected
+                        }
+                    }
+                    Some(secret) => match subscription::is_reauth_required(&secret) {
+                        Some(reason) => SubscriptionStatus::NeedsReauth(reason),
+                        None => SubscriptionStatus::Connected,
+                    },
+                };
+                sub_states.insert(provider_id, state);
+            }
+            Ok((snapshot, sub_states))
         });
         let on_device = (self.services.on_device)();
         cx.spawn(async move |this, cx| {
@@ -655,8 +815,9 @@ impl ProviderView {
                 this.on_device = Some(status);
                 this.on_device_loading = false;
                 match result {
-                    Ok(snapshot) => {
+                    Ok((snapshot, sub_states)) => {
                         this.snapshot = Some(snapshot);
+                        this.subscription_states = sub_states;
                         if restore
                             && this.generation == generation
                             && !this.queued
@@ -756,16 +917,38 @@ impl ProviderView {
             .is_some_and(|status| status.installed_stt_models.contains(model_id))
     }
 
+    fn subscription_state(&self, provider: &str) -> SubscriptionStatus {
+        self.subscription_states
+            .get(provider)
+            .cloned()
+            .unwrap_or(SubscriptionStatus::Disconnected)
+    }
+
+    fn subscription_visible_in_menu(&self, provider: &str, current: &str) -> bool {
+        provider == current
+            || !matches!(
+                self.subscription_state(provider),
+                SubscriptionStatus::Disconnected
+            )
+    }
+
     fn provider_unavailable_reason(
         &self,
         kind: ProviderKind,
         provider: &ProviderInfo,
     ) -> Option<String> {
         if provider.subscription {
-            return Some(
-                "Connecting a subscription needs the browser sign-in flow, which the native app does not have yet."
-                    .into(),
-            );
+            return match self.subscription_state(provider.id) {
+                SubscriptionStatus::Connected => None,
+                SubscriptionStatus::NeedsReauth(_) => Some(format!(
+                    "Session expired. Reconnect {} below.",
+                    provider.name
+                )),
+                SubscriptionStatus::Disconnected => Some(format!(
+                    "Connect {} below to use this subscription.",
+                    provider.name
+                )),
+            };
         }
         match (kind, provider.id) {
             (ProviderKind::Stt, "soniqo") => match &self.on_device {
@@ -913,7 +1096,17 @@ impl ProviderView {
                     .map(str::to_owned)
             });
         let cloud_paid = super::account::is_paid(cx);
-        let signature = format!("{base_url}|{key_marker}|{cloud_paid}");
+        let signature =
+            if kind == ProviderKind::Llm && subscription::is_subscription_provider(&provider) {
+                let sub_tag = match self.subscription_state(&provider) {
+                    SubscriptionStatus::Disconnected => "disconnected",
+                    SubscriptionStatus::Connected => "connected",
+                    SubscriptionStatus::NeedsReauth(_) => "reauth",
+                };
+                format!("{base_url}|{key_marker}|{cloud_paid}|{sub_tag}")
+            } else {
+                format!("{base_url}|{key_marker}|{cloud_paid}")
+            };
         if let Some(existing) = self.fetched_models.get(&(kind, provider.clone()))
             && !force
             && existing.signature == signature
@@ -933,6 +1126,7 @@ impl ProviderView {
         entry.loading = true;
 
         let services = self.services.clone();
+        let endpoints = self.oauth_endpoints.clone();
         let provider_for_task = provider.clone();
         let base_for_task = base_url;
         let reply = self
@@ -942,42 +1136,84 @@ impl ProviderView {
                 let cancel = runtime_services.shutdown_requested;
                 tokio::select! {
                     biased;
-                    _ = cancel.cancelled() => Ok(Vec::new()),
+                    _ = cancel.cancelled() => Ok((Vec::new(), None::<String>)),
                     models = async {
-                        let (api_key, cloud_token) = if provider_for_task == "anarlog" {
+                        let (api_key, cloud_token, reauth_reason) = if provider_for_task == "anarlog" {
                             let token = (services.cloud)()
                                 .await
                                 .ok()
                                 .map(|access| access.access_token)
                                 .filter(|token| !token.is_empty());
-                            (None, token)
+                            (None, token, None)
                         } else {
-                            let key = (services.secret)(kind, provider_for_task.clone())
+                            let raw_key = (services.secret)(kind, provider_for_task.clone())
                                 .await
                                 .ok()
                                 .flatten()
                                 .map(|key| key.trim().to_owned())
                                 .filter(|key| !key.is_empty())
                                 .or(saved_api_key);
-                            (key, None)
+                            if kind == ProviderKind::Llm
+                                && subscription::is_oauth_provider(&provider_for_task)
+                            {
+                                match raw_key {
+                                    Some(raw) => {
+                                        match subscription::resolve_with_endpoints(
+                                            &services,
+                                            &provider_for_task,
+                                            raw,
+                                            &endpoints,
+                                        )
+                                        .await
+                                        {
+                                            Ok(resolved) => (Some(resolved), None, None),
+                                            Err(_) => {
+                                                let reauth = (services.secret)(
+                                                    kind,
+                                                    provider_for_task.clone(),
+                                                )
+                                                .await
+                                                .ok()
+                                                .flatten()
+                                                .and_then(|s| subscription::is_reauth_required(&s));
+                                                (None, None, reauth)
+                                            }
+                                        }
+                                    }
+                                    None => (None, None, None),
+                                }
+                            } else {
+                                (raw_key, None, None)
+                            }
                         };
-                        Ok(super::provider_models::fetch_models(
-                            kind,
-                            &provider_for_task,
-                            &base_for_task,
-                            api_key.as_deref(),
-                            cloud_token.as_deref(),
-                        )
-                        .await)
+                        let fetched = if reauth_reason.is_some() {
+                            Vec::new()
+                        } else {
+                            super::provider_models::fetch_models(
+                                kind,
+                                &provider_for_task,
+                                &base_for_task,
+                                api_key.as_deref(),
+                                cloud_token.as_deref(),
+                            )
+                            .await
+                        };
+                        Ok((fetched, reauth_reason))
                     } => models,
                 }
             });
         cx.spawn(async move |this, cx| {
-            let models = match reply {
+            let (models, reauth_reason) = match reply {
                 Ok(reply) => reply.receive().await.unwrap_or_default(),
-                Err(_) => Vec::new(),
+                Err(_) => (Vec::new(), None),
             };
             let _ = this.update(cx, |this, cx| {
+                if let Some(reason) = reauth_reason
+                    && let Some(info) = subscription_info(&provider)
+                {
+                    this.subscription_states
+                        .insert(info.id, SubscriptionStatus::NeedsReauth(reason));
+                }
                 if let Some(slot) = this.fetched_models.get_mut(&(kind, provider.clone()))
                     && slot.signature == signature
                 {
@@ -1270,6 +1506,1224 @@ impl ProviderView {
         cx.notify();
     }
 
+    fn cancel_subscription_connect(&mut self, cx: &mut Context<Self>) {
+        if let Some(active) = self.subscription_connect.take() {
+            active.cancel.cancel();
+            self.subscription_input
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            self.subscription_secret_input
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            cx.notify();
+        }
+    }
+
+    fn expand_card_for_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        let query_empty = self.search.read(cx).buffer.text.trim().is_empty();
+        self.expanded = Some(subscription_card_host(provider_id, query_empty));
+        self.restore_card(cx);
+    }
+
+    fn start_subscription_connect(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        let Some(info) = subscription_info(provider_id) else {
+            return;
+        };
+        if let Some(previous) = self.subscription_connect.take() {
+            previous.cancel.cancel();
+        }
+        self.connect_generation = self.connect_generation.wrapping_add(1);
+        let generation = self.connect_generation;
+        let cancel = CancellationToken::new();
+        self.subscription_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.subscription_secret_input
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+
+        if provider_id == "kimi_code" {
+            self.subscription_connect = Some(ActiveSubscriptionConnect {
+                provider_id,
+                provider_name: info.name,
+                generation,
+                cancel,
+                phase: ConnectPhase::AwaitingApiKey {
+                    docs_url: subscription::KIMI_CODE_DOCS_URL,
+                    saving: false,
+                },
+                error: None,
+            });
+            cx.notify();
+            return;
+        }
+
+        if provider_id == "claude" {
+            let session = subscription::start_claude_connect();
+            let auth_url = session.url.clone();
+            let expected_state = session.state.clone();
+            self.subscription_input.update(cx, |input, _| {
+                input.set_placeholder("Paste the authorization code")
+            });
+            self.subscription_connect = Some(ActiveSubscriptionConnect {
+                provider_id,
+                provider_name: info.name,
+                generation,
+                cancel: cancel.clone(),
+                phase: ConnectPhase::AwaitingCode {
+                    session,
+                    listening_loopback: false,
+                    #[cfg(test)]
+                    loopback_port: None,
+                    show_paste_input: true,
+                    exchanging: false,
+                },
+                error: None,
+            });
+            cx.open_url(&auth_url);
+            // Anthropic's callback page displays `code#state` to copy; auto-complete only on exact state match.
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(1))
+                        .await;
+                    if cancel.is_cancelled() {
+                        break;
+                    }
+                    let keep_polling = this.update(cx, |this, cx| {
+                        let Some(active) = this.subscription_connect.as_ref() else {
+                            return false;
+                        };
+                        if active.generation != generation || active.provider_id != "claude" {
+                            return false;
+                        }
+                        let ConnectPhase::AwaitingCode {
+                            session,
+                            exchanging: false,
+                            ..
+                        } = &active.phase
+                        else {
+                            return false;
+                        };
+                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
+                            && subscription::looks_like_authorization_input(&text)
+                            && let Ok(parsed) = subscription::parse_authorization_input(&text)
+                            && parsed.state.as_deref() == Some(expected_state.as_str())
+                        {
+                            let session = session.clone();
+                            this.complete_code_connect("claude", session, text, generation, cx);
+                            return false;
+                        }
+                        true
+                    });
+                    if !matches!(keep_polling, Ok(true)) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+
+        self.subscription_connect = Some(ActiveSubscriptionConnect {
+            provider_id,
+            provider_name: info.name,
+            generation,
+            cancel: cancel.clone(),
+            phase: ConnectPhase::Starting,
+            error: None,
+        });
+        cx.notify();
+
+        if provider_id == "chatgpt" {
+            let port = self.chatgpt_callback_port;
+            let session = subscription::start_chatgpt_connect();
+            let auth_url = session.url.clone();
+            let expected_state = session.state.clone();
+            let session_for_wait = session.clone();
+            let bind_reply = self
+                .services
+                .runtime
+                .service(move |_| async move { Ok(LoopbackServer::bind(port).await.ok()) });
+            cx.spawn(async move |this, cx| {
+                let server = match bind_reply {
+                    Ok(reply) => reply.receive().await.ok().flatten(),
+                    Err(_) => None,
+                };
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let listening_loopback = server.is_some();
+                #[cfg(test)]
+                let loopback_port = server.as_ref().map(LoopbackServer::port);
+                let updated = this.update(cx, |this, cx| {
+                    let Some(active) = this.subscription_connect.as_mut() else {
+                        return false;
+                    };
+                    if active.generation != generation {
+                        return false;
+                    }
+                    this.subscription_input.update(cx, |input, _| {
+                        input.set_placeholder("Paste the localhost redirect URL")
+                    });
+                    active.phase = ConnectPhase::AwaitingCode {
+                        session,
+                        listening_loopback,
+                        #[cfg(test)]
+                        loopback_port,
+                        show_paste_input: !listening_loopback,
+                        exchanging: false,
+                    };
+                    cx.open_url(&auth_url);
+                    cx.notify();
+                    true
+                });
+                if !matches!(updated, Ok(true)) {
+                    return;
+                }
+                if let Some(server) = server {
+                    let wait_cancel = cancel.clone();
+                    let wait_reply = this
+                        .update(cx, |this, _| {
+                            this.services.runtime.service(move |_| async move {
+                                server.wait_for_code(expected_state, wait_cancel).await
+                            })
+                        })
+                        .ok();
+                    let outcome = match wait_reply {
+                        Some(Ok(reply)) => reply.receive().await,
+                        Some(Err(error)) => Err(error),
+                        None => return,
+                    };
+                    if cancel.is_cancelled() {
+                        return;
+                    }
+                    let _ = this.update(cx, |this, cx| {
+                        let Some(active) = this.subscription_connect.as_mut() else {
+                            return;
+                        };
+                        if active.generation != generation {
+                            return;
+                        }
+                        match outcome {
+                            Ok(code) => {
+                                this.complete_code_connect(
+                                    "chatgpt",
+                                    session_for_wait,
+                                    code,
+                                    generation,
+                                    cx,
+                                );
+                            }
+                            Err(ServiceError::Cancelled) => {}
+                            Err(error) => {
+                                if let ConnectPhase::AwaitingCode {
+                                    listening_loopback,
+                                    show_paste_input,
+                                    ..
+                                } = &mut active.phase
+                                {
+                                    *listening_loopback = false;
+                                    *show_paste_input = true;
+                                }
+                                active.error = Some(error.to_string());
+                                cx.notify();
+                            }
+                        }
+                    });
+                }
+            })
+            .detach();
+            return;
+        }
+
+        // Device code flow: GitHub Copilot and Grok.
+        let endpoints = self.oauth_endpoints.clone();
+        let endpoints_for_poll = endpoints.clone();
+        let start_reply = self.services.runtime.service(move |_| async move {
+            subscription::start_device_connect_with_endpoints(provider_id, &endpoints).await
+        });
+        cx.spawn(async move |this, cx| {
+            let started = match start_reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let session = match started {
+                Ok(session) => session,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        if let Some(active) = this.subscription_connect.as_mut()
+                            && active.generation == generation
+                        {
+                            active.error = Some(error.to_string());
+                            cx.notify();
+                        }
+                    });
+                    return;
+                }
+            };
+            let verification_url = session.verification_url.clone();
+            let poll_session = session.clone();
+            let updated = this.update(cx, |this, cx| {
+                let Some(active) = this.subscription_connect.as_mut() else {
+                    return false;
+                };
+                if active.generation != generation {
+                    return false;
+                }
+                active.phase = ConnectPhase::AwaitingDevice {
+                    session,
+                    copied: false,
+                };
+                active.error = None;
+                cx.open_url(&verification_url);
+                cx.notify();
+                true
+            });
+            if !matches!(updated, Ok(true)) {
+                return;
+            }
+            let poll_cancel = cancel.clone();
+            let poll_reply = this
+                .update(cx, |this, _| {
+                    this.services.runtime.service(move |_| async move {
+                        subscription::wait_for_device_connect_with_endpoints(
+                            provider_id,
+                            poll_session,
+                            poll_cancel,
+                            &endpoints_for_poll,
+                        )
+                        .await
+                    })
+                })
+                .ok();
+            let outcome = match poll_reply {
+                Some(Ok(reply)) => reply.receive().await,
+                Some(Err(error)) => Err(error),
+                None => return,
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                let Some(active) = this.subscription_connect.as_mut() else {
+                    return;
+                };
+                if active.generation != generation {
+                    return;
+                }
+                match outcome {
+                    Ok(credential) => match subscription::serialize(&credential) {
+                        Ok(encoded) => {
+                            this.persist_subscription_secret(provider_id, encoded, generation, cx);
+                        }
+                        Err(error) => {
+                            active.error = Some(error.to_string());
+                            cx.notify();
+                        }
+                    },
+                    Err(ServiceError::Cancelled) => {}
+                    Err(error) => {
+                        active.error = Some(error.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn submit_subscription_input(&mut self, cx: &mut Context<Self>) {
+        let Some(active) = self.subscription_connect.as_mut() else {
+            return;
+        };
+        let provider_id = active.provider_id;
+        let generation = active.generation;
+        match &mut active.phase {
+            ConnectPhase::AwaitingCode {
+                session,
+                exchanging,
+                ..
+            } => {
+                if *exchanging {
+                    return;
+                }
+                let raw = self.subscription_input.read(cx).buffer.text.clone();
+                let session = session.clone();
+                self.complete_code_connect(provider_id, session, raw, generation, cx);
+            }
+            ConnectPhase::AwaitingApiKey { saving, .. } => {
+                if *saving {
+                    return;
+                }
+                let key = self
+                    .subscription_secret_input
+                    .read(cx)
+                    .buffer
+                    .text
+                    .trim()
+                    .to_owned();
+                if key.is_empty()
+                    || !key.is_ascii()
+                    || key.contains(['\r', '\n'])
+                    || key.len() > 8192
+                {
+                    active.error = Some("Paste a valid Kimi Code API key.".into());
+                    cx.notify();
+                    return;
+                }
+                *saving = true;
+                active.error = None;
+                cx.notify();
+                self.persist_subscription_secret(provider_id, key, generation, cx);
+            }
+            ConnectPhase::Starting | ConnectPhase::AwaitingDevice { .. } => {}
+        }
+    }
+
+    fn complete_code_connect(
+        &mut self,
+        provider_id: &'static str,
+        session: CodeConnectSession,
+        raw_input: String,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(active) = self.subscription_connect.as_mut() else {
+            return;
+        };
+        if active.generation != generation {
+            return;
+        }
+        let ConnectPhase::AwaitingCode { exchanging, .. } = &mut active.phase else {
+            return;
+        };
+        if *exchanging {
+            return;
+        }
+        *exchanging = true;
+        active.error = None;
+        let cancel = active.cancel.clone();
+        let endpoints = self.oauth_endpoints.clone();
+        cx.notify();
+
+        let reply = self.services.runtime.service(move |_| async move {
+            let credential = subscription::complete_code_connect_with_endpoints(
+                provider_id,
+                &session,
+                &raw_input,
+                &endpoints,
+            )
+            .await?;
+            subscription::serialize(&credential)
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let _ = this.update(cx, |this, cx| {
+                let Some(active) = this.subscription_connect.as_mut() else {
+                    return;
+                };
+                if active.generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(encoded) => {
+                        this.persist_subscription_secret(provider_id, encoded, generation, cx);
+                    }
+                    Err(error) => {
+                        if let ConnectPhase::AwaitingCode {
+                            exchanging,
+                            show_paste_input,
+                            ..
+                        } = &mut active.phase
+                        {
+                            *exchanging = false;
+                            *show_paste_input = true;
+                        }
+                        active.error = Some(error.to_string());
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn persist_subscription_secret(
+        &mut self,
+        provider_id: &'static str,
+        encoded: String,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let base_url = subscription_info(provider_id)
+            .map(|info| info.base_url.to_owned())
+            .unwrap_or_default();
+        let writer = self.services.secret_write.clone();
+        let runtime = self.services.runtime.clone();
+        let reply = self.services.runtime.service(move |_| async move {
+            writer(ProviderKind::Llm, provider_id.to_owned(), encoded).await?;
+            let key = format!("ai_provider:llm:{provider_id}");
+            runtime
+                .submit(move |services| async move {
+                    let existing = services
+                        .executor
+                        .execute(
+                            "SELECT value_json FROM app_settings WHERE id = ?1 LIMIT 1".into(),
+                            vec![json!(key)],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    let mut config: Value = existing
+                        .first()
+                        .and_then(|row| row["value_json"].as_str())
+                        .and_then(|raw| serde_json::from_str(raw).ok())
+                        .filter(Value::is_object)
+                        .unwrap_or_else(|| json!({}));
+                    if let Some(object) = config.as_object_mut() {
+                        object.insert("type".into(), json!("llm"));
+                        object.insert("base_url".into(), json!(base_url));
+                        object.insert("api_key".into(), json!(""));
+                    }
+                    services
+                        .executor
+                        .execute_transaction(vec![TransactionStatement {
+                            sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+                            params: vec![json!(key), json!(config.to_string())],
+                            expected_rows_affected: Some(1),
+                        }])
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })?
+                .receive()
+                .await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(()) => {
+                    if this
+                        .subscription_connect
+                        .as_ref()
+                        .is_some_and(|active| active.generation == generation)
+                    {
+                        if let Some(active) = this.subscription_connect.take() {
+                            active.cancel.cancel();
+                        }
+                        this.subscription_input
+                            .update(cx, |input, cx| input.set_text(String::new(), cx));
+                        this.subscription_secret_input
+                            .update(cx, |input, cx| input.set_text(String::new(), cx));
+                    }
+                    this.subscription_states
+                        .insert(provider_id, SubscriptionStatus::Connected);
+                    this.fetched_models
+                        .remove(&(ProviderKind::Llm, provider_id.to_owned()));
+                    let name = subscription::provider_display_name(provider_id);
+                    this.status = format!("Connected {name} subscription.");
+                    crate::telemetry::track(
+                        "ai_provider_configured",
+                        &[
+                            ("provider", serde_json::json!(provider_id)),
+                            ("type", serde_json::json!("llm")),
+                        ],
+                    );
+                    let mut set = serde_json::Map::new();
+                    set.insert("has_configured_ai".into(), serde_json::json!(true));
+                    crate::telemetry::set_properties(set, serde_json::Map::new());
+                    this.ensure_models(provider_id.to_owned(), true, cx);
+                    this.reload(false, cx);
+                    cx.notify();
+                }
+                Err(error) => {
+                    if let Some(active) = this.subscription_connect.as_mut()
+                        && active.generation == generation
+                    {
+                        match &mut active.phase {
+                            ConnectPhase::AwaitingCode { exchanging, .. } => *exchanging = false,
+                            ConnectPhase::AwaitingApiKey { saving, .. } => *saving = false,
+                            _ => {}
+                        }
+                        active.error = Some(error.to_string());
+                    } else {
+                        this.status = error.to_string();
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn disconnect_subscription(&mut self, provider_id: &'static str, cx: &mut Context<Self>) {
+        if self
+            .subscription_connect
+            .as_ref()
+            .is_some_and(|active| active.provider_id == provider_id)
+        {
+            self.cancel_subscription_connect(cx);
+        }
+        let writer = self.services.secret_write.clone();
+        let runtime = self.services.runtime.clone();
+        let is_active = self.current("provider") == provider_id;
+        let reply = self.services.runtime.service(move |_| async move {
+            writer(ProviderKind::Llm, provider_id.to_owned(), String::new()).await?;
+            let key = format!("ai_provider:llm:{provider_id}");
+            runtime
+                .submit(move |services| async move {
+                    let mut statements = vec![TransactionStatement {
+                        sql: "DELETE FROM app_settings WHERE id = ?1".into(),
+                        params: vec![json!(key)],
+                        expected_rows_affected: None,
+                    }];
+                    if is_active {
+                        for setting_key in ["current_llm_provider", "current_llm_model"] {
+                            statements.push(TransactionStatement {
+                                sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now')) ON CONFLICT(id) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at".into(),
+                                params: vec![json!(setting_key), json!(json!("").to_string())],
+                                expected_rows_affected: Some(1),
+                            });
+                        }
+                    }
+                    services
+                        .executor
+                        .execute_transaction(statements)
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })?
+                .receive()
+                .await
+        });
+        self.operation = Some(Operation::Saving);
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.operation = None;
+                match result {
+                    Ok(()) => {
+                        this.subscription_states
+                            .insert(provider_id, SubscriptionStatus::Disconnected);
+                        this.fetched_models
+                            .remove(&(ProviderKind::Llm, provider_id.to_owned()));
+                        if this.draft == Some(provider_id) {
+                            this.draft = None;
+                        }
+                        let name = subscription::provider_display_name(provider_id);
+                        this.status = format!("Disconnected {name} subscription.");
+                        this.reload(true, cx);
+                    }
+                    Err(error) => this.status = error.to_string(),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn render_reauth_banner(
+        &self,
+        provider_id: &'static str,
+        reason: &str,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let name = subscription::provider_display_name(provider_id);
+        let detail = if reason.trim().is_empty() {
+            format!("Reconnect {name} to resume summaries and chat.")
+        } else {
+            format!("{reason}. Reconnect {name} to resume summaries and chat.")
+        };
+        let active_here = self
+            .subscription_connect
+            .as_ref()
+            .filter(|active| active.provider_id == provider_id);
+        let host_expanded = self.expanded
+            == Some(subscription_card_host(
+                provider_id,
+                self.search.read(cx).buffer.text.trim().is_empty(),
+            ));
+        div()
+            .id(SharedString::from(format!(
+                "subscription-reauth-banner-{provider_id}"
+            )))
+            .p_3()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(colors.destructive.opacity(0.4))
+            .bg(colors.destructive.opacity(0.08))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_start()
+                            .gap_2()
+                            .child(div().pt(px(2.)).child(controls::icon(
+                                "product/TriangleAlertIcon.svg",
+                                16.,
+                                colors.destructive,
+                            )))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .font_weight(crate::ui::theme::MEDIUM)
+                                            .text_color(colors.foreground)
+                                            .child(format!("{name} session expired")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .line_height(px(16.))
+                                            .text_color(colors.muted_foreground)
+                                            .child(detail),
+                                    ),
+                            ),
+                    )
+                    .child(primary_pill_button(
+                        SharedString::from(format!("banner-reconnect-{provider_id}")),
+                        format!("Reconnect {name}"),
+                        true,
+                        colors,
+                        Some(Box::new(cx.listener(move |this, _, _, cx| {
+                            this.expand_card_for_subscription(provider_id, cx);
+                            this.start_subscription_connect(provider_id, cx);
+                        }))),
+                    )),
+            )
+            .when_some(active_here.filter(|_| !host_expanded), |view, flow| {
+                view.child(self.render_connect_flow(flow, colors, cx))
+            })
+    }
+
+    fn render_subscription_section(
+        &self,
+        info: &'static ProviderInfo,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let id = info.id;
+        let name = info.name;
+        let state = self.subscription_state(id);
+        let active_flow = self
+            .subscription_connect
+            .as_ref()
+            .filter(|active| active.provider_id == id);
+        let is_current = self.provider() == id;
+
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(controls::description(subscription_description(id), colors))
+            .when_some(active_flow, |view, flow| {
+                view.child(self.render_connect_flow(flow, colors, cx))
+            })
+            .when(active_flow.is_none(), |view| match state {
+                SubscriptionStatus::Disconnected => view.child(
+                    div().flex().items_center().gap_2().child(
+                        outline_pill_button_with_icon(
+                            SharedString::from(format!("subscription-connect-{id}")),
+                            provider_logo(info, 12., colors),
+                            format!("Connect {name}"),
+                            true,
+                            colors,
+                            Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                this.start_subscription_connect(id, cx);
+                            }))),
+                        ),
+                    ),
+                ),
+                SubscriptionStatus::Connected => view.child(
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(controls::icon(
+                                    "product/CheckIcon.svg",
+                                    14.,
+                                    colors.foreground,
+                                ))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(colors.muted_foreground)
+                                        .child(format!("Connected with your {name} subscription.")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .when(!is_current, |row| {
+                                    row.child(outline_pill_button(
+                                        SharedString::from(format!("subscription-use-{id}")),
+                                        format!("Use {name}"),
+                                        self.operation.is_none(),
+                                        colors,
+                                        Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                            this.pick_provider(id, cx);
+                                        }))),
+                                    ))
+                                })
+                                .child(outline_pill_button(
+                                    SharedString::from(format!("subscription-reconnect-{id}")),
+                                    "Reconnect",
+                                    self.operation.is_none(),
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.start_subscription_connect(id, cx);
+                                    }))),
+                                ))
+                                .child(destructive_ghost_button(
+                                    SharedString::from(format!("subscription-disconnect-{id}")),
+                                    "Disconnect",
+                                    self.operation.is_none(),
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.disconnect_subscription(id, cx);
+                                    }))),
+                                )),
+                        ),
+                ),
+                SubscriptionStatus::NeedsReauth(reason) => view.child(
+                    div()
+                        .p_3()
+                        .rounded(radius::LG)
+                        .border_1()
+                        .border_color(colors.destructive.opacity(0.4))
+                        .bg(colors.destructive.opacity(0.08))
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .items_start()
+                                .gap_2()
+                                .child(
+                                    div().pt(px(2.)).child(controls::icon(
+                                        "product/TriangleAlertIcon.svg",
+                                        14.,
+                                        colors.destructive,
+                                    )),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_xs()
+                                        .line_height(px(16.))
+                                        .text_color(colors.foreground)
+                                        .child(format!(
+                                            "Session expired ({reason}). Reconnect {name} to keep using it."
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(primary_pill_button(
+                                    SharedString::from(format!("subscription-reconnect-{id}")),
+                                    format!("Reconnect {name}"),
+                                    self.operation.is_none(),
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.start_subscription_connect(id, cx);
+                                    }))),
+                                ))
+                                .child(destructive_ghost_button(
+                                    SharedString::from(format!("subscription-disconnect-{id}")),
+                                    "Disconnect",
+                                    self.operation.is_none(),
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.disconnect_subscription(id, cx);
+                                    }))),
+                                )),
+                        ),
+                ),
+            })
+    }
+
+    fn render_connect_flow(
+        &self,
+        flow: &ActiveSubscriptionConnect,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let id = flow.provider_id;
+        let name = flow.provider_name;
+        let container = div()
+            .id(SharedString::from(format!("subscription-flow-{id}")))
+            .p_3()
+            .rounded(radius::LG)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.background)
+            .flex()
+            .flex_col()
+            .gap_3();
+
+        match &flow.phase {
+            ConnectPhase::Starting => container
+                .child(controls::description(
+                    format!("Opening {name} sign-in in your browser…"),
+                    colors,
+                ))
+                .when_some(flow.error.clone(), |view, err| {
+                    view.child(
+                        div()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .text_color(colors.destructive)
+                            .child(err),
+                    )
+                })
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .when(flow.error.is_some(), |row| {
+                            row.child(outline_pill_button(
+                                SharedString::from(format!("subscription-retry-{id}")),
+                                "Try again",
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                    this.start_subscription_connect(id, cx);
+                                }))),
+                            ))
+                        })
+                        .child(ghost_pill_button(
+                            SharedString::from(format!("subscription-cancel-{id}")),
+                            "Cancel",
+                            true,
+                            colors,
+                            Some(Box::new(cx.listener(|this, _, _, cx| {
+                                this.cancel_subscription_connect(cx);
+                            }))),
+                        )),
+                ),
+            ConnectPhase::AwaitingCode {
+                session,
+                listening_loopback,
+                show_paste_input,
+                exchanging,
+                ..
+            } => {
+                let auth_url = session.url.clone();
+                let instruction = if id == "claude" {
+                    "Sign in with your Claude account in your browser. After you authorize, copy the code and paste it below."
+                } else if *listening_loopback && !*show_paste_input {
+                    "Sign in with ChatGPT Plus or Pro in your browser. Anarlog will finish connecting automatically."
+                } else {
+                    "Sign in with ChatGPT Plus or Pro in your browser, then paste the localhost redirect URL below."
+                };
+                let can_submit = !*exchanging
+                    && !self
+                        .subscription_input
+                        .read(cx)
+                        .buffer
+                        .text
+                        .trim()
+                        .is_empty();
+                container
+                    .child(controls::description(instruction, colors))
+                    .when(*exchanging, |view| {
+                        view.child(controls::description("Finishing connection…", colors))
+                    })
+                    .when(*listening_loopback && !*exchanging, |view| {
+                        view.child(controls::description(
+                            "Waiting for authorization in your browser…",
+                            colors,
+                        ))
+                    })
+                    .when(
+                        *listening_loopback && !*show_paste_input && !*exchanging,
+                        |view| {
+                            view.child(
+                                div()
+                                    .id("subscription-paste-fallback")
+                                    .a11y_button("Having trouble? Paste the redirect URL")
+                                    .self_start()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .hover(|style| style.text_color(colors.foreground))
+                                    .cursor_pointer()
+                                    .child("Having trouble? Paste the redirect URL")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(active) = this.subscription_connect.as_mut()
+                                            && let ConnectPhase::AwaitingCode {
+                                                show_paste_input,
+                                                ..
+                                            } = &mut active.phase
+                                        {
+                                            *show_paste_input = true;
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                        },
+                    )
+                    .when(*show_paste_input, |view| {
+                        view.child(self.subscription_input.clone())
+                    })
+                    .when_some(flow.error.clone(), |view, err| {
+                        view.child(
+                            div()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.destructive)
+                                .child(err),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .when(*show_paste_input, |row| {
+                                row.child(primary_pill_button(
+                                    SharedString::from(format!("subscription-submit-{id}")),
+                                    if *exchanging {
+                                        "Connecting…"
+                                    } else {
+                                        "Connect"
+                                    },
+                                    can_submit,
+                                    colors,
+                                    Some(Box::new(cx.listener(|this, _, _, cx| {
+                                        this.submit_subscription_input(cx);
+                                    }))),
+                                ))
+                            })
+                            .child(outline_pill_button(
+                                SharedString::from(format!("subscription-reopen-{id}")),
+                                "Open browser again",
+                                !*exchanging,
+                                colors,
+                                Some(Box::new(move |_, _, cx| cx.open_url(&auth_url))),
+                            ))
+                            .child(ghost_pill_button(
+                                SharedString::from(format!("subscription-cancel-{id}")),
+                                "Cancel",
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.cancel_subscription_connect(cx);
+                                }))),
+                            )),
+                    )
+            }
+            ConnectPhase::AwaitingDevice { session, copied } => {
+                let user_code = session.user_code.clone();
+                let copy_code = user_code.clone();
+                let verify_url = session.verification_url.clone();
+                let instruction = if id == "github_copilot" {
+                    "Sign in with GitHub Copilot in your browser and enter this code:"
+                } else {
+                    "Sign in with SuperGrok or X Premium+ in your browser and enter this code:"
+                };
+                container
+                    .child(controls::description(instruction, colors))
+                    .child(
+                        div()
+                            .px_3()
+                            .py_2()
+                            .rounded(radius::LG)
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.card)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "subscription-device-code-{id}"
+                                    )))
+                                    .a11y_text(user_code.clone())
+                                    .font_family(monospace_font(cx))
+                                    .text_base()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(user_code),
+                            )
+                            .child(outline_pill_button(
+                                SharedString::from(format!("subscription-copy-code-{id}")),
+                                if *copied { "Copied" } else { "Copy" },
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(
+                                        copy_code.clone(),
+                                    ));
+                                    if let Some(active) = this.subscription_connect.as_mut()
+                                        && let ConnectPhase::AwaitingDevice { copied, .. } =
+                                            &mut active.phase
+                                    {
+                                        *copied = true;
+                                        cx.notify();
+                                    }
+                                }))),
+                            )),
+                    )
+                    .child(controls::description(
+                        "Waiting for authorization in your browser…",
+                        colors,
+                    ))
+                    .when_some(flow.error.clone(), |view, err| {
+                        view.child(
+                            div()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.destructive)
+                                .child(err),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .child(outline_pill_button(
+                                SharedString::from(format!("subscription-reopen-{id}")),
+                                "Open browser again",
+                                true,
+                                colors,
+                                Some(Box::new(move |_, _, cx| cx.open_url(&verify_url))),
+                            ))
+                            .when(flow.error.is_some(), |row| {
+                                row.child(outline_pill_button(
+                                    SharedString::from(format!("subscription-retry-{id}")),
+                                    "Try again",
+                                    true,
+                                    colors,
+                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                        this.start_subscription_connect(id, cx);
+                                    }))),
+                                ))
+                            })
+                            .child(ghost_pill_button(
+                                SharedString::from(format!("subscription-cancel-{id}")),
+                                "Cancel",
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.cancel_subscription_connect(cx);
+                                }))),
+                            )),
+                    )
+            }
+            ConnectPhase::AwaitingApiKey { docs_url, saving } => {
+                let docs = *docs_url;
+                let can_submit = !*saving
+                    && !self
+                        .subscription_secret_input
+                        .read(cx)
+                        .buffer
+                        .text
+                        .trim()
+                        .is_empty();
+                container
+                    .child(controls::description(
+                        "Paste the coding API key from your Kimi Code membership.",
+                        colors,
+                    ))
+                    .child(self.subscription_secret_input.clone())
+                    .child(
+                        div()
+                            .id("kimi-code-docs-link")
+                            .a11y_button("How to get a Kimi Code key")
+                            .self_start()
+                            .text_xs()
+                            .text_color(colors.muted_foreground)
+                            .hover(|style| style.text_color(colors.foreground))
+                            .cursor_pointer()
+                            .child("How to get a Kimi Code key")
+                            .on_click(move |_, _, cx| cx.open_url(docs)),
+                    )
+                    .when_some(flow.error.clone(), |view, err| {
+                        view.child(
+                            div()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.destructive)
+                                .child(err),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(primary_pill_button(
+                                SharedString::from(format!("subscription-submit-{id}")),
+                                if *saving { "Connecting…" } else { "Connect" },
+                                can_submit,
+                                colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.submit_subscription_input(cx);
+                                }))),
+                            ))
+                            .child(ghost_pill_button(
+                                SharedString::from(format!("subscription-cancel-{id}")),
+                                "Cancel",
+                                true,
+                                colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.cancel_subscription_connect(cx);
+                                }))),
+                            )),
+                    )
+            }
+        }
+    }
+
     /// The provider `SelectContent`: each item is the provider's icon and name, with the
     /// upgrade note or description under it (`settings/ai/{stt,llm}/select.tsx`).
     fn provider_menu(&self, colors: &Theme, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
@@ -1284,7 +2738,10 @@ impl ProviderView {
                 .children(
                     catalog(self.kind)
                         .iter()
-                        .filter(|info| !folded(self.kind, info.id))
+                        .filter(|info| {
+                            !folded(self.kind, info.id)
+                                || self.subscription_visible_in_menu(info.id, &current)
+                        })
                         .map(|info| {
                             // Shipping's hosted language model requires a paid plan.
                             let locked = self.kind == ProviderKind::Llm
@@ -1303,8 +2760,6 @@ impl ProviderView {
                                     crate::i18n::t("Upgrade to Pro to use this provider.", cx)
                                         .into(),
                                 )
-                            } else if info.subscription {
-                                None
                             } else if let Some(reason) = unavailable {
                                 Some(reason)
                             } else if needs_download {
@@ -1379,13 +2834,32 @@ impl ProviderView {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let open = self.expanded == Some(info.id);
-        let ready = self.configured(info.id);
+        let twin = (self.kind == ProviderKind::Llm)
+            .then(|| subscription::subscription_twin_id(info.id))
+            .flatten()
+            .and_then(subscription_info);
+        let sub_status = if info.subscription {
+            Some(self.subscription_state(info.id))
+        } else {
+            twin.map(|twin| self.subscription_state(twin.id))
+        };
+        let sub_connected = matches!(sub_status, Some(SubscriptionStatus::Connected));
+        let sub_needs_reauth = matches!(sub_status, Some(SubscriptionStatus::NeedsReauth(_)));
+        let ready = if info.subscription {
+            sub_connected
+        } else {
+            self.configured(info.id) || sub_connected
+        };
         let id = info.id;
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
             .rounded(radius::LG)
             .border_2()
-            .border_color(colors.border)
+            .border_color(if sub_needs_reauth {
+                colors.destructive.opacity(0.5)
+            } else {
+                colors.border
+            })
             .when(!ready, |view| view.border_dashed())
             .bg(colors.muted)
             .child(
@@ -1427,9 +2901,37 @@ impl ProviderView {
                                 .child(badge),
                         )
                     })
+                    .when(sub_needs_reauth, |view| {
+                        view.child(
+                            div()
+                                .px_2()
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(colors.destructive.opacity(0.5))
+                                .text_xs()
+                                .text_color(colors.destructive)
+                                .child("Reconnect"),
+                        )
+                    })
+                    .when(sub_connected && !sub_needs_reauth, |view| {
+                        view.child(
+                            div()
+                                .px_2()
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(colors.border)
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child("Connected"),
+                        )
+                    })
                     .child(div().flex_1())
                     .child(controls::icon(
-                        if open { "ArrowUp01Icon.svg" } else { "ArrowDown01Icon.svg" },
+                        if open {
+                            "ArrowUp01Icon.svg"
+                        } else {
+                            "ArrowDown01Icon.svg"
+                        },
                         16.,
                         colors.foreground,
                     )),
@@ -1443,23 +2945,198 @@ impl ProviderView {
                         .flex_col()
                         .gap_4()
                         .when(info.subscription, |view| {
-                            view.child(controls::description(
-                                "Connecting a subscription needs the browser sign-in flow, which the native app does not have yet.",
-                                colors,
-                            ))
+                            view.child(self.render_subscription_section(info, colors, cx))
                         })
-                        .when(!info.subscription && (info.needs_base_url || !info.base_url.is_empty()), |view| {
-                            view.child(field(crate::i18n::t("Base URL", cx), self.base.clone()))
-                        })
+                        .when(
+                            !info.subscription
+                                && (info.needs_base_url || !info.base_url.is_empty()),
+                            |view| {
+                                view.child(field(crate::i18n::t("Base URL", cx), self.base.clone()))
+                            },
+                        )
                         .when(!info.subscription && info.shows_api_key(), |view| {
                             view.child(field(crate::i18n::t("API Key", cx), self.secret.clone()))
                         })
                         .when(!info.subscription, |view| {
                             view.child(controls::description("Press Return to save.", colors))
+                        })
+                        .when_some(twin, |view, twin_info| {
+                            view.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_3()
+                                    .child(div().h(px(1.)).flex_1().bg(colors.border))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(colors.muted_foreground)
+                                            .child("or"),
+                                    )
+                                    .child(div().h(px(1.)).flex_1().bg(colors.border)),
+                            )
+                            .child(self.render_subscription_section(twin_info, colors, cx))
                         }),
                 )
             })
     }
+}
+
+type ClickHandler = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static>;
+
+fn primary_pill_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: &Theme,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .a11y_button(label.clone())
+        .a11y_disabled(!enabled)
+        .h(px(32.))
+        .px_3()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .bg(colors.primary)
+        .text_color(colors.primary_foreground)
+        .text_xs()
+        .font_weight(crate::ui::theme::MEDIUM)
+        .child(label)
+        .when(!enabled, |view| view.opacity(0.5))
+        .when_some(on_click.filter(|_| enabled), |view, on_click| {
+            view.cursor_pointer()
+                .hover(|style| style.opacity(0.9))
+                .on_click(on_click)
+        })
+}
+
+fn outline_pill_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: &Theme,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    outline_pill_button_inner(id, None, label, enabled, colors, on_click)
+}
+
+fn outline_pill_button_with_icon(
+    id: impl Into<gpui::ElementId>,
+    leading: gpui::AnyElement,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: &Theme,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    outline_pill_button_inner(id, Some(leading), label, enabled, colors, on_click)
+}
+
+fn outline_pill_button_inner(
+    id: impl Into<gpui::ElementId>,
+    leading: Option<gpui::AnyElement>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: &Theme,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .a11y_button(label.clone())
+        .a11y_disabled(!enabled)
+        .h(px(32.))
+        .px_3()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(colors.input)
+        .bg(colors.background)
+        .text_color(colors.foreground)
+        .text_xs()
+        .font_weight(crate::ui::theme::MEDIUM)
+        .when_some(leading, |view, icon| view.child(icon))
+        .child(label)
+        .when(!enabled, |view| view.opacity(0.5))
+        .when_some(on_click.filter(|_| enabled), |view, on_click| {
+            view.cursor_pointer()
+                .hover(|style| style.bg(colors.accent))
+                .on_click(on_click)
+        })
+}
+
+fn ghost_pill_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: &Theme,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .a11y_button(label.clone())
+        .a11y_disabled(!enabled)
+        .h(px(32.))
+        .px_3()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .text_color(colors.muted_foreground)
+        .text_xs()
+        .font_weight(crate::ui::theme::MEDIUM)
+        .child(label)
+        .when(!enabled, |view| view.opacity(0.5))
+        .when_some(on_click.filter(|_| enabled), |view, on_click| {
+            view.cursor_pointer()
+                .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
+                .on_click(on_click)
+        })
+}
+
+fn destructive_ghost_button(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    enabled: bool,
+    colors: &Theme,
+    on_click: Option<ClickHandler>,
+) -> Stateful<Div> {
+    let label = label.into();
+    div()
+        .id(id)
+        .a11y_button(label.clone())
+        .a11y_disabled(!enabled)
+        .h(px(32.))
+        .px_3()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .text_color(colors.destructive)
+        .text_xs()
+        .font_weight(crate::ui::theme::MEDIUM)
+        .child(label)
+        .when(!enabled, |view| view.opacity(0.5))
+        .when_some(on_click.filter(|_| enabled), |view, on_click| {
+            view.cursor_pointer()
+                .hover(|style| style.bg(colors.destructive.opacity(0.1)))
+                .on_click(on_click)
+        })
 }
 
 fn field(label: &'static str, input: Entity<TextInput>) -> Div {
@@ -1898,6 +3575,18 @@ impl Render for ProviderView {
                             .child(div().text_color(colors.muted_foreground).child("/"))
                             .child(self.model_select(&provider, &colors, window, cx)),
                     )
+                    .when_some(
+                        (self.kind == ProviderKind::Llm)
+                            .then(|| subscription_info(&provider))
+                            .flatten()
+                            .and_then(|info| match self.subscription_state(info.id) {
+                                SubscriptionStatus::NeedsReauth(reason) => Some((info.id, reason)),
+                                _ => None,
+                            }),
+                        |view, (provider_id, reason)| {
+                            view.child(self.render_reauth_banner(provider_id, &reason, &colors, cx))
+                        },
+                    )
                     .when(
                         self.kind == ProviderKind::Llm
                             && !provider.is_empty()
@@ -2059,7 +3748,12 @@ mod tests {
             secret_write: Arc::new(move |kind, provider, value| {
                 let keyring = keyring_write.clone();
                 Box::pin(async move {
-                    keyring.lock().unwrap().insert((kind, provider), value);
+                    let mut map = keyring.lock().unwrap();
+                    if value.is_empty() {
+                        map.remove(&(kind, provider));
+                    } else {
+                        map.insert((kind, provider), value);
+                    }
                     Ok(())
                 })
             }),
@@ -3036,6 +4730,370 @@ mod tests {
                 }]
             );
         });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn subscription_connect_reconnect_and_disconnect_lifecycle(cx: &mut TestAppContext) {
+        use wiremock::{
+            Mock, MockServer, ResponseTemplate,
+            matchers::{body_string_contains, method, path},
+        };
+
+        let server = futures::executor::block_on(async {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/oauth/token"))
+                .and(body_string_contains("grant_type=authorization_code"))
+                .and(body_string_contains("code=cgpt-loopback-code"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "access_token": "chatgpt-live-access",
+                    "refresh_token": "chatgpt-live-refresh",
+                    "account_id": "acct_gpui",
+                    "expires_in": 3600
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/oauth/token"))
+                .and(body_string_contains("grant_type=refresh_token"))
+                .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                    "error": "invalid_grant",
+                    "error_description": "Refresh token expired"
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/v1/oauth/token"))
+                .and(body_string_contains("claude-paste-code"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "access_token": "claude-live-access",
+                    "refresh_token": "claude-live-refresh",
+                    "expires_in": 3600
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/login/device/code"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "device_code": "gh-dev-gpui",
+                    "user_code": "GPUI-4242",
+                    "verification_uri": format!("{}/login/device", server.uri()),
+                    "interval": 1,
+                    "expires_in": 600
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("POST"))
+                .and(path("/login/oauth/access_token"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "access_token": "gho_gpui"
+                })))
+                .mount(&server)
+                .await;
+            Mock::given(method("GET"))
+                .and(path("/copilot_internal/v2/token"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "token": "copilot-gpui-access",
+                    "expires_at": 4_102_444_800_u64
+                })))
+                .mount(&server)
+                .await;
+            server
+        });
+
+        let base = server.uri();
+        let endpoints = OAuthEndpoints {
+            claude_token_url: format!("{base}/v1/oauth/token"),
+            chatgpt_token_url: format!("{base}/oauth/token"),
+            copilot_device_code_url: format!("{base}/login/device/code"),
+            copilot_access_token_url: format!("{base}/login/oauth/access_token"),
+            copilot_session_token_url: format!("{base}/copilot_internal/v2/token"),
+            grok_device_code_url: format!("{base}/oauth2/device/code"),
+            grok_token_url: format!("{base}/oauth2/token"),
+            strict_verification_hosts: false,
+        };
+
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.oauth_endpoints = endpoints;
+            view.chatgpt_callback_port = 0;
+            view.select_kind(ProviderKind::Llm, cx);
+        });
+        fixture.settle(cx);
+
+        // Unconnected subscription reports actionable connect prompt rather than the old stub.
+        fixture.view.read_with(cx, |view, _| {
+            let chatgpt_info = subscription_info("chatgpt").unwrap();
+            let reason = view
+                .provider_unavailable_reason(ProviderKind::Llm, chatgpt_info)
+                .unwrap();
+            assert!(reason.contains("Connect ChatGPT"), "{reason}");
+            assert!(!reason.contains("does not have yet"), "{reason}");
+        });
+
+        // 1. ChatGPT browser PKCE + loopback callback connects and persists credential.
+        fixture.view.update(cx, |view, cx| {
+            view.start_subscription_connect("chatgpt", cx);
+        });
+        let mut loopback_info = None;
+        for _ in 0..400 {
+            cx.run_until_parked();
+            loopback_info = fixture.view.read_with(cx, |view, _| {
+                let active = view.subscription_connect.as_ref()?;
+                if let ConnectPhase::AwaitingCode {
+                    session,
+                    listening_loopback: true,
+                    loopback_port: Some(port),
+                    ..
+                } = &active.phase
+                {
+                    Some((*port, session.state.clone()))
+                } else {
+                    None
+                }
+            });
+            if loopback_info.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let (port, state) = loopback_info.expect("ChatGPT loopback listener should start");
+        let callback_status = futures::executor::block_on(
+            fixture
+                .runtime
+                .service(move |_| async move {
+                    let status = reqwest::Client::new()
+                        .get(format!(
+                            "http://127.0.0.1:{port}/auth/callback?code=cgpt-loopback-code&state={state}"
+                        ))
+                        .send()
+                        .await
+                        .map_err(failure)?
+                        .status();
+                    Ok(status)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert_eq!(callback_status, reqwest::StatusCode::OK);
+
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.view.read_with(cx, |view, _| {
+                view.subscription_state("chatgpt") == SubscriptionStatus::Connected
+                    && view.subscription_connect.is_none()
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        fixture.settle(cx);
+        assert_eq!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_state("chatgpt")),
+            SubscriptionStatus::Connected
+        );
+        let secret_read = fixture.services.secret.clone();
+        let stored_chatgpt = futures::executor::block_on(
+            fixture
+                .runtime
+                .service(
+                    move |_| async move { secret_read(ProviderKind::Llm, "chatgpt".into()).await },
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .unwrap();
+        let parsed_chatgpt = subscription::parse(&stored_chatgpt).unwrap();
+        assert_eq!(parsed_chatgpt.access, "chatgpt-live-access");
+        assert_eq!(parsed_chatgpt.account_id.as_deref(), Some("acct_gpui"));
+
+        // Save ChatGPT as active LLM provider.
+        fixture.view.update(cx, |view, cx| {
+            view.draft = Some("chatgpt");
+            view.model
+                .update(cx, |input, cx| input.set_text("gpt-5.4".into(), cx));
+            view.save_choice(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "chatgpt");
+
+        // 2. Expired ChatGPT token hitting 400 invalid_grant marks NeedsReauth in ProviderView.
+        let expired = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "stale-refresh".into(),
+            access: "old-access".into(),
+            expires: 1,
+            account_id: Some("acct_gpui".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        futures::executor::block_on((fixture.services.secret_write)(
+            ProviderKind::Llm,
+            "chatgpt".into(),
+            expired,
+        ))
+        .unwrap();
+        fixture.view.update(cx, |view, cx| {
+            view.ensure_models("chatgpt".into(), true, cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.view.read_with(cx, |view, _| {
+                matches!(
+                    view.subscription_state("chatgpt"),
+                    SubscriptionStatus::NeedsReauth(_)
+                )
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(matches!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_state("chatgpt")),
+            SubscriptionStatus::NeedsReauth(ref msg) if msg.contains("Refresh token expired")
+        ));
+
+        // Reconnecting after NeedsReauth via paste fallback restores Connected state.
+        fixture.view.update(cx, |view, cx| {
+            view.start_subscription_connect("chatgpt", cx);
+        });
+        let mut reconnect_state = None;
+        for _ in 0..400 {
+            cx.run_until_parked();
+            reconnect_state = fixture.view.read_with(cx, |view, _| {
+                let active = view.subscription_connect.as_ref()?;
+                if let ConnectPhase::AwaitingCode { session, .. } = &active.phase {
+                    Some(session.state.clone())
+                } else {
+                    None
+                }
+            });
+            if reconnect_state.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let reconnect_state = reconnect_state.expect("ChatGPT reconnect session should start");
+        fixture.view.update(cx, |view, cx| {
+            view.subscription_input.update(cx, |input, cx| {
+                input.set_text(
+                    format!(
+                        "http://localhost:1455/auth/callback?code=cgpt-loopback-code&state={reconnect_state}"
+                    ),
+                    cx,
+                );
+            });
+            view.submit_subscription_input(cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.view.read_with(cx, |view, _| {
+                view.subscription_state("chatgpt") == SubscriptionStatus::Connected
+                    && view.subscription_connect.is_none()
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        fixture.settle(cx);
+        assert_eq!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_state("chatgpt")),
+            SubscriptionStatus::Connected
+        );
+
+        // 3. Claude PKCE code paste flow exchanges code and persists Connected state.
+        fixture.view.update(cx, |view, cx| {
+            view.start_subscription_connect("claude", cx);
+        });
+        let claude_state = fixture.view.read_with(cx, |view, _| {
+            let active = view.subscription_connect.as_ref().unwrap();
+            let ConnectPhase::AwaitingCode { session, .. } = &active.phase else {
+                panic!("expected Claude AwaitingCode phase");
+            };
+            session.state.clone()
+        });
+        fixture.view.update(cx, |view, cx| {
+            view.subscription_input.update(cx, |input, cx| {
+                input.set_text(format!("claude-paste-code#{claude_state}"), cx);
+            });
+            view.submit_subscription_input(cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.view.read_with(cx, |view, _| {
+                view.subscription_state("claude") == SubscriptionStatus::Connected
+                    && view.subscription_connect.is_none()
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        fixture.settle(cx);
+        assert_eq!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_state("claude")),
+            SubscriptionStatus::Connected
+        );
+
+        // 4. GitHub Copilot device code flow shows user code and completes via polling.
+        fixture.view.update(cx, |view, cx| {
+            view.start_subscription_connect("github_copilot", cx);
+        });
+        for _ in 0..800 {
+            cx.run_until_parked();
+            if fixture.view.read_with(cx, |view, _| {
+                view.subscription_state("github_copilot") == SubscriptionStatus::Connected
+                    && view.subscription_connect.is_none()
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        fixture.settle(cx);
+        assert_eq!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_state("github_copilot")),
+            SubscriptionStatus::Connected
+        );
+
+        // 5. Disconnect removes keyring credential, provider row, and clears active selection.
+        fixture.view.update(cx, |view, cx| {
+            view.disconnect_subscription("chatgpt", cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_state("chatgpt")),
+            SubscriptionStatus::Disconnected
+        );
+        let secret_read = fixture.services.secret.clone();
+        assert_eq!(
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .service(move |_| async move {
+                        secret_read(ProviderKind::Llm, "chatgpt".into()).await
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap(),
+            None
+        );
+        assert_eq!(fixture.setting("current_llm_provider").as_deref(), Some(""));
+
         fixture.shutdown();
     }
 }

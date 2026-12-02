@@ -1,102 +1,968 @@
+pub mod loopback;
+
 use std::{
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use anlg_http::ANARLOG_USER_AGENT;
-use desktop_runtime::Result;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use desktop_runtime::{CancellationToken, Result, ServiceError};
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::{
     config::{ProviderKind, ProviderServices},
     model::failure,
 };
+pub use loopback::{CHATGPT_CALLBACK_PORT, LoopbackServer};
 
 pub type SecretWriter =
     Arc<dyn Fn(ProviderKind, String, String) -> BoxFuture<'static, Result<()>> + Send + Sync>;
 
-#[derive(Deserialize, Serialize)]
-pub(super) struct Credential {
+pub const CLAUDE_CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+pub const CLAUDE_AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
+pub const CLAUDE_TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
+pub const CLAUDE_REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
+// Only what inference needs; Claude Code-specific scopes are unnecessary and rejected by Anthropic.
+pub const CLAUDE_SCOPE: &str = "user:profile user:inference";
+pub const CLAUDE_CODE_IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
+
+pub const CHATGPT_CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
+pub const CHATGPT_AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
+pub const CHATGPT_TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
+pub const CHATGPT_REDIRECT_URI: &str = "http://localhost:1455/auth/callback";
+pub const CHATGPT_SCOPE: &str = "openid profile email offline_access";
+pub const CHATGPT_API_BASE_URL: &str = "https://chatgpt.com/backend-api/codex";
+
+pub const COPILOT_CLIENT_ID: &str = "Iv1.b507a08c87ecfe98";
+pub const COPILOT_DEVICE_CODE_URL: &str = "https://github.com/login/device/code";
+pub const COPILOT_ACCESS_TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
+pub const COPILOT_SESSION_TOKEN_URL: &str = "https://api.github.com/copilot_internal/v2/token";
+pub const COPILOT_USER_AGENT: &str = "GitHubCopilotChat/0.26.7";
+pub const COPILOT_EDITOR_VERSION: &str = "vscode/1.99.3";
+pub const COPILOT_PLUGIN_VERSION: &str = "copilot-chat/0.26.7";
+pub const COPILOT_INTEGRATION_ID: &str = "vscode-chat";
+
+pub const GROK_CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
+pub const GROK_DEVICE_CODE_URL: &str = "https://auth.x.ai/oauth2/device/code";
+pub const GROK_TOKEN_URL: &str = "https://auth.x.ai/oauth2/token";
+pub const GROK_SCOPE: &str = "openid profile email offline_access grok-cli:access api:access";
+
+pub const KIMI_CODE_DOCS_URL: &str = "https://www.kimi.com/en/help/kimi-code/membership-guide";
+
+const REFRESH_SKEW_MS: u64 = 120_000;
+const MAX_OAUTH_RESPONSE_BYTES: usize = 65_536;
+const MAX_AUTHORIZATION_INPUT_BYTES: usize = 8_192;
+const OAUTH_HTTP_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Credential {
     #[serde(rename = "type")]
-    kind: String,
-    refresh: String,
+    pub kind: String,
+    pub refresh: String,
     pub access: String,
-    expires: u64,
+    pub expires: u64,
     #[serde(rename = "accountId", skip_serializing_if = "Option::is_none")]
     pub account_id: Option<String>,
+    #[serde(
+        rename = "reauthRequired",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub reauth_required: Option<String>,
 }
 
-pub(super) fn parse(secret: &str) -> Option<Credential> {
-    serde_json::from_str::<Credential>(secret)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pkce {
+    pub verifier: String,
+    pub challenge: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CodeConnectSession {
+    pub url: String,
+    pub verifier: String,
+    pub state: String,
+    pub expires_at_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeviceConnectSession {
+    pub user_code: String,
+    pub verification_url: String,
+    pub device_code: String,
+    pub interval_ms: u64,
+    pub expires_at_ms: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParsedAuthorization {
+    pub code: String,
+    pub state: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DevicePollOutcome {
+    Pending,
+    Connected(Credential),
+}
+
+#[derive(Clone, Debug)]
+pub struct OAuthEndpoints {
+    pub claude_token_url: String,
+    pub chatgpt_token_url: String,
+    pub copilot_device_code_url: String,
+    pub copilot_access_token_url: String,
+    pub copilot_session_token_url: String,
+    pub grok_device_code_url: String,
+    pub grok_token_url: String,
+    pub strict_verification_hosts: bool,
+}
+
+impl Default for OAuthEndpoints {
+    fn default() -> Self {
+        Self {
+            claude_token_url: CLAUDE_TOKEN_URL.into(),
+            chatgpt_token_url: CHATGPT_TOKEN_URL.into(),
+            copilot_device_code_url: COPILOT_DEVICE_CODE_URL.into(),
+            copilot_access_token_url: COPILOT_ACCESS_TOKEN_URL.into(),
+            copilot_session_token_url: COPILOT_SESSION_TOKEN_URL.into(),
+            grok_device_code_url: GROK_DEVICE_CODE_URL.into(),
+            grok_token_url: GROK_TOKEN_URL.into(),
+            strict_verification_hosts: true,
+        }
+    }
+}
+
+pub fn is_oauth_provider(provider: &str) -> bool {
+    matches!(provider, "claude" | "chatgpt" | "grok" | "github_copilot")
+}
+
+pub fn is_subscription_provider(provider: &str) -> bool {
+    is_oauth_provider(provider) || provider == "kimi_code"
+}
+
+pub fn provider_display_name(provider: &str) -> &'static str {
+    match provider {
+        "claude" => "Claude",
+        "chatgpt" => "ChatGPT",
+        "grok" => "Grok",
+        "github_copilot" => "GitHub Copilot",
+        "kimi_code" => "Kimi Code",
+        _ => "Subscription",
+    }
+}
+
+pub fn subscription_twin_id(provider: &str) -> Option<&'static str> {
+    match provider {
+        "openai" => Some("chatgpt"),
+        "anthropic" => Some("claude"),
+        "xai" => Some("grok"),
+        "moonshot" => Some("kimi_code"),
+        _ => None,
+    }
+}
+
+pub fn parse(secret: &str) -> Option<Credential> {
+    let trimmed = secret.trim();
+    if !trimmed.starts_with('{') {
+        return None;
+    }
+    serde_json::from_str::<Credential>(trimmed)
         .ok()
-        .filter(|c| c.kind == "oauth" && !c.refresh.is_empty())
+        .filter(|c| c.kind == "oauth" && (!c.refresh.is_empty() || c.reauth_required.is_some()))
+}
+
+pub fn serialize(credential: &Credential) -> Result<String> {
+    serde_json::to_string(credential).map_err(failure)
+}
+
+pub fn is_reauth_required(secret: &str) -> Option<String> {
+    parse(secret).and_then(|credential| credential.reauth_required)
+}
+
+pub fn random_url_token(byte_length: usize) -> String {
+    let mut output = Vec::with_capacity(byte_length);
+    while output.len() < byte_length {
+        // Combine 3 OS-CSPRNG UUIDv4 values (366 bits) through SHA-256 to get 32 uniform bytes.
+        let mut entropy = [0u8; 48];
+        entropy[..16].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        entropy[16..32].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        entropy[32..48].copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        let digest = Sha256::digest(entropy);
+        let needed = (byte_length - output.len()).min(digest.len());
+        output.extend_from_slice(&digest[..needed]);
+    }
+    URL_SAFE_NO_PAD.encode(output)
+}
+
+pub fn create_pkce() -> Pkce {
+    let verifier = random_url_token(32);
+    let digest = Sha256::digest(verifier.as_bytes());
+    let challenge = URL_SAFE_NO_PAD.encode(digest);
+    Pkce {
+        verifier,
+        challenge,
+    }
+}
+
+/// Encodes OAuth authorize query pairs with `%20` for spaces (never `+`), matching RFC 3986
+/// unreserved characters so Anthropic and OS URL openers accept the URL verbatim.
+pub fn encode_authorize_query(params: &[(&str, &str)]) -> String {
+    params
+        .iter()
+        .map(|(key, value)| format!("{}={}", percent_encode(key), percent_encode(value)))
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn percent_encode(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(byte as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(byte >> 4) as usize] as char);
+            out.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+    }
+    out
+}
+
+pub fn claude_authorize_url(challenge: &str, state: &str) -> String {
+    format!(
+        "{CLAUDE_AUTHORIZE_URL}?{}",
+        encode_authorize_query(&[
+            ("code", "true"),
+            ("client_id", CLAUDE_CLIENT_ID),
+            ("response_type", "code"),
+            ("redirect_uri", CLAUDE_REDIRECT_URI),
+            ("scope", CLAUDE_SCOPE),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+            ("state", state),
+        ])
+    )
+}
+
+pub fn chatgpt_authorize_url(challenge: &str, state: &str) -> String {
+    format!(
+        "{CHATGPT_AUTHORIZE_URL}?{}",
+        encode_authorize_query(&[
+            ("response_type", "code"),
+            ("client_id", CHATGPT_CLIENT_ID),
+            ("redirect_uri", CHATGPT_REDIRECT_URI),
+            ("scope", CHATGPT_SCOPE),
+            ("code_challenge", challenge),
+            ("code_challenge_method", "S256"),
+            ("state", state),
+            ("id_token_add_organizations", "true"),
+            ("codex_cli_simplified_flow", "true"),
+            ("originator", "codex_cli_rs"),
+        ])
+    )
+}
+
+pub fn start_claude_connect() -> CodeConnectSession {
+    let pkce = create_pkce();
+    // Anthropic rejects shorter states with "Invalid request format".
+    let state = random_url_token(32);
+    CodeConnectSession {
+        url: claude_authorize_url(&pkce.challenge, &state),
+        verifier: pkce.verifier,
+        state,
+        expires_at_ms: now_ms().saturating_add(15 * 60_000),
+    }
+}
+
+pub fn start_chatgpt_connect() -> CodeConnectSession {
+    let pkce = create_pkce();
+    let state = random_url_token(16);
+    CodeConnectSession {
+        url: chatgpt_authorize_url(&pkce.challenge, &state),
+        verifier: pkce.verifier,
+        state,
+        expires_at_ms: now_ms().saturating_add(15 * 60_000),
+    }
+}
+
+pub fn parse_authorization_input(input: &str) -> Result<ParsedAuthorization> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err(failure("Paste the authorization code to continue."));
+    }
+    if trimmed.len() > MAX_AUTHORIZATION_INPUT_BYTES || trimmed.contains(['\r', '\n']) {
+        return Err(failure("Paste a valid authorization code to continue."));
+    }
+
+    if let Ok(url) = url::Url::parse(trimmed) {
+        let mut code = None;
+        let mut state = None;
+        for (key, value) in url.query_pairs() {
+            let value = value.trim();
+            if value.is_empty() {
+                continue;
+            }
+            match key.as_ref() {
+                "code" if code.is_none() => code = Some(value.to_owned()),
+                "state" if state.is_none() => state = Some(value.to_owned()),
+                _ => {}
+            }
+        }
+        if let Some(code) = code {
+            return Ok(ParsedAuthorization { code, state });
+        }
+    }
+
+    if let Some((code_part, state_part)) = trimmed.split_once('#') {
+        let code = code_part.trim();
+        let state = state_part.trim();
+        if code.is_empty() {
+            return Err(failure("Paste the authorization code to continue."));
+        }
+        return Ok(ParsedAuthorization {
+            code: code.to_owned(),
+            state: (!state.is_empty()).then(|| state.to_owned()),
+        });
+    }
+
+    Ok(ParsedAuthorization {
+        code: trimmed.to_owned(),
+        state: None,
+    })
+}
+
+pub fn looks_like_authorization_input(input: &str) -> bool {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let Ok(parsed) = parse_authorization_input(trimmed) else {
+        return false;
+    };
+    if trimmed.contains("://") && !parsed.code.is_empty() {
+        return true;
+    }
+    if trimmed.contains('#') && !parsed.code.is_empty() && parsed.state.is_some() {
+        return true;
+    }
+    parsed.code.starts_with("ac_")
+}
+
+pub fn parse_chatgpt_account_id(jwt: &str) -> Option<String> {
+    let payload = decode_jwt_payload(jwt)?;
+    if let Some(nested) = payload
+        .get("https://api.openai.com/auth")
+        .and_then(|auth| auth.get("chatgpt_account_id"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(nested.to_owned());
+    }
+    if let Some(direct) = payload
+        .get("chatgpt_account_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        return Some(direct.to_owned());
+    }
+    payload
+        .get("organizations")
+        .and_then(Value::as_array)
+        .and_then(|orgs| orgs.first())
+        .and_then(|first| first.get("id"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
+pub fn parse_chatgpt_residency(jwt: &str) -> Option<String> {
+    let payload = decode_jwt_payload(jwt)?;
+    let residency = payload
+        .get("https://api.openai.com/auth")
+        .and_then(|auth| auth.get("chatgpt_compute_residency"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            payload
+                .get("chatgpt_compute_residency")
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+        })?;
+    (residency != "no_constraint").then(|| residency.to_owned())
+}
+
+fn decode_jwt_payload(jwt: &str) -> Option<Value> {
+    let payload = jwt.split('.').nth(1)?;
+    let decoded = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).ok()?;
+    serde_json::from_slice(&decoded).ok()
+}
+
+pub fn chatgpt_codex_url(url: &str) -> String {
+    let Ok(parsed) = reqwest::Url::parse(url) else {
+        return url.to_owned();
+    };
+    if parsed.host_str() != Some("api.openai.com") {
+        return url.to_owned();
+    }
+    let path = parsed.path();
+    let suffix = if path == "/v1" {
+        ""
+    } else if let Some(rest) = path.strip_prefix("/v1/") {
+        rest
+    } else {
+        path.trim_start_matches('/')
+    };
+    let mut out = if suffix.is_empty() {
+        CHATGPT_API_BASE_URL.to_owned()
+    } else {
+        format!("{CHATGPT_API_BASE_URL}/{suffix}")
+    };
+    if let Some(query) = parsed.query() {
+        out.push('?');
+        out.push_str(query);
+    }
+    out
+}
+
+pub async fn complete_code_connect(
+    provider: &str,
+    session: &CodeConnectSession,
+    raw_input: &str,
+) -> Result<Credential> {
+    complete_code_connect_with_endpoints(provider, session, raw_input, &OAuthEndpoints::default())
+        .await
+}
+
+pub async fn complete_code_connect_with_endpoints(
+    provider: &str,
+    session: &CodeConnectSession,
+    raw_input: &str,
+    endpoints: &OAuthEndpoints,
+) -> Result<Credential> {
+    if now_ms() >= session.expires_at_ms {
+        return Err(failure("This sign-in expired. Try connecting again."));
+    }
+    let parsed = parse_authorization_input(raw_input)?;
+    if let Some(state) = parsed.state.as_deref()
+        && state != session.state
+    {
+        return Err(failure("This sign-in expired. Try connecting again."));
+    }
+    let client = oauth_client()?;
+    let request = match provider {
+        "claude" => client
+            .post(&endpoints.claude_token_url)
+            .header("Accept", "application/json")
+            .json(&json!({
+                "grant_type": "authorization_code",
+                "client_id": CLAUDE_CLIENT_ID,
+                "code": parsed.code,
+                "state": parsed.state.as_deref().unwrap_or(&session.state),
+                "redirect_uri": CLAUDE_REDIRECT_URI,
+                "code_verifier": session.verifier,
+            })),
+        "chatgpt" => client
+            .post(&endpoints.chatgpt_token_url)
+            .header("Accept", "application/json")
+            .form(&[
+                ("grant_type", "authorization_code"),
+                ("client_id", CHATGPT_CLIENT_ID),
+                ("code", parsed.code.as_str()),
+                ("redirect_uri", CHATGPT_REDIRECT_URI),
+                ("code_verifier", session.verifier.as_str()),
+            ]),
+        _ => {
+            return Err(failure(
+                "This provider does not use authorization code sign-in.",
+            ));
+        }
+    };
+    let fallback = format!(
+        "Could not connect {} subscription.",
+        provider_display_name(provider)
+    );
+    let (status, body) = send_json_request(request, &fallback).await?;
+    credential_from_token_response(&body, status, &fallback, None)
+}
+
+pub async fn start_device_connect(provider: &str) -> Result<DeviceConnectSession> {
+    start_device_connect_with_endpoints(provider, &OAuthEndpoints::default()).await
+}
+
+pub async fn start_device_connect_with_endpoints(
+    provider: &str,
+    endpoints: &OAuthEndpoints,
+) -> Result<DeviceConnectSession> {
+    let client = oauth_client()?;
+    let (request, fallback) = match provider {
+        "github_copilot" => (
+            client
+                .post(&endpoints.copilot_device_code_url)
+                .header("Accept", "application/json")
+                .header("User-Agent", COPILOT_USER_AGENT)
+                .json(&json!({
+                    "client_id": COPILOT_CLIENT_ID,
+                    "scope": "read:user",
+                })),
+            "Could not start GitHub Copilot login.",
+        ),
+        "grok" => (
+            client
+                .post(&endpoints.grok_device_code_url)
+                .header("Accept", "application/json")
+                .form(&[("client_id", GROK_CLIENT_ID), ("scope", GROK_SCOPE)]),
+            "Could not start Grok login.",
+        ),
+        _ => return Err(failure("This provider does not use device sign-in.")),
+    };
+    let (status, body) = send_json_request(request, fallback).await?;
+    let user_code = string_field(&body, "user_code");
+    let device_code = string_field(&body, "device_code");
+    let verification_url = string_field(&body, "verification_uri_complete")
+        .or_else(|| string_field(&body, "verification_uri"));
+    let (Some(user_code), Some(device_code), Some(verification_url)) =
+        (user_code, device_code, verification_url)
+    else {
+        return Err(failure(oauth_error_message(&body, fallback)));
+    };
+    if !status.is_success() {
+        return Err(failure(oauth_error_message(&body, fallback)));
+    }
+    validate_verification_url(
+        provider,
+        verification_url,
+        endpoints.strict_verification_hosts,
+    )?;
+    let interval_secs = body["interval"].as_u64().unwrap_or(5).max(1);
+    let expires_in_secs = body["expires_in"].as_u64().unwrap_or(900).clamp(30, 1800);
+    Ok(DeviceConnectSession {
+        user_code: user_code.to_owned(),
+        verification_url: verification_url.to_owned(),
+        device_code: device_code.to_owned(),
+        interval_ms: interval_secs.saturating_mul(1000),
+        expires_at_ms: now_ms().saturating_add(expires_in_secs.saturating_mul(1000)),
+    })
+}
+
+fn validate_verification_url(provider: &str, raw: &str, strict_hosts: bool) -> Result<()> {
+    let parsed = reqwest::Url::parse(raw)
+        .map_err(|_| failure("The provider returned an invalid sign-in URL."))?;
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(failure("The provider returned an invalid sign-in URL."));
+    }
+    if !strict_hosts {
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(failure("The provider returned an invalid sign-in URL."));
+        }
+        return Ok(());
+    }
+    let host_ok = match provider {
+        "github_copilot" => parsed.host_str() == Some("github.com"),
+        "grok" => matches!(parsed.host_str(), Some("auth.x.ai" | "accounts.x.ai")),
+        _ => false,
+    };
+    if parsed.scheme() != "https" || !host_ok {
+        return Err(failure("The provider returned an invalid sign-in URL."));
+    }
+    Ok(())
+}
+
+pub async fn poll_device_connect_once(
+    provider: &str,
+    session: &mut DeviceConnectSession,
+) -> Result<DevicePollOutcome> {
+    poll_device_connect_once_with_endpoints(provider, session, &OAuthEndpoints::default()).await
+}
+
+pub async fn poll_device_connect_once_with_endpoints(
+    provider: &str,
+    session: &mut DeviceConnectSession,
+    endpoints: &OAuthEndpoints,
+) -> Result<DevicePollOutcome> {
+    if now_ms() >= session.expires_at_ms {
+        return Err(failure(
+            "This sign-in code expired. Start connecting again.",
+        ));
+    }
+    let client = oauth_client()?;
+    let (request, fallback) = match provider {
+        "github_copilot" => (
+            client
+                .post(&endpoints.copilot_access_token_url)
+                .header("Accept", "application/json")
+                .header("User-Agent", COPILOT_USER_AGENT)
+                .json(&json!({
+                    "client_id": COPILOT_CLIENT_ID,
+                    "device_code": session.device_code,
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+                })),
+            "GitHub Copilot authorization failed.",
+        ),
+        "grok" => (
+            client
+                .post(&endpoints.grok_token_url)
+                .header("Accept", "application/json")
+                .form(&[
+                    ("client_id", GROK_CLIENT_ID),
+                    ("device_code", session.device_code.as_str()),
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                ]),
+            "Grok authorization failed.",
+        ),
+        _ => return Err(failure("This provider does not use device sign-in.")),
+    };
+    let (status, body) = send_json_request(request, fallback).await?;
+    match string_field(&body, "error") {
+        Some("authorization_pending") => return Ok(DevicePollOutcome::Pending),
+        Some("slow_down") => {
+            let server_interval_ms = body["interval"]
+                .as_u64()
+                .map(|secs| secs.max(1).saturating_mul(1000))
+                .unwrap_or(0);
+            session.interval_ms = session
+                .interval_ms
+                .saturating_add(5_000)
+                .max(server_interval_ms);
+            return Ok(DevicePollOutcome::Pending);
+        }
+        Some("expired_token") => {
+            return Err(failure(
+                "This sign-in code expired. Start connecting again.",
+            ));
+        }
+        Some("access_denied") => {
+            return Err(failure("Authorization was declined. Try connecting again."));
+        }
+        _ => {}
+    }
+
+    let Some(access_token) = string_field(&body, "access_token") else {
+        if status.is_success() && string_field(&body, "error").is_none() {
+            return Ok(DevicePollOutcome::Pending);
+        }
+        return Err(failure(oauth_error_message(&body, fallback)));
+    };
+
+    if provider == "github_copilot" {
+        let credential = exchange_copilot_session_token(access_token, endpoints, None).await?;
+        return Ok(DevicePollOutcome::Connected(credential));
+    }
+
+    let credential = credential_from_token_response(&body, status, fallback, None)?;
+    Ok(DevicePollOutcome::Connected(credential))
+}
+
+pub async fn wait_for_device_connect(
+    provider: &str,
+    session: DeviceConnectSession,
+    cancel: CancellationToken,
+) -> Result<Credential> {
+    wait_for_device_connect_with_endpoints(provider, session, cancel, &OAuthEndpoints::default())
+        .await
+}
+
+pub async fn wait_for_device_connect_with_endpoints(
+    provider: &str,
+    mut session: DeviceConnectSession,
+    cancel: CancellationToken,
+    endpoints: &OAuthEndpoints,
+) -> Result<Credential> {
+    loop {
+        let delay = Duration::from_millis(session.interval_ms.max(25));
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
+            _ = tokio::time::sleep(delay) => {}
+        }
+        let outcome = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(ServiceError::Cancelled),
+            result = poll_device_connect_once_with_endpoints(provider, &mut session, endpoints) => result?,
+        };
+        if let DevicePollOutcome::Connected(credential) = outcome {
+            return Ok(credential);
+        }
+    }
+}
+
+async fn exchange_copilot_session_token(
+    github_token: &str,
+    endpoints: &OAuthEndpoints,
+    previous_account_id: Option<String>,
+) -> Result<Credential> {
+    let client = oauth_client()?;
+    let request = client
+        .get(&endpoints.copilot_session_token_url)
+        .bearer_auth(github_token)
+        .header("Accept", "application/json")
+        .header("User-Agent", COPILOT_USER_AGENT)
+        .header("Editor-Version", COPILOT_EDITOR_VERSION)
+        .header("Editor-Plugin-Version", COPILOT_PLUGIN_VERSION)
+        .header("Copilot-Integration-Id", COPILOT_INTEGRATION_ID);
+    let fallback =
+        "GitHub did not grant Copilot access. Check your subscription and sign in again.";
+    let (status, body) = send_json_request(request, fallback).await?;
+    let token = string_field(&body, "token");
+    if !status.is_success() || token.is_none() {
+        return Err(failure(oauth_error_message(&body, fallback)));
+    }
+    let now = now_ms();
+    let expires = body["expires_at"]
+        .as_u64()
+        .unwrap_or(now / 1000 + 1500)
+        .saturating_mul(1000);
+    Ok(Credential {
+        kind: "oauth".into(),
+        refresh: github_token.to_owned(),
+        access: token.unwrap().to_owned(),
+        expires,
+        account_id: previous_account_id,
+        reauth_required: None,
+    })
 }
 
 static REFRESH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-pub(super) async fn resolve(
+pub async fn resolve(
     services: &ProviderServices,
     provider: &str,
     secret: String,
 ) -> Result<String> {
-    if !matches!(provider, "claude" | "chatgpt" | "grok" | "github_copilot") {
+    resolve_with_endpoints(services, provider, secret, &OAuthEndpoints::default()).await
+}
+
+pub async fn resolve_with_endpoints(
+    services: &ProviderServices,
+    provider: &str,
+    secret: String,
+    endpoints: &OAuthEndpoints,
+) -> Result<String> {
+    if !is_oauth_provider(provider) {
         return Ok(secret);
     }
     let Some(mut credential) = parse(&secret) else {
         return Ok(secret);
     };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(failure)?
-        .as_millis() as u64;
-    if !credential.access.is_empty() && credential.expires > now + 120_000 {
+    let now = now_ms();
+    if credential.reauth_required.is_none()
+        && !credential.access.is_empty()
+        && credential.expires > now.saturating_add(REFRESH_SKEW_MS)
+    {
         return Ok(secret);
     }
     let _lock = REFRESH.lock().await;
+    let now = now_ms();
     if let Some(latest) = (services.secret)(ProviderKind::Llm, provider.into())
         .await?
         .and_then(|s| parse(&s))
     {
         credential = latest;
-        if !credential.access.is_empty() && credential.expires > now + 120_000 {
-            return serde_json::to_string(&credential).map_err(failure);
+        if credential.reauth_required.is_none()
+            && !credential.access.is_empty()
+            && credential.expires > now.saturating_add(REFRESH_SKEW_MS)
+        {
+            return serialize(&credential);
         }
     }
-    let client = reqwest::Client::builder()
-        .user_agent(ANARLOG_USER_AGENT)
-        .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(failure)?;
+    if let Some(reason) = credential.reauth_required.as_deref() {
+        return Err(failure(reauth_error_message(provider, Some(reason))));
+    }
+    if credential.refresh.is_empty() {
+        let reason = "Missing refresh token".to_owned();
+        mark_reauth_required(services, provider, &mut credential, reason.clone()).await;
+        return Err(failure(reauth_error_message(provider, Some(&reason))));
+    }
+    let client = oauth_client()?;
     let request = match provider {
-        "claude" => client.post("https://platform.claude.com/v1/oauth/token").json(&json!({
-            "grant_type":"refresh_token", "client_id":"9d1c250a-e61b-44d9-88ed-5944d1962f5e", "refresh_token":credential.refresh
-        })),
-        "chatgpt" => client.post("https://auth.openai.com/oauth/token").form(&[
-            ("grant_type","refresh_token"),("client_id","app_EMoamEEZ73f0CkXaXp7hrann"),("refresh_token", &credential.refresh)
-        ]),
-        "grok" => client.post("https://auth.x.ai/oauth2/token").form(&[
-            ("grant_type","refresh_token"),("client_id","b1a00492-073a-47ea-816f-4c329264a828"),("refresh_token", &credential.refresh)
-        ]),
-        "github_copilot" => client.get("https://api.github.com/copilot_internal/v2/token")
-            .bearer_auth(&credential.refresh).header("Accept", "application/json")
-            .header("User-Agent", "GitHubCopilotChat/0.26.7").header("Editor-Version", "vscode/1.99.3")
-            .header("Editor-Plugin-Version","copilot-chat/0.26.7").header("Copilot-Integration-Id","vscode-chat"),
+        "claude" => client
+            .post(&endpoints.claude_token_url)
+            .header("Accept", "application/json")
+            .json(&json!({
+                "grant_type": "refresh_token",
+                "client_id": CLAUDE_CLIENT_ID,
+                "refresh_token": credential.refresh,
+            })),
+        "chatgpt" => client
+            .post(&endpoints.chatgpt_token_url)
+            .header("Accept", "application/json")
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", CHATGPT_CLIENT_ID),
+                ("refresh_token", credential.refresh.as_str()),
+            ]),
+        "grok" => client
+            .post(&endpoints.grok_token_url)
+            .header("Accept", "application/json")
+            .form(&[
+                ("grant_type", "refresh_token"),
+                ("client_id", GROK_CLIENT_ID),
+                ("refresh_token", credential.refresh.as_str()),
+            ]),
+        "github_copilot" => client
+            .get(&endpoints.copilot_session_token_url)
+            .bearer_auth(&credential.refresh)
+            .header("Accept", "application/json")
+            .header("User-Agent", COPILOT_USER_AGENT)
+            .header("Editor-Version", COPILOT_EDITOR_VERSION)
+            .header("Editor-Plugin-Version", COPILOT_PLUGIN_VERSION)
+            .header("Copilot-Integration-Id", COPILOT_INTEGRATION_ID),
         _ => return Err(failure("Unknown subscription provider.")),
     };
-    let mut response = request
-        .send()
-        .await
-        .map_err(|_| failure("Subscription refresh failed; sign in again."))?;
-    if !response.status().is_success() {
+    let response = request.send().await.map_err(|_| {
+        failure(format!(
+            "Could not reach {} to refresh your subscription. Check your connection and try again.",
+            provider_display_name(provider)
+        ))
+    })?;
+    let status = response.status();
+    let data = read_limited_bytes(response).await?;
+    let body: Value = serde_json::from_slice(&data).unwrap_or(Value::Null);
+    if !status.is_success() {
+        let error_code = string_field(&body, "error");
+        if is_reauth_error(status, error_code) {
+            let reason = oauth_error_detail(&body).unwrap_or_else(|| status.to_string());
+            mark_reauth_required(services, provider, &mut credential, reason.clone()).await;
+            return Err(failure(reauth_error_message(provider, Some(&reason))));
+        }
         return Err(failure(format!(
-            "Subscription refresh returned {}; sign in again.",
-            response.status()
+            "{} subscription refresh failed ({status}). Try again.",
+            provider_display_name(provider)
         )));
     }
-    if response.content_length().is_some_and(|len| len > 65536) {
+    if !body.is_object() {
+        return Err(failure("Invalid subscription response."));
+    }
+    let updated = if provider == "github_copilot" {
+        let token = string_field(&body, "token")
+            .ok_or_else(|| failure("Subscription refresh did not return access."))?;
+        let expires = body["expires_at"]
+            .as_u64()
+            .unwrap_or(now / 1000 + 1500)
+            .saturating_mul(1000);
+        Credential {
+            kind: "oauth".into(),
+            refresh: credential.refresh,
+            access: token.to_owned(),
+            expires,
+            account_id: credential.account_id,
+            reauth_required: None,
+        }
+    } else {
+        credential_from_token_response(
+            &body,
+            status,
+            "Subscription refresh did not return access.",
+            Some(&credential),
+        )?
+    };
+    let encoded = serialize(&updated)?;
+    (services.secret_write)(ProviderKind::Llm, provider.into(), encoded.clone()).await?;
+    Ok(encoded)
+}
+
+async fn mark_reauth_required(
+    services: &ProviderServices,
+    provider: &str,
+    credential: &mut Credential,
+    reason: String,
+) {
+    credential.access.clear();
+    credential.expires = 0;
+    credential.reauth_required = Some(reason);
+    if let Ok(encoded) = serialize(credential)
+        && let Err(error) =
+            (services.secret_write)(ProviderKind::Llm, provider.into(), encoded).await
+    {
+        tracing::warn!(%error, provider, "could not persist subscription re-authentication state");
+    }
+}
+
+fn is_reauth_error(status: reqwest::StatusCode, error_code: Option<&str>) -> bool {
+    matches!(status.as_u16(), 400 | 401 | 403)
+        || matches!(
+            error_code,
+            Some("invalid_grant" | "invalid_token" | "unauthorized_client" | "access_denied")
+        )
+}
+
+pub fn reauth_error_message(provider: &str, detail: Option<&str>) -> String {
+    let name = provider_display_name(provider);
+    match detail.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(detail) => format!(
+            "Your {name} subscription session expired ({detail}). Reconnect {name} in Settings → Intelligence."
+        ),
+        None => format!(
+            "Your {name} subscription session expired. Reconnect {name} in Settings → Intelligence."
+        ),
+    }
+}
+
+fn credential_from_token_response(
+    body: &Value,
+    status: reqwest::StatusCode,
+    fallback: &str,
+    previous: Option<&Credential>,
+) -> Result<Credential> {
+    let access = string_field(body, "access_token");
+    if !status.is_success() || access.is_none() {
+        return Err(failure(oauth_error_message(body, fallback)));
+    }
+    let access = access.unwrap();
+    let refresh = string_field(body, "refresh_token")
+        .map(str::to_owned)
+        .or_else(|| previous.map(|prev| prev.refresh.clone()))
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| access.to_owned());
+    let expires_in = body["expires_in"].as_u64().unwrap_or(3600);
+    let account_id = string_field(body, "id_token")
+        .and_then(parse_chatgpt_account_id)
+        .or_else(|| parse_chatgpt_account_id(access))
+        .or_else(|| string_field(body, "account_id").map(str::to_owned))
+        .or_else(|| previous.and_then(|prev| prev.account_id.clone()));
+    Ok(Credential {
+        kind: "oauth".into(),
+        refresh,
+        access: access.to_owned(),
+        expires: now_ms().saturating_add(expires_in.saturating_mul(1000)),
+        account_id,
+        reauth_required: None,
+    })
+}
+
+fn oauth_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(ANARLOG_USER_AGENT)
+        .timeout(OAUTH_HTTP_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(failure)
+}
+
+async fn send_json_request(
+    request: reqwest::RequestBuilder,
+    fallback: &str,
+) -> Result<(reqwest::StatusCode, Value)> {
+    let response = request.send().await.map_err(|_| failure(fallback))?;
+    let status = response.status();
+    let data = read_limited_bytes(response).await?;
+    if data.is_empty() {
+        return Ok((status, json!({})));
+    }
+    let body = serde_json::from_slice::<Value>(&data).unwrap_or(Value::Null);
+    Ok((status, body))
+}
+
+async fn read_limited_bytes(mut response: reqwest::Response) -> Result<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_OAUTH_RESPONSE_BYTES as u64)
+    {
         return Err(failure("Oversized subscription response."));
     }
     let mut data = Vec::new();
@@ -105,47 +971,48 @@ pub(super) async fn resolve(
         .await
         .map_err(|_| failure("Invalid subscription response."))?
     {
-        if data.len() + chunk.len() > 65536 {
+        if data.len().saturating_add(chunk.len()) > MAX_OAUTH_RESPONSE_BYTES {
             return Err(failure("Oversized subscription response."));
         }
         data.extend_from_slice(&chunk);
     }
-    let body: Value =
-        serde_json::from_slice(&data).map_err(|_| failure("Invalid subscription response."))?;
-    credential.access = body[if provider == "github_copilot" {
-        "token"
-    } else {
-        "access_token"
-    }]
-    .as_str()
-    .filter(|s| !s.is_empty())
-    .ok_or_else(|| failure("Subscription refresh did not return access."))?
-    .into();
-    if let Some(refresh) = body["refresh_token"].as_str() {
-        credential.refresh = refresh.into();
-    }
-    credential.expires = if provider == "github_copilot" {
-        body["expires_at"]
-            .as_u64()
-            .unwrap_or(now / 1000 + 1500)
-            .saturating_mul(1000)
-    } else {
-        now.saturating_add(
-            body["expires_in"]
-                .as_u64()
-                .unwrap_or(3600)
-                .saturating_mul(1000),
-        )
-    };
-    if let Some(account) = body["account_id"].as_str() {
-        credential.account_id = Some(account.into());
-    }
-    let encoded = serde_json::to_string(&credential).map_err(failure)?;
-    (services.secret_write)(ProviderKind::Llm, provider.into(), encoded.clone()).await?;
-    Ok(encoded)
+    Ok(data)
+}
+
+fn string_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+}
+
+fn oauth_error_detail(body: &Value) -> Option<String> {
+    let raw = string_field(body, "error_description")
+        .or_else(|| string_field(body, "error"))
+        .or_else(|| string_field(body, "message"))?;
+    let cleaned: String = raw
+        .chars()
+        .filter(|ch| !ch.is_control() || *ch == ' ')
+        .take(200)
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn oauth_error_message(body: &Value, fallback: &str) -> String {
+    oauth_error_detail(body).unwrap_or_else(|| fallback.to_owned())
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 /// Saves provider keys where shipping does for this identifier, chunked when long.
+/// Passing an empty value removes the entry so disconnecting clears keyring state cleanly.
 pub fn keyring_writer(identifier: String) -> SecretWriter {
     store_writer(anlg_desktop_identity::SecureStore::keyring(&identifier))
 }
@@ -160,16 +1027,624 @@ where
         let store = store.clone();
         Box::pin(async move {
             tokio::task::spawn_blocking(move || {
-                store
-                    .write(
-                        super::config::PROVIDER_KEYS,
-                        &format!("{}:{provider}", kind.key()),
-                        &value,
-                    )
-                    .map_err(failure)
+                let key = format!("{}:{provider}", kind.key());
+                if value.is_empty() {
+                    store.delete(super::config::PROVIDER_KEYS, &key)
+                } else {
+                    store.write(super::config::PROVIDER_KEYS, &key, &value)
+                }
+                .map_err(failure)
             })
             .await
             .map_err(failure)?
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        collections::HashMap,
+        sync::{Arc, Mutex},
+    };
+
+    use wiremock::{
+        Mock, MockServer, ResponseTemplate,
+        matchers::{body_json, body_string_contains, header, method, path},
+    };
+
+    use super::*;
+
+    fn test_jwt(payload: Value) -> String {
+        let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#);
+        let body = URL_SAFE_NO_PAD.encode(payload.to_string());
+        format!("{header}.{body}.sig")
+    }
+
+    fn mock_endpoints(server: &MockServer) -> OAuthEndpoints {
+        let base = server.uri();
+        OAuthEndpoints {
+            claude_token_url: format!("{base}/v1/oauth/token"),
+            chatgpt_token_url: format!("{base}/oauth/token"),
+            copilot_device_code_url: format!("{base}/login/device/code"),
+            copilot_access_token_url: format!("{base}/login/oauth/access_token"),
+            copilot_session_token_url: format!("{base}/copilot_internal/v2/token"),
+            grok_device_code_url: format!("{base}/oauth2/device/code"),
+            grok_token_url: format!("{base}/oauth2/token"),
+            strict_verification_hosts: false,
+        }
+    }
+
+    #[test]
+    fn pkce_and_authorize_urls_match_provider_contracts() {
+        let pkce = create_pkce();
+        assert_eq!(pkce.verifier.len(), 43);
+        assert_eq!(
+            pkce.challenge,
+            URL_SAFE_NO_PAD.encode(Sha256::digest(pkce.verifier.as_bytes()))
+        );
+
+        let claude = start_claude_connect();
+        assert!(
+            claude
+                .url
+                .starts_with("https://claude.ai/oauth/authorize?code=true&")
+        );
+        assert!(!claude.url.contains('+'));
+        assert!(
+            claude
+                .url
+                .contains("scope=user%3Aprofile%20user%3Ainference&")
+        );
+        assert_eq!(
+            claude.state.len(),
+            43,
+            "Anthropic requires 32-byte base64url state"
+        );
+        let parsed_claude = url::Url::parse(&claude.url).unwrap();
+        let params: HashMap<_, _> = parsed_claude.query_pairs().into_owned().collect();
+        assert_eq!(
+            params.get("client_id").map(String::as_str),
+            Some(CLAUDE_CLIENT_ID)
+        );
+        assert_eq!(
+            params.get("redirect_uri").map(String::as_str),
+            Some(CLAUDE_REDIRECT_URI)
+        );
+        assert_eq!(
+            params.get("code_challenge_method").map(String::as_str),
+            Some("S256")
+        );
+
+        let chatgpt = start_chatgpt_connect();
+        assert!(!chatgpt.url.contains('+'));
+        assert!(
+            chatgpt
+                .url
+                .contains("redirect_uri=http%3A%2F%2Flocalhost%3A1455%2Fauth%2Fcallback")
+        );
+        let parsed_chatgpt = url::Url::parse(&chatgpt.url).unwrap();
+        let params: HashMap<_, _> = parsed_chatgpt.query_pairs().into_owned().collect();
+        assert_eq!(
+            params.get("client_id").map(String::as_str),
+            Some(CHATGPT_CLIENT_ID)
+        );
+        assert_eq!(
+            params.get("originator").map(String::as_str),
+            Some("codex_cli_rs")
+        );
+        assert_eq!(
+            params.get("codex_cli_simplified_flow").map(String::as_str),
+            Some("true")
+        );
+
+        assert_eq!(
+            parse_authorization_input("abc123#xyz").unwrap(),
+            ParsedAuthorization {
+                code: "abc123".into(),
+                state: Some("xyz".into()),
+            }
+        );
+        assert_eq!(
+            parse_authorization_input("http://localhost:1455/auth/callback?code=codex-1&state=s1")
+                .unwrap(),
+            ParsedAuthorization {
+                code: "codex-1".into(),
+                state: Some("s1".into()),
+            }
+        );
+        assert!(parse_authorization_input("  ").is_err());
+        assert!(parse_authorization_input("line1\nline2").is_err());
+
+        let jwt = test_jwt(json!({
+            "https://api.openai.com/auth": {
+                "chatgpt_account_id": "acct_workspace",
+                "chatgpt_compute_residency": "us"
+            }
+        }));
+        assert_eq!(
+            parse_chatgpt_account_id(&jwt).as_deref(),
+            Some("acct_workspace")
+        );
+        assert_eq!(parse_chatgpt_residency(&jwt).as_deref(), Some("us"));
+        assert_eq!(
+            chatgpt_codex_url("https://api.openai.com/v1/responses"),
+            "https://chatgpt.com/backend-api/codex/responses"
+        );
+    }
+
+    #[tokio::test]
+    async fn claude_and_chatgpt_code_exchange_verify_state_and_extract_credentials() {
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+
+        let claude_session = CodeConnectSession {
+            url: claude_authorize_url("chal", "expected-claude-state"),
+            verifier: "claude-verifier".into(),
+            state: "expected-claude-state".into(),
+            expires_at_ms: now_ms() + 60_000,
+        };
+        assert!(
+            complete_code_connect_with_endpoints(
+                "claude",
+                &claude_session,
+                "ac_123#wrong-state",
+                &endpoints,
+            )
+            .await
+            .is_err()
+        );
+
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .and(header("user-agent", ANARLOG_USER_AGENT))
+            .and(body_json(json!({
+                "grant_type": "authorization_code",
+                "client_id": CLAUDE_CLIENT_ID,
+                "code": "ac_123",
+                "state": "expected-claude-state",
+                "redirect_uri": CLAUDE_REDIRECT_URI,
+                "code_verifier": "claude-verifier",
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "claude-access",
+                "refresh_token": "claude-refresh",
+                "expires_in": 3600
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let claude_cred = complete_code_connect_with_endpoints(
+            "claude",
+            &claude_session,
+            "ac_123#expected-claude-state",
+            &endpoints,
+        )
+        .await
+        .unwrap();
+        assert_eq!(claude_cred.access, "claude-access");
+        assert_eq!(claude_cred.refresh, "claude-refresh");
+        assert_eq!(claude_cred.reauth_required, None);
+        assert_eq!(parse(&serialize(&claude_cred).unwrap()), Some(claude_cred));
+
+        let id_token = test_jwt(json!({
+            "https://api.openai.com/auth": { "chatgpt_account_id": "acct_codex" }
+        }));
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .and(header("user-agent", ANARLOG_USER_AGENT))
+            .and(body_string_contains("grant_type=authorization_code"))
+            .and(body_string_contains("code=codex-code"))
+            .and(body_string_contains("code_verifier=chatgpt-verifier"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "chatgpt-access",
+                "refresh_token": "chatgpt-refresh",
+                "id_token": id_token,
+                "expires_in": 3600
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let chatgpt_session = CodeConnectSession {
+            url: chatgpt_authorize_url("chal", "cgpt-state"),
+            verifier: "chatgpt-verifier".into(),
+            state: "cgpt-state".into(),
+            expires_at_ms: now_ms() + 60_000,
+        };
+        let chatgpt_cred = complete_code_connect_with_endpoints(
+            "chatgpt",
+            &chatgpt_session,
+            "http://localhost:1455/auth/callback?code=codex-code&state=cgpt-state",
+            &endpoints,
+        )
+        .await
+        .unwrap();
+        assert_eq!(chatgpt_cred.access, "chatgpt-access");
+        assert_eq!(chatgpt_cred.refresh, "chatgpt-refresh");
+        assert_eq!(chatgpt_cred.account_id.as_deref(), Some("acct_codex"));
+    }
+
+    #[tokio::test]
+    async fn copilot_and_grok_device_flows_poll_slow_down_and_exchange_tokens() {
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+
+        Mock::given(method("POST"))
+            .and(path("/login/device/code"))
+            .and(header("user-agent", COPILOT_USER_AGENT))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "device_code": "gh-dev-1",
+                "user_code": "ABCD-1234",
+                "verification_uri": format!("{}/login/device", server.uri()),
+                "interval": 1,
+                "expires_in": 600
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut copilot = start_device_connect_with_endpoints("github_copilot", &endpoints)
+            .await
+            .unwrap();
+        assert_eq!(copilot.user_code, "ABCD-1234");
+        assert_eq!(copilot.interval_ms, 1000);
+
+        Mock::given(method("POST"))
+            .and(path("/login/oauth/access_token"))
+            .and(header("user-agent", COPILOT_USER_AGENT))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "error": "slow_down"
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        assert_eq!(
+            poll_device_connect_once_with_endpoints("github_copilot", &mut copilot, &endpoints)
+                .await
+                .unwrap(),
+            DevicePollOutcome::Pending
+        );
+        assert_eq!(copilot.interval_ms, 6000);
+
+        Mock::given(method("POST"))
+            .and(path("/login/oauth/access_token"))
+            .and(header("user-agent", COPILOT_USER_AGENT))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "gho_secret"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/v2/token"))
+            .and(header("authorization", "Bearer gho_secret"))
+            .and(header("user-agent", COPILOT_USER_AGENT))
+            .and(header("editor-version", COPILOT_EDITOR_VERSION))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "token": "copilot-session-tok",
+                "expires_at": (now_ms() / 1000) + 1800
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let DevicePollOutcome::Connected(copilot_cred) =
+            poll_device_connect_once_with_endpoints("github_copilot", &mut copilot, &endpoints)
+                .await
+                .unwrap()
+        else {
+            panic!("expected Copilot connection");
+        };
+        assert_eq!(copilot_cred.refresh, "gho_secret");
+        assert_eq!(copilot_cred.access, "copilot-session-tok");
+
+        Mock::given(method("POST"))
+            .and(path("/oauth2/device/code"))
+            .and(header("user-agent", ANARLOG_USER_AGENT))
+            .and(body_string_contains(GROK_CLIENT_ID))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "device_code": "grok-dev-1",
+                "user_code": "GROK-9999",
+                "verification_uri_complete": format!("{}/verify?code=GROK-9999", server.uri()),
+                "interval": 1,
+                "expires_in": 600
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/oauth2/token"))
+            .and(header("user-agent", ANARLOG_USER_AGENT))
+            .and(body_string_contains("device_code=grok-dev-1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "grok-access",
+                "refresh_token": "grok-refresh",
+                "expires_in": 3600
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let mut grok = start_device_connect_with_endpoints("grok", &endpoints)
+            .await
+            .unwrap();
+        let DevicePollOutcome::Connected(grok_cred) =
+            poll_device_connect_once_with_endpoints("grok", &mut grok, &endpoints)
+                .await
+                .unwrap()
+        else {
+            panic!("expected Grok connection");
+        };
+        assert_eq!(grok_cred.access, "grok-access");
+        assert_eq!(grok_cred.refresh, "grok-refresh");
+    }
+
+    #[tokio::test]
+    async fn refresh_400_and_401_mark_reauth_required_and_stop_retry_loop() {
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            device_fingerprint: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    Box::pin(async move {
+                        let mut map = secrets.lock().unwrap();
+                        if value.is_empty() {
+                            map.remove(&(kind, provider));
+                        } else {
+                            map.insert((kind, provider), value);
+                        }
+                        Ok(())
+                    })
+                })
+            },
+        };
+
+        // 1. Transient 503 does not mark reauth_required so refresh remains retryable.
+        let expired = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "stale-refresh".into(),
+            access: "old-access".into(),
+            expires: 1,
+            account_id: Some("acct_1".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        secrets
+            .lock()
+            .unwrap()
+            .insert((ProviderKind::Llm, "chatgpt".into()), expired.clone());
+
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(ResponseTemplate::new(503))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+
+        let transient = resolve_with_endpoints(&services, "chatgpt", expired.clone(), &endpoints)
+            .await
+            .unwrap_err();
+        assert!(transient.to_string().contains("503"));
+        let stored_after_503 = secrets
+            .lock()
+            .unwrap()
+            .get(&(ProviderKind::Llm, "chatgpt".into()))
+            .cloned()
+            .unwrap();
+        assert_eq!(is_reauth_required(&stored_after_503), None);
+
+        // 2. 400 invalid_grant persists reauthRequired and short-circuits subsequent calls.
+        Mock::given(method("POST"))
+            .and(path("/oauth/token"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "error": "invalid_grant",
+                "error_description": "Refresh token expired"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let first_err = resolve_with_endpoints(&services, "chatgpt", expired.clone(), &endpoints)
+            .await
+            .unwrap_err();
+        assert!(first_err.to_string().contains("Reconnect ChatGPT"));
+        assert!(first_err.to_string().contains("Refresh token expired"));
+
+        let stored = secrets
+            .lock()
+            .unwrap()
+            .get(&(ProviderKind::Llm, "chatgpt".into()))
+            .cloned()
+            .unwrap();
+        let parsed = parse(&stored).unwrap();
+        assert_eq!(parsed.access, "");
+        assert_eq!(parsed.expires, 0);
+        assert_eq!(
+            parsed.reauth_required.as_deref(),
+            Some("Refresh token expired")
+        );
+
+        // Second call must short-circuit without making a second HTTP request (wiremock expect(1)).
+        let second_err = resolve_with_endpoints(&services, "chatgpt", stored, &endpoints)
+            .await
+            .unwrap_err();
+        assert!(second_err.to_string().contains("Reconnect ChatGPT"));
+
+        // 3. 401 on GitHub Copilot also marks reauth_required without retrying in a loop.
+        let expired_copilot = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "revoked-gho".into(),
+            access: "old-copilot".into(),
+            expires: 1,
+            account_id: None,
+            reauth_required: None,
+        })
+        .unwrap();
+        secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, "github_copilot".into()),
+            expired_copilot.clone(),
+        );
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/v2/token"))
+            .respond_with(ResponseTemplate::new(401).set_body_json(json!({
+                "message": "Bad credentials"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let copilot_err =
+            resolve_with_endpoints(&services, "github_copilot", expired_copilot, &endpoints)
+                .await
+                .unwrap_err();
+        assert!(copilot_err.to_string().contains("Reconnect GitHub Copilot"));
+        let stored_copilot = secrets
+            .lock()
+            .unwrap()
+            .get(&(ProviderKind::Llm, "github_copilot".into()))
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            is_reauth_required(&stored_copilot).as_deref(),
+            Some("Bad credentials")
+        );
+        assert!(
+            resolve_with_endpoints(&services, "github_copilot", stored_copilot, &endpoints)
+                .await
+                .is_err()
+        );
+
+        // 4. Reconnecting with a fresh credential clears the block immediately.
+        let fresh = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "fresh-refresh".into(),
+            access: "fresh-access".into(),
+            expires: now_ms() + 3_600_000,
+            account_id: Some("acct_1".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+        secrets
+            .lock()
+            .unwrap()
+            .insert((ProviderKind::Llm, "chatgpt".into()), fresh.clone());
+        assert_eq!(
+            resolve_with_endpoints(&services, "chatgpt", expired, &endpoints)
+                .await
+                .unwrap(),
+            fresh
+        );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn store_writer_round_trips_and_deletes_on_empty_value() {
+        #[derive(Default)]
+        struct MemoryKeychain {
+            entries: Mutex<HashMap<(String, String), String>>,
+        }
+        struct MemorySlot {
+            keychain: Arc<MemoryKeychain>,
+            key: (String, String),
+        }
+        impl anlg_desktop_identity::SecretSlot for MemorySlot {
+            fn get(&self) -> keyring::Result<String> {
+                self.keychain
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .get(&self.key)
+                    .cloned()
+                    .ok_or(keyring::Error::NoEntry)
+            }
+            fn set(&self, value: &str) -> keyring::Result<()> {
+                self.keychain
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .insert(self.key.clone(), value.to_owned());
+                Ok(())
+            }
+            fn delete(&self) -> keyring::Result<()> {
+                self.keychain
+                    .entries
+                    .lock()
+                    .unwrap()
+                    .remove(&self.key)
+                    .map(|_| ())
+                    .ok_or(keyring::Error::NoEntry)
+            }
+        }
+
+        let keychain = Arc::new(MemoryKeychain::default());
+        let make_store = || {
+            let keychain = keychain.clone();
+            anlg_desktop_identity::SecureStore::new(
+                "com.hyprnote.stable",
+                move |service, account| {
+                    Ok(MemorySlot {
+                        keychain: keychain.clone(),
+                        key: (service.to_owned(), account.to_owned()),
+                    })
+                },
+            )
+        };
+        let reader = super::super::config::store_secrets(make_store());
+        let writer = store_writer(make_store());
+
+        let credential = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "r1".into(),
+            access: "a1".into(),
+            expires: now_ms() + 60_000,
+            account_id: Some("acct_1".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+
+        writer(ProviderKind::Llm, "chatgpt".into(), credential.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            reader(ProviderKind::Llm, "chatgpt".into()).await.unwrap(),
+            Some(credential)
+        );
+
+        writer(ProviderKind::Llm, "chatgpt".into(), String::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            reader(ProviderKind::Llm, "chatgpt".into()).await.unwrap(),
+            None
+        );
+    }
 }
