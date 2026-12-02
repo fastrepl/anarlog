@@ -7,7 +7,17 @@ use crate::types::{
     CreateEventRequest, Event, ListCalendarsResponse, ListEventsRequest, ListEventsResponse,
 };
 
+const GRAPH_V1_PREFIX: &str = "https://graph.microsoft.com/v1.0";
 const MAX_PAGES: usize = 1_000;
+
+#[derive(Clone, Copy)]
+enum CollectionTarget<'a> {
+    Calendars,
+    CalendarEvents {
+        calendar_id: &'a str,
+        endpoint: &'static str,
+    },
+}
 
 pub struct OutlookCalendarClient<C> {
     http: C,
@@ -23,7 +33,7 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
         let mut response: ListCalendarsResponse = serde_json::from_slice(&bytes)?;
         let mut seen = HashSet::new();
         while let Some(link) = response.odata_next_link.take() {
-            let path = next_page_path(&link, "/me/calendars", &mut seen)?;
+            let path = next_page_path(&link, CollectionTarget::Calendars, &mut seen)?;
             let bytes = self.http.get(path).await.map_err(Error::Http)?;
             let page: ListCalendarsResponse = serde_json::from_slice(&bytes)?;
             response.value.extend(page.value);
@@ -33,15 +43,15 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
     }
 
     pub async fn list_events(&self, req: ListEventsRequest) -> Result<ListEventsResponse, Error> {
-        let calendar_id = &req.calendar_id;
+        let encoded_calendar_id = urlencoding::encode(&req.calendar_id);
 
         let use_calendar_view = req.start_date_time.is_some() && req.end_date_time.is_some();
-
-        let base_path = if use_calendar_view {
-            format!("/me/calendars/{calendar_id}/calendarView")
+        let endpoint = if use_calendar_view {
+            "calendarView"
         } else {
-            format!("/me/calendars/{calendar_id}/events")
+            "events"
         };
+        let base_path = format!("/me/calendars/{encoded_calendar_id}/{endpoint}");
 
         let mut query_parts: Vec<String> = Vec::new();
 
@@ -74,7 +84,7 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
         }
 
         let full_path = if query_parts.is_empty() {
-            base_path.clone()
+            base_path
         } else {
             format!("{}?{}", base_path, query_parts.join("&"))
         };
@@ -85,9 +95,13 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
         if req.top.is_some() {
             return Ok(response);
         }
+        let target = CollectionTarget::CalendarEvents {
+            calendar_id: &req.calendar_id,
+            endpoint,
+        };
         let mut seen = HashSet::new();
         while let Some(link) = response.odata_next_link.take() {
-            let path = next_page_path(&link, &base_path, &mut seen)?;
+            let path = next_page_path(&link, target, &mut seen)?;
             let bytes = self.http.get(path).await.map_err(Error::Http)?;
             let page: ListEventsResponse = serde_json::from_slice(&bytes)?;
             response.value.extend(page.value);
@@ -97,8 +111,8 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
     }
 
     pub async fn create_event(&self, req: CreateEventRequest) -> Result<Event, Error> {
-        let calendar_id = &req.calendar_id;
-        let path = format!("/me/calendars/{calendar_id}/events");
+        let encoded_calendar_id = urlencoding::encode(&req.calendar_id);
+        let path = format!("/me/calendars/{encoded_calendar_id}/events");
 
         let body = serde_json::to_vec(&req.event)?;
         let bytes = self
@@ -113,16 +127,17 @@ impl<C: HttpClient> OutlookCalendarClient<C> {
 
 fn next_page_path<'a>(
     link: &'a str,
-    collection_path: &str,
+    target: CollectionTarget<'_>,
     seen: &mut HashSet<String>,
 ) -> Result<&'a str, Error> {
     // Keep Graph's opaque query intact, but never send the connection to another resource.
     let path = link
-        .strip_prefix("https://graph.microsoft.com/v1.0")
+        .strip_prefix(GRAPH_V1_PREFIX)
         .filter(|path| {
-            path.split_once('?').is_some_and(|(resource, query)| {
-                resource == collection_path && !query.is_empty() && !path.contains('#')
-            })
+            !path.contains('#')
+                && path.split_once('?').is_some_and(|(resource, query)| {
+                    !query.is_empty() && matches_collection_resource(resource, target)
+                })
         })
         .ok_or(Error::InvalidNextLink)?;
     if seen.len() >= MAX_PAGES - 1 {
@@ -132,6 +147,129 @@ fn next_page_path<'a>(
         return Err(Error::RepeatedNextLink);
     }
     Ok(path)
+}
+
+fn matches_collection_resource(resource: &str, target: CollectionTarget<'_>) -> bool {
+    let Some(stripped) = resource.strip_prefix('/') else {
+        return false;
+    };
+    if stripped.is_empty() || stripped.contains('\\') {
+        return false;
+    }
+    if stripped
+        .split('/')
+        .any(|segment| segment.is_empty() || is_dot_segment(segment))
+    {
+        return false;
+    }
+
+    let Some(rest) = strip_user_prefix(stripped) else {
+        return false;
+    };
+
+    match target {
+        CollectionTarget::Calendars => rest.eq_ignore_ascii_case("calendars"),
+        CollectionTarget::CalendarEvents {
+            calendar_id,
+            endpoint,
+        } => {
+            let Some((cal_part, ep)) = rest.rsplit_once('/') else {
+                return false;
+            };
+            if !ep.eq_ignore_ascii_case(endpoint) {
+                return false;
+            }
+            if let Some((prefix, raw_id)) = cal_part.split_once('/')
+                && prefix.eq_ignore_ascii_case("calendars")
+                && !raw_id.contains('/')
+            {
+                return decode_segment(raw_id, false).is_some_and(|decoded| decoded == calendar_id);
+            }
+            parse_odata_key(cal_part, "calendars").is_some_and(|raw_id| {
+                decode_segment(raw_id, true).is_some_and(|decoded| decoded == calendar_id)
+            })
+        }
+    }
+}
+
+fn strip_user_prefix(stripped: &str) -> Option<&str> {
+    let (first, rest) = stripped.split_once('/')?;
+    if first.eq_ignore_ascii_case("me") {
+        return Some(rest);
+    }
+    if first.eq_ignore_ascii_case("users") {
+        let (uid, after_uid) = rest.split_once('/')?;
+        return is_valid_user_id(uid, false).then_some(after_uid);
+    }
+    if let Some(uid) = parse_odata_key(first, "users") {
+        return is_valid_user_id(uid, true).then_some(rest);
+    }
+    None
+}
+
+fn is_dot_segment(segment: &str) -> bool {
+    matches!(segment, "." | "..")
+        || urlencoding::decode(segment).is_ok_and(|decoded| matches!(decoded.as_ref(), "." | ".."))
+}
+
+fn is_valid_user_id(raw: &str, odata_quoted: bool) -> bool {
+    decode_segment(raw, odata_quoted).is_some_and(|decoded| {
+        !decoded.is_empty()
+            && !matches!(decoded.as_str(), "." | "..")
+            && !decoded
+                .chars()
+                .any(|ch| matches!(ch, '/' | '\\' | '?' | '#') || ch.is_control())
+    })
+}
+
+fn parse_odata_key<'a>(segment: &'a str, entity_set: &str) -> Option<&'a str> {
+    let prefix_len = entity_set.len();
+    let name = segment.get(..prefix_len)?;
+    if !name.eq_ignore_ascii_case(entity_set) {
+        return None;
+    }
+    let inner = segment
+        .get(prefix_len..)?
+        .strip_prefix('(')?
+        .strip_suffix(')')?;
+    if let Some(quoted) = inner.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+        return Some(quoted);
+    }
+    let start = inner.get(..3)?;
+    let mid = inner.get(3..)?;
+    let split = mid.len().checked_sub(3)?;
+    let quoted = mid.get(..split)?;
+    let end = mid.get(split..)?;
+    if start.eq_ignore_ascii_case("%27") && end.eq_ignore_ascii_case("%27") {
+        return Some(quoted);
+    }
+    None
+}
+
+fn decode_segment(raw: &str, odata_quoted: bool) -> Option<String> {
+    if raw.is_empty() {
+        return None;
+    }
+    if odata_quoted {
+        // OData string literals escape single quotes as `''`; reject unescaped single quotes.
+        let mut unescaped = String::with_capacity(raw.len());
+        let mut chars = raw.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if ch == '\'' {
+                if chars.next() != Some('\'') {
+                    return None;
+                }
+                unescaped.push('\'');
+            } else {
+                unescaped.push(ch);
+            }
+        }
+        let decoded = urlencoding::decode(&unescaped).ok()?;
+        Some(decoded.into_owned())
+    } else {
+        let decoded = urlencoding::decode(raw).ok()?;
+        Some(decoded.into_owned())
+    }
 }
 
 #[cfg(test)]
