@@ -45,7 +45,7 @@ impl PendingSegmentTracker {
         span_ms: Option<(i64, i64)>,
         unindexed_only: bool,
     ) -> Option<usize> {
-        let mut text_matches = Vec::new();
+        let incoming = span_ms?;
         let mut overlap_matches = Vec::new();
         let mut text_and_overlap = Vec::new();
 
@@ -53,26 +53,21 @@ impl PendingSegmentTracker {
             if unindexed_only && entry.provider_index.is_some() {
                 continue;
             }
-            let text_match = !normalized.is_empty() && entry.normalized_text == normalized;
-            let overlap_match = span_ms
-                .zip(entry.span_ms)
-                .is_some_and(|(incoming, pending)| spans_overlap(pending, incoming));
-            if text_match {
-                text_matches.push(pos);
+            if !entry
+                .span_ms
+                .is_some_and(|pending| spans_overlap(pending, incoming))
+            {
+                continue;
             }
-            if overlap_match {
-                overlap_matches.push(pos);
-            }
-            if text_match && overlap_match {
+            overlap_matches.push(pos);
+            if !normalized.is_empty() && entry.normalized_text == normalized {
                 text_and_overlap.push(pos);
             }
         }
 
         if text_and_overlap.len() == 1 {
             Some(text_and_overlap[0])
-        } else if text_matches.len() == 1 {
-            Some(text_matches[0])
-        } else if text_matches.is_empty() && overlap_matches.len() == 1 {
+        } else if text_and_overlap.is_empty() && overlap_matches.len() == 1 {
             Some(overlap_matches[0])
         } else {
             None
@@ -213,22 +208,21 @@ impl ElevenLabsAdapter {
         let retain_after_final = |pending: &mut VecDeque<PendingSegmentEntry>,
                                   resolved_index: Option<u64>,
                                   matched_commit_id: Option<u64>| {
+            let lies_after_final = |entry_span: Option<(i64, i64)>| match (span_ms, entry_span) {
+                (Some((final_start, final_end)), Some((pending_start, pending_end))) => {
+                    pending_start >= final_end && pending_end > final_start
+                }
+                _ => false,
+            };
             pending.retain(|entry| {
                 if matched_commit_id == Some(entry.commit_id) {
                     return false;
                 }
                 match (resolved_index, entry.provider_index) {
-                    (Some(final_idx), Some(pending_idx)) => pending_idx > final_idx,
-                    _ => match matched_commit_id {
-                        Some(final_commit_id) => entry.commit_id > final_commit_id,
-                        None => match (span_ms, entry.span_ms) {
-                            (
-                                Some((final_start, final_end)),
-                                Some((pending_start, pending_end)),
-                            ) => pending_start >= final_end && pending_end > final_start,
-                            _ => false,
-                        },
-                    },
+                    (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx => false,
+                    (Some(final_idx), Some(pending_idx)) if pending_idx > final_idx => true,
+                    (Some(_), Some(_)) => lies_after_final(entry.span_ms),
+                    _ => lies_after_final(entry.span_ms),
                 }
             });
         };

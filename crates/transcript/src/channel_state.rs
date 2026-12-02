@@ -112,27 +112,23 @@ impl ChannelState {
                 (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx => {
                     // Exact segment replacement: discard even if timestamps shifted.
                 }
-                (Some(final_idx), Some(pending_idx)) if pending_idx < final_idx => {
-                    pre_committed.extend(pending.words);
-                }
-                (Some(_), Some(_)) => {
+                (Some(final_idx), Some(pending_idx)) if pending_idx > final_idx => {
                     remaining_committed.push(pending);
                 }
-                _ => match (pending_commit_id, pending.commit_id) {
-                    (Some(final_id), Some(pending_id)) if pending_id < final_id => {
+                (Some(final_idx), Some(pending_idx)) if pending_idx < final_idx => {
+                    if pending.start_ms() >= final_end && pending.end_ms() > final_start {
+                        remaining_committed.push(pending);
+                    } else {
                         pre_committed.extend(pending.words);
                     }
-                    (Some(_), Some(_)) => {
+                }
+                _ => {
+                    if pending.end_ms() <= final_start {
+                        pre_committed.extend(pending.words);
+                    } else if pending.start_ms() >= final_end {
                         remaining_committed.push(pending);
                     }
-                    _ => {
-                        if pending.end_ms() <= final_start {
-                            pre_committed.extend(pending.words);
-                        } else if pending.start_ms() >= final_end {
-                            remaining_committed.push(pending);
-                        }
-                    }
-                },
+                }
             }
         }
         self.pending_committed = remaining_committed;
@@ -148,7 +144,12 @@ impl ChannelState {
             .into_iter()
             .filter(|w| w.start_ms > final_end)
             .collect();
-        self.watermark = final_end;
+        let pre_committed_end = pre_committed
+            .iter()
+            .map(|word| word.end_ms)
+            .max()
+            .unwrap_or(0);
+        self.watermark = self.watermark.max(final_end).max(pre_committed_end);
 
         let mut to_finalize: Vec<RawWord> = pre_final;
         to_finalize.extend(pre_committed);
