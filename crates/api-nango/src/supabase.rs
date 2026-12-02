@@ -215,39 +215,6 @@ impl SupabaseClient {
         Ok(())
     }
 
-    pub(crate) async fn delete_connection(
-        &self,
-        user_id: &str,
-        integration_id: &str,
-    ) -> Result<(), crate::error::NangoError> {
-        let service_role_key = self.service_role_key()?;
-
-        let encoded_user_id = urlencoding::encode(user_id);
-        let encoded_integration_id = urlencoding::encode(integration_id);
-        let url = format!(
-            "{}/rest/v1/nango_connections?user_id=eq.{}&integration_id=eq.{}",
-            self.supabase_url, encoded_user_id, encoded_integration_id,
-        );
-
-        let response = self
-            .http_client
-            .delete(&url)
-            .header("Authorization", format!("Bearer {}", service_role_key))
-            .header("apikey", service_role_key)
-            .send()
-            .await
-            .map_err(|e| crate::error::NangoError::Internal(e.to_string()))?;
-
-        if !response.status().is_success() {
-            let status = response.status();
-            return Err(crate::error::NangoError::Internal(format!(
-                "delete failed: {status}"
-            )));
-        }
-
-        Ok(())
-    }
-
     pub(crate) async fn delete_connection_by_connection(
         &self,
         integration_id: &str,
