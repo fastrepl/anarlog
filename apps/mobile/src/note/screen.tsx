@@ -110,7 +110,7 @@ export function NoteScreen({
     mode: NoteAutoListenMode = "prompt",
     releaseCaptureIfUnstarted = false,
   ): Promise<boolean> => {
-    if (listeningRequestRef.current) return false;
+    if (!mountedRef.current || listeningRequestRef.current) return false;
     listeningRequestRef.current = true;
     try {
       return await runRecordingConsentStart({
@@ -133,6 +133,7 @@ export function NoteScreen({
   };
 
   useMountEffect(() => {
+    mountedRef.current = true;
     captureAnalytics("note_opened", { entry_point: "mobile_note" });
     if (autoListen) {
       void startListeningWithConsent(autoListen, true);

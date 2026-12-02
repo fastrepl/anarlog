@@ -415,6 +415,7 @@ export function useSessionSummaryState(sessionId: string) {
     select: (mutation) => ({
       status: mutation.state.status,
       error: mutation.state.error,
+      submittedAt: mutation.state.submittedAt,
     }),
   });
   return states.at(-1);

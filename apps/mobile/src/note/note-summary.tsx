@@ -1,5 +1,6 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
+import { useRef } from "react";
 import { ScrollView, Text, View } from "react-native";
 
 import { useAuth } from "@/auth/context";
@@ -68,9 +69,47 @@ export function NoteSummary({
     summaryState?.error instanceof AiConsentRequiredError
       ? null
       : summaryState?.error;
-  const summarySkipped = summaryError instanceof SummarySkippedError;
   const needsTranscription =
     Boolean(audio.data) && audio.data?.transcriptStatus !== "complete";
+  const summarizeGuardRef = useRef(false);
+  const summarizeConsent = useMutation({
+    networkMode: "always",
+    mutationFn: async () => {
+      try {
+        const decision = await requestAiDataSharingConsent({
+          accountId: auth.session?.user.id ?? null,
+          kinds: ["llm"],
+          entryPoint: "summary",
+          hasPro: auth.billing.isPro,
+          bypass: auth.bypass,
+        });
+        if (decision !== "allowed") return false;
+        void summarizeSession(sessionId, {
+          beforeGenerate: onBeforeGenerate,
+        }).catch((error) => notifySummarySkipped(sessionId, error));
+        return true;
+      } catch (error) {
+        captureOperationalError(error, {
+          operation: "summary_ai_consent",
+        });
+        throw error instanceof Error && error.message.trim()
+          ? error
+          : new Error("Couldn’t start summary. Please try again.");
+      } finally {
+        summarizeGuardRef.current = false;
+      }
+    },
+  });
+  const consentError =
+    !active &&
+    !needsTranscription &&
+    !summaryPending &&
+    summarizeConsent.error &&
+    (summaryState?.submittedAt ?? 0) <= summarizeConsent.submittedAt
+      ? summarizeConsent.error
+      : null;
+  const displayedSummaryError = consentError ?? summaryError;
+  const summarySkipped = displayedSummaryError instanceof SummarySkippedError;
 
   const handleTranscribe = async () => {
     try {
@@ -90,24 +129,15 @@ export function NoteSummary({
     }
   };
 
-  const handleSummarize = async () => {
-    try {
-      const decision = await requestAiDataSharingConsent({
-        accountId: auth.session?.user.id ?? null,
-        kinds: ["llm"],
-        entryPoint: "summary",
-        hasPro: auth.billing.isPro,
-        bypass: auth.bypass,
-      });
-      if (decision !== "allowed") return;
-      void summarizeSession(sessionId, {
-        beforeGenerate: onBeforeGenerate,
-      }).catch((error) => notifySummarySkipped(sessionId, error));
-    } catch (error) {
-      captureOperationalError(error, {
-        operation: "summary_ai_consent",
-      });
-    }
+  const handleSummarize = () => {
+    if (
+      summarizeGuardRef.current ||
+      summarizeConsent.isPending ||
+      summaryPending
+    )
+      return;
+    summarizeGuardRef.current = true;
+    summarizeConsent.mutate();
   };
 
   if (!visible) return null;
@@ -162,31 +192,34 @@ export function NoteSummary({
           )}
         </>
       )}
-      {summaryError && (
+      {displayedSummaryError && (
         <Text accessibilityRole="alert" style={styles.summaryError}>
-          {summaryError.message}
+          {displayedSummaryError.message}
         </Text>
       )}
       {!active &&
         !needsTranscription &&
-        (!canSummarize || summaryError || summary || hasTranscript) && (
+        (!canSummarize ||
+          displayedSummaryError ||
+          summary ||
+          hasTranscript) && (
           <Button
             label={
               !canSummarize
                 ? "Choose summary provider"
-                : summaryError && !summarySkipped
+                : displayedSummaryError && !summarySkipped
                   ? "Retry summary"
                   : summary
                     ? "Regenerate summary"
                     : "Generate summary"
             }
-            loading={summaryPending}
+            loading={summaryPending || summarizeConsent.isPending}
             disabled={transcription === "running"}
             variant="ghost"
             size="small"
             onPress={() =>
               canSummarize
-                ? void handleSummarize()
+                ? handleSummarize()
                 : router.push("/settings/summary-provider")
             }
           />
