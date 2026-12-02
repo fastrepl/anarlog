@@ -17,7 +17,7 @@ impl SonioxAdapter {
         params: &ListenParams,
         file_path: &Path,
     ) -> Result<BatchResponse, Error> {
-        let client = reqwest::Client::new();
+        let client = crate::http_client::build_reqwest_client();
 
         let file_name = file_path
             .file_name()

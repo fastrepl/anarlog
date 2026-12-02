@@ -7814,6 +7814,7 @@ name = "llm-proxy"
 version = "0.1.0"
 dependencies = [
  "analytics",
+ "anlg-http-utils",
  "api-env",
  "async-stream",
  "axum",
@@ -9261,6 +9262,7 @@ dependencies = [
 name = "openrouter"
 version = "0.1.0"
 dependencies = [
+ "anlg-http-utils",
  "async-stream",
  "base64 0.22.1",
  "bytes",
@@ -9507,6 +9509,7 @@ name = "owhisper-client"
 version = "0.0.1"
 dependencies = [
  "am",
+ "anlg-http-utils",
  "audio-utils",
  "base64 0.22.1",
  "bytes",
@@ -14565,6 +14568,7 @@ name = "transcribe-proxy"
 version = "0.1.0"
 dependencies = [
  "analytics",
+ "anlg-http-utils",
  "api-auth",
  "api-env",
  "audio-mime",

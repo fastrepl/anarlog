@@ -3399,6 +3399,7 @@ dependencies = [
  "agent-access",
  "am",
  "analytics",
+ "anlg-http-utils",
  "anyhow",
  "api-client",
  "apple-calendar",
@@ -8967,6 +8968,7 @@ name = "owhisper-client"
 version = "0.0.1"
 dependencies = [
  "am",
+ "anlg-http-utils",
  "audio-utils",
  "base64 0.22.1",
  "bytes",
