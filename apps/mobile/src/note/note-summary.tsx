@@ -16,6 +16,7 @@ import {
   useSessionSummaryState,
 } from "@/data/summarize";
 import { transcribeSession, useTranscriptionState } from "@/data/transcribe";
+import { captureOperationalError } from "@/lib/error-reporting";
 import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { AiConsentRequiredError } from "@/settings/ai-consent-model";
 import { createStyleHook } from "@/settings/theme-provider";
@@ -26,6 +27,7 @@ import type { useNoteAudio } from "./use-note-audio";
 export function NoteSummary({
   sessionId,
   active,
+  localOnly = false,
   visible,
   summary,
   hasTranscript,
@@ -34,6 +36,7 @@ export function NoteSummary({
 }: {
   sessionId: string;
   active: boolean;
+  localOnly?: boolean;
   visible: boolean;
   summary: SessionDetail["summary"];
   hasTranscript: boolean;
@@ -68,29 +71,41 @@ export function NoteSummary({
     Boolean(audio.data) && audio.data?.transcriptStatus !== "complete";
 
   const handleTranscribe = async () => {
-    const allowed = await requestAiDataSharingConsent({
-      accountId: auth.session?.user.id ?? null,
-      kinds: ["stt", "llm"],
-      entryPoint: "transcription",
-      hasPro: auth.billing.isPro,
-      bypass: auth.bypass,
-    });
-    if (!allowed) return;
-    void transcribeSession(sessionId);
+    try {
+      const decision = await requestAiDataSharingConsent({
+        accountId: auth.session?.user.id ?? null,
+        kinds: ["stt"],
+        entryPoint: "transcription",
+        hasPro: auth.billing.isPro,
+        bypass: auth.bypass,
+      });
+      if (decision !== "allowed") return;
+      void transcribeSession(sessionId);
+    } catch (error) {
+      captureOperationalError(error, {
+        operation: "transcription_ai_consent",
+      });
+    }
   };
 
   const handleSummarize = async () => {
-    const allowed = await requestAiDataSharingConsent({
-      accountId: auth.session?.user.id ?? null,
-      kinds: ["llm"],
-      entryPoint: "summary",
-      hasPro: auth.billing.isPro,
-      bypass: auth.bypass,
-    });
-    if (!allowed) return;
-    void summarizeSession(sessionId, {
-      beforeGenerate: onBeforeGenerate,
-    }).catch((error) => notifySummarySkipped(sessionId, error));
+    try {
+      const decision = await requestAiDataSharingConsent({
+        accountId: auth.session?.user.id ?? null,
+        kinds: ["llm"],
+        entryPoint: "summary",
+        hasPro: auth.billing.isPro,
+        bypass: auth.bypass,
+      });
+      if (decision !== "allowed") return;
+      void summarizeSession(sessionId, {
+        beforeGenerate: onBeforeGenerate,
+      }).catch((error) => notifySummarySkipped(sessionId, error));
+    } catch (error) {
+      captureOperationalError(error, {
+        operation: "summary_ai_consent",
+      });
+    }
   };
 
   if (!visible) return null;
@@ -110,7 +125,9 @@ export function NoteSummary({
       {!summary && (
         <Text style={styles.summaryText}>
           {active
-            ? "Your summary will be generated after the meeting."
+            ? localOnly
+              ? "Recording locally on this device. You can transcribe and summarize it later."
+              : "Your summary will be generated after the meeting."
             : summaryPending
               ? "Generating summary…"
               : transcription === "running"

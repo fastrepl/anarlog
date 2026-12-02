@@ -31,12 +31,15 @@ import { confirmDestructive } from "@/lib/confirm";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { useKeyboardVisible } from "@/lib/use-keyboard-visible";
 import { useMountEffect } from "@/lib/use-mount-effect";
-import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 import { BodyEditor } from "./body-editor";
 import { NoteFiles } from "./note-files";
 import { NoteSummary } from "./note-summary";
+import {
+  runRecordingConsentStart,
+  type NoteAutoListenMode,
+} from "./recording-consent";
 import { RecordingDetails } from "./recording-details";
 import { useNoteAudio } from "./use-note-audio";
 import { useNoteDraft } from "./use-note-draft";
@@ -46,7 +49,7 @@ export function NoteScreen({
   autoListen,
 }: {
   id: string;
-  autoListen: boolean;
+  autoListen?: NoteAutoListenMode;
 }) {
   const styles = useStyles();
   const Colors = useColors();
@@ -103,22 +106,27 @@ export function NoteScreen({
     !hasRecordingHistory &&
     noteAttachments.length === 0;
 
-  const startListeningWithConsent = async (): Promise<boolean> => {
+  const startListeningWithConsent = async (
+    mode: NoteAutoListenMode = "prompt",
+    releaseCaptureIfUnstarted = false,
+  ): Promise<boolean> => {
     if (listeningRequestRef.current) return false;
     listeningRequestRef.current = true;
     try {
-      const allowed = await requestAiDataSharingConsent({
+      return await runRecordingConsentStart({
+        sessionId: id,
+        mode,
+        releaseCaptureIfUnstarted,
         accountId: auth.session?.user.id ?? null,
-        kinds: ["stt", "llm"],
-        entryPoint: "recording",
         hasPro: auth.billing.isPro,
         bypass: auth.bypass,
+        isMounted: () => mountedRef.current,
+        onStart: ({ localOnly }) => {
+          startedRecordingRef.current = true;
+          setListening(true);
+          void recorder.start({ localOnly });
+        },
       });
-      if (!allowed || !mountedRef.current) return false;
-      startedRecordingRef.current = true;
-      setListening(true);
-      void recorder.start();
-      return true;
     } finally {
       listeningRequestRef.current = false;
     }
@@ -127,9 +135,7 @@ export function NoteScreen({
   useMountEffect(() => {
     captureAnalytics("note_opened", { entry_point: "mobile_note" });
     if (autoListen) {
-      void startListeningWithConsent().then((started) => {
-        if (!started) endMobileCapture(id);
-      });
+      void startListeningWithConsent(autoListen, true);
     }
     return () => {
       mountedRef.current = false;
@@ -330,6 +336,7 @@ export function NoteScreen({
           <NoteSummary
             sessionId={id}
             active={active}
+            localOnly={recorder.liveStatus === "local_only"}
             visible={current.type === "enhanced"}
             summary={data.summary}
             hasTranscript={transcriptState.data === true}

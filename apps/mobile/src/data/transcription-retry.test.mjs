@@ -24,6 +24,9 @@ const fixture = (globalThis.transcriptionRetryFixture = {
   summaries: [],
   requestError: null,
   responseBody: null,
+  preferencesWait: null,
+  uploadWait: null,
+  lastUploadSignal: null,
   storage: new Map(),
 });
 const mocks = {
@@ -115,15 +118,34 @@ const mocks = {
     }
   `,
   "@/settings/providers": `export async function resolveProvider() { const f = globalThis.transcriptionRetryFixture; f.resolutions++; return f.provider; }`,
-  "@/settings/preferences": `export async function readPreferences() { return {ai_language: 'en', spoken_languages: [], personalization_dictionary_terms: []}; }`,
+  "@/settings/preferences": `export async function readPreferences() {
+    const f = globalThis.transcriptionRetryFixture;
+    if (f.preferencesWait) await f.preferencesWait;
+    return {ai_language: 'en', spoken_languages: [], personalization_dictionary_terms: []};
+  }`,
   "@/lib/ids": `import {randomUUID} from 'node:crypto'; export const id = randomUUID; export const nowIso = () => new Date().toISOString();`,
   "@/lib/env": `export const env = {apiUrl: 'https://api.anarlog.test'};`,
   "@/lib/analytics": `export function captureAnalytics() {}`,
   "@/lib/error-reporting": `export function captureOperationalError(error) { globalThis.transcriptionRetryFixture.failures.push(error); }`,
-  "./provider-transcription": `export async function requestProviderTranscription(file) {
+  "./provider-transcription": `export async function requestProviderTranscription(file, _contentType, _provider, _preferences, signal) {
     const f = globalThis.transcriptionRetryFixture; f.requests++;
+    f.lastUploadSignal = signal;
     if (f.files.has(file.path)) {
       f.uploaded.push({ path: file.path, bytes: f.files.get(file.path).slice() });
+    }
+    if (f.uploadWait) {
+      await new Promise((resolve, reject) => {
+        if (signal.aborted) {
+          reject(new Error('Aborted'));
+          return;
+        }
+        const onAbort = () => reject(new Error('Aborted'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        f.uploadWait.then(() => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        });
+      });
     }
     if (f.requestError) throw f.requestError;
     return {status: 200, body: f.responseBody ?? JSON.stringify({text: 'Recovered recording'})};
@@ -683,5 +705,62 @@ test("batch transcription and pending retries block uploads without AI consent a
   await grantAiDataSharingConsent(["stt:openai"]);
   await retryPendingTranscriptions();
   assert.equal(fixture.requests, requestsBefore + 1);
+  assert.equal(fixture.pending, false);
+});
+
+test("revoking AI consent during preference load or mid-upload aborts batch transcription and keeps the recording idle and retryable", async () => {
+  fixture.db = null;
+  fixture.files.clear();
+  fixture.sessionId = "consent-revoked-boundary";
+  fixture.pending = true;
+  fixture.provider = {
+    provider: "openai",
+    model: "whisper-1",
+    apiKey: "synthetic-key",
+  };
+  fixture.responseBody = JSON.stringify({ text: "Recovered after re-consent" });
+  await revokeAiDataSharingConsent();
+  await grantAiDataSharingConsent(["stt:openai"]);
+
+  // 1. Revoking while readPreferences() is pending prevents any upload from starting.
+  let finishPreferences;
+  fixture.preferencesWait = new Promise((resolve) => {
+    finishPreferences = resolve;
+  });
+  const requestsBefore = fixture.requests;
+  const failuresBefore = fixture.failures.length;
+  const boundaryTask = transcribeSession(fixture.sessionId);
+  await new Promise(setImmediate);
+  await revokeAiDataSharingConsent(["stt:openai"]);
+  finishPreferences();
+  fixture.preferencesWait = null;
+  await boundaryTask;
+  assert.equal(fixture.requests, requestsBefore);
+  assert.equal(fixture.failures.length, failuresBefore);
+  assert.equal(fixture.pending, true);
+
+  // 2. Revoking mid-upload aborts the active AbortSignal immediately without marking failure.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  let finishUpload;
+  fixture.uploadWait = new Promise((resolve) => {
+    finishUpload = resolve;
+  });
+  fixture.lastUploadSignal = null;
+  const inflightTask = transcribeSession(fixture.sessionId);
+  await new Promise(setImmediate);
+  assert.equal(fixture.requests, requestsBefore + 1);
+  assert.equal(fixture.lastUploadSignal?.aborted, false);
+  await revokeAiDataSharingConsent(["stt:openai"]);
+  assert.equal(fixture.lastUploadSignal?.aborted, true);
+  finishUpload();
+  fixture.uploadWait = null;
+  await inflightTask;
+  assert.equal(fixture.failures.length, failuresBefore);
+  assert.equal(fixture.pending, true);
+
+  // 3. Re-granting consent lets the pending recording retry and complete cleanly.
+  await grantAiDataSharingConsent(["stt:openai"]);
+  await retryPendingTranscriptions();
+  assert.equal(fixture.requests, requestsBefore + 2);
   assert.equal(fixture.pending, false);
 });

@@ -11,6 +11,8 @@ const fixture = (globalThis.aiConsentFixture = {
     stt: { provider: "anarlog", baseUrl: "", model: "cloud" },
     llm: { provider: "anarlog", baseUrl: "", model: "" },
   },
+  providerError: null,
+  operationalErrors: [],
 });
 
 const mocks = {
@@ -21,9 +23,18 @@ const mocks = {
       removeItem: async (key) => { f.storage.delete(key); },
     };`,
   "@/settings/providers": `const f = globalThis.aiConsentFixture;
-    export async function readProviderConfig(_accountId, kind) { return f.providers[kind]; }`,
+    export async function readProviderConfig(_accountId, kind) {
+      if (f.providerError) throw f.providerError;
+      return f.providers[kind];
+    }`,
   "./providers": `const f = globalThis.aiConsentFixture;
-    export async function readProviderConfig(_accountId, kind) { return f.providers[kind]; }`,
+    export async function readProviderConfig(_accountId, kind) {
+      if (f.providerError) throw f.providerError;
+      return f.providers[kind];
+    }`,
+  "@/lib/error-reporting": `export function captureOperationalError(error, context) {
+    globalThis.aiConsentFixture.operationalErrors.push({ error, context });
+  }`,
 };
 
 registerHooks({
@@ -69,13 +80,26 @@ const {
   requestAiDataSharingConsent,
   resolveAiConsentPrompt,
 } = await import("./ai-consent.ts");
+const {
+  autoListenParamForDecision,
+  parseAutoListenParam,
+  resolveRecordingStart,
+  runRecordingConsentStart,
+} = await import("../note/recording-consent.ts");
+const {
+  beginMobileCapture,
+  endMobileCapture,
+  getMobileCaptureActive,
+} = await import("../audio/capture-lifecycle.ts");
 
 beforeEach(async () => {
   fixture.providers = {
     stt: { provider: "anarlog", baseUrl: "", model: "cloud" },
     llm: { provider: "anarlog", baseUrl: "", model: "" },
   };
-  await resolveAiConsentPrompt(false);
+  fixture.providerError = null;
+  fixture.operationalErrors = [];
+  await resolveAiConsentPrompt("declined");
   await revokeAiDataSharingConsent();
 });
 
@@ -198,8 +222,8 @@ test("consent prompt persists approval, re-prompts when switching providers or c
   );
 
   // Declining leaves consent ungranted.
-  await resolveAiConsentPrompt(false);
-  assert.equal(await firstPrompt, false);
+  await resolveAiConsentPrompt("declined");
+  assert.equal(await firstPrompt, "declined");
   assert.equal(getAiConsentPrompt(), null);
   await assert.rejects(
     assertAiDataSharingConsent("stt", fixture.providers.stt),
@@ -222,10 +246,10 @@ test("consent prompt persists approval, re-prompts when switching providers or c
       entryPoint: "summary",
       hasPro: true,
     }),
-    false,
+    "declined",
   );
-  await resolveAiConsentPrompt(true);
-  assert.equal(await secondPrompt, true);
+  await resolveAiConsentPrompt("allowed");
+  assert.equal(await secondPrompt, "allowed");
   assert.equal(
     await requestAiDataSharingConsent({
       accountId: "account-a",
@@ -233,7 +257,7 @@ test("consent prompt persists approval, re-prompts when switching providers or c
       entryPoint: "recording",
       hasPro: true,
     }),
-    true,
+    "allowed",
   );
   assert.equal(getAiConsentPrompt(), null);
 
@@ -267,8 +291,8 @@ test("consent prompt persists approval, re-prompts when switching providers or c
     getAiConsentPrompt()?.recipients.map((item) => item.key),
     ["llm:anthropic"],
   );
-  await resolveAiConsentPrompt(true);
-  assert.equal(await switchPrompt, true);
+  await resolveAiConsentPrompt("allowed");
+  assert.equal(await switchPrompt, "allowed");
 
   // Changing custom endpoint host re-prompts for the new host.
   fixture.providers.stt = {
@@ -298,13 +322,152 @@ test("consent prompt persists approval, re-prompts when switching providers or c
 });
 
 test("inaccessible Anarlog Cloud providers do not prompt free Android users", async () => {
-  const allowed = await requestAiDataSharingConsent({
+  const decision = await requestAiDataSharingConsent({
     accountId: "account-a",
     kinds: ["stt", "llm"],
     entryPoint: "recording",
     hasPro: false,
     bypass: false,
   });
-  assert.equal(allowed, true);
+  assert.equal(decision, "allowed");
   assert.equal(getAiConsentPrompt(), null);
+});
+
+test("changing endpoints on configurable-host providers does not inherit prior AI consent", async () => {
+  const cases = [
+    ["llm", "azure_openai", "https://org-a.openai.azure.com/openai/v1", "https://org-b.openai.azure.com/openai/v1"],
+    ["llm", "azure_ai", "https://a.services.ai.azure.com", "https://b.services.ai.azure.com"],
+    ["llm", "google_vertex_ai", "https://us-central1-aiplatform.googleapis.com/v1", "https://europe-west4-aiplatform.googleapis.com/v1"],
+    ["llm", "amazon_bedrock", "https://bedrock-runtime.us-east-1.amazonaws.com", "https://bedrock-runtime.eu-west-1.amazonaws.com"],
+    ["llm", "cloudflare_workers_ai", "https://api.cloudflare.com/client/v4/accounts/a/ai/v1", "https://gateway.example.com/ai/v1"],
+    ["stt", "azure_speech", "https://eastus.api.cognitive.microsoft.com", "https://westeurope.api.cognitive.microsoft.com"],
+    ["stt", "aws_transcribe", "https://transcribestreaming.us-east-1.amazonaws.com", "https://transcribestreaming.eu-west-1.amazonaws.com"],
+    ["llm", "openai", "https://api.openai.com/v1", "https://proxy.corp.example/v1"],
+  ];
+
+  for (const [kind, provider, firstUrl, secondUrl] of cases) {
+    const first = describeAiRecipient(kind, { provider, baseUrl: firstUrl });
+    const second = describeAiRecipient(kind, { provider, baseUrl: secondUrl });
+    assert.notEqual(first.key, second.key, `${kind}:${provider} should scope key to host`);
+    assert.match(second.providerName, new RegExp(new URL(secondUrl).host.replaceAll(".", "\\.")));
+    await grantAiDataSharingConsent([first.key]);
+    await assert.rejects(
+      assertAiDataSharingConsent(kind, { provider, baseUrl: secondUrl }),
+      AiConsentRequiredError,
+    );
+  }
+});
+
+test("declining AI sharing allows local-only recording, keeps STT-only transcription unblocked by LLM, and releases capture reservation on error", async () => {
+  // Choosing local_only on recording consent starts local-only recording without granting consent.
+  const localPrompt = resolveRecordingStart({
+    mode: "prompt",
+    accountId: "account-a",
+    hasPro: true,
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    getAiConsentPrompt()?.recipients.map((item) => item.key),
+    ["stt:anarlog", "llm:anarlog"],
+  );
+  await resolveAiConsentPrompt("local_only");
+  assert.deepEqual(await localPrompt, { start: true, localOnly: true });
+  assert.deepEqual(getPrivacyPreferences().aiConsentedRecipients, []);
+
+  // Carrying local_only from Home to Note route starts local-only without re-prompting.
+  assert.equal(autoListenParamForDecision("local_only"), "local");
+  const carriedLocal = await resolveRecordingStart({
+    mode: parseAutoListenParam("local"),
+    accountId: "account-a",
+    hasPro: true,
+  });
+  assert.deepEqual(carriedLocal, { start: true, localOnly: true });
+  assert.equal(getAiConsentPrompt(), null);
+
+  // When STT is already approved and only LLM is unapproved:
+  // 1) STT-only transcription consent succeeds immediately without prompting for LLM.
+  // 2) Choosing without_summaries on recording carries "stt" without granting LLM or re-prompting.
+  fixture.providers.stt = {
+    provider: "deepgram",
+    baseUrl: "https://api.deepgram.com/v1",
+    model: "nova-3",
+  };
+  fixture.providers.llm = {
+    provider: "anthropic",
+    baseUrl: "https://api.anthropic.com/v1",
+    model: "claude-sonnet-4-5",
+  };
+  await grantAiDataSharingConsent(["stt:deepgram"]);
+  assert.equal(
+    await requestAiDataSharingConsent({
+      accountId: "account-a",
+      kinds: ["stt"],
+      entryPoint: "transcription",
+      hasPro: true,
+    }),
+    "allowed",
+  );
+  assert.equal(getAiConsentPrompt(), null);
+
+  const withoutSummaryPrompt = resolveRecordingStart({
+    mode: "prompt",
+    accountId: "account-a",
+    hasPro: true,
+  });
+  await new Promise(setImmediate);
+  assert.deepEqual(
+    getAiConsentPrompt()?.recipients.map((item) => item.key),
+    ["llm:anthropic"],
+  );
+  await resolveAiConsentPrompt("without_summaries");
+  assert.deepEqual(await withoutSummaryPrompt, { start: true, localOnly: false });
+  assert.deepEqual(getPrivacyPreferences().aiConsentedRecipients, [
+    "stt:deepgram",
+  ]);
+  assert.equal(autoListenParamForDecision("without_summaries"), "stt");
+  assert.deepEqual(
+    await resolveRecordingStart({
+      mode: parseAutoListenParam("stt"),
+      accountId: "account-a",
+      hasPro: true,
+    }),
+    { start: true, localOnly: false },
+  );
+  assert.equal(getAiConsentPrompt(), null);
+
+  // Dismissing the consent sheet releases a shortcut capture reservation.
+  const startedCalls = [];
+  beginMobileCapture("shortcut-dismissed");
+  const dismissedRun = runRecordingConsentStart({
+    sessionId: "shortcut-dismissed",
+    mode: "prompt",
+    releaseCaptureIfUnstarted: true,
+    accountId: "account-a",
+    hasPro: true,
+    isMounted: () => true,
+    onStart: (opts) => startedCalls.push(opts),
+  });
+  await new Promise(setImmediate);
+  await resolveAiConsentPrompt("declined");
+  assert.equal(await dismissedRun, false);
+  assert.equal(startedCalls.length, 0);
+  assert.equal(getMobileCaptureActive(), false);
+
+  // An error during consent lookup also releases the capture reservation instead of stalling shortcuts.
+  beginMobileCapture("shortcut-error");
+  fixture.providerError = new Error("sqlite busy");
+  const failedRun = await runRecordingConsentStart({
+    sessionId: "shortcut-error",
+    mode: "prompt",
+    releaseCaptureIfUnstarted: true,
+    accountId: "account-a",
+    hasPro: true,
+    isMounted: () => true,
+    onStart: (opts) => startedCalls.push(opts),
+  });
+  assert.equal(failedRun, false);
+  assert.equal(startedCalls.length, 0);
+  assert.equal(getMobileCaptureActive(), false);
+  assert.equal(fixture.operationalErrors.length, 1);
+  endMobileCapture("shortcut-error");
 });

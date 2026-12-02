@@ -32,7 +32,11 @@ import {
 import { pendingSummaryStatement } from "./summary-job";
 import { sharedMicrophoneContextStatement } from "./transcript-model";
 
-export type LiveTranscriptionStatus = "connecting" | "live" | "fallback";
+export type LiveTranscriptionStatus =
+  | "connecting"
+  | "live"
+  | "fallback"
+  | "local_only";
 
 const MAX_QUEUED_AUDIO_BYTES = 320_000;
 const MAX_SOCKET_BUFFERED_BYTES = 1_000_000;
@@ -287,6 +291,7 @@ export class SessionLiveTranscription {
         }
         const { startProviderLiveTranscription } =
           await import("@anlg/mobile-bridge");
+        if (this.stopping || this.connectAbort.signal.aborted) return;
         const native = await startProviderLiveTranscription(
           JSON.stringify({
             provider: provider.provider,

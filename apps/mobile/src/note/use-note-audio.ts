@@ -37,14 +37,14 @@ export function useNoteAudio(sessionId: string, hasTranscript: boolean) {
             auth.session?.user.id,
           );
           if (imported && !controller.signal.aborted) {
-            const allowed = await requestAiDataSharingConsent({
+            const decision = await requestAiDataSharingConsent({
               accountId: auth.session?.user.id ?? null,
-              kinds: ["stt", "llm"],
+              kinds: ["stt"],
               entryPoint: "transcription",
               hasPro: auth.billing.isPro,
               bypass: auth.bypass,
             });
-            if (allowed && !controller.signal.aborted) {
+            if (decision === "allowed" && !controller.signal.aborted) {
               void transcribeSession(sessionId);
             }
           }

@@ -12,13 +12,21 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { id, nowIso } from "@/lib/ids";
-import { AiConsentRequiredError } from "@/settings/ai-consent-model";
+import {
+  AiConsentRequiredError,
+  hasAiRecipientConsent,
+  type AiConsentRecipient,
+} from "@/settings/ai-consent-model";
 import { readPreferences } from "@/settings/preferences";
 import {
   applyTranscriptionPreferences,
   type Preferences,
 } from "@/settings/preferences-model";
-import { assertAiDataSharingConsent } from "@/settings/privacy-store";
+import {
+  assertAiDataSharingConsent,
+  getPrivacyPreferences,
+  subscribePrivacyPreferences,
+} from "@/settings/privacy-store";
 import { resolveProvider } from "@/settings/providers";
 import {
   normalizeTranscriptionResponse,
@@ -433,6 +441,7 @@ async function requestTranscription(
   timeoutMs: number,
   provider: ProviderConfig & { apiKey: string },
   preferences: Preferences,
+  recipient: AiConsentRecipient,
 ): Promise<{ status: number; body: string }> {
   const url = applyTranscriptionPreferences(
     new URL(
@@ -445,48 +454,82 @@ async function requestTranscription(
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
   const controller = new AbortController();
+  let revoked = false;
+  const abortIfRevoked = () => {
+    if (
+      !hasAiRecipientConsent(
+        getPrivacyPreferences().aiConsentedRecipients,
+        recipient.key,
+      )
+    ) {
+      revoked = true;
+      if (!controller.signal.aborted) {
+        controller.abort(new AiConsentRequiredError(recipient));
+      }
+      return true;
+    }
+    return false;
+  };
+  const unsubscribePrivacy = subscribePrivacyPreferences(abortIfRevoked);
+  if (abortIfRevoked()) {
+    unsubscribePrivacy();
+    throw new AiConsentRequiredError(recipient);
+  }
   const timer = setTimeout(
     () => controller.abort(new Error("stt timeout")),
     timeoutMs,
   );
   try {
-    if (provider.provider !== "anarlog")
-      return await requestProviderTranscription(
+    let outcome: { status: number; body: string };
+    if (provider.provider !== "anarlog") {
+      outcome = await requestProviderTranscription(
         file,
         contentType,
         provider,
         preferences,
         controller.signal,
       );
-    if (Platform.OS === "web") {
+    } else if (Platform.OS === "web") {
       const response = await fetch(url, {
         method: "POST",
         headers,
         body: file,
         signal: controller.signal,
       });
-      return {
+      if (revoked) {
+        await response.body?.cancel().catch(() => {});
+        throw new AiConsentRequiredError(recipient);
+      }
+      outcome = {
         status: response.status,
         body: await readBoundedTranscriptionResponse(response),
       };
+    } else {
+      // Expo's native upload API streams the request from disk but returns the
+      // response as one materialized string and exposes no response-size option.
+      // The proxy cap is therefore the hard native boundary; this assertion also
+      // rejects a misconfigured or older proxy after it returns.
+      const result = await file.upload(url, {
+        httpMethod: "POST",
+        headers,
+        signal: controller.signal,
+      });
+      if (revoked) throw new AiConsentRequiredError(recipient);
+      const contentLength =
+        Object.entries(result.headers).find(
+          ([name]) => name.toLowerCase() === "content-length",
+        )?.[1] ?? null;
+      assertBoundedTranscriptionResponse(result.body, contentLength);
+      outcome = { status: result.status, body: result.body };
     }
-    // Expo's native upload API streams the request from disk but returns the
-    // response as one materialized string and exposes no response-size option.
-    // The proxy cap is therefore the hard native boundary; this assertion also
-    // rejects a misconfigured or older proxy after it returns.
-    const result = await file.upload(url, {
-      httpMethod: "POST",
-      headers,
-      signal: controller.signal,
-    });
-    const contentLength =
-      Object.entries(result.headers).find(
-        ([name]) => name.toLowerCase() === "content-length",
-      )?.[1] ?? null;
-    assertBoundedTranscriptionResponse(result.body, contentLength);
-    return { status: result.status, body: result.body };
+    if (revoked) throw new AiConsentRequiredError(recipient);
+    return outcome;
+  } catch (error) {
+    if (revoked) throw new AiConsentRequiredError(recipient);
+    throw error;
   } finally {
     clearTimeout(timer);
+    unsubscribePrivacy();
   }
 }
 
@@ -660,7 +703,7 @@ async function runTranscription(
     }
 
     const selected = await resolveProvider("stt");
-    await assertAiDataSharingConsent("stt", selected);
+    const recipient = await assertAiDataSharingConsent("stt", selected);
     const model = batchTranscriptionModel(selected.provider, selected.model);
     if (!model)
       throw transcriptionFailure(
@@ -670,6 +713,14 @@ async function runTranscription(
       );
     provider = { ...selected, model };
     preferences = await readPreferences();
+    if (
+      !hasAiRecipientConsent(
+        getPrivacyPreferences().aiConsentedRecipients,
+        recipient.key,
+      )
+    ) {
+      throw new AiConsentRequiredError(recipient);
+    }
     const token = provider.provider === "anarlog" ? provider.apiKey : undefined;
 
     response = await requestTranscription(
@@ -681,7 +732,9 @@ async function runTranscription(
       requestTimeoutMs(sizeBytes),
       provider,
       preferences,
+      recipient,
     ).catch((error) => {
+      if (error instanceof AiConsentRequiredError) throw error;
       throw withTranscriptionStage(error, "request");
     });
   } finally {

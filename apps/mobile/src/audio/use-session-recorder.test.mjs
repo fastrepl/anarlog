@@ -369,3 +369,33 @@ test("stream.start() rejecting with ERR_AUDIO_STREAM_START_CANCELLED after a sta
     fixture.throwOnOperationalError = true;
   }
 });
+
+test("local-only recording saves audio without starting live transcription, batch fallback, or automatic summary", async () => {
+  fixture.cleanups = [];
+  fixture.duration = 0;
+  fixture.fallback = false;
+  const liveBefore = fixture.liveCaptures.length;
+  const batchBefore = fixture.batch.length;
+  const summariesBefore = fixture.summaries.length;
+  const markedBefore = fixture.markedComplete.length;
+  const publishedBefore = fixture.published.length;
+
+  const recorder = useSessionRecorder("local-only-note", false);
+  await recorder.start({ localOnly: true });
+  fixture.send();
+  assert.equal(await recorder.stop(), "saved");
+
+  assert.equal(fixture.published.length, publishedBefore + 1);
+  assert.equal(fixture.liveCaptures.length, liveBefore);
+  assert.equal(fixture.batch.length, batchBefore);
+  assert.equal(fixture.summaries.length, summariesBefore);
+  assert.equal(fixture.markedComplete.length, markedBefore);
+  assert.equal(getMobileCaptureActive(), false);
+
+  // A subsequent AI-enabled recording on the same note resumes transcription normally.
+  await recorder.start({ localOnly: false });
+  fixture.send();
+  assert.equal(await recorder.stop(), "saved");
+  assert.equal(fixture.liveCaptures.length, liveBefore + 1);
+  assert.equal(fixture.summaries.length, summariesBefore + 1);
+});

@@ -67,7 +67,7 @@ export function useSessionRecorder(
   durationMs: number;
   liveStatus: LiveTranscriptionStatus;
   liveTranscript: string;
-  start: () => Promise<void>;
+  start: (options?: { localOnly?: boolean }) => Promise<void>;
   stop: () => Promise<StopResult>;
   retry: () => Promise<StopResult>;
 } {
@@ -93,6 +93,7 @@ export function useSessionRecorder(
   const captureStartedAtRef = useRef(0);
   const continuationTranscriptIdRef = useRef<string | null>(null);
   const captureRegisteredRef = useRef(false);
+  const localOnlyRef = useRef(false);
   const stopRef = useRef<() => Promise<StopResult>>(async () => "noop");
 
   const registerCapture = useCallback(() => {
@@ -205,28 +206,30 @@ export function useSessionRecorder(
         reportFailure("save_failed", error, "recording_stream_write");
         return;
       }
-      liveRef.current ??= new SessionLiveTranscription(
-        sessionId,
-        buffer.sampleRate,
-        buffer.channels,
-        ({ status, text }) => {
-          if (!activeRef.current || runId !== runIdRef.current) {
-            return;
-          }
-          setLiveStatus(status);
-          setLiveTranscript(text);
-        },
-        {
-          startedAtMs: Math.round(
-            captureStartedAtRef.current + writer.previousDurationMs,
-          ),
-          resuming: writer.previousDurationMs > 0,
-          ...(continuationTranscriptIdRef.current
-            ? { transcriptId: continuationTranscriptIdRef.current }
-            : {}),
-        },
-      );
-      liveRef.current?.sendAudio(buffer.data);
+      if (!localOnlyRef.current) {
+        liveRef.current ??= new SessionLiveTranscription(
+          sessionId,
+          buffer.sampleRate,
+          buffer.channels,
+          ({ status, text }) => {
+            if (!activeRef.current || runId !== runIdRef.current) {
+              return;
+            }
+            setLiveStatus(status);
+            setLiveTranscript(text);
+          },
+          {
+            startedAtMs: Math.round(
+              captureStartedAtRef.current + writer.previousDurationMs,
+            ),
+            resuming: writer.previousDurationMs > 0,
+            ...(continuationTranscriptIdRef.current
+              ? { transcriptId: continuationTranscriptIdRef.current }
+              : {}),
+          },
+        );
+        liveRef.current?.sendAudio(buffer.data);
+      }
       durationRef.current = Math.round(
         writer.durationMs - writer.previousDurationMs,
       );
@@ -260,7 +263,7 @@ export function useSessionRecorder(
     durationRef.current = 0;
     setDurationMs(0);
     setAmplitude(0);
-    setLiveStatus("connecting");
+    setLiveStatus(localOnlyRef.current ? "local_only" : "connecting");
     setLiveTranscript("");
     reportedFailureRef.current = null;
     const startedState = dispatch({ type: "start_requested", runId });
@@ -429,13 +432,16 @@ export function useSessionRecorder(
       ) {
         return;
       }
+      const startMode = localOnlyRef.current
+        ? "local_only"
+        : "live_with_batch_fallback";
       captureAnalytics("recording_started", {
         entry_point: "mobile_recorder",
-        transcription_mode: "live_with_batch_fallback",
+        transcription_mode: startMode,
       });
       captureAnalytics("session_started", {
         entry_point: "mobile_recorder",
-        transcription_mode: "live_with_batch_fallback",
+        transcription_mode: startMode,
       });
     } catch (error) {
       if (
@@ -477,21 +483,28 @@ export function useSessionRecorder(
     stream,
   ]);
 
-  const start = useCallback((): Promise<void> => {
-    const currentOperation = startRef.current;
-    if (currentOperation) return currentOperation;
-    if (!canStartRecorder(stateRef.current)) {
-      return Promise.resolve();
-    }
-    if (stopOperationRef.current || writerRef.current) return Promise.resolve();
-    const operation = performStart();
-    startRef.current = operation;
-    const clearOperation = () => {
-      if (startRef.current === operation) startRef.current = null;
-    };
-    void operation.then(clearOperation, clearOperation);
-    return operation;
-  }, [performStart]);
+  const start = useCallback(
+    (options?: { localOnly?: boolean }): Promise<void> => {
+      const currentOperation = startRef.current;
+      if (currentOperation) return currentOperation;
+      if (!canStartRecorder(stateRef.current)) {
+        return Promise.resolve();
+      }
+      if (stopOperationRef.current || writerRef.current)
+        return Promise.resolve();
+      if (options?.localOnly !== undefined) {
+        localOnlyRef.current = options.localOnly;
+      }
+      const operation = performStart();
+      startRef.current = operation;
+      const clearOperation = () => {
+        if (startRef.current === operation) startRef.current = null;
+      };
+      void operation.then(clearOperation, clearOperation);
+      return operation;
+    },
+    [performStart],
+  );
 
   useMountEffect(() => {
     activeRef.current = true;
@@ -599,10 +612,20 @@ export function useSessionRecorder(
         contentType: "audio/wav",
         ...(continuation ? { continuation } : {}),
       });
-      const liveComplete = await (live?.stop() ?? Promise.resolve(false));
+      const localOnly = localOnlyRef.current;
+      const liveComplete = localOnly
+        ? false
+        : await (live?.stop() ?? Promise.resolve(false));
+      if (localOnly && live) {
+        await live.stop();
+      }
       const hasNewWords = live?.hasWords ?? true;
-      let transcriptionMode = liveComplete ? "live" : "batch_fallback";
-      if (liveComplete) {
+      let transcriptionMode = localOnly
+        ? "local_only"
+        : liveComplete
+          ? "live"
+          : "batch_fallback";
+      if (!localOnly && liveComplete) {
         await markSessionAudioTranscribed(sessionId, {
           scheduleSummary: hasNewWords,
         })
@@ -622,7 +645,7 @@ export function useSessionRecorder(
         const properties = {
           duration_seconds: Math.round(durationRef.current / 1_000),
           completion_reason: "user_stopped",
-          transcription_requested: true,
+          transcription_requested: !localOnly,
           transcription_mode: transcriptionMode,
         };
         captureAnalytics("recording_completed", properties);
@@ -632,7 +655,7 @@ export function useSessionRecorder(
       continuationTranscriptIdRef.current = null;
       liveRef.current = null;
       dispatch({ type: "save_succeeded", runId });
-      if (transcriptionMode === "batch_fallback")
+      if (!localOnly && transcriptionMode === "batch_fallback")
         void transcribeSession(sessionId);
       return "saved";
     } catch (error) {

@@ -7,6 +7,7 @@ import { RecordingSyncCard } from "@/components/recording-sync-card";
 import { RemoteAudioCard } from "@/components/remote-audio-card";
 import { Spacing, Typography } from "@/constants/theme";
 import { transcribeSession, useTranscriptionState } from "@/data/transcribe";
+import { captureOperationalError } from "@/lib/error-reporting";
 import { requestAiDataSharingConsent } from "@/settings/ai-consent";
 import { createStyleHook } from "@/settings/theme-provider";
 import { useProviderAccess } from "@/settings/use-provider-access";
@@ -29,15 +30,21 @@ export function RecordingDetails({
   const transcription = useTranscriptionState(sessionId);
 
   const handleTranscribe = async () => {
-    const allowed = await requestAiDataSharingConsent({
-      accountId: auth.session?.user.id ?? null,
-      kinds: ["stt", "llm"],
-      entryPoint: "transcription",
-      hasPro: auth.billing.isPro,
-      bypass: auth.bypass,
-    });
-    if (!allowed) return;
-    void transcribeSession(sessionId);
+    try {
+      const decision = await requestAiDataSharingConsent({
+        accountId: auth.session?.user.id ?? null,
+        kinds: ["stt"],
+        entryPoint: "transcription",
+        hasPro: auth.billing.isPro,
+        bypass: auth.bypass,
+      });
+      if (decision !== "allowed") return;
+      void transcribeSession(sessionId);
+    } catch (error) {
+      captureOperationalError(error, {
+        operation: "transcription_ai_consent",
+      });
+    }
   };
   return (
     <>

@@ -14,9 +14,16 @@ import { captureOperationalError } from "@/lib/error-reporting";
 import { nowIso } from "@/lib/ids";
 import { queryClient } from "@/lib/query-client";
 import { showToast } from "@/lib/toast";
-import { AiConsentRequiredError } from "@/settings/ai-consent-model";
+import {
+  AiConsentRequiredError,
+  hasAiRecipientConsent,
+} from "@/settings/ai-consent-model";
 import { readPreferences } from "@/settings/preferences";
-import { assertAiDataSharingConsent } from "@/settings/privacy-store";
+import {
+  assertAiDataSharingConsent,
+  getPrivacyPreferences,
+  subscribePrivacyPreferences,
+} from "@/settings/privacy-store";
 import { resolveProvider } from "@/settings/providers";
 import { isSubscriptionProvider } from "@/settings/providers-model";
 
@@ -145,9 +152,30 @@ async function runSummary(
     source: string,
     task: "enhance" | "title",
   ) {
-    await assertAiDataSharingConsent("llm", provider);
+    const recipient = await assertAiDataSharingConsent("llm", provider);
     const request = summaryRequest(provider, system, source, env.apiUrl, task);
     const controller = new AbortController();
+    let revoked = false;
+    const abortIfRevoked = () => {
+      if (
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        )
+      ) {
+        revoked = true;
+        if (!controller.signal.aborted) {
+          controller.abort(new AiConsentRequiredError(recipient));
+        }
+        return true;
+      }
+      return false;
+    };
+    const unsubscribePrivacy = subscribePrivacyPreferences(abortIfRevoked);
+    if (abortIfRevoked()) {
+      unsubscribePrivacy();
+      throw new AiConsentRequiredError(recipient);
+    }
     const timeout = setTimeout(() => controller.abort(), 120_000);
     try {
       const response = await fetch(request.url, {
@@ -157,6 +185,10 @@ async function runSummary(
         headers: request.headers,
         body: JSON.stringify(request.body),
       });
+      if (revoked) {
+        await response.body?.cancel().catch(() => {});
+        throw new AiConsentRequiredError(recipient);
+      }
       if (!response.ok) {
         await response.body?.cancel();
         throw new Error(
@@ -171,16 +203,23 @@ async function runSummary(
                 : `The summary provider could not complete the request (${response.status}).`,
         );
       }
-      return provider.provider === "chatgpt"
-        ? await readChatgptSummary(response)
-        : readSummaryText(
-            provider.provider,
-            JSON.parse(
-              await readBoundedTranscriptionResponse(response, 1024 * 1024),
-            ),
-          );
+      const result =
+        provider.provider === "chatgpt"
+          ? await readChatgptSummary(response)
+          : readSummaryText(
+              provider.provider,
+              JSON.parse(
+                await readBoundedTranscriptionResponse(response, 1024 * 1024),
+              ),
+            );
+      if (revoked) throw new AiConsentRequiredError(recipient);
+      return result;
+    } catch (error) {
+      if (revoked) throw new AiConsentRequiredError(recipient);
+      throw error;
     } finally {
       clearTimeout(timeout);
+      unsubscribePrivacy();
     }
   }
   const summary = await generate(

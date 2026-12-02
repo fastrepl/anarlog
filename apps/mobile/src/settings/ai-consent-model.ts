@@ -1,4 +1,9 @@
-import { providersFor, type ProviderKind } from "./providers-model";
+import {
+  providersFor,
+  type ProviderKind,
+  type SUMMARY_PROVIDERS,
+  type TRANSCRIPTION_PROVIDERS,
+} from "./providers-model";
 
 export const PRIVACY_POLICY_URL = "https://anarlog.so/privacy";
 
@@ -39,7 +44,7 @@ export class AiConsentRequiredError extends Error {
   }
 }
 
-function extractCustomHost(baseUrl?: string): string | null {
+function extractNormalizedHost(baseUrl?: string): string | null {
   if (!baseUrl) return null;
   try {
     const parsed = new URL(baseUrl.trim());
@@ -54,23 +59,54 @@ export type AiConsentProviderRef = {
   baseUrl?: string;
 };
 
+function resolveRecipientEndpoint(
+  kind: ProviderKind,
+  config: AiConsentProviderRef,
+): {
+  providerId: string;
+  definition: (typeof TRANSCRIPTION_PROVIDERS)[number] | (typeof SUMMARY_PROVIDERS)[number] | undefined;
+  configuredHost: string | null;
+  usesScopedHost: boolean;
+} {
+  const providerId = config.provider.trim();
+  const definition = providersFor(kind).find(
+    (entry) => entry.id === providerId,
+  );
+  if (providerId === "anarlog") {
+    return {
+      providerId,
+      definition,
+      configuredHost: null,
+      usesScopedHost: false,
+    };
+  }
+  const defaultHost = extractNormalizedHost(definition?.baseUrl);
+  const configuredHost = extractNormalizedHost(config.baseUrl);
+  const usesScopedHost =
+    !definition ||
+    !defaultHost ||
+    (configuredHost !== null && configuredHost !== defaultHost);
+  return { providerId, definition, configuredHost, usesScopedHost };
+}
+
 export function aiConsentRecipientKey(
   kind: ProviderKind,
   config: AiConsentProviderRef,
 ): string {
-  const provider = config.provider.trim();
-  if (provider === "custom") {
-    const host = extractCustomHost(config.baseUrl);
-    return host ? `${kind}:custom:${host}` : `${kind}:custom`;
+  const { providerId, configuredHost, usesScopedHost } =
+    resolveRecipientEndpoint(kind, config);
+  if (usesScopedHost && configuredHost) {
+    return `${kind}:${providerId}:${configuredHost}`;
   }
-  return `${kind}:${provider}`;
+  return `${kind}:${providerId}`;
 }
 
 export function describeAiRecipient(
   kind: ProviderKind,
   config: AiConsentProviderRef,
 ): AiConsentRecipient {
-  const providerId = config.provider.trim();
+  const { providerId, definition, configuredHost, usesScopedHost } =
+    resolveRecipientEndpoint(kind, config);
   const key = aiConsentRecipientKey(kind, config);
   const dataSummary =
     kind === "stt"
@@ -99,14 +135,15 @@ export function describeAiRecipient(
   }
 
   if (providerId === "custom") {
-    const host = extractCustomHost(config.baseUrl);
     return {
       key,
       kind,
       providerId,
-      providerName: host ? `Custom (${host})` : "Custom provider",
-      recipientSummary: host
-        ? `Your configured custom endpoint at ${host}.`
+      providerName: configuredHost
+        ? `Custom (${configuredHost})`
+        : "Custom provider",
+      recipientSummary: configuredHost
+        ? `Your configured custom endpoint at ${configuredHost}.`
         : "Your configured custom AI endpoint.",
       dataSummary,
       purposeSummary,
@@ -114,14 +151,19 @@ export function describeAiRecipient(
     };
   }
 
-  const catalogName =
-    providersFor(kind).find((entry) => entry.id === providerId)?.name ??
-    providerId;
-  const providerName = SUBSCRIPTION_RECIPIENT_NAMES[providerId] ?? catalogName;
+  const baseName =
+    SUBSCRIPTION_RECIPIENT_NAMES[providerId] ?? definition?.name ?? providerId;
+  const scopedHost = usesScopedHost ? configuredHost : null;
+  const providerName = scopedHost ? `${baseName} (${scopedHost})` : baseName;
+  const purposeLabel = kind === "stt" ? "transcription" : "summary";
   const recipientSummary =
     providerId === "openrouter"
-      ? "OpenRouter and its upstream AI model providers (your configured provider)."
-      : `${providerName} (your configured ${kind === "stt" ? "transcription" : "summary"} provider).`;
+      ? scopedHost
+        ? `OpenRouter at ${scopedHost} and its upstream AI model providers (your configured provider).`
+        : "OpenRouter and its upstream AI model providers (your configured provider)."
+      : scopedHost
+        ? `${baseName} at ${scopedHost} (your configured ${purposeLabel} provider).`
+        : `${baseName} (your configured ${purposeLabel} provider).`;
 
   return {
     key,

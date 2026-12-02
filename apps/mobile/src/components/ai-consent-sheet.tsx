@@ -20,6 +20,7 @@ import {
   getAiConsentPrompt,
   resolveAiConsentPrompt,
   subscribeAiConsentPrompt,
+  type AiConsentDecision,
   type AiConsentPromptRequest,
 } from "@/settings/ai-consent";
 import { PRIVACY_POLICY_URL } from "@/settings/ai-consent-model";
@@ -42,11 +43,9 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
   const Colors = useColors();
   const insets = useSafeAreaInsets();
 
-  const allow = useMutation({
-    mutationFn: () => resolveAiConsentPrompt(true),
-  });
-  const decline = useMutation({
-    mutationFn: () => resolveAiConsentPrompt(false),
+  const respond = useMutation({
+    mutationFn: (decision: AiConsentDecision) =>
+      resolveAiConsentPrompt(decision),
   });
   const openPrivacyPolicy = useMutation({
     mutationFn: async () => {
@@ -58,7 +57,21 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
     },
   });
 
-  const busy = allow.isPending || decline.isPending;
+  const busy = respond.isPending;
+  const hasStt = prompt.recipients.some(
+    (recipient) => recipient.kind === "stt",
+  );
+  const isRecording = prompt.entryPoint === "recording";
+  const secondaryDecision: AiConsentDecision = isRecording
+    ? hasStt
+      ? "local_only"
+      : "without_summaries"
+    : "declined";
+  const secondaryLabel = isRecording
+    ? hasStt
+      ? "Record Locally Only"
+      : "Record Without Summaries"
+    : "Not Now";
   const hasManagedRecipient = prompt.recipients.some(
     (recipient) => recipient.isAnarlogManaged,
   );
@@ -72,14 +85,14 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
         ? "Anarlog Cloud does not use your recordings, transcripts, or notes to train AI models and requires equivalent data protection from its AI providers. You can change or revoke permission anytime in Settings → Privacy."
         : "Your data is sent directly to the third-party provider you configured under their terms and privacy policy. You can change or revoke permission anytime in Settings → Privacy.";
 
-  const handleDecline = () => {
-    if (!busy) decline.mutate();
+  const handleDismiss = () => {
+    if (!busy) respond.mutate("declined");
   };
 
   return (
     <Modal
       animationType="slide"
-      onRequestClose={handleDecline}
+      onRequestClose={handleDismiss}
       presentationStyle="overFullScreen"
       statusBarTranslucent
       transparent
@@ -90,7 +103,7 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
           accessibilityLabel="Dismiss AI data sharing prompt"
           accessibilityRole="button"
           disabled={busy}
-          onPress={handleDecline}
+          onPress={handleDismiss}
           style={styles.scrim}
         />
         <View
@@ -114,8 +127,9 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
               {sheetTitle(prompt)}
             </Text>
             <Text style={styles.subtitle}>
-              Before Anarlog sends any content off your device, review what is
-              shared and who receives it.
+              {isRecording && hasStt
+                ? "Before Anarlog sends any content off your device, review what is shared and who receives it. You can also record locally without AI."
+                : "Before Anarlog sends any content off your device, review what is shared and who receives it."}
             </Text>
           </View>
 
@@ -169,7 +183,7 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
             </Pressable>
           </ScrollView>
 
-          {(allow.error || decline.error || openPrivacyPolicy.error) && (
+          {(respond.error || openPrivacyPolicy.error) && (
             <Text accessibilityRole="alert" style={styles.error}>
               Could not save your choice. Please try again.
             </Text>
@@ -178,16 +192,16 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
           <View style={styles.actions}>
             <Button
               label="Allow & Continue"
-              loading={allow.isPending}
+              loading={respond.isPending && respond.variables === "allowed"}
               disabled={busy}
-              onPress={() => allow.mutate()}
+              onPress={() => respond.mutate("allowed")}
               size="large"
               variant="primary"
             />
             <Button
-              label="Not Now"
+              label={secondaryLabel}
               disabled={busy}
-              onPress={handleDecline}
+              onPress={() => respond.mutate(secondaryDecision)}
               size="large"
               variant="secondary"
             />

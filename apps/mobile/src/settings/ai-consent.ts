@@ -17,6 +17,12 @@ export type AiConsentEntryPoint =
   | "summary"
   | "settings";
 
+export type AiConsentDecision =
+  | "allowed"
+  | "local_only"
+  | "without_summaries"
+  | "declined";
+
 export type AiConsentPromptRequest = {
   id: number;
   recipients: readonly AiConsentRecipient[];
@@ -25,7 +31,7 @@ export type AiConsentPromptRequest = {
 
 type ActivePrompt = {
   request: AiConsentPromptRequest;
-  resolve: (allowed: boolean) => void;
+  resolve: (decision: AiConsentDecision) => void;
 };
 
 let nextPromptId = 0;
@@ -90,7 +96,7 @@ export async function requestAiDataSharingConsent({
   hasPro?: boolean;
   bypass?: boolean;
   includeInaccessible?: boolean;
-}): Promise<boolean> {
+}): Promise<AiConsentDecision> {
   await loadPrivacyPreferences().catch(() => {});
   const recipients = await resolveActiveAiRecipients(accountId, kinds, {
     hasPro,
@@ -101,10 +107,10 @@ export async function requestAiDataSharingConsent({
     getPrivacyPreferences().aiConsentedRecipients,
     recipients,
   );
-  if (missing.length === 0) return true;
-  if (activePrompt) return false;
+  if (missing.length === 0) return "allowed";
+  if (activePrompt) return "declined";
 
-  return new Promise<boolean>((resolve) => {
+  return new Promise<AiConsentDecision>((resolve) => {
     nextPromptId += 1;
     publishPrompt({
       request: {
@@ -117,19 +123,21 @@ export async function requestAiDataSharingConsent({
   });
 }
 
-export async function resolveAiConsentPrompt(allowed: boolean): Promise<void> {
+export async function resolveAiConsentPrompt(
+  decision: AiConsentDecision,
+): Promise<void> {
   const current = activePrompt;
   if (!current || resolvingPromptId === current.request.id) return;
   resolvingPromptId = current.request.id;
   try {
-    if (allowed) {
+    if (decision === "allowed") {
       await grantAiDataSharingConsent(
         current.request.recipients.map((recipient) => recipient.key),
       );
     }
     if (activePrompt?.request.id !== current.request.id) return;
     publishPrompt(null);
-    current.resolve(allowed);
+    current.resolve(decision);
   } finally {
     if (resolvingPromptId === current.request.id) {
       resolvingPromptId = null;
