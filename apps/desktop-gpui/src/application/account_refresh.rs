@@ -122,6 +122,20 @@ impl AccountRefreshState {
     }
 }
 
+pub(crate) fn should_publish_account(
+    result: &desktop_runtime::Result<()>,
+    identity_changed: bool,
+) -> bool {
+    if identity_changed {
+        return false;
+    }
+    match result {
+        Ok(()) => true,
+        Err(ServiceError::Closed | ServiceError::Cancelled) => false,
+        Err(error) => matches!(classify_refresh_error(error), RefreshErrorKind::Transient),
+    }
+}
+
 pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
     let mut identities = cloud.identities();
     let mut refresh_signals = cloud.refresh_signals();
@@ -147,11 +161,14 @@ pub(super) fn watch(cloud: CloudServices, cx: &mut Context<ApplicationView>) {
                     let result = cloud.refresh(false).await;
                     let identity_changed = identities.has_changed().unwrap_or(false)
                         || cloud.identity().generation != identity.generation;
+                    // Publish account claims even when CloudSync resumption fails (for example,
+                    // after Pro lapses or replica credentials return 502) so plan-gated screens
+                    // stay aligned with the renewed token.
+                    if should_publish_account(&result, identity_changed) {
+                        let _ = this.update(cx, |_, cx| cloud.publish_account(cx));
+                    }
                     match result {
                         Ok(()) => {
-                            if !identity_changed {
-                                let _ = this.update(cx, |_, cx| cloud.publish_account(cx));
-                            }
                             state.record_success();
                         }
                         Err(ServiceError::Closed) => break,
@@ -405,5 +422,34 @@ mod tests {
                 surface_error: Some(SESSION_EXPIRED.into()),
             }
         );
+    }
+
+    #[test]
+    fn account_publication_runs_on_sync_failures_while_honoring_identity_guard() {
+        assert!(should_publish_account(&Ok(()), false));
+        assert!(!should_publish_account(&Ok(()), true));
+
+        // CloudSync permission rejection (e.g. lapsed Pro) and gateway 502 still publish
+        // renewed account claims for the unchanged identity.
+        let lapsed_pro_sync = Err(failed("This account does not have permission"));
+        let gateway_502 = Err(failed("Cloud service returned HTTP 502 Bad Gateway"));
+        assert!(should_publish_account(&lapsed_pro_sync, false));
+        assert!(should_publish_account(&gateway_502, false));
+        assert!(!should_publish_account(&lapsed_pro_sync, true));
+
+        // Cancelled, closed, signed-out, and expired-session errors skip publication.
+        assert!(!should_publish_account(
+            &Err(ServiceError::Cancelled),
+            false
+        ));
+        assert!(!should_publish_account(&Err(ServiceError::Closed), false));
+        assert!(!should_publish_account(
+            &Err(failed(SIGN_IN_TO_CONTINUE)),
+            false
+        ));
+        assert!(!should_publish_account(
+            &Err(failed(SESSION_EXPIRED)),
+            false
+        ));
     }
 }
