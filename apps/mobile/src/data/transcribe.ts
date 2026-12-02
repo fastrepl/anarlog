@@ -12,11 +12,21 @@ import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
 import { captureOperationalError } from "@/lib/error-reporting";
 import { id, nowIso } from "@/lib/ids";
+import {
+  AiConsentRequiredError,
+  hasAiRecipientConsent,
+  type AiConsentRecipient,
+} from "@/settings/ai-consent-model";
 import { readPreferences } from "@/settings/preferences";
 import {
   applyTranscriptionPreferences,
   type Preferences,
 } from "@/settings/preferences-model";
+import {
+  assertAiDataSharingConsent,
+  getPrivacyPreferences,
+  subscribePrivacyPreferences,
+} from "@/settings/privacy-store";
 import { resolveProvider } from "@/settings/providers";
 import {
   normalizeTranscriptionResponse,
@@ -32,7 +42,10 @@ import {
 } from "./audio-catalog-model";
 import { requestProviderTranscription } from "./provider-transcription";
 import { generateSummaryAfterTranscription } from "./summarize";
-import { pendingSummaryStatement } from "./summary-job";
+import {
+  clearPendingSummaryStatement,
+  pendingSummaryStatement,
+} from "./summary-job";
 import { TranscriptionAdmission } from "./transcription-admission";
 import {
   assertBoundedTranscriptionResponse,
@@ -105,6 +118,8 @@ SELECT
   COALESCE(json_extract(attachment.metadata_json, '$.capture_started_at_ms'),
     (SELECT MIN(started_at_ms) FROM transcripts WHERE audio_attachment_id = attachment.id),
     CAST((julianday(attachment.created_at) - 2440587.5) * 86400000 AS INTEGER)) AS capture_started_at_ms,
+  COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_transcription'), 0) AS skip_auto_transcription,
+  COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_summary'), 0) AS skip_auto_summary,
   local_state.relative_path AS local_relative_path,
   (
     SELECT value_json
@@ -146,6 +161,7 @@ WHERE attachment.source_type = 'session_audio'
     )
   )
   AND COALESCE(json_extract(attachment.metadata_json, '$.transcript_status'), '') <> 'complete'
+  AND COALESCE(json_extract(attachment.metadata_json, '$.skip_auto_transcription'), 0) <> 1
 ORDER BY attachment.updated_at, attachment.id
 LIMIT 8
 `;
@@ -190,13 +206,28 @@ FROM sessions AS session
 WHERE session.id = ? AND session.deleted_at IS NULL
 `;
 
+const CLEAR_SKIP_AUTO_TRANSCRIPTION_SQL = `
+UPDATE session_attachments
+SET
+  metadata_json = json_remove(
+    CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+    '$.skip_auto_transcription'
+  ),
+  updated_at = ?
+WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
+  AND source_id = 'primary' AND deleted_at IS NULL
+`;
+
 const MARK_COMPLETE_SQL = `
 UPDATE session_attachments
 SET
-  metadata_json = json_set(
-    CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
-    '$.transcript_status',
-    'complete'
+  metadata_json = json_remove(
+    json_set(
+      CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END,
+      '$.transcript_status',
+      'complete'
+    ),
+    '$.skip_auto_transcription'
   ),
   updated_at = ?
 WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
@@ -431,6 +462,7 @@ async function requestTranscription(
   timeoutMs: number,
   provider: ProviderConfig & { apiKey: string },
   preferences: Preferences,
+  recipient: AiConsentRecipient,
 ): Promise<{ status: number; body: string }> {
   const url = applyTranscriptionPreferences(
     new URL(
@@ -443,48 +475,82 @@ async function requestTranscription(
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   };
   const controller = new AbortController();
+  let revoked = false;
+  const abortIfRevoked = () => {
+    if (
+      !hasAiRecipientConsent(
+        getPrivacyPreferences().aiConsentedRecipients,
+        recipient.key,
+      )
+    ) {
+      revoked = true;
+      if (!controller.signal.aborted) {
+        controller.abort(new AiConsentRequiredError(recipient));
+      }
+      return true;
+    }
+    return false;
+  };
+  const unsubscribePrivacy = subscribePrivacyPreferences(abortIfRevoked);
+  if (abortIfRevoked()) {
+    unsubscribePrivacy();
+    throw new AiConsentRequiredError(recipient);
+  }
   const timer = setTimeout(
     () => controller.abort(new Error("stt timeout")),
     timeoutMs,
   );
   try {
-    if (provider.provider !== "anarlog")
-      return await requestProviderTranscription(
+    let outcome: { status: number; body: string };
+    if (provider.provider !== "anarlog") {
+      outcome = await requestProviderTranscription(
         file,
         contentType,
         provider,
         preferences,
         controller.signal,
       );
-    if (Platform.OS === "web") {
+    } else if (Platform.OS === "web") {
       const response = await fetch(url, {
         method: "POST",
         headers,
         body: file,
         signal: controller.signal,
       });
-      return {
+      if (revoked) {
+        await response.body?.cancel().catch(() => {});
+        throw new AiConsentRequiredError(recipient);
+      }
+      outcome = {
         status: response.status,
         body: await readBoundedTranscriptionResponse(response),
       };
+    } else {
+      // Expo's native upload API streams the request from disk but returns the
+      // response as one materialized string and exposes no response-size option.
+      // The proxy cap is therefore the hard native boundary; this assertion also
+      // rejects a misconfigured or older proxy after it returns.
+      const result = await file.upload(url, {
+        httpMethod: "POST",
+        headers,
+        signal: controller.signal,
+      });
+      if (revoked) throw new AiConsentRequiredError(recipient);
+      const contentLength =
+        Object.entries(result.headers).find(
+          ([name]) => name.toLowerCase() === "content-length",
+        )?.[1] ?? null;
+      assertBoundedTranscriptionResponse(result.body, contentLength);
+      outcome = { status: result.status, body: result.body };
     }
-    // Expo's native upload API streams the request from disk but returns the
-    // response as one materialized string and exposes no response-size option.
-    // The proxy cap is therefore the hard native boundary; this assertion also
-    // rejects a misconfigured or older proxy after it returns.
-    const result = await file.upload(url, {
-      httpMethod: "POST",
-      headers,
-      signal: controller.signal,
-    });
-    const contentLength =
-      Object.entries(result.headers).find(
-        ([name]) => name.toLowerCase() === "content-length",
-      )?.[1] ?? null;
-    assertBoundedTranscriptionResponse(result.body, contentLength);
-    return { status: result.status, body: result.body };
+    if (revoked) throw new AiConsentRequiredError(recipient);
+    return outcome;
+  } catch (error) {
+    if (revoked) throw new AiConsentRequiredError(recipient);
+    throw error;
   } finally {
     clearTimeout(timer);
+    unsubscribePrivacy();
   }
 }
 
@@ -492,6 +558,7 @@ const CONTINUATION_SLICE_CHUNK_BYTES = 64 * 1024;
 
 export type TranscribeSessionOptions = {
   replaceAll?: boolean;
+  automatic?: boolean;
 };
 
 function sliceContinuationWav(
@@ -589,17 +656,26 @@ function sliceContinuationWav(
 async function runTranscription(
   sessionId: string,
   options?: TranscribeSessionOptions,
-): Promise<void> {
+): Promise<boolean> {
   const replaceAll = options?.replaceAll === true;
+  const automatic = options?.automatic === true;
   const rows = await execute<{
     content_type: string;
     size_bytes: number;
     local_relative_path: string;
     capture_started_at_ms: number | null;
+    skip_auto_transcription?: number | boolean | null;
+    skip_auto_summary?: number | boolean | null;
     continuation_json?: string | null;
   }>(PENDING_AUDIO_SQL, [sessionId, replaceAll ? 1 : 0]);
   const audio = rows[0];
-  if (!audio) return;
+  if (!audio) return false;
+  const skipAutoTranscription =
+    audio.skip_auto_transcription === 1 ||
+    audio.skip_auto_transcription === true;
+  const skipAutoSummary =
+    audio.skip_auto_summary === 1 || audio.skip_auto_summary === true;
+  if (automatic && skipAutoTranscription) return false;
 
   const file = new File(
     Paths.document,
@@ -645,7 +721,7 @@ async function runTranscription(
         ]).catch((error) => {
           throw withTranscriptionStage(error, "persist");
         });
-        return;
+        return true;
       }
       uploadFile = sliced.file;
       temporarySlice = sliced.file;
@@ -658,6 +734,7 @@ async function runTranscription(
     }
 
     const selected = await resolveProvider("stt");
+    const recipient = await assertAiDataSharingConsent("stt", selected);
     const model = batchTranscriptionModel(selected.provider, selected.model);
     if (!model)
       throw transcriptionFailure(
@@ -667,6 +744,36 @@ async function runTranscription(
       );
     provider = { ...selected, model };
     preferences = await readPreferences();
+    if (
+      !hasAiRecipientConsent(
+        getPrivacyPreferences().aiConsentedRecipients,
+        recipient.key,
+      )
+    ) {
+      throw new AiConsentRequiredError(recipient);
+    }
+    if (!automatic && skipAutoTranscription) {
+      await executeTransaction([
+        {
+          sql: CLEAR_SKIP_AUTO_TRANSCRIPTION_SQL,
+          params: [
+            nowIso(),
+            `session-audio:${sessionId}`,
+            sessionId,
+          ] as unknown[],
+        },
+      ]).catch((error) => {
+        throw withTranscriptionStage(error, "persist");
+      });
+      if (
+        !hasAiRecipientConsent(
+          getPrivacyPreferences().aiConsentedRecipients,
+          recipient.key,
+        )
+      ) {
+        throw new AiConsentRequiredError(recipient);
+      }
+    }
     const token = provider.provider === "anarlog" ? provider.apiKey : undefined;
 
     response = await requestTranscription(
@@ -678,7 +785,9 @@ async function runTranscription(
       requestTimeoutMs(sizeBytes),
       provider,
       preferences,
+      recipient,
     ).catch((error) => {
+      if (error instanceof AiConsentRequiredError) throw error;
       throw withTranscriptionStage(error, "request");
     });
   } finally {
@@ -732,7 +841,7 @@ async function runTranscription(
       ]).catch((error) => {
         throw withTranscriptionStage(error, "persist");
       });
-      return;
+      return true;
     }
     // Never mark complete on an empty result — transcript_status stays
     // 'processing' so the tap-to-retry affordance remains reachable.
@@ -771,6 +880,7 @@ async function runTranscription(
           params: [now, now, sessionId] as unknown[],
         },
       ];
+  const scheduleSummary = !skipAutoSummary;
   await executeTransaction([
     ...replaceStatements,
     {
@@ -793,11 +903,16 @@ async function runTranscription(
       params: [now, attachmentId, sessionId] as unknown[],
     },
     clearTranscriptionContinuationStatement(sessionId),
-    pendingSummaryStatement(sessionId),
+    scheduleSummary
+      ? pendingSummaryStatement(sessionId)
+      : clearPendingSummaryStatement(sessionId),
   ]).catch((error) => {
     throw withTranscriptionStage(error, "persist");
   });
-  generateSummaryAfterTranscription(sessionId);
+  if (scheduleSummary) {
+    generateSummaryAfterTranscription(sessionId);
+  }
+  return true;
 }
 
 export function transcribeSession(
@@ -810,7 +925,11 @@ export function transcribeSession(
 
   const admitted = transcriptionAdmission.schedule(() =>
     runTranscription(sessionId, options)
-      .then(() => {
+      .then((completed) => {
+        if (!completed) {
+          setState(sessionId, "idle");
+          return;
+        }
         captureAnalytics("transcription_completed", {
           mode: "batch",
           entry_point: "mobile_audio",
@@ -819,7 +938,10 @@ export function transcribeSession(
         clearStateSilently(sessionId);
       })
       .catch((error: unknown) => {
-        if (error instanceof ProRequiredError) {
+        if (
+          error instanceof ProRequiredError ||
+          error instanceof AiConsentRequiredError
+        ) {
           setState(sessionId, "idle");
           return;
         }
@@ -880,7 +1002,9 @@ export function retryPendingTranscriptions(): Promise<void> {
             (sessionId) =>
               !automaticRetryBlocked.has(sessionId) && !inflight.has(sessionId),
           )
-          .map((sessionId) => transcribeSession(sessionId)),
+          .map((sessionId) =>
+            transcribeSession(sessionId, { automatic: true }),
+          ),
       ),
     )
     .then(() => {})

@@ -22,7 +22,11 @@ const RECOVERY_CANDIDATES_SQL = `
 SELECT session.id, json_extract(pending.value_json, '$.filename') AS pending_filename,
   json_extract(pending.value_json, '$.previousSizeBytes') AS previous_size_bytes,
   json_extract(pending.value_json, '$.previousDurationMs') AS previous_duration_ms,
-  json_extract(pending.value_json, '$.continuationTranscriptId') AS continuation_transcript_id
+  json_extract(pending.value_json, '$.transcribedOffsetBytes') AS transcribed_offset_bytes,
+  json_extract(pending.value_json, '$.transcribedOffsetMs') AS transcribed_offset_ms,
+  json_extract(pending.value_json, '$.continuationTranscriptId') AS continuation_transcript_id,
+  COALESCE(json_extract(pending.value_json, '$.localOnly'), 0) AS local_only,
+  COALESCE(json_extract(pending.value_json, '$.skipAutoSummary'), 0) AS skip_auto_summary
 FROM sessions AS session
 LEFT JOIN app_settings AS pending ON pending.id = 'mobile_capture_pending:' || session.id
 WHERE session.deleted_at IS NULL
@@ -175,9 +179,14 @@ export async function recoverInterruptedRecordings(
     pending_filename: string | null;
     previous_size_bytes: number | null;
     previous_duration_ms: number | null;
+    transcribed_offset_bytes: number | null;
+    transcribed_offset_ms: number | null;
     continuation_transcript_id: string | null;
+    local_only: number | boolean | null;
+    skip_auto_summary: number | boolean | null;
   }>(RECOVERY_CANDIDATES_SQL, [accountUserId, accountUserId]);
-  const recoveredSessionIds: string[] = [];
+  let recoveredCount = 0;
+  const autoTranscribeSessionIds: string[] = [];
 
   for (const session of sessions) {
     if (isMobileSessionCaptureActive(session.id)) continue;
@@ -193,6 +202,11 @@ export async function recoverInterruptedRecordings(
       session.previous_size_bytes > 0
         ? session.previous_size_bytes
         : 0;
+    const localOnly = session.local_only === 1 || session.local_only === true;
+    const skipAutoSummary =
+      localOnly ||
+      session.skip_auto_summary === 1 ||
+      session.skip_auto_summary === true;
     let repairedOutput: File | null = null;
     try {
       const result = await repairInterruptedWav(
@@ -210,17 +224,27 @@ export async function recoverInterruptedRecordings(
       if (result.replacedSource) {
         repairedOutput = result.file;
       }
+      const hasExplicitTranscribedOffset =
+        typeof session.transcribed_offset_bytes === "number" &&
+        Number.isSafeInteger(session.transcribed_offset_bytes) &&
+        session.transcribed_offset_bytes >= 0;
+      const continuationOffsetBytes = hasExplicitTranscribedOffset
+        ? session.transcribed_offset_bytes!
+        : previousSizeBytes;
+      const continuationOffsetMs = hasExplicitTranscribedOffset
+        ? session.transcribed_offset_ms
+        : session.previous_duration_ms;
       const continuation =
-        previousSizeBytes > WAV_HEADER_BYTES
+        continuationOffsetBytes > WAV_HEADER_BYTES
           ? {
-              offsetBytes: previousSizeBytes,
+              offsetBytes: continuationOffsetBytes,
               offsetMs:
-                typeof session.previous_duration_ms === "number" &&
-                Number.isFinite(session.previous_duration_ms) &&
-                session.previous_duration_ms >= 0
-                  ? Math.round(session.previous_duration_ms)
+                typeof continuationOffsetMs === "number" &&
+                Number.isFinite(continuationOffsetMs) &&
+                continuationOffsetMs >= 0
+                  ? Math.round(continuationOffsetMs)
                   : Math.round(
-                      ((previousSizeBytes - WAV_HEADER_BYTES) * 1_000) /
+                      ((continuationOffsetBytes - WAV_HEADER_BYTES) * 1_000) /
                         (result.format.sampleRate * result.format.channels * 2),
                     ),
               ...(typeof session.continuation_transcript_id === "string" &&
@@ -235,9 +259,14 @@ export async function recoverInterruptedRecordings(
         contentType: "audio/wav",
         ...(continuation ? { continuation } : {}),
         ...(result.replacedSource ? { retireFilename: filename } : {}),
+        ...(localOnly ? { skipAutoTranscription: true } : {}),
+        ...(skipAutoSummary ? { skipAutoSummary: true } : {}),
       });
       repairedOutput = null;
-      recoveredSessionIds.push(session.id);
+      recoveredCount += 1;
+      if (!localOnly) {
+        autoTranscribeSessionIds.push(session.id);
+      }
     } catch (error) {
       if (repairedOutput?.exists) {
         try {
@@ -260,13 +289,13 @@ export async function recoverInterruptedRecordings(
     });
   });
 
-  if (recoveredSessionIds.length > 0) {
+  if (recoveredCount > 0) {
     captureAnalytics("recording_recovered", {
-      recording_count: recoveredSessionIds.length,
+      recording_count: recoveredCount,
     });
-    for (const sessionId of recoveredSessionIds) {
-      void transcribeSession(sessionId);
+    for (const sessionId of autoTranscribeSessionIds) {
+      void transcribeSession(sessionId, { automatic: true });
     }
   }
-  return recoveredSessionIds.length;
+  return recoveredCount;
 }

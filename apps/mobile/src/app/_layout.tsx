@@ -16,6 +16,7 @@ import { requiresPro } from "@/auth/companion";
 import { AuthProvider, useAuth } from "@/auth/context";
 import { ProRequiredScreen, SignInScreen } from "@/auth/screens";
 import { useTrial } from "@/auth/use-trial";
+import { AiConsentHost } from "@/components/ai-consent-sheet";
 import { BrandLoadingView } from "@/components/brand-loading-view";
 import { ToastHost } from "@/components/toast-host";
 import { Button } from "@/components/ui/button";
@@ -227,6 +228,7 @@ function RootLayout() {
             <AnalyticsLifecycle />
             <Gate />
             <ToastHost />
+            <AiConsentHost />
             <AppLock />
             <AppStatusBar />
           </AuthProvider>
