@@ -157,6 +157,16 @@ impl TranscriptProcessor {
         let parsed = ParsedStreamResponse::from_response(response)?;
         let raw_words = assemble(parsed.words, parsed.transcript, parsed.channel);
         if raw_words.is_empty() {
+            if !parsed.is_final
+                && !parsed.pending_commit
+                && parsed.provisional_partials
+                && self
+                    .channels
+                    .get_mut(&parsed.channel)
+                    .is_some_and(ChannelState::clear_provisional_partials)
+            {
+                return Some(self.partial_snapshot().into_delta(vec![], vec![]));
+            }
             return None;
         }
 
@@ -430,24 +440,29 @@ impl<'a> ParsedStreamResponse<'a> {
         };
 
         let alt = channel.alternatives.first()?;
-        if alt.words.is_empty() && alt.transcript.is_empty() {
+        let provisional_partials = metadata
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.get(PROVISIONAL_PARTIALS_EXTRA_KEY))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        let pending_commit = metadata
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.get(PENDING_COMMIT_EXTRA_KEY))
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false);
+        if alt.words.is_empty()
+            && alt.transcript.is_empty()
+            && !(!*is_final && !pending_commit && provisional_partials)
+        {
             return None;
         }
 
         Some(Self {
             is_final: *is_final,
-            provisional_partials: metadata
-                .extra
-                .as_ref()
-                .and_then(|extra| extra.get(PROVISIONAL_PARTIALS_EXTRA_KEY))
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
-            pending_commit: metadata
-                .extra
-                .as_ref()
-                .and_then(|extra| extra.get(PENDING_COMMIT_EXTRA_KEY))
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
+            provisional_partials,
+            pending_commit,
             segment_index: metadata
                 .extra
                 .as_ref()
@@ -1093,5 +1108,95 @@ mod tests {
                 .all(|word| word.state == WordState::Final)
         );
         assert!(processor.pending_corrections.is_empty());
+    }
+
+    #[test]
+    fn provisional_partial_without_timed_words_clears_obsolete_preview() {
+        use owhisper_interface::stream::{Alternatives, Channel, Metadata};
+
+        let mut processor = TranscriptProcessor::new().with_partial_finalization(false);
+        let provisional_extra = Some(HashMap::from([(
+            PROVISIONAL_PARTIALS_EXTRA_KEY.to_string(),
+            serde_json::json!(true),
+        )]));
+        let empty_provisional = |transcript: &str| StreamResponse::TranscriptResponse {
+            start: 0.0,
+            duration: 0.0,
+            is_final: false,
+            speech_final: false,
+            from_finalize: false,
+            channel: Channel {
+                alternatives: vec![Alternatives {
+                    transcript: transcript.to_string(),
+                    words: vec![],
+                    confidence: 1.0,
+                    languages: vec![],
+                }],
+            },
+            metadata: Metadata {
+                extra: provisional_extra.clone(),
+                ..Default::default()
+            },
+            channel_index: vec![0, 1],
+        };
+
+        // Without an existing preview, an untimed provisional replacement is a no-op.
+        assert!(processor.process(&empty_provisional("unaligned")).is_none());
+        assert!(processor.channels.is_empty());
+
+        // Emit a pending commit plus a provisional preview after it.
+        let pending_extra = Some(HashMap::from([
+            (
+                PENDING_COMMIT_EXTRA_KEY.to_string(),
+                serde_json::json!(true),
+            ),
+            (SEGMENT_INDEX_EXTRA_KEY.to_string(), serde_json::json!(0)),
+        ]));
+        let pending_delta = processor
+            .process(&stream_response(0, false, pending_extra))
+            .expect("pending commit delta");
+        assert_eq!(pending_delta.partials.len(), 1);
+
+        let preview_delta = processor
+            .process(&stream_response(1, false, provisional_extra.clone()))
+            .expect("provisional preview delta");
+        assert_eq!(preview_delta.partials.len(), 2);
+
+        // An untimed provisional replacement clears the obsolete preview while keeping the pending commit.
+        let cleared = processor
+            .process(&empty_provisional("revised unaligned text"))
+            .expect("obsolete preview should clear");
+        assert!(cleared.new_words.is_empty());
+        assert_eq!(cleared.partials.len(), 1);
+        assert_eq!(cleared.partials[0].text, " word-0");
+
+        // Repeating with nothing left to clear returns None.
+        assert!(processor.process(&empty_provisional("")).is_none());
+
+        // A provisional preview followed by a replacement whose words fall below the watermark also clears.
+        let final_delta = processor
+            .process(&stream_response(2, true, None))
+            .expect("final delta advances watermark");
+        assert!(!final_delta.new_words.is_empty());
+
+        let later_preview = processor
+            .process(&stream_response(5, false, provisional_extra.clone()))
+            .expect("later provisional preview");
+        let preview_texts: Vec<&str> = later_preview
+            .partials
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(preview_texts, [" word-5", " word-2"]);
+
+        let stale_replacement = processor
+            .process(&stream_response(1, false, provisional_extra))
+            .expect("stale provisional replacement clears preview");
+        let remaining_texts: Vec<&str> = stale_replacement
+            .partials
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(remaining_texts, [" word-2"]);
     }
 }

@@ -242,11 +242,20 @@ impl ChannelState {
         }
     }
 
+    pub(super) fn clear_provisional_partials(&mut self) -> bool {
+        if self.provisional_partials.is_empty() {
+            return false;
+        }
+        self.provisional_partials.clear();
+        true
+    }
+
     /// Replace the channel's provisional partial snapshot without promoting
     /// words to final or advancing any watermark.
     pub(super) fn apply_provisional_partial(&mut self, words: Vec<RawWord>) {
         let mut words = dedup(words, self.watermark, self.resume_boundary);
         if words.is_empty() {
+            self.provisional_partials.clear();
             return;
         }
 
