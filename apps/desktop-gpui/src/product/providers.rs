@@ -325,12 +325,20 @@ impl Snapshot {
             return Err(failure("Start local models using Manage local models."));
         }
         let key = format!("ai_provider:{}:{provider}", kind.key());
-        let config = self.provider_config(kind, provider, &key, base, has_api_key)?;
+        let config = self.provider_config(kind, provider, &key, base, has_api_key, false)?;
         let mut values = vec![
             (format!("current_{}_provider", kind.key()), json!(provider)),
             (format!("current_{}_model", kind.key()), json!(model.trim())),
-            (key, config),
         ];
+        // When a provider is configured only via `legacy_settings_document`, do not create a new
+        // dedicated `ai_provider:` row on a model/provider choice save: an empty-`api_key` row
+        // would shadow and disable the legacy credential, and copying it would duplicate the
+        // secret into a second row.
+        let legacy_only =
+            !self.values.contains_key(&key) && self.provider_config_value(kind, provider).is_some();
+        if !legacy_only {
+            values.push((key, config));
+        }
         // Effort support differs per model, so shipping resets it with every choice.
         if kind == ProviderKind::Llm {
             values.push(("current_llm_reasoning_effort".into(), json!("default")));
@@ -348,14 +356,17 @@ impl Snapshot {
         provider: &str,
         base: &str,
         has_api_key: bool,
+        clear_inline_key: bool,
     ) -> Result<TransactionStatement> {
         let key = format!("ai_provider:{}:{provider}", kind.key());
-        let config = self.provider_config(kind, provider, &key, base, has_api_key)?;
+        let config =
+            self.provider_config(kind, provider, &key, base, has_api_key, clear_inline_key)?;
         Ok(self.upsert(key, config))
     }
 
     /// The stored row with `base_url` replaced, in shipping's `{type, base_url, api_key}`
-    /// shape; keys live in the keyring, so `api_key` stays empty. Unknown fields are kept.
+    /// shape; keys live in the keyring, so `api_key` stays empty unless preserving an existing
+    /// inline/legacy credential. Unknown fields are kept.
     fn provider_config(
         &self,
         kind: ProviderKind,
@@ -363,6 +374,7 @@ impl Snapshot {
         key: &str,
         base: &str,
         has_api_key: bool,
+        clear_inline_key: bool,
     ) -> Result<Value> {
         if !base.is_empty() {
             let url = reqwest::Url::parse(base).map_err(|_| failure("Invalid provider URL"))?;
@@ -377,19 +389,23 @@ impl Snapshot {
                 ));
             }
         }
-        let mut config: Value = self
-            .values
-            .get(key)
-            .map(|value| serde_json::from_str(value))
-            .transpose()
-            .map_err(failure)?
-            .unwrap_or_else(|| json!({}));
+        let mut config: Value = match self.values.get(key) {
+            Some(value) => serde_json::from_str(value).map_err(failure)?,
+            None => self
+                .provider_config_value(kind, provider)
+                .cloned()
+                .unwrap_or_else(|| json!({})),
+        };
         let object = config.as_object_mut().ok_or_else(|| {
             failure("Stored provider configuration is malformed; it was preserved.")
         })?;
         object.insert("base_url".into(), json!(base));
         object.entry("type").or_insert(json!(kind.key()));
-        object.entry("api_key").or_insert(json!(""));
+        if clear_inline_key {
+            object.insert("api_key".into(), json!(""));
+        } else {
+            object.entry("api_key").or_insert(json!(""));
+        }
         Ok(config)
     }
 
@@ -1656,7 +1672,8 @@ impl ProviderView {
                 false
             };
             let has_api_key = known_key || has_keyring_key;
-            let statement = snapshot.provider_statement(kind, provider, &base, has_api_key)?;
+            let statement =
+                snapshot.provider_statement(kind, provider, &base, has_api_key, wrote_secret)?;
             if !secret.is_empty() {
                 writer(kind, provider.to_owned(), secret).await?;
             }
@@ -5057,7 +5074,7 @@ mod tests {
             serde_json::from_str(statements[2].params[1].as_str().unwrap()).unwrap();
         assert_eq!(stored["extra"], 42);
         let created = Snapshot::default()
-            .provider_statement(ProviderKind::Stt, "deepgram", "", false)
+            .provider_statement(ProviderKind::Stt, "deepgram", "", false, false)
             .unwrap();
         let created: Value = serde_json::from_str(created.params[1].as_str().unwrap()).unwrap();
         assert_eq!(
@@ -5082,13 +5099,13 @@ mod tests {
         ] {
             assert!(
                 snapshot
-                    .provider_statement(ProviderKind::Llm, "custom", base, true)
+                    .provider_statement(ProviderKind::Llm, "custom", base, true, false)
                     .is_ok(),
                 "expected local-network URL to be accepted: {base}"
             );
             assert!(
                 snapshot
-                    .provider_statement(ProviderKind::Llm, "openai", base, true)
+                    .provider_statement(ProviderKind::Llm, "openai", base, true, false)
                     .is_ok(),
                 "expected local-network URL for keyed provider to be accepted: {base}"
             );
@@ -8241,6 +8258,133 @@ mod tests {
                 "dedicated empty-key row must shadow legacy_settings_document consistently with config.rs"
             );
         });
+
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn saving_model_preserves_legacy_only_subscription_credential(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let valid_oauth = subscription::serialize(&subscription::Credential {
+            kind: "oauth".into(),
+            refresh: "legacy-chatgpt-refresh".into(),
+            access: "legacy-chatgpt-access".into(),
+            expires: 4_102_444_800_000,
+            account_id: Some("acct-legacy".into()),
+            reauth_required: None,
+        })
+        .unwrap();
+
+        let valid_oauth_for_db = valid_oauth.clone();
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(move |runtime_services| async move {
+                    runtime_services
+                        .executor
+                        .execute_transaction(vec![
+                            TransactionStatement {
+                                sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                                params: vec![
+                                    json!("legacy_settings_document"),
+                                    json!(json!({
+                                        "ai": {
+                                            "llm": {
+                                                "chatgpt": {
+                                                    "base_url": "https://chatgpt.com/backend-api/codex",
+                                                    "api_key": valid_oauth_for_db,
+                                                }
+                                            }
+                                        }
+                                    })
+                                    .to_string()),
+                                ],
+                                expected_rows_affected: Some(1),
+                            },
+                            TransactionStatement {
+                                sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                                params: vec![
+                                    json!("current_llm_provider"),
+                                    json!(json!("chatgpt").to_string()),
+                                ],
+                                expected_rows_affected: Some(1),
+                            },
+                            TransactionStatement {
+                                sql: "INSERT OR REPLACE INTO app_settings (id,value_json,updated_at) VALUES (?1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                                params: vec![
+                                    json!("current_llm_model"),
+                                    json!(json!("gpt-5.1").to_string()),
+                                ],
+                                expected_rows_affected: Some(1),
+                            },
+                        ])
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.reload(ReloadRestore::All, cx);
+        });
+        fixture.settle(cx);
+
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Connected
+            );
+        });
+
+        // Change the model on the legacy-only subscription provider and save.
+        fixture.view.update(cx, |view, cx| {
+            view.model
+                .update(cx, |input, cx| input.set_text("gpt-5.2".into(), cx));
+            view.dirty_choice = true;
+            view.save_choice(cx);
+        });
+        fixture.settle(cx);
+
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(view.current("provider"), "chatgpt");
+            assert_eq!(view.current("model"), "gpt-5.2");
+            assert_eq!(
+                view.subscription_state("chatgpt"),
+                SubscriptionStatus::Connected,
+                "saving a model choice must not create a shadowing empty-key row over a legacy subscription"
+            );
+            assert_eq!(
+                view.snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.provider_api_key(ProviderKind::Llm, "chatgpt")),
+                Some(valid_oauth.clone()),
+                "legacy subscription credential must remain readable after saving a model choice"
+            );
+        });
+
+        // Verify no shadowing ai_provider:llm:chatgpt row was created in app_settings.
+        let dedicated_rows = futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|runtime_services| async move {
+                    runtime_services
+                        .executor
+                        .execute(
+                            "SELECT value_json FROM app_settings WHERE id = 'ai_provider:llm:chatgpt'".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        assert!(dedicated_rows.is_empty());
 
         fixture.shutdown();
     }
