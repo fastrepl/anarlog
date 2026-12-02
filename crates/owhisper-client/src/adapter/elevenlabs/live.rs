@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{ElevenLabsAdapter, ElevenLabsWord, deserialize_null_default};
 use crate::adapter::RealtimeSttAdapter;
-use crate::adapter::parsing::{WordBuilder, calculate_time_span, parse_speaker_id};
+use crate::adapter::parsing::{WordBuilder, calculate_time_span};
 
 impl RealtimeSttAdapter for ElevenLabsAdapter {
     fn fork_session(&self) -> Self {
@@ -113,6 +113,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
 
         match msg {
             ElevenLabsMessage::SessionStarted { config, .. } => {
+                self.clear_speaker_merges();
                 if let Some(diarize) = config
                     .as_ref()
                     .and_then(|c| c.get("diarize"))
@@ -127,21 +128,18 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 if text.is_empty() && words.is_empty() {
                     return vec![];
                 }
-                vec![Self::build_response(&text, words, None, false, false, false)]
+                self.build_response(&text, words, None, false, false, false)
+                    .into_iter()
+                    .collect()
             }
             ElevenLabsMessage::CommittedTranscript { text, .. } => {
                 if text.is_empty() {
                     return vec![];
                 }
                 let is_final = !self.diarize_enabled();
-                vec![Self::build_response(
-                    &text,
-                    vec![],
-                    None,
-                    is_final,
-                    is_final,
-                    false,
-                )]
+                self.build_response(&text, vec![], None, is_final, is_final, false)
+                    .into_iter()
+                    .collect()
             }
             ElevenLabsMessage::CommittedTranscriptWithTimestamps {
                 text,
@@ -157,18 +155,16 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 // Keep un-diarized timestamped commits non-final so the downstream
                 // transcript processor does not advance its watermark and drop the
                 // diarized follow-up.
-                let has_speakers = words
-                    .iter()
-                    .any(|w| w.speaker_id.as_deref().and_then(parse_speaker_id).is_some());
+                let has_speakers = words.iter().any(|w| {
+                    w.speaker_id
+                        .as_deref()
+                        .and_then(|id| self.resolve_speaker_id(id))
+                        .is_some()
+                });
                 let is_final = !self.diarize_enabled() || has_speakers;
-                vec![Self::build_response(
-                    &text,
-                    words,
-                    language_code,
-                    is_final,
-                    is_final,
-                    false,
-                )]
+                self.build_response(&text, words, language_code, is_final, is_final, false)
+                    .into_iter()
+                    .collect()
             }
             ElevenLabsMessage::DiarizedTranscript {
                 text,
@@ -179,19 +175,20 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 if text.is_empty() && words.is_empty() {
                     return vec![];
                 }
-                vec![Self::build_response(
-                    &text,
-                    words,
-                    language_code,
-                    true,
-                    true,
-                    false,
-                )]
+                self.build_response(&text, words, language_code, true, true, false)
+                    .into_iter()
+                    .collect()
             }
             ElevenLabsMessage::SpeakersMerged {
                 from_speaker_id,
                 to_speaker_id,
             } => {
+                // Track chained merges in receive order so subsequent frames resolve
+                // merged speaker IDs to the surviving speaker. Retroactively rewriting
+                // already-finalized words requires a dedicated speaker-merge message in
+                // StreamResponse and TranscriptDelta, which the current protocol does
+                // not carry.
+                self.record_speaker_merge(&from_speaker_id, &to_speaker_id);
                 tracing::debug!(
                     from_speaker_id = %from_speaker_id,
                     to_speaker_id = %to_speaker_id,
@@ -310,36 +307,89 @@ impl ElevenLabsAdapter {
         model == "scribe_v3_live"
     }
 
+    fn valid_word_span(word: &ElevenLabsWord) -> Option<(f64, f64)> {
+        let (Some(start), Some(end)) = (word.start, word.end) else {
+            return None;
+        };
+        if !start.is_finite() || !end.is_finite() || start < 0.0 || end < start {
+            return None;
+        }
+        Some((start, end))
+    }
+
     fn build_response(
+        &self,
         text: &str,
         words: Vec<ElevenLabsWord>,
         language_code: Option<String>,
         is_final: bool,
         speech_final: bool,
         from_finalize: bool,
-    ) -> StreamResponse {
-        let parsed_words: Vec<_> = words
+    ) -> Option<StreamResponse> {
+        let word_tokens: Vec<&ElevenLabsWord> = words
             .iter()
             .filter(|w| {
                 w.word_type.as_deref().is_none_or(|t| t == "word") && !w.text.trim().is_empty()
             })
-            .map(|w| {
-                let speaker = w
-                    .speaker_id
-                    .as_deref()
-                    .and_then(parse_speaker_id)
-                    .and_then(|id| i32::try_from(id).ok());
-                WordBuilder::new(&w.text)
-                    .start(w.start.unwrap_or(0.0))
-                    .end(w.end.unwrap_or(0.0))
-                    .confidence(1.0)
-                    .speaker(speaker)
-                    .language(language_code.clone())
-                    .build()
-            })
             .collect();
 
+        // Scribe v3 Live partials can mix aligned words with unaligned tokens that
+        // have null timestamps. Omit unaligned partial words from timed words instead
+        // of fabricating 0.0 timestamps, which ChannelState would sort ahead of
+        // earlier speech and promote as duplicates on apply_final.
+        let parsed_words: Vec<_> = if is_final {
+            let mut last_end = word_tokens
+                .iter()
+                .find_map(|w| Self::valid_word_span(w).map(|(start, _)| start));
+            word_tokens
+                .into_iter()
+                .filter_map(|w| {
+                    let (start, end) = if let Some(span) = Self::valid_word_span(w) {
+                        last_end = Some(span.1);
+                        span
+                    } else {
+                        let anchor = last_end?;
+                        (anchor, anchor)
+                    };
+                    let speaker = w
+                        .speaker_id
+                        .as_deref()
+                        .and_then(|id| self.resolve_speaker_id(id));
+                    Some(
+                        WordBuilder::new(&w.text)
+                            .start(start)
+                            .end(end)
+                            .confidence(1.0)
+                            .speaker(speaker)
+                            .language(language_code.clone())
+                            .build(),
+                    )
+                })
+                .collect()
+        } else {
+            word_tokens
+                .into_iter()
+                .filter_map(|w| {
+                    let (start, end) = Self::valid_word_span(w)?;
+                    let speaker = w
+                        .speaker_id
+                        .as_deref()
+                        .and_then(|id| self.resolve_speaker_id(id));
+                    Some(
+                        WordBuilder::new(&w.text)
+                            .start(start)
+                            .end(end)
+                            .confidence(1.0)
+                            .speaker(speaker)
+                            .language(language_code.clone())
+                            .build(),
+                    )
+                })
+                .collect()
+        };
+
         let (start, duration) = calculate_time_span(&parsed_words);
+        let duration = duration.max(0.0);
         let transcript = if text.is_empty() {
             parsed_words
                 .iter()
@@ -350,6 +400,10 @@ impl ElevenLabsAdapter {
             text.to_string()
         };
 
+        if transcript.is_empty() && parsed_words.is_empty() {
+            return None;
+        }
+
         let channel = Channel {
             alternatives: vec![Alternatives {
                 transcript,
@@ -359,7 +413,7 @@ impl ElevenLabsAdapter {
             }],
         };
 
-        StreamResponse::TranscriptResponse {
+        Some(StreamResponse::TranscriptResponse {
             is_final,
             speech_final,
             from_finalize,
@@ -368,7 +422,7 @@ impl ElevenLabsAdapter {
             channel,
             metadata: Metadata::default(),
             channel_index: vec![0, 1],
-        }
+        })
     }
 }
 
@@ -485,15 +539,22 @@ mod tests {
             }"#,
         );
         let StreamResponse::TranscriptResponse {
-            is_final, channel, ..
+            is_final,
+            start,
+            duration,
+            channel,
+            ..
         } = &partial[0]
         else {
             panic!("expected partial transcript response");
         };
         assert!(!is_final);
-        assert_eq!(channel.alternatives[0].words.len(), 2);
+        assert!((start - 0.1).abs() < f64::EPSILON);
+        assert!((duration - 0.3).abs() < 1e-9);
+        assert_eq!(channel.alternatives[0].transcript, "Hello there");
+        assert_eq!(channel.alternatives[0].words.len(), 1);
+        assert_eq!(channel.alternatives[0].words[0].word, "Hello");
         assert_eq!(channel.alternatives[0].words[0].speaker, Some(0));
-        assert_eq!(channel.alternatives[0].words[1].speaker, None);
 
         // Plain committed_transcript and un-diarized committed_transcript_with_timestamps
         // stay non-final while live diarization is active so the diarized follow-up is not dropped.
@@ -565,10 +626,56 @@ mod tests {
         assert!(
             adapter
                 .parse_response(
-                    r#"{"message_type":"speakers_merged","from_speaker_id":"speaker_2","to_speaker_id":"speaker_0"}"#
+                    r#"{"message_type":"speakers_merged","from_speaker_id":"speaker_2","to_speaker_id":"speaker_1"}"#
                 )
                 .is_empty()
         );
+        assert!(
+            adapter
+                .parse_response(
+                    r#"{"message_type":"speakers_merged","from_speaker_id":"speaker_1","to_speaker_id":"speaker_0"}"#
+                )
+                .is_empty()
+        );
+        // Cycles are ignored so speaker_0 stays canonical.
+        assert!(
+            adapter
+                .parse_response(
+                    r#"{"message_type":"speakers_merged","from_speaker_id":"speaker_0","to_speaker_id":"speaker_2"}"#
+                )
+                .is_empty()
+        );
+        let merged_followup = adapter.parse_response(
+            r#"{
+                "message_type": "diarized_transcript",
+                "segment_index": 1,
+                "text": "Again.",
+                "words": [
+                    {"text": "Again.", "start": 1.0, "end": 1.4, "type": "word", "speaker_id": "speaker_2"}
+                ]
+            }"#,
+        );
+        let StreamResponse::TranscriptResponse { channel, .. } = &merged_followup[0] else {
+            panic!("expected diarized follow-up");
+        };
+        assert_eq!(channel.alternatives[0].words[0].speaker, Some(0));
+
+        // Forked sessions do not inherit speaker merge state from another channel.
+        let forked = adapter.fork_session();
+        let forked_diarized = forked.parse_response(
+            r#"{
+                "message_type": "diarized_transcript",
+                "segment_index": 0,
+                "text": "Separate.",
+                "words": [
+                    {"text": "Separate.", "start": 0.2, "end": 0.5, "type": "word", "speaker_id": "speaker_2"}
+                ]
+            }"#,
+        );
+        let StreamResponse::TranscriptResponse { channel, .. } = &forked_diarized[0] else {
+            panic!("expected forked diarized transcript");
+        };
+        assert_eq!(channel.alternatives[0].words[0].speaker, Some(2));
 
         // scribe_v2_realtime keeps finalizing on committed_transcript_with_timestamps.
         let v2_adapter = ElevenLabsAdapter::default();

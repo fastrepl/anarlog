@@ -3,19 +3,24 @@ pub mod error;
 mod language;
 mod live;
 
+use std::collections::HashMap;
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
+use crate::adapter::parsing::parse_speaker_id;
 use crate::providers::Provider;
 use serde::Deserialize;
 
 use super::LanguageSupport;
 
+const MAX_SPEAKER_MERGES: usize = 256;
+
 #[derive(Clone, Default)]
 pub struct ElevenLabsAdapter {
     diarize_enabled: Arc<AtomicBool>,
+    speaker_merges: Arc<Mutex<HashMap<String, String>>>,
 }
 
 impl ElevenLabsAdapter {
@@ -23,6 +28,7 @@ impl ElevenLabsAdapter {
         let resolved = Self::resolve_live_model(model);
         Self {
             diarize_enabled: Arc::new(AtomicBool::new(Self::supports_live_diarization(resolved))),
+            speaker_merges: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -32,6 +38,53 @@ impl ElevenLabsAdapter {
 
     pub(super) fn set_diarize_enabled(&self, enabled: bool) {
         self.diarize_enabled.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(super) fn clear_speaker_merges(&self) {
+        self.speaker_merges
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clear();
+    }
+
+    pub(super) fn record_speaker_merge(&self, from_speaker_id: &str, to_speaker_id: &str) {
+        let from = from_speaker_id.trim();
+        let to = to_speaker_id.trim();
+        if from.is_empty() || to.is_empty() || from == to {
+            return;
+        }
+
+        let mut merges = self
+            .speaker_merges
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let target = merges.get(to).cloned().unwrap_or_else(|| to.to_string());
+        if target == from {
+            return;
+        }
+        if merges.len() >= MAX_SPEAKER_MERGES && !merges.contains_key(from) {
+            return;
+        }
+        for existing_target in merges.values_mut() {
+            if existing_target == from {
+                *existing_target = target.clone();
+            }
+        }
+        merges.insert(from.to_string(), target);
+    }
+
+    pub(super) fn resolve_speaker_id(&self, speaker_id: &str) -> Option<i32> {
+        let trimmed = speaker_id.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let merges = self
+            .speaker_merges
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let resolved = merges.get(trimmed).map(String::as_str).unwrap_or(trimmed);
+        parse_speaker_id(resolved).and_then(|id| i32::try_from(id).ok())
     }
 
     pub fn language_support_live(languages: &[anlg_language::Language]) -> LanguageSupport {

@@ -87,7 +87,9 @@ fn build_upstream_url_with_adapter(
         Provider::Fireworks => FireworksAdapter.build_ws_url(api_base, params, channels),
         Provider::OpenAI => OpenAIAdapter::default().build_ws_url(api_base, params, channels),
         Provider::Gladia => GladiaAdapter.build_ws_url(api_base, params, channels),
-        Provider::ElevenLabs => ElevenLabsAdapter::default().build_ws_url(api_base, params, channels),
+        Provider::ElevenLabs => {
+            ElevenLabsAdapter::default().build_ws_url(api_base, params, channels)
+        }
         Provider::DashScope => DashScopeAdapter.build_ws_url(api_base, params, channels),
         Provider::Mistral => MistralAdapter::default().build_ws_url(api_base, params, channels),
         Provider::AquaVoice => unreachable!("aquavoice only supports batch transcription"),
@@ -136,7 +138,9 @@ fn build_initial_message_with_adapter(
         Provider::Fireworks => FireworksAdapter.initial_message(api_key, params, channels),
         Provider::OpenAI => OpenAIAdapter::default().initial_message(api_key, params, channels),
         Provider::Gladia => GladiaAdapter.initial_message(api_key, params, channels),
-        Provider::ElevenLabs => ElevenLabsAdapter::default().initial_message(api_key, params, channels),
+        Provider::ElevenLabs => {
+            ElevenLabsAdapter::default().initial_message(api_key, params, channels)
+        }
         Provider::DashScope => DashScopeAdapter.initial_message(api_key, params, channels),
         Provider::Mistral => MistralAdapter::default().initial_message(api_key, params, channels),
         Provider::AquaVoice => unreachable!("aquavoice only supports batch transcription"),

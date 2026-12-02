@@ -53,7 +53,12 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
   google_cloud: ["latest_long"],
   aws_transcribe: ["amazon-transcribe"],
   azure_speech: ["fast-transcription"],
-  elevenlabs: ["scribe_v3", "scribe_v3_live", "scribe_v2", "scribe_v2_realtime"],
+  elevenlabs: [
+    "scribe_v3",
+    "scribe_v3_live",
+    "scribe_v2",
+    "scribe_v2_realtime",
+  ],
   soniox: ["stt-rt-v6"],
   speechmatics: ["enhanced", "standard"],
   groq: ["whisper-large-v3-turbo", "whisper-large-v3"],

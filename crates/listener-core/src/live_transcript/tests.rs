@@ -1086,3 +1086,73 @@ fn nari_empty_final_clears_only_its_preview_and_never_persists_unconfirmed_text(
     let flushed = engine.flush();
     assert!(flushed.is_none_or(|update| update.transcript_delta.new_words.is_empty()));
 }
+
+#[test]
+fn elevenlabs_scribe_v3_live_unaligned_partial_does_not_duplicate_finalized_words() {
+    use owhisper_client::{ElevenLabsAdapter, RealtimeSttAdapter};
+    use owhisper_interface::ListenParams;
+
+    let adapter = ElevenLabsAdapter::default();
+    let _ = adapter.build_ws_url(
+        "https://api.elevenlabs.io",
+        &ListenParams {
+            model: Some("scribe_v3_live".to_string()),
+            ..Default::default()
+        },
+        1,
+    );
+
+    let frames = [
+        r#"{"message_type":"session_started","session_id":"s1","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "partial_transcript",
+            "text": "Hello there",
+            "words": [
+                {"text": "Hello", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"},
+                {"text": " ", "start": null, "end": null, "type": "spacing", "speaker_id": null},
+                {"text": "there", "start": null, "end": null, "type": "word", "speaker_id": null}
+            ]
+        }"#,
+        r#"{"message_type":"committed_transcript","segment_index":0,"text":"Hello there."}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Hello there.",
+            "words": [
+                {"text": "Hello", "start": 0.1, "end": 0.4, "type": "word"},
+                {"text": "there.", "start": 0.5, "end": 0.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 0,
+            "text": "Hello there.",
+            "language_code": "en",
+            "words": [
+                {"text": "Hello", "start": 0.1, "end": 0.4, "type": "word", "speaker_id": "speaker_0"},
+                {"text": " ", "start": 0.4, "end": 0.5, "type": "spacing", "speaker_id": "speaker_0"},
+                {"text": "there.", "start": 0.5, "end": 0.9, "type": "word", "speaker_id": "speaker_1"}
+            ]
+        }"#,
+    ];
+
+    let mut engine = LiveTranscriptEngine::new("elevenlabs", &[], None);
+    let mut finalized = Vec::new();
+
+    for frame in frames {
+        for response in adapter.parse_response(frame) {
+            if let Some(update) = engine.process(&response) {
+                finalized.extend(update.transcript_delta.new_words);
+            }
+        }
+    }
+    if let Some(update) = engine.flush() {
+        finalized.extend(update.transcript_delta.new_words);
+    }
+
+    let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+    let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+    assert_eq!(texts, vec!["Hello", " there."]);
+    assert_eq!(texts.concat().trim(), "Hello there.");
+    assert_eq!(speakers, vec![Some(0), Some(1)]);
+}
