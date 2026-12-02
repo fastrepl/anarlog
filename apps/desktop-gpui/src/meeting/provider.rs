@@ -119,10 +119,21 @@ impl ProviderAdapter for HttpProvider {
         request: Request,
     ) -> BoxFuture<'static, Result<BoxStream<'static, Result<ProviderEvent>>>> {
         let protocol = self.protocol;
-        let base = self.connection.base_url.trim().trim_end_matches('/');
+        let subscription = super::subscription::parse(&self.connection.api_key);
+        let base = if self.connection.provider == "chatgpt" && subscription.is_some() {
+            super::subscription::chatgpt_codex_url(
+                self.connection.base_url.trim().trim_end_matches('/'),
+            )
+        } else {
+            self.connection
+                .base_url
+                .trim()
+                .trim_end_matches('/')
+                .to_owned()
+        };
+        let base = base.trim_end_matches('/');
         let model = &self.connection.model;
         let tools = tool_definitions();
-        let subscription = super::subscription::parse(&self.connection.api_key);
         let key = subscription
             .as_ref()
             .map_or(self.connection.api_key.as_str(), |s| &s.access)
@@ -183,10 +194,14 @@ impl ProviderAdapter for HttpProvider {
             structured_output(protocol, &self.connection.provider, structured, &mut body);
         }
         if self.connection.provider == "claude" && subscription.is_some() {
-            body["system"] = json!([
-                {"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude."},
-                {"type":"text","text":systems}
-            ]);
+            body["system"] = if systems.is_empty() {
+                json!([{"type":"text","text":super::subscription::CLAUDE_CODE_IDENTITY}])
+            } else {
+                json!([
+                    {"type":"text","text":super::subscription::CLAUDE_CODE_IDENTITY},
+                    {"type":"text","text":systems}
+                ])
+            };
         }
         let mut builder = self.client.post(url).json(&body);
         match protocol {
@@ -217,23 +232,41 @@ impl ProviderAdapter for HttpProvider {
             }
         }
         if self.connection.provider == "chatgpt"
-            && let Some(subscription) = subscription
+            && let Some(subscription) = subscription.as_ref()
         {
             builder = builder
                 .header("originator", "codex_cli_rs")
                 .header("OpenAI-Beta", "responses=experimental")
                 .header("User-Agent", "codex_cli_rs")
                 .header("session_id", uuid::Uuid::new_v4().to_string());
-            if let Some(account) = subscription.account_id {
+            if let Some(account) = subscription
+                .account_id
+                .clone()
+                .or_else(|| super::subscription::parse_chatgpt_account_id(&subscription.access))
+            {
                 builder = builder.header("ChatGPT-Account-ID", account);
+            }
+            if let Some(residency) =
+                super::subscription::parse_chatgpt_residency(&subscription.access)
+            {
+                builder = builder.header("x-openai-internal-codex-residency", residency);
             }
         }
         if self.connection.provider == "github_copilot" {
             builder = builder
-                .header("User-Agent", "GitHubCopilotChat/0.26.7")
-                .header("Editor-Version", "vscode/1.99.3")
-                .header("Editor-Plugin-Version", "copilot-chat/0.26.7")
-                .header("Copilot-Integration-Id", "vscode-chat");
+                .header("User-Agent", super::subscription::COPILOT_USER_AGENT)
+                .header(
+                    "Editor-Version",
+                    super::subscription::COPILOT_EDITOR_VERSION,
+                )
+                .header(
+                    "Editor-Plugin-Version",
+                    super::subscription::COPILOT_PLUGIN_VERSION,
+                )
+                .header(
+                    "Copilot-Integration-Id",
+                    super::subscription::COPILOT_INTEGRATION_ID,
+                );
         }
         if self.connection.provider == "ollama"
             && let Ok(url) = reqwest::Url::parse(base)
@@ -258,6 +291,9 @@ impl ProviderAdapter for HttpProvider {
                     builder.header("x-device-fingerprint", &self.connection.device_fingerprint);
             }
         }
+        let subscription_provider = subscription
+            .is_some()
+            .then(|| self.connection.provider.clone());
         let timeout = self.timeout;
         Box::pin(async move {
             if body.to_string().len() > MAX_TEXT {
@@ -270,10 +306,16 @@ impl ProviderAdapter for HttpProvider {
                         .map_err(|_| failure("Provider connection failed."))?,
             };
             if !response.status().is_success() {
-                return Err(failure(format!(
-                    "Provider returned HTTP {}.",
-                    response.status().as_u16()
-                )));
+                let code = response.status().as_u16();
+                if matches!(code, 401 | 403)
+                    && let Some(provider) = subscription_provider.as_deref()
+                {
+                    return Err(failure(format!(
+                        "Provider returned HTTP {code}. Reconnect {} in Settings → Intelligence.",
+                        super::subscription::provider_display_name(provider)
+                    )));
+                }
+                return Err(failure(format!("Provider returned HTTP {code}.")));
             }
             let state = StreamState {
                 source: response
@@ -718,7 +760,10 @@ fn structured_output(
             };
         }
         Protocol::Responses => {
-            body["max_output_tokens"] = json!(tokens);
+            // Codex's ChatGPT subscription backend rejects `max_output_tokens`.
+            if provider != "chatgpt" {
+                body["max_output_tokens"] = json!(tokens);
+            }
             body["text"] = json!({"format": {"type": "json_schema", "strict": true, "name": "response", "schema": schema}});
         }
         Protocol::Anthropic => {

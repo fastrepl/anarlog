@@ -840,6 +840,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         on_device: Arc::new(|| Box::pin(async { Default::default() })),
         secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
         secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+        subscription_coordinator: Default::default(),
     };
 
     let start_resolver: StartResolver = {
@@ -1183,6 +1184,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
         on_device: Arc::new(|| Box::pin(async { Default::default() })),
         secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
         secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+        subscription_coordinator: Default::default(),
     };
     let start_resolver: StartResolver = {
         let recovery = providers.recovery_resolver();

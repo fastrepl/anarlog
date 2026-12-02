@@ -1734,6 +1734,7 @@ mod tests {
                 on_device: Arc::new(|| Box::pin(async { Default::default() })),
                 secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
                 secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+                subscription_coordinator: Default::default(),
             },
         };
         let default_microphone =
@@ -2290,6 +2291,7 @@ mod tests {
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
             secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
         }
     }
 
