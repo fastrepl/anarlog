@@ -912,6 +912,13 @@ impl PreferencesView {
         self.set_shortcut_capture(None, cx);
     }
 
+    pub fn cancel_shortcut_capture(&mut self, cx: &mut Context<Self>) {
+        if self.shortcut_capture.is_some() {
+            self.set_shortcut_capture(None, cx);
+            cx.notify();
+        }
+    }
+
     /// Global dictation and recording shortcuts pause while any shortcut recorder listens for a
     /// new key combination.
     pub(super) fn set_shortcut_capture(
@@ -1353,6 +1360,63 @@ mod tests {
         view.read_with(cx, |view, _| {
             assert_eq!(view.text("recording_shortcut"), "");
             assert_eq!(view.recording_shortcut_error, None);
+        });
+
+        // Stale dictation_enabled on a non-Pro account does not block choosing the same key,
+        // while an active Pro dictation binding rejects the conflict.
+        view.update(cx, |view, cx| {
+            view.set("dictation_enabled", Value::Bool(true), cx);
+            view.set(
+                "dictation_shortcut",
+                Value::String("Control+Alt+Space".into()),
+                cx,
+            );
+        });
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        view.update(cx, |view, cx| {
+            view.save_recording_shortcut("Control+Alt+Space".into(), cx)
+        });
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("recording_shortcut"), "Control+Alt+Space");
+            assert_eq!(view.recording_shortcut_error, None);
+        });
+
+        view.update(cx, |view, cx| {
+            view.save_recording_shortcut("Control+Alt+KeyR".into(), cx)
+        });
+        settle(cx, |cx| {
+            view.read_with(cx, |view, cx| !view.has_unsaved(cx))
+        });
+        cx.update(|cx| {
+            crate::product::account::set(
+                crate::product::account::Account {
+                    user: Some(crate::product::account::User {
+                        id: "user-1".into(),
+                        email: None,
+                        created_at: None,
+                    }),
+                    claims: Some(crate::product::account::Claims {
+                        entitlements: vec!["hyprnote_pro".into()],
+                        subscription_status: Some("active".into()),
+                        ..crate::product::account::Claims::default()
+                    }),
+                    ..crate::product::account::Account::default()
+                },
+                cx,
+            );
+        });
+        view.update(cx, |view, cx| {
+            view.save_recording_shortcut("Control+Alt+Space".into(), cx)
+        });
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.text("recording_shortcut"), "Control+Alt+KeyR");
+            assert!(view.recording_shortcut_error.is_some());
         });
 
         drop(view);

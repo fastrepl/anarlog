@@ -2752,7 +2752,8 @@ impl PreferencesView {
 
     pub(super) fn save_recording_shortcut(&mut self, shortcut: String, cx: &mut Context<Self>) {
         self.set_shortcut_capture(None, cx);
-        if self.flag("dictation_enabled")
+        if super::account::is_pro(cx)
+            && self.flag("dictation_enabled")
             && crate::recording_shortcut::hotkeys_conflict(
                 &shortcut,
                 &self.text("dictation_shortcut"),

@@ -798,9 +798,11 @@ impl RecordingShortcut {
     }
 
     fn watch_preferences(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Task<()> {
-        let reply = settings::watch(&runtime);
         cx.spawn(async move |this, cx| {
-            let Ok(mut watch) = async { reply?.receive().await }.await else {
+            if !crate::runtime_bridge::ready(&runtime).await {
+                return;
+            }
+            let Ok(mut watch) = async { settings::watch(&runtime)?.receive().await }.await else {
                 return;
             };
             loop {
@@ -1122,11 +1124,6 @@ impl RecordingShortcut {
         let active_id = self
             .active_binding_id()
             .or_else(|| portal_record_id(&configured_shortcut).ok().map(Into::into));
-        let retry_action = self.portal_retry.on_outcome(
-            &outcome,
-            self.shortcuts.dictation_configured(),
-            active_id.as_deref(),
-        );
 
         match outcome {
             PortalBindingOutcome::Bound {
@@ -1144,8 +1141,25 @@ impl RecordingShortcut {
                         }
                         | BindingState::Unbound { binding_id: id },
                     ) => id.clone(),
+                    Some(BindingState::Failed) => {
+                        let Ok(id) = portal_record_id(&configured_shortcut) else {
+                            return;
+                        };
+                        if assigned_trigger(&shortcuts, &id).is_none() {
+                            return;
+                        }
+                        id.into()
+                    }
                     _ => return,
                 };
+                let retry_action = self.portal_retry.on_outcome(
+                    &PortalBindingOutcome::Bound {
+                        request_id,
+                        shortcuts: shortcuts.clone(),
+                    },
+                    self.shortcuts.dictation_configured(),
+                    Some(binding_id.as_ref()),
+                );
                 if let Some(trigger) = assigned_trigger(&shortcuts, &binding_id) {
                     self.set_binding(BindingState::Confirmed {
                         binding_id: Some(binding_id),
@@ -1166,21 +1180,35 @@ impl RecordingShortcut {
                         status.error = Some(MISSING_PORTAL_TRIGGER_ERROR.into());
                     });
                 }
+                self.schedule_portal_retry(retry_action, cx);
             }
             PortalBindingOutcome::Declined {
                 request_id,
                 message,
+                session_closed,
             } => {
-                let Some(BindingState::Pending {
-                    request_id: expected_id,
-                    ..
-                }) = self.binding()
-                else {
-                    return;
+                let applies = match self.binding() {
+                    Some(BindingState::Pending {
+                        request_id: expected_id,
+                        ..
+                    }) => request_id >= *expected_id,
+                    Some(BindingState::Confirmed { .. } | BindingState::Unbound { .. }) => {
+                        session_closed
+                    }
+                    _ => false,
                 };
-                if request_id < *expected_id {
+                if !applies {
                     return;
                 }
+                let retry_action = self.portal_retry.on_outcome(
+                    &PortalBindingOutcome::Declined {
+                        request_id,
+                        message: message.clone(),
+                        session_closed,
+                    },
+                    self.shortcuts.dictation_configured(),
+                    active_id.as_deref(),
+                );
                 self.set_binding(BindingState::Failed);
                 self.shortcuts.clear_portal_binding();
                 self.update_status(cx, |status| {
@@ -1188,21 +1216,35 @@ impl RecordingShortcut {
                     status.assigned_shortcut = None;
                     status.error = Some(message.into());
                 });
+                self.schedule_portal_retry(retry_action, cx);
             }
             PortalBindingOutcome::Failed {
                 request_id,
                 message,
+                session_closed,
             } => {
-                let Some(BindingState::Pending {
-                    request_id: expected_id,
-                    ..
-                }) = self.binding()
-                else {
-                    return;
+                let applies = match self.binding() {
+                    Some(BindingState::Pending {
+                        request_id: expected_id,
+                        ..
+                    }) => request_id >= *expected_id,
+                    Some(BindingState::Confirmed { .. } | BindingState::Unbound { .. }) => {
+                        session_closed
+                    }
+                    _ => false,
                 };
-                if request_id < *expected_id {
+                if !applies {
                     return;
                 }
+                let retry_action = self.portal_retry.on_outcome(
+                    &PortalBindingOutcome::Failed {
+                        request_id,
+                        message: message.clone(),
+                        session_closed,
+                    },
+                    self.shortcuts.dictation_configured(),
+                    active_id.as_deref(),
+                );
                 self.set_binding(BindingState::Failed);
                 self.shortcuts.set_portal_confirmed(false);
                 self.update_status(cx, |status| {
@@ -1210,6 +1252,7 @@ impl RecordingShortcut {
                     status.assigned_shortcut = None;
                     status.error = Some(message.into());
                 });
+                self.schedule_portal_retry(retry_action, cx);
             }
             PortalBindingOutcome::Changed { shortcuts } => {
                 let binding_id = match self.binding() {
@@ -1221,6 +1264,13 @@ impl RecordingShortcut {
                     ) => id.clone(),
                     _ => return,
                 };
+                let retry_action = self.portal_retry.on_outcome(
+                    &PortalBindingOutcome::Changed {
+                        shortcuts: shortcuts.clone(),
+                    },
+                    self.shortcuts.dictation_configured(),
+                    Some(binding_id.as_ref()),
+                );
                 if let Some(trigger) = assigned_trigger(&shortcuts, &binding_id) {
                     self.set_binding(BindingState::Confirmed {
                         binding_id: Some(binding_id),
@@ -1241,11 +1291,17 @@ impl RecordingShortcut {
                         status.error = Some(MISSING_PORTAL_TRIGGER_ERROR.into());
                     });
                 }
+                self.schedule_portal_retry(retry_action, cx);
             }
             PortalBindingOutcome::SessionClosed => {
                 if matches!(self.binding(), Some(BindingState::Pending { .. })) {
                     return;
                 }
+                let retry_action = self.portal_retry.on_outcome(
+                    &PortalBindingOutcome::SessionClosed,
+                    self.shortcuts.dictation_configured(),
+                    active_id.as_deref(),
+                );
                 self.set_binding(BindingState::Failed);
                 self.shortcuts.set_portal_confirmed(false);
                 self.update_status(cx, |status| {
@@ -1256,9 +1312,9 @@ impl RecordingShortcut {
                             .into(),
                     );
                 });
+                self.schedule_portal_retry(retry_action, cx);
             }
         }
-        self.schedule_portal_retry(retry_action, cx);
     }
 }
 
@@ -1278,6 +1334,7 @@ mod tests {
     struct FakeBackend {
         portal: bool,
         calls: Arc<Mutex<Vec<RecordedBindings>>>,
+        force_calls: Arc<Mutex<Vec<bool>>>,
         fail_accelerator: Arc<Mutex<Option<String>>>,
     }
 
@@ -1291,7 +1348,7 @@ mod tests {
         fn replace_with_outcome(
             &mut self,
             bindings: &[Shortcut],
-            _force: bool,
+            force: bool,
         ) -> Result<ReplaceOutcome> {
             let pairs: Vec<(String, String)> = bindings
                 .iter()
@@ -1303,6 +1360,7 @@ mod tests {
                 return Err(failed("already registered by another app"));
             }
             self.calls.lock().unwrap().push(pairs);
+            self.force_calls.lock().unwrap().push(force);
             if self.portal {
                 Ok(ReplaceOutcome::Pending {
                     request_id: self.calls.lock().unwrap().len() as u64,
@@ -1461,6 +1519,7 @@ mod tests {
                 &PortalBindingOutcome::Failed {
                     request_id: 1,
                     message: "portal starting".into(),
+                    session_closed: false,
                 },
                 false,
                 record_id,
@@ -1475,6 +1534,7 @@ mod tests {
                 &PortalBindingOutcome::Failed {
                     request_id: 2,
                     message: "still starting".into(),
+                    session_closed: false,
                 },
                 false,
                 record_id,
@@ -1489,6 +1549,7 @@ mod tests {
                 &PortalBindingOutcome::Failed {
                     request_id: 3,
                     message: "unavailable".into(),
+                    session_closed: false,
                 },
                 false,
                 record_id,
@@ -1527,6 +1588,7 @@ mod tests {
                 &PortalBindingOutcome::Declined {
                     request_id: 5,
                     message: "user declined".into(),
+                    session_closed: false,
                 },
                 false,
                 record_id,
@@ -1651,5 +1713,243 @@ mod tests {
 
         drop(reopened_controller);
         futures::executor::block_on(reopened_runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn recording_shortcut_waits_for_runtime_ready_before_subscribing_to_settings(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("library.sqlite");
+
+        let save_recording_shortcut = |runtime: &RuntimeHandle, value: &str| {
+            futures::executor::block_on(async {
+                let watch = settings::watch(runtime).unwrap().receive().await.unwrap();
+                let snapshot = settings::decode(&watch.snapshots.borrow().rows).unwrap();
+                let _ = watch.unsubscribe().await;
+                settings::save(
+                    runtime,
+                    "recording_shortcut".into(),
+                    snapshot["recording_shortcut"].clone(),
+                    serde_json::json!(value),
+                )
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            });
+        };
+
+        // Seed a persisted recording shortcut before reopening.
+        let (seed_runtime, seed_ready) = RuntimeHandle::start(Profile {
+            database: db_path.clone(),
+        })
+        .unwrap();
+        futures::executor::block_on(seed_ready.receive()).unwrap();
+        save_recording_shortcut(&seed_runtime, "Control+Alt+KeyR");
+        futures::executor::block_on(seed_runtime.shutdown()).unwrap();
+
+        // Hold the profile lock so the reopened runtime deterministically stays Starting while
+        // the controller is installed.
+        let held =
+            std::fs::File::create(directory.path().join("com.hyprnote.staging.running.lock"))
+                .unwrap();
+        held.try_lock().unwrap();
+        let (runtime, _ready) = RuntimeHandle::start_with(
+            Profile { database: db_path },
+            desktop_runtime::Startup {
+                lock_wait: Duration::from_secs(30),
+                ..desktop_runtime::Startup::shipping(
+                    directory.path().to_path_buf(),
+                    "com.hyprnote.staging",
+                )
+            },
+        )
+        .unwrap();
+        let mut startup = runtime.startup();
+        for _ in 0..400 {
+            if *startup.borrow_and_update() == desktop_runtime::StartupStatus::WaitingForLock {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            *startup.borrow(),
+            desktop_runtime::StartupStatus::WaitingForLock
+        );
+        assert!(matches!(
+            *runtime.state().borrow(),
+            desktop_runtime::RuntimeState::Starting
+        ));
+
+        let backend = FakeBackend::default();
+        let hub = Rc::new(RefCell::new(ShortcutHub::new(backend.clone(), None, None)));
+        let status = cx.update(RecordingShortcutStatus::install);
+        let controller = cx.new(|cx| {
+            RecordingShortcut::new(
+                runtime.clone(),
+                Box::new(RecordingPort::new(hub)),
+                None,
+                status.clone(),
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(backend.last(), None);
+        assert!(!status.read_with(cx, |status, _| status.ready));
+
+        // Releasing the lock transitions the runtime to Ready; both the saved shortcut and a
+        // subsequent Settings change must register live.
+        drop(held);
+        settle(cx, |_| {
+            backend.last().as_deref()
+                == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
+        });
+        assert!(status.read_with(cx, |status, _| status.ready && status.error.is_none()));
+
+        save_recording_shortcut(&runtime, "Shift+Super+KeyM");
+        settle(cx, |_| {
+            backend.last().as_deref()
+                == Some(&[("record".to_owned(), "Shift+Super+KeyM".to_owned())])
+        });
+        assert!(status.read_with(cx, |status, _| status.ready && status.error.is_none()));
+
+        drop(controller);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn wayland_portal_decline_preserves_recording_when_session_survives_and_invalidates_with_retry_when_closed(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        futures::executor::block_on(async {
+            let watch = settings::watch(&runtime).unwrap().receive().await.unwrap();
+            let snapshot = settings::decode(&watch.snapshots.borrow().rows).unwrap();
+            let _ = watch.unsubscribe().await;
+            settings::save(
+                &runtime,
+                "recording_shortcut".into(),
+                snapshot["recording_shortcut"].clone(),
+                serde_json::json!("Control+Alt+KeyR"),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        });
+
+        let backend = FakeBackend {
+            portal: true,
+            ..FakeBackend::default()
+        };
+        let record_gate = Arc::new(Mutex::new(None::<Arc<str>>));
+        let hub = Rc::new(RefCell::new(ShortcutHub::new(
+            backend.clone(),
+            Some(record_gate.clone()),
+            None,
+        )));
+        let (outcome_tx, outcome_rx) = futures::channel::mpsc::unbounded();
+        let status = cx.update(RecordingShortcutStatus::install);
+        let controller = cx.new(|cx| {
+            RecordingShortcut::new(
+                runtime.clone(),
+                Box::new(RecordingPort::new(hub)),
+                Some(outcome_rx),
+                status.clone(),
+                cx,
+            )
+        });
+        settle(cx, |_| !backend.calls.lock().unwrap().is_empty());
+
+        let record_id = portal_record_id("Control+Alt+KeyR").unwrap();
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 1,
+                shortcuts: vec![BoundShortcut {
+                    id: record_id.clone().into(),
+                    trigger_description: "Ctrl+Alt+R".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.assigned_shortcut.as_deref(), Some("Ctrl+Alt+R"));
+            assert_eq!(status.error, None);
+        });
+        assert_eq!(
+            record_gate.lock().unwrap().as_deref(),
+            Some(record_id.as_str())
+        );
+
+        // Peer decline that preserves the shared session must leave recording confirmed and ready.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Declined {
+                request_id: 2,
+                message: "declined".into(),
+                session_closed: false,
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.error, None);
+        });
+        assert_eq!(
+            record_gate.lock().unwrap().as_deref(),
+            Some(record_id.as_str())
+        );
+
+        // Decline that had to close the shared session must invalidate recording and surface retry.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Declined {
+                request_id: 3,
+                message: "declined".into(),
+                session_closed: true,
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert_eq!(status.assigned_shortcut, None);
+            assert_eq!(status.error.as_deref(), Some("declined"));
+        });
+        assert_eq!(*record_gate.lock().unwrap(), None);
+
+        // Explicit Retry setup forces a fresh portal request and restores the confirmed binding.
+        status.update(cx, |status, cx| status.retry(cx));
+        cx.run_until_parked();
+        assert_eq!(backend.force_calls.lock().unwrap().last(), Some(&true));
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 2,
+                shortcuts: vec![BoundShortcut {
+                    id: record_id.clone().into(),
+                    trigger_description: "Ctrl+Alt+R".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.assigned_shortcut.as_deref(), Some("Ctrl+Alt+R"));
+            assert_eq!(status.error, None);
+        });
+        assert_eq!(
+            record_gate.lock().unwrap().as_deref(),
+            Some(record_id.as_str())
+        );
+
+        drop(controller);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

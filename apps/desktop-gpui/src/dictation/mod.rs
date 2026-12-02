@@ -769,6 +769,19 @@ impl Dictation {
                         }
                         | BindingState::Unbound { binding_id: id },
                     ) => id.clone(),
+                    Some(BindingState::Failed) => {
+                        let configured = match &self.arming {
+                            ArmingState::Configured { config, .. } => config.shortcut.clone(),
+                            ArmingState::Disarmed => return,
+                        };
+                        let Ok(id) = shortcut::portal_dictation_id(&configured) else {
+                            return;
+                        };
+                        if shortcut::assigned_trigger(&shortcuts, &id).is_none() {
+                            return;
+                        }
+                        id.into()
+                    }
                     _ => return,
                 };
                 if let Some(trigger) = shortcut::assigned_trigger(&shortcuts, &binding_id) {
@@ -802,21 +815,27 @@ impl Dictation {
             PortalBindingOutcome::Declined {
                 request_id,
                 message,
+                session_closed,
             }
             | PortalBindingOutcome::Failed {
                 request_id,
                 message,
+                session_closed,
             } => {
-                let Some(BindingState::Pending {
-                    request_id: expected_id,
-                    ..
-                }) = self.binding()
-                else {
-                    return;
+                let applies = match self.binding() {
+                    Some(BindingState::Pending {
+                        request_id: expected_id,
+                        ..
+                    }) => request_id >= *expected_id,
+                    Some(BindingState::Confirmed { .. } | BindingState::Unbound { .. }) => {
+                        session_closed
+                    }
+                    _ => false,
                 };
-                if request_id < *expected_id {
+                if !applies {
                     return;
                 }
+                self.abort_active_run(cx);
                 self.set_binding(BindingState::Failed);
                 self.shortcuts.set_portal_confirmed(false);
                 self.shortcuts.set_portal_cancel_confirmed(false);
@@ -1987,7 +2006,7 @@ mod tests {
         outcome_tx
             .unbounded_send(PortalBindingOutcome::Changed {
                 shortcuts: vec![BoundShortcut {
-                    id: binding_id.into(),
+                    id: binding_id.clone().into(),
                     trigger_description: "Meta+Shift+D".into(),
                 }],
             })
@@ -2012,6 +2031,59 @@ mod tests {
             calls_before,
             "temporary disarm must keep approved Wayland portal bindings"
         );
+
+        // A declined peer update that keeps the shared session open leaves dictation ready.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Declined {
+                request_id: 9,
+                message: "declined".into(),
+                session_closed: false,
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.error, None);
+        });
+
+        // A declined peer removal that had to close the shared session invalidates dictation
+        // with an explicit setup error and recovers when the user clicks Retry setup.
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Declined {
+                request_id: 10,
+                message: "declined".into(),
+                session_closed: true,
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(!status.ready);
+            assert_eq!(status.assigned_shortcut, None);
+            assert_eq!(status.error.as_deref(), Some("declined"));
+        });
+        assert_eq!(spy.confirmed.lock().unwrap().last(), Some(&false));
+
+        status.update(cx, |status, cx| status.retry(cx));
+        cx.run_until_parked();
+        assert_eq!(
+            spy.configure_calls.lock().unwrap().last(),
+            Some(&(Some("Control+Alt+Space".to_owned()), true))
+        );
+        outcome_tx
+            .unbounded_send(PortalBindingOutcome::Bound {
+                request_id: 3,
+                shortcuts: vec![BoundShortcut {
+                    id: binding_id.into(),
+                    trigger_description: "Meta+Shift+D".into(),
+                }],
+            })
+            .unwrap();
+        cx.run_until_parked();
+        status.read_with(cx, |status, _| {
+            assert!(status.ready);
+            assert_eq!(status.error, None);
+            assert_eq!(status.assigned_shortcut.as_deref(), Some("Meta+Shift+D"));
+        });
 
         drop(dictation);
         futures::executor::block_on(runtime.shutdown()).unwrap();
