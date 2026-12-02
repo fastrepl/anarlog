@@ -193,7 +193,7 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 let resolved_segment_index = if is_final {
                     self.correlate_final_segment(segment_index, &correlation_text, span_ms)
                 } else {
-                    Some(self.track_pending_commit(segment_index, &correlation_text, span_ms))
+                    self.track_pending_commit(segment_index, &correlation_text, span_ms)
                 };
                 self.build_response(
                     &text,

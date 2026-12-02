@@ -1450,4 +1450,145 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
             "provider={provider}"
         );
     }
+
+    // Case 5: Repeated text ("Yes.") across two pending commits matches the overlapping second
+    // utterance instead of replacing the first.
+    let repeated_text_frames = [
+        r#"{"message_type":"session_started","session_id":"s8","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "Yes.",
+            "words": [{"text": "Yes.", "start": 0.1, "end": 0.3, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Yes.",
+            "words": [{"text": "Yes.", "start": 0.9, "end": 1.1, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Yes.",
+            "language_code": "en",
+            "words": [{"text": "Yes.", "start": 0.9, "end": 1.1, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &repeated_text_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Yes.", 100, 300, None), ("Yes.", 900, 1100, Some(1))],
+            "provider={provider}"
+        );
+    }
+
+    // Case 6: Unindexed diarized-only segment 0 followed by unindexed commit + indexed final
+    // for segment 1 must not invent a colliding index or duplicate segment 1.
+    let unindexed_then_indexed_frames = [
+        r#"{"message_type":"session_started","session_id":"s9","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Zero.",
+            "language_code": "en",
+            "words": [{"text": "Zero.", "start": 0.1, "end": 0.3, "type": "word", "speaker_id": "speaker_0"}]
+        }"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "text": "One.",
+            "words": [{"text": "One.", "start": 1.0, "end": 1.4, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "segment_index": 1,
+            "text": "One.",
+            "language_code": "en",
+            "words": [{"text": "One.", "start": 1.0, "end": 1.4, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &unindexed_then_indexed_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("Zero.", 100, 300, Some(0)), ("One.", 1000, 1400, Some(1))],
+            "provider={provider}"
+        );
+    }
+
+    // Case 7: Touching boundary timestamp (0.1-0.8 then 0.8-1.2) does not count as overlap, so
+    // the earlier indexed commit is promoted instead of discarded.
+    let boundary_touching_frames = [
+        r#"{"message_type":"session_started","session_id":"s10","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 0,
+            "text": "First.",
+            "words": [{"text": "First.", "start": 0.1, "end": 0.8, "type": "word"}]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Second.",
+            "language_code": "en",
+            "words": [{"text": "Second.", "start": 0.8, "end": 1.2, "type": "word", "speaker_id": "speaker_1"}]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &boundary_touching_frames);
+        let summary: Vec<(&str, i64, i64, Option<i32>)> = finalized
+            .iter()
+            .map(|w| (w.text.as_str(), w.start_ms, w.end_ms, w.speaker_index))
+            .collect();
+        assert_eq!(
+            summary,
+            vec![("First.", 100, 800, None), ("Second.", 800, 1200, Some(1))],
+            "provider={provider}"
+        );
+    }
+
+    // Case 8: Delayed earlier unindexed diarized final without a matching pending commit leaves
+    // a later pending commit intact until stop.
+    let delayed_earlier_final_frames = [
+        r#"{"message_type":"session_started","session_id":"s11","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
+        r#"{
+            "message_type": "committed_transcript_with_timestamps",
+            "segment_index": 1,
+            "text": "Next topic.",
+            "words": [
+                {"text": "Next", "start": 1.5, "end": 1.7, "type": "word"},
+                {"text": "topic.", "start": 1.75, "end": 1.9, "type": "word"}
+            ]
+        }"#,
+        r#"{
+            "message_type": "diarized_transcript",
+            "text": "Moving on.",
+            "language_code": "en",
+            "words": [
+                {"text": "Moving", "start": 0.1, "end": 0.25, "type": "word", "speaker_id": "speaker_0"},
+                {"text": "on.", "start": 0.28, "end": 0.4, "type": "word", "speaker_id": "speaker_0"}
+            ]
+        }"#,
+    ];
+    for provider in ["elevenlabs", "anarlog"] {
+        let finalized = run_until_stop(provider, &delayed_earlier_final_frames);
+        let texts: Vec<&str> = finalized.iter().map(|w| w.text.as_str()).collect();
+        let speakers: Vec<Option<i32>> = finalized.iter().map(|w| w.speaker_index).collect();
+        assert_eq!(
+            texts,
+            vec!["Moving", " on.", "Next", " topic."],
+            "provider={provider}"
+        );
+        assert_eq!(
+            speakers,
+            vec![Some(0), Some(0), None, None],
+            "provider={provider}"
+        );
+    }
 }
