@@ -50,6 +50,13 @@ impl From<&Word> for SplitSourceWord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SegmentTextCommit {
+    pub revision: i64,
+    pub words: Vec<SplitSourceWord>,
+    pub alignment_baseline: std::collections::HashMap<String, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SplitExpectedSource {
     /// Snapshot of the target segment's words in rendered chronological order when the draft
     /// or split preview was anchored.
@@ -175,7 +182,7 @@ impl TranscriptStore {
 
     /// Shipping's `updateTranscriptSegmentText`: aligns an edited segment's text back onto its
     /// words in rendered chronological order, preserving multi-token cue boundaries.
-    /// Returns the committed `content_revision` and updated word snapshots.
+    /// Returns the committed `content_revision`, updated word snapshots, and advanced cue baseline.
     pub fn edit_segment_text(
         &self,
         id: Arc<str>,
@@ -183,11 +190,11 @@ impl TranscriptStore {
         text: String,
         alignment_baseline: std::collections::HashMap<String, String>,
         expected_source: Option<SplitExpectedSource>,
-    ) -> Result<Reply<(i64, Vec<SplitSourceWord>)>> {
+    ) -> Result<Reply<SegmentTextCommit>> {
         self.0.submit(move |services| async move {
             for _ in 0..5 {
                 let mut snapshot = load(&services, id.clone()).await?;
-                if let Some(expected) = &expected_source {
+                let mut effective_baseline = if let Some(expected) = &expected_source {
                     let selected_ids: std::collections::HashSet<&str> =
                         word_ids.iter().map(String::as_str).collect();
                     let mut selected: Vec<usize> = snapshot
@@ -202,14 +209,23 @@ impl TranscriptStore {
                         .iter()
                         .map(|&index| &snapshot.words[index])
                         .collect();
-                    let _ = validate_split_source(&snapshot, &selected_words, expected)?;
-                }
+                    validate_split_source(&snapshot, &selected_words, expected)?.alignment_baseline
+                } else {
+                    alignment_baseline.clone()
+                };
                 let updated =
-                    segment_text(&mut snapshot.words, &word_ids, &text, &alignment_baseline);
+                    segment_text(&mut snapshot.words, &word_ids, &text, &effective_baseline);
+                advance_alignment_baseline(&mut effective_baseline, &updated);
                 let committed_revision = snapshot.revision + 1;
                 match save(&services, snapshot).await {
                     Err(ServiceError::Conflict) => continue,
-                    Ok(()) => return Ok((committed_revision, updated)),
+                    Ok(()) => {
+                        return Ok(SegmentTextCommit {
+                            revision: committed_revision,
+                            words: updated,
+                            alignment_baseline: effective_baseline,
+                        });
+                    }
                     Err(error) => return Err(error),
                 }
             }
@@ -1108,11 +1124,33 @@ pub fn split_source_words_match(actual: &[SplitSourceWord], expected: &[SplitSou
         })
 }
 
-pub fn project_segment_text_sources(
+struct ProjectedSegmentState {
+    words: Vec<SplitSourceWord>,
+    alignment_baseline: std::collections::HashMap<String, String>,
+}
+
+struct ValidatedSplitSource {
+    rendered: Option<Vec<RenderedTranscriptSegment>>,
+    alignment_baseline: std::collections::HashMap<String, String>,
+}
+
+fn advance_alignment_baseline(
+    baseline: &mut std::collections::HashMap<String, String>,
+    words: &[SplitSourceWord],
+) {
+    for word in words {
+        let normalized = normalize_whitespace(&word.text);
+        if !normalized.is_empty() {
+            baseline.insert(word.id.clone(), normalized);
+        }
+    }
+}
+
+fn project_segment_text_states(
     words: &[SplitSourceWord],
     pending_save_texts: &[String],
     alignment_baseline: &std::collections::HashMap<String, String>,
-) -> Vec<Vec<SplitSourceWord>> {
+) -> Vec<ProjectedSegmentState> {
     let mut projected: Vec<Word> = words
         .iter()
         .map(|word| Word {
@@ -1129,15 +1167,24 @@ pub fn project_segment_text_sources(
     let mut states = Vec::with_capacity(pending_save_texts.len());
     for pending_text in pending_save_texts {
         let next = segment_text(&mut projected, &ids, pending_text, &baseline);
-        for word in &next {
-            let normalized = normalize_whitespace(&word.text);
-            if !normalized.is_empty() {
-                baseline.insert(word.id.clone(), normalized);
-            }
-        }
-        states.push(next);
+        advance_alignment_baseline(&mut baseline, &next);
+        states.push(ProjectedSegmentState {
+            words: next,
+            alignment_baseline: baseline.clone(),
+        });
     }
     states
+}
+
+pub fn project_segment_text_sources(
+    words: &[SplitSourceWord],
+    pending_save_texts: &[String],
+    alignment_baseline: &std::collections::HashMap<String, String>,
+) -> Vec<Vec<SplitSourceWord>> {
+    project_segment_text_states(words, pending_save_texts, alignment_baseline)
+        .into_iter()
+        .map(|state| state.words)
+        .collect()
 }
 
 fn words_match_source(selected: &[&Word], expected: &[SplitSourceWord]) -> bool {
@@ -1177,22 +1224,33 @@ fn validate_split_source(
     snapshot: &Transcript,
     selected_words: &[&Word],
     expected: &SplitExpectedSource,
-) -> Result<Option<Vec<RenderedTranscriptSegment>>> {
+) -> Result<ValidatedSplitSource> {
     if expected.words.is_empty() {
         return Err(ServiceError::Conflict);
     }
-    let matches_words = words_match_source(selected_words, &expected.words)
-        || (!expected.pending_save_texts.is_empty()
-            && project_segment_text_sources(
-                &expected.words,
-                &expected.pending_save_texts,
-                &expected.alignment_baseline,
-            )
-            .iter()
-            .any(|projected| words_match_source(selected_words, projected)));
-    if !matches_words {
+    let matched_baseline = if expected.pending_save_texts.is_empty() {
+        words_match_source(selected_words, &expected.words)
+            .then(|| expected.alignment_baseline.clone())
+    } else {
+        // Prefer the latest matching projected state so cyclic word edits pick the baseline
+        // advanced through prior FIFO saves instead of the stale pre-queue baseline.
+        project_segment_text_states(
+            &expected.words,
+            &expected.pending_save_texts,
+            &expected.alignment_baseline,
+        )
+        .into_iter()
+        .rev()
+        .find(|projected| words_match_source(selected_words, &projected.words))
+        .map(|projected| projected.alignment_baseline)
+        .or_else(|| {
+            words_match_source(selected_words, &expected.words)
+                .then(|| expected.alignment_baseline.clone())
+        })
+    };
+    let Some(alignment_baseline) = matched_baseline else {
         return Err(ServiceError::Conflict);
-    }
+    };
     if let Some(expected_key) = &expected.segment_key {
         let placeholder = selected_words
             .iter()
@@ -1212,9 +1270,15 @@ fn validate_split_source(
         if !intact {
             return Err(ServiceError::Conflict);
         }
-        return Ok(placeholder.is_none().then_some(rendered));
+        return Ok(ValidatedSplitSource {
+            rendered: placeholder.is_none().then_some(rendered),
+            alignment_baseline,
+        });
     }
-    Ok(None)
+    Ok(ValidatedSplitSource {
+        rendered: None,
+        alignment_baseline,
+    })
 }
 
 fn split_segment_speaker(
@@ -1257,18 +1321,21 @@ fn split_segment_speaker(
         .iter()
         .map(|&index| &snapshot.words[index])
         .collect();
-    let rendered = match expected_source {
-        Some(expected) => match validate_split_source(snapshot, &selected_words, expected)? {
-            Some(rendered) => rendered,
-            None => render_snapshot_segments(snapshot, None)?,
-        },
-        None => render_snapshot_segments(snapshot, None)?,
+    let (rendered, alignment_baseline) = match expected_source {
+        Some(expected) => {
+            let validated = validate_split_source(snapshot, &selected_words, expected)?;
+            let rendered = match validated.rendered {
+                Some(rendered) => rendered,
+                None => render_snapshot_segments(snapshot, None)?,
+            };
+            (rendered, validated.alignment_baseline)
+        }
+        None => (
+            render_snapshot_segments(snapshot, None)?,
+            std::collections::HashMap::new(),
+        ),
     };
-    let empty_baseline = std::collections::HashMap::new();
-    let alignment_baseline = expected_source
-        .map(|expected| &expected.alignment_baseline)
-        .unwrap_or(&empty_baseline);
-    let word_spans = align_words_to_text_spans(&selected_words, text, &tokens, alignment_baseline);
+    let word_spans = align_words_to_text_spans(&selected_words, text, &tokens, &alignment_baseline);
 
     let already_same_speaker = selected.iter().all(|&index| {
         let word_id = snapshot.words[index].id.as_str();
@@ -3373,5 +3440,266 @@ mod tests {
                 ("w2", "today", 2000),
             ]
         );
+    }
+
+    #[tokio::test]
+    async fn queued_segment_saves_advance_cue_baseline_consistently_between_writes_and_projection()
+    {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |sql: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql("INSERT INTO sessions (id, title) VALUES ('s', 'Queued Baseline Sync')").await;
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 3000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":200,"channel":0},
+              {"id":"w1","text":" world","start_ms":1000,"end_ms":1200,"channel":0},
+              {"id":"w2","text":" today","start_ms":2000,"end_ms":2200,"channel":0}
+            ]')"#,
+        )
+        .await;
+
+        let store = TranscriptStore(runtime.clone());
+        let initial_words = vec![
+            SplitSourceWord {
+                id: "w0".into(),
+                text: "Hello".into(),
+                start_ms: 0,
+                end_ms: 200,
+                channel: 0,
+            },
+            SplitSourceWord {
+                id: "w1".into(),
+                text: " world".into(),
+                start_ms: 1000,
+                end_ms: 1200,
+                channel: 0,
+            },
+            SplitSourceWord {
+                id: "w2".into(),
+                text: " today".into(),
+                start_ms: 2000,
+                end_ms: 2200,
+                channel: 0,
+            },
+        ];
+        let ids: Vec<String> = ["w0", "w1", "w2"].map(String::from).into();
+        let initial_baseline: std::collections::HashMap<String, String> = [
+            ("w0".into(), "Hello".into()),
+            ("w1".into(), "world".into()),
+            ("w2".into(), "today".into()),
+        ]
+        .into_iter()
+        .collect();
+        let segment_key = anlg_transcript::SegmentKey {
+            channel: anlg_transcript::ChannelProfile::DirectMic,
+            speaker_index: None,
+            speaker_human_id: None,
+        };
+        let expected_with = |pending: &[&str]| SplitExpectedSource {
+            words: initial_words.clone(),
+            pending_save_texts: pending.iter().map(|s| (*s).to_owned()).collect(),
+            segment_key: Some(segment_key.clone()),
+            alignment_baseline: initial_baseline.clone(),
+        };
+
+        // Queue all four edits before awaiting any reply, mirroring rapid edits with replies pending.
+        let r1 = store
+            .edit_segment_text(
+                "t".into(),
+                ids.clone(),
+                "Hello earth today".into(),
+                initial_baseline.clone(),
+                Some(expected_with(&[])),
+            )
+            .unwrap();
+        let r2 = store
+            .edit_segment_text(
+                "t".into(),
+                ids.clone(),
+                "Hello today".into(),
+                initial_baseline.clone(),
+                Some(expected_with(&["Hello earth today"])),
+            )
+            .unwrap();
+        let r3 = store
+            .edit_segment_text(
+                "t".into(),
+                ids.clone(),
+                "Hello earth today".into(),
+                initial_baseline.clone(),
+                Some(expected_with(&["Hello earth today", "Hello today"])),
+            )
+            .unwrap();
+        let r4 = store
+            .edit_segment_text(
+                "t".into(),
+                ids.clone(),
+                "Hi earth today".into(),
+                initial_baseline.clone(),
+                Some(expected_with(&[
+                    "Hello earth today",
+                    "Hello today",
+                    "Hello earth today",
+                ])),
+            )
+            .unwrap();
+
+        let c1 = r1.receive().await.unwrap();
+        let c2 = r2.receive().await.unwrap();
+        let c3 = r3.receive().await.unwrap();
+        let c4 = r4.receive().await.unwrap();
+
+        let projected = project_segment_text_sources(
+            &initial_words,
+            &[
+                "Hello earth today".into(),
+                "Hello today".into(),
+                "Hello earth today".into(),
+                "Hi earth today".into(),
+            ],
+            &initial_baseline,
+        );
+        assert_eq!(
+            projected,
+            vec![c1.words, c2.words, c3.words.clone(), c4.words.clone()]
+        );
+        assert_eq!(
+            c3.words
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("w0", "Hello", 0),
+                ("w1", "earth", 1000),
+                ("w2", "today", 2000),
+            ],
+            "third queued save must restore 'earth' onto its own w1 cue using the advanced baseline"
+        );
+        assert_eq!(
+            c4.words
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("w0", "Hi", 0),
+                ("w1", "earth", 1000),
+                ("w2", "today", 2000),
+            ],
+        );
+
+        // Speaker split with pending edits also uses the advanced baseline to restore "earth" on w1.
+        let mut after_delete = Transcript {
+            id: "t".into(),
+            started_at: 0,
+            revision: 2,
+            sequence: 0,
+            words: vec![
+                Word {
+                    id: "w0".into(),
+                    text: "Hello".into(),
+                    start_ms: 0,
+                    end_ms: 200,
+                    channel: 0,
+                    extra: Default::default(),
+                },
+                Word {
+                    id: "w1".into(),
+                    text: String::new(),
+                    start_ms: 1000,
+                    end_ms: 1200,
+                    channel: 0,
+                    extra: Default::default(),
+                },
+                Word {
+                    id: "w2".into(),
+                    text: "today".into(),
+                    start_ms: 2000,
+                    end_ms: 2200,
+                    channel: 0,
+                    extra: Default::default(),
+                },
+            ],
+            hints: Vec::new(),
+        };
+        split_segment_speaker(
+            &mut after_delete,
+            &ids,
+            "Hello earth today",
+            6..11,
+            "bob",
+            Some(&expected_with(&["Hello earth today", "Hello today"])),
+        )
+        .unwrap();
+        assert_eq!(
+            after_delete
+                .words
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms, w.end_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("w0", "Hello", 0, 200),
+                ("w1", "earth", 1000, 1200),
+                ("w2", "today", 2000, 2200),
+            ]
+        );
+
+        // External changes that do not match any local write must still be rejected as Conflict.
+        sql(r#"UPDATE transcripts SET words_json = '[
+              {"id":"w0","text":"Hello earth","start_ms":0,"end_ms":200,"channel":0},
+              {"id":"w1","text":"","start_ms":1000,"end_ms":1200,"channel":0},
+              {"id":"w2","text":"today","start_ms":2000,"end_ms":2200,"channel":0}
+            ]', content_revision = content_revision + 1 WHERE id = 't'"#)
+        .await;
+        let err = store
+            .edit_segment_text(
+                "t".into(),
+                ids.clone(),
+                "Hi earth today".into(),
+                initial_baseline.clone(),
+                Some(expected_with(&[
+                    "Hello earth today",
+                    "Hello today",
+                    "Hello earth today",
+                ])),
+            )
+            .unwrap()
+            .receive()
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ServiceError::Conflict));
+
+        let snapshot = store.snapshot("t".into()).unwrap().receive().await.unwrap();
+        assert_eq!(
+            snapshot
+                .words
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str()))
+                .collect::<Vec<_>>(),
+            [("w0", "Hello earth"), ("w1", ""), ("w2", "today")],
+            "rejected save must leave the external edit intact"
+        );
+
+        runtime.shutdown().await.unwrap();
     }
 }

@@ -751,6 +751,24 @@ impl TranscriptView {
                 alignment_baseline: editor.cue_texts.clone(),
             }
         });
+        let reply = match TranscriptStore(self.runtime.clone()).edit_segment_text(
+            editor.transcript.clone(),
+            editor.word_ids.clone(),
+            text.clone(),
+            editor.cue_texts.clone(),
+            expected_source,
+        ) {
+            Ok(reply) => reply,
+            Err(error) => {
+                self.error = Some(format!("Transcript edit not saved: {error}"));
+                cx.notify();
+                return want_flush.then(|| {
+                    let (tx, rx) = futures::channel::oneshot::channel();
+                    let _ = tx.send(Err(error));
+                    rx
+                });
+            }
+        };
         editor.revision += 1;
         let save_revision = editor.revision;
         editor.queued_saves.push((save_revision, text.clone()));
@@ -759,16 +777,9 @@ impl TranscriptView {
             editor.save_waiters.push(tx);
             rx
         });
-        let reply = TranscriptStore(self.runtime.clone()).edit_segment_text(
-            editor.transcript.clone(),
-            editor.word_ids.clone(),
-            text.clone(),
-            editor.cue_texts.clone(),
-            expected_source,
-        );
         let id = id.to_owned();
         cx.spawn(async move |this, cx| {
-            let result = async { reply?.receive().await }.await;
+            let result = reply.receive().await;
             let _ = this.update(cx, |this, cx| {
                 let mut finished_waiters = Vec::new();
                 if let Some(editor) = this.editors.get_mut(&id) {
@@ -776,21 +787,24 @@ impl TranscriptView {
                         .queued_saves
                         .last()
                         .is_some_and(|(rev, _)| *rev == save_revision);
-                    editor.queued_saves.retain(|(rev, _)| *rev != save_revision);
-                    if is_latest || editor.queued_saves.is_empty() {
-                        finished_waiters = std::mem::take(&mut editor.save_waiters);
-                    }
-                    if let Ok((committed_revision, updated_words)) = &result
-                        && *committed_revision >= editor.source_revision
+                    if let Ok(committed) = &result
+                        && committed.revision >= editor.source_revision
                     {
+                        editor.queued_saves.retain(|(rev, _)| *rev > save_revision);
                         editor.original = text;
-                        editor.source_revision = *committed_revision;
-                        editor.source_words = updated_words.clone();
+                        editor.source_revision = committed.revision;
+                        editor.source_words = committed.words.clone();
+                        editor.cue_texts = committed.alignment_baseline.clone();
                         update_cue_texts(
                             &mut editor.cue_texts,
                             &editor.word_ids,
                             &editor.source_words,
                         );
+                    } else {
+                        editor.queued_saves.retain(|(rev, _)| *rev != save_revision);
+                    }
+                    if is_latest || editor.queued_saves.is_empty() {
+                        finished_waiters = std::mem::take(&mut editor.save_waiters);
                     }
                 }
                 let waiter_result = result.as_ref().map(|_| ()).map_err(Clone::clone);
@@ -6846,6 +6860,110 @@ mod tests {
             .unwrap();
         settle_window(cx, &|cx| {
             !cx.update(|cx| cx.windows().contains(&any_window))
+        });
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Regression test: queuing `Hello earth today`, `Hello today`, `Hello earth today`, and
+    /// `Hi earth today` while prior save replies are still pending must advance the cue baseline
+    /// identically across actual writes and replay projections so the editor's own committed
+    /// state is never rejected as a conflict, while external edits still trigger a conflict.
+    #[gpui::test]
+    fn rapid_queued_saves_reusing_edited_cue_persist_without_false_conflict(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Queued Cue Baseline')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 3000, '[
+              {"id":"w0","text":"Hello","start_ms":0,"end_ms":200,"channel":0},
+              {"id":"w1","text":" world","start_ms":1000,"end_ms":1200,"channel":0},
+              {"id":"w2","text":" today","start_ms":2000,"end_ms":2200,"channel":0}
+            ]')"#,
+        );
+
+        let rt = runtime.clone();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| TranscriptView::new(rt, SessionId("s".into()), cx));
+        settle(cx, &|cx| view.read_with(cx, |v, _| v.segments.len() == 1));
+        view.update(cx, |v, cx| v.set_edit_mode(true, cx));
+        settle(cx, &|cx| view.read_with(cx, |v, _| v.editors.len() == 1));
+        let seg_id = view.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
+        let input = view.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
+
+        // Queue all four edits before any save reply is processed.
+        view.update(cx, |v, cx| {
+            for next in [
+                "Hello earth today",
+                "Hello today",
+                "Hello earth today",
+                "Hi earth today",
+            ] {
+                input.update(cx, |input, cx| input.set_text(next.into(), cx));
+                v.commit(&seg_id, cx);
+            }
+            assert_eq!(v.editors[&seg_id].queued_saves.len(), 4);
+        });
+
+        settle(cx, &|cx| {
+            view.read_with(cx, |v, _| {
+                v.transcript_revisions.get("t").copied().unwrap_or(0) >= 4
+                    && v.editors
+                        .get(&seg_id)
+                        .is_some_and(|e| e.queued_saves.is_empty() && e.source_revision >= 4)
+            })
+        });
+
+        view.read_with(cx, |v, _| {
+            assert_eq!(v.error, None);
+            let editor = &v.editors[&seg_id];
+            assert_eq!(editor.source_conflict, None);
+            assert_eq!(
+                editor.cue_texts.get("w1").map(String::as_str),
+                Some("earth")
+            );
+        });
+        let persisted: Vec<crate::meeting::model::Word> =
+            serde_json::from_str(&stored_words(&runtime)).unwrap();
+        assert_eq!(
+            persisted
+                .iter()
+                .map(|w| (w.id.as_str(), w.text.as_str(), w.start_ms))
+                .collect::<Vec<_>>(),
+            [
+                ("w0", "Hi", 0),
+                ("w1", "earth", 1000),
+                ("w2", "today", 2000),
+            ],
+        );
+
+        // An external write that does not match any local write must still surface a conflict.
+        input.update(cx, |input, cx| input.set_text("Hey earth today".into(), cx));
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET words_json = '[
+              {"id":"w0","text":"Hi","start_ms":0,"end_ms":200,"channel":0},
+              {"id":"w1","text":"mars","start_ms":1000,"end_ms":1200,"channel":0},
+              {"id":"w2","text":"today","start_ms":2000,"end_ms":2200,"channel":0}
+            ]', content_revision = content_revision + 1 WHERE id = 't'"#,
+        );
+        settle(cx, &|cx| {
+            view.read_with(cx, |v, _| {
+                v.editors[&seg_id].source_conflict == Some(SourceConflict::Changed)
+            })
         });
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
