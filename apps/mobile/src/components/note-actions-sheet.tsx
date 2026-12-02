@@ -1,8 +1,17 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Modal, Pressable, StyleSheet, Text, View } from "react-native";
+import { useRef } from "react";
+import {
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
+import { useMountEffect } from "@/lib/use-mount-effect";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 export type NoteActionsSheetProps = {
@@ -13,7 +22,8 @@ export type NoteActionsSheetProps = {
   onExport: () => void;
   onImportRecording: () => void;
   onSelectFolder: () => void;
-  onToggleListening: () => void;
+  onStartListening: () => void;
+  onStopListening: () => void;
   onVersionHistory: () => void;
   visible: boolean;
 };
@@ -26,7 +36,8 @@ export function NoteActionsSheet({
   onExport,
   onImportRecording,
   onSelectFolder,
-  onToggleListening,
+  onStartListening,
+  onStopListening,
   onVersionHistory,
   visible,
 }: NoteActionsSheetProps) {
@@ -39,15 +50,84 @@ export function NoteActionsSheet({
       ? "Resume listening"
       : "Start listening";
 
-  const select = (action: () => void) => {
+  const handlers = {
+    selectFolder: onSelectFolder,
+    export: onExport,
+    versionHistory: onVersionHistory,
+    importRecording: onImportRecording,
+    startListening: onStartListening,
+    stopListening: onStopListening,
+    delete: onDelete,
+  };
+  const mountedRef = useRef(true);
+  const visibleRef = useRef(visible);
+  const pendingActionRef = useRef<keyof typeof handlers | null>(null);
+  const frameRef = useRef<number | null>(null);
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
+
+  const cancelPendingAction = () => {
+    pendingActionRef.current = null;
+    if (frameRef.current !== null) {
+      cancelAnimationFrame(frameRef.current);
+      frameRef.current = null;
+    }
+  };
+
+  if (visible && !visibleRef.current) {
+    cancelPendingAction();
+  }
+  visibleRef.current = visible;
+
+  useMountEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      cancelPendingAction();
+    };
+  });
+
+  const flushPendingAction = () => {
+    const action = pendingActionRef.current;
+    pendingActionRef.current = null;
+    if (!action || !mountedRef.current) return;
+    handlersRef.current[action]();
+  };
+
+  const handleModalDismiss = () => {
+    if (visibleRef.current) return;
+    flushPendingAction();
+  };
+
+  const handleDismiss = () => {
+    cancelPendingAction();
     onClose();
-    requestAnimationFrame(action);
+  };
+
+  const select = (action: keyof typeof handlers) => {
+    if (
+      !visible ||
+      pendingActionRef.current !== null ||
+      frameRef.current !== null
+    ) {
+      return;
+    }
+    pendingActionRef.current = action;
+    onClose();
+    if (Platform.OS !== "ios") {
+      // RN Modal.onDismiss only fires on iOS; defer on other platforms so the modal closes first.
+      frameRef.current = requestAnimationFrame(() => {
+        frameRef.current = null;
+        flushPendingAction();
+      });
+    }
   };
 
   return (
     <Modal
       animationType="slide"
-      onRequestClose={onClose}
+      onDismiss={Platform.OS === "ios" ? handleModalDismiss : undefined}
+      onRequestClose={handleDismiss}
       presentationStyle="overFullScreen"
       statusBarTranslucent
       transparent
@@ -57,7 +137,7 @@ export function NoteActionsSheet({
         <Pressable
           accessibilityLabel="Dismiss note actions"
           accessibilityRole="button"
-          onPress={onClose}
+          onPress={handleDismiss}
           style={styles.scrim}
         />
         <View
@@ -70,14 +150,14 @@ export function NoteActionsSheet({
             accessibilityLabel="Close note actions"
             accessibilityRole="button"
             hitSlop={8}
-            onPress={onClose}
+            onPress={handleDismiss}
             style={styles.handleTarget}
           >
             <View style={styles.handle} />
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            onPress={() => select(onSelectFolder)}
+            onPress={() => select("selectFolder")}
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,
@@ -89,7 +169,7 @@ export function NoteActionsSheet({
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            onPress={() => select(onExport)}
+            onPress={() => select("export")}
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,
@@ -100,7 +180,7 @@ export function NoteActionsSheet({
           </Pressable>
           <Pressable
             accessibilityRole="button"
-            onPress={() => select(onVersionHistory)}
+            onPress={() => select("versionHistory")}
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,
@@ -112,7 +192,7 @@ export function NoteActionsSheet({
           {!listening && !hasRecordingHistory && (
             <Pressable
               accessibilityRole="button"
-              onPress={() => select(onImportRecording)}
+              onPress={() => select("importRecording")}
               style={({ pressed }) => [
                 styles.action,
                 pressed && styles.actionPressed,
@@ -128,7 +208,9 @@ export function NoteActionsSheet({
           )}
           <Pressable
             accessibilityRole="button"
-            onPress={() => select(onToggleListening)}
+            onPress={() =>
+              select(listening ? "stopListening" : "startListening")
+            }
             style={({ pressed }) => [
               styles.action,
               pressed && styles.actionPressed,
@@ -144,7 +226,7 @@ export function NoteActionsSheet({
           <View style={styles.separator} />
           <Pressable
             accessibilityRole="button"
-            onPress={() => select(onDelete)}
+            onPress={() => select("delete")}
             style={({ pressed }) => [
               styles.action,
               pressed && styles.destructivePressed,

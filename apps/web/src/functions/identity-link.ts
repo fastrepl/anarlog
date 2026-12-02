@@ -1,5 +1,7 @@
 import type { Session, User } from "@supabase/supabase-js";
 
+import type { AccountClient } from "../lib/account-tabs.ts";
+
 export const identityLinkMessages = {
   connected:
     "Sign-in method connected. You can now use it to sign in to this Anarlog account.",
@@ -43,6 +45,53 @@ export function identityLinkError(code?: string): IdentityLinkStatus {
   if (code === "access_denied") return "canceled";
   if (code === "manual_linking_disabled") return "unavailable";
   return "failed";
+}
+
+export function identityLinkSwitchAccountUrl(
+  expectedUserId: string,
+  client?: AccountClient,
+) {
+  const returnParams = new URLSearchParams({
+    section: "connected-accounts",
+    account_user_id: expectedUserId,
+    ...(client ? { client } : {}),
+  });
+  const returnTo = `/app/account?${returnParams}#connected-accounts`;
+  const authParams = new URLSearchParams({
+    flow: "web",
+    redirect: returnTo,
+    ...(client ? { client } : {}),
+  });
+  return `/auth?${authParams}`;
+}
+
+export function identityLinkCallbackUrl(input: {
+  origin: string;
+  state: string;
+  expectedUserId: string;
+  client?: AccountClient;
+}) {
+  const callback = new URL("/callback/auth", input.origin);
+  callback.search = new URLSearchParams({
+    intent: "link_identity",
+    link_state: input.state,
+    account_user_id: input.expectedUserId,
+    ...(input.client ? { client: input.client } : {}),
+  }).toString();
+  return callback.toString();
+}
+
+export function identityLinkReturnSearch(input: {
+  status: IdentityLinkStatus;
+  accountUserId?: string;
+  client?: AccountClient;
+}) {
+  return {
+    section: "connected-accounts" as const,
+    identity_link: input.status,
+    account_user_id: input.accountUserId,
+    ...(input.client ? { client: input.client } : {}),
+  };
 }
 
 export async function completeIdentityLink(input: {

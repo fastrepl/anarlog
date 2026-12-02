@@ -113,6 +113,11 @@ const hooks = registerHooks({
         url: new URL("./audio-catalog-model.ts", import.meta.url).href,
         shortCircuit: true,
       };
+    if (specifier === "./summary-job")
+      return {
+        url: new URL("./summary-job.ts", import.meta.url).href,
+        shortCircuit: true,
+      };
     if (
       specifier === "./session-audio-retirement" ||
       specifier === "@/data/session-audio-retirement"
@@ -775,4 +780,97 @@ test("superseded resumed WAVs are retired when unused and retained while an uplo
       .get(),
     undefined,
   );
+});
+
+test("crash recovery preserves local-only and no-summary policies without auto-transcribing local-only recordings", async () => {
+  const { wavHeader } = await import("../audio/pcm-wav.ts");
+  const { recoverInterruptedRecordings } =
+    await import("../audio/recover-recordings.ts");
+  db.exec(
+    "INSERT INTO sessions (id) VALUES ('crash-local'), ('crash-local-resume'), ('crash-no-summary')",
+  );
+
+  // 1. Fresh local-only crash is recovered with opt-out metadata and never auto-transcribed.
+  await recordSessionCaptureStart("crash-local", {
+    filename: "audio.wav",
+    startedAtMs: 1000,
+    localOnly: true,
+    skipAutoSummary: true,
+  });
+  putFixtureWav(
+    "/fixture/sessions/crash-local/audio.wav",
+    wavHeader(0, 16000, 1),
+    new Uint8Array(3200).fill(1),
+  );
+
+  // 2. Resumed local-only crash over untranscribed take 1 keeps untranscribed offset at 0.
+  putFixtureWav(
+    "/fixture/sessions/crash-local-resume/audio.wav",
+    wavHeader(3200, 16000, 1),
+    new Uint8Array(3200).fill(2),
+  );
+  await catalogSessionAudio("crash-local-resume", {
+    source: "recording",
+    filename: "audio.wav",
+    contentType: "audio/wav",
+    skipAutoTranscription: true,
+    skipAutoSummary: true,
+  });
+  await recordSessionCaptureStart("crash-local-resume", {
+    filename: "audio-resume-1111.wav",
+    startedAtMs: 2000,
+    previousSizeBytes: 3244,
+    previousDurationMs: 100,
+    transcribedOffsetBytes: 0,
+    transcribedOffsetMs: 0,
+    localOnly: true,
+    skipAutoSummary: true,
+  });
+  putFixtureWav(
+    "/fixture/sessions/crash-local-resume/audio-resume-1111.wav",
+    wavHeader(3200, 16000, 1),
+    new Uint8Array(6400).fill(3),
+  );
+
+  // 3. No-summary crash is recovered, auto-transcribed, and keeps skip_auto_summary persisted.
+  await recordSessionCaptureStart("crash-no-summary", {
+    filename: "audio.wav",
+    startedAtMs: 3000,
+    skipAutoSummary: true,
+  });
+  putFixtureWav(
+    "/fixture/sessions/crash-no-summary/audio.wav",
+    wavHeader(0, 16000, 1),
+    new Uint8Array(3200).fill(4),
+  );
+
+  globalThis.recoveryTranscribed = [];
+  assert.equal(await recoverInterruptedRecordings(null), 3);
+  assert.deepEqual(globalThis.recoveryTranscribed, ["crash-no-summary"]);
+
+  const metadataOf = (sessionId) =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT metadata_json FROM session_attachments WHERE session_id = ?",
+        )
+        .get(sessionId).metadata_json,
+    );
+  assert.equal(metadataOf("crash-local").skip_auto_transcription, true);
+  assert.equal(metadataOf("crash-local").skip_auto_summary, true);
+  assert.equal(metadataOf("crash-local-resume").skip_auto_transcription, true);
+  assert.equal(metadataOf("crash-local-resume").skip_auto_summary, true);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT value_json FROM app_settings WHERE id = 'mobile_transcription_continuation:crash-local-resume'",
+      )
+      .get(),
+    undefined,
+  );
+  assert.equal(
+    metadataOf("crash-no-summary").skip_auto_transcription,
+    undefined,
+  );
+  assert.equal(metadataOf("crash-no-summary").skip_auto_summary, true);
 });
